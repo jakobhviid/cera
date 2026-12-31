@@ -55,9 +55,13 @@ fn css(name: &str, hex: &str, how: Colours, dark: bool) -> String {
     // Soft's colour: Proton's own in the light style, lifted in the dark one (the edge and every fill are made of it).
     let soft = colours::Soft::of(hex, dark);
     let lifted = colours::hex(soft.edge);
+    // The tick on the check's fill: white or black, whichever reads on it.
+    let check_text = Fill::of(&lifted).text.css();
     let (text, edge, hover, light) = (fill.text.css(), colours::hex(fill.edge), colours::hex(fill.hover), colours::hex(fill.fill));
+    // Every mark that is a graphic is drawn in that colour (WCAG 1.4.11, 3:1 on the window): the hatching, an
+    // invitation's outline, the dashes of a change on its way, the sidebar's check.
     let hatch = format!(
-        "repeating-linear-gradient(135deg, alpha(#{hex}, {h}) 0px, alpha(#{hex}, {h}) 3px, transparent 3px, transparent 7px)",
+        "repeating-linear-gradient(135deg, alpha({lifted}, {h}) 0px, alpha({lifted}, {h}) 3px, transparent 3px, transparent 7px)",
         h = colours::HATCH
     );
     let ground = |part: f64| format!("mix(@window_bg_color, {lifted}, {part})");
@@ -83,9 +87,9 @@ fn css(name: &str, hex: &str, how: Colours, dark: bool) -> String {
             ".{name}.cera-event {{ background-color: {fill}; border-left: 3px solid {lifted}; }}
              .{name}.cera-event:hover {{ background-color: {hover}; }}
              {past}
-             .{name}.cera-event.invited {{ background-color: @window_bg_color; border: 1px solid #{hex}; border-left-width: 3px;
+             .{name}.cera-event.invited {{ background-color: @window_bg_color; border: 1px solid {lifted}; border-left-width: 3px;
                background-image: {hatch}; }}
-             .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 2px dashed #{hex}; border-left: 3px dashed #{hex}; }}
+             .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 2px dashed {lifted}; border-left: 3px dashed {lifted}; }}
              {ghost}
              .{name}.cera-chip {{ color: #{hex}; }}",
             fill = ground(soft.fill),
@@ -125,8 +129,8 @@ fn css(name: &str, hex: &str, how: Colours, dark: bool) -> String {
          {maybe}
          {dotted}
          .{name}.cera-dot {{ background-color: {lifted}; }}
-         checkbutton.{name} check {{ border-color: #{hex}; }}
-         checkbutton.{name} check:checked {{ background-color: #{hex}; color: {text}; }}"
+         checkbutton.{name} check {{ border-color: {lifted}; }}
+         checkbutton.{name} check:checked {{ background-color: {lifted}; color: {check_text}; }}"
     )
 }
 
@@ -346,10 +350,18 @@ mod tests {
         assert!(past(&vivid).contains("mix(@window_bg_color, #5265c1, 0.1)"), "{vivid}");
         assert!(vivid.contains(".cera-cal-273eb2.cera-event { background-color: #273eb2; color: white;"), "Vivid is the colour itself in the dark: {vivid}");
         assert!(soft.contains(".cera-cal-273eb2.cera-dot { background-color: #5265c1; }"), "a list's dot is a graphic and is lifted too: {soft}");
-        assert!(soft.contains("checkbutton.cera-cal-273eb2 check:checked { background-color: #273eb2;"), "the sidebar's check keeps the colour itself: {soft}");
+        assert!(
+            soft.contains("checkbutton.cera-cal-273eb2 check:checked { background-color: #5265c1; color: white; }") && soft.contains("check { border-color: #5265c1; }"),
+            "the sidebar's check is a graphic and is lifted in the dark too (the events flow review, D18): {soft}"
+        );
+        assert!(
+            soft.contains("border: 1px solid #5265c1; border-left-width: 3px") && soft.contains("2px dashed #5265c1") && soft.contains("alpha(#5265c1, 0.3)"),
+            "an invitation's outline and hatching and a change's dashes are lifted: {soft}"
+        );
         let light = css("cera-cal-273eb2", "273eb2", Colours::Soft, false);
         assert!(!light.contains("5265c1"), "{light}");
         assert!(light.contains(".cera-cal-273eb2.cera-dot { background-color: #273eb2; }"), "{light}");
+        assert!(light.contains("checkbutton.cera-cal-273eb2 check:checked { background-color: #273eb2; color: white; }"), "the light style keeps the colour itself: {light}");
     }
 
     /// Anything that is not `#rrggbb` is Proton's default blue.

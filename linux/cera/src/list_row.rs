@@ -387,6 +387,7 @@ pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Op
         None => crate::pictures::initials(&parts.avatar, &first),
     }
     parts.subject.set_label(&words.subject);
+    let named = account.filter(|_| !recipients);
     parts.time.set_label(&time);
     parts.count.set_label(&row.messages.to_string());
     parts.count.set_visible(row.messages > 1);
@@ -422,7 +423,13 @@ pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Op
     // A search's row says where it was found in its tooltip and to a screen reader, never as a mark: a row's marks say
     // only what Enter does (DESIGN.md, "What Go To is for, and its rules").
     child.set_tooltip_text(words.found);
-    child.update_property(&[gtk::accessible::Property::Label(&words.spoken)]);}
+    child.update_property(&[gtk::accessible::Property::Label(&words.spoken)]);
+    // An invitation's mail says its event where the calendar's store names it (`invite_rows`), after the row's own words.
+    match named {
+        Some(account) => crate::invite_rows::show(account, row, &parts.subject, child, (&words.subject, &words.spoken)),
+        None => parts.subject.set_widget_name(""),
+    }
+}
 
 #[cfg(test)]
 mod tests {

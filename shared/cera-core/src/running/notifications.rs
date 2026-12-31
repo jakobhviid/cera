@@ -14,7 +14,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::calendar::DueReminder;
 use crate::core::OpenAccount;
+use crate::invite_names::{InviteName, Mail, read_subject};
 use crate::notify::calendar::{CalendarChanges, ReminderChange, reminder_id};
+use crate::notify::once::Once;
 use crate::notify::{Change, Choices};
 
 /// How far ahead reminders are handed to the system where it keeps them (the Mac's), so they fire though Cera has
@@ -125,12 +127,18 @@ pub async fn follow(
         Err(error) => return tracing::warn!(%error, "the calendar cannot notify"),
     };
     let mut kept_at: Option<Instant> = None;
+    let mut once = Once::default();
     tracing::info!(since = mail.watch().since, places = mail.watch().places.len(), "notifications follow an account");
     loop {
         tokio::select! {
             () = mail.wait() => match mail.look().await {
-                Ok(changes) if !changes.is_empty() => {
+                Ok(mut changes) if !changes.is_empty() => {
                     tracing::info!(changes = changes.len(), "new mail's notifications change");
+                    name_invitations(&open, &mut changes).await;
+                    let changes = once.mail(changes, Timestamp::now());
+                    if changes.is_empty() {
+                        continue;
+                    }
                     if told.send((user_id.clone(), Told::Mail(changes))).is_err() {
                         return;
                     }
@@ -149,6 +157,12 @@ pub async fn follow(
                 match calendar.look_at(now).await {
                     Ok(changes) => {
                         let changes = if posting.ahead.is_some() { handed.not_handed(&user_id, changes, now) } else { changes };
+                        // An invitation's notice replaces its mail's, or the mail's is named now the store holds the event.
+                        let mut mail_changes = once.calendar(&changes);
+                        mail_changes.extend(name_pending(&open, &mut once, now).await);
+                        if !mail_changes.is_empty() && told.send((user_id.clone(), Told::Mail(mail_changes))).is_err() {
+                            return;
+                        }
                         if !changes.is_empty() {
                             tracing::info!(reminders = changes.reminders.len(), invitations = changes.invitations.len(), "the calendar's notifications change");
                             if told.send((user_id.clone(), Told::Calendar(changes))).is_err() {
@@ -202,6 +216,54 @@ pub async fn follow(
                     }
                 }
             },
+        }
+    }
+}
+
+/// The events of the invitation mails among `changes`' posts, named from the calendar's store (no request to Proton):
+/// a notice says the event, not Proton's generic subject. A mail whose event the store does not hold yet is left as
+/// it is ([`Once::pending`] names it later).
+async fn name_invitations(open: &OpenAccount, changes: &mut [Change]) {
+    let wanted: Vec<Mail> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Post { id, from, subject, .. } if read_subject(subject).is_some() => Some(Mail { id: *id, subject, from: std::slice::from_ref(from) }),
+            _ => None,
+        })
+        .collect();
+    let mut names = match named(open, &wanted).await {
+        Some(names) => names,
+        None => return,
+    };
+    for change in changes {
+        if let Change::Post { id, invite, .. } = change {
+            *invite = names.remove(id).map(Box::new);
+        }
+    }
+}
+
+/// The mail notices posted without a name, named now where the store holds their events (`Once::named_now`).
+async fn name_pending(open: &OpenAccount, once: &mut Once, now: Timestamp) -> Vec<Change> {
+    let pending = once.pending(now);
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    let wanted: Vec<Mail> = pending.iter().map(|pending| Mail { id: pending.id, subject: &pending.subject, from: std::slice::from_ref(&pending.from) }).collect();
+    match named(open, &wanted).await {
+        Some(names) if !names.is_empty() => once.named_now(names),
+        _ => Vec::new(),
+    }
+}
+
+async fn named(open: &OpenAccount, wanted: &[Mail<'_>]) -> Option<std::collections::BTreeMap<u64, InviteName>> {
+    if wanted.is_empty() {
+        return None;
+    }
+    match open.invite_names(wanted, &jiff::tz::TimeZone::system()).await {
+        Ok(names) => Some(names),
+        Err(error) => {
+            tracing::info!(%error, "an invitation mail's event could not be named");
+            None
         }
     }
 }

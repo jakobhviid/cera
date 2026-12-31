@@ -25,6 +25,38 @@ use gtk::{gio, glib};
 use crate::calendar::answers::{ANSWERS, answer_words, toast};
 use crate::tasks;
 
+/// The style class of a card while its answer is being given, sent and a little after: a message that arrives in the
+/// thread meanwhile (the reply the answer makes) is put where it does not move the card (`conversation::arrive`).
+const ANSWERING: &str = "cera-answering";
+
+/// How long a card says it is answering after its answer went: the reply may reach the store a moment later.
+const ANSWERING_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether an invitation's card in `widget` (a message's card) is answering.
+pub fn is_answering(widget: &gtk::Widget) -> bool {
+    if widget.has_css_class(ANSWERING) {
+        return true;
+    }
+    let mut child = widget.first_child();
+    while let Some(each) = child {
+        if is_answering(&each) {
+            return true;
+        }
+        child = each.next_sibling();
+    }
+    false
+}
+
+/// Says the card is no longer answering, a while from now.
+fn answered_in_a_while(frame: &gtk::Box) {
+    let frame = frame.downgrade();
+    glib::timeout_add_local_once(ANSWERING_AFTER, move || {
+        if let Some(frame) = frame.upgrade() {
+            frame.remove_css_class(ANSWERING);
+        }
+    });
+}
+
 /// Reads message `id` as an invitation (or an answer to one) and, if it is, puts its card at the top of `area`: read
 /// `afresh` the first time the conversation shows the message, and from what was read then when its body is shown
 /// again (Load, Show Quoted Text, the light or dark switch, Not Spam), asking Proton nothing (`OpenAccount::in_message`).
@@ -127,6 +159,9 @@ fn card(account: &Arc<OpenAccount>, invitation: Invitation) -> gtk::Widget {
 
 /// Draws the card from what `held` says now.
 fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCell<Invitation>>) {
+    // The card is drawn again from what it says now, which takes away the button the person pressed: the focus goes
+    // back to the answer chosen (the events flow review, D10), as it would on a card that changed in place.
+    let focused = has_focus(frame);
     while let Some(child) = frame.first_child() {
         frame.remove(&child);
     }
@@ -194,6 +229,7 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
             // people, with Undo"); a second answer meanwhile takes the first one's place.
             let mut answering = held.borrow().clone();
             let given = answering.your_answer();
+            frame.add_css_class(ANSWERING);
             let shown = match answering.calendar_event() {
                 Some((calendar_id, event_id)) => Shown::Answered { calendar_id, event_id, answer: chosen },
                 None => Shown::Nothing,
@@ -206,6 +242,7 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
                     Err(problem) => {
                         toast(&format!("The answer was not sent: {problem}"));
                         fill(&account, &frame, &held);
+                        answered_in_a_while(&frame);
                         return;
                     }
                 };
@@ -213,10 +250,11 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
                 // In front at once, never queued behind another toast while its wait runs out unseen.
                 let undo = adw::Toast::builder().title(&said).button_label("Undo").timeout(hold.seconds).priority(adw::ToastPriority::High).build();
                 {
-                    let (account, title, group) = (Arc::clone(&account), title.clone(), group.clone());
+                    let (account, title, group, frame) = (Arc::clone(&account), title.clone(), group.clone(), frame.clone());
                     undo.connect_button_clicked(move |_| {
                         if account.undo_hold(hold.id) {
                             toast(&cera_core::calendar::answer_taken_back(&title));
+                            answered_in_a_while(&frame);
                             // The buttons back at the answer given before: the same as the card's, so nothing is sent.
                             if let Some(group) = group.upgrade() {
                                 group.set_active_name(given.map(name_of));
@@ -242,6 +280,7 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
                             Err(problem) => toast(&format!("The answer was not sent: {problem}")),
                         }
                         fill(&account, &frame, &held);
+                        answered_in_a_while(&frame);
                         if let Some(window) = crate::calendar::open_window() {
                             window.read();
                         }
@@ -267,6 +306,42 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
     inner.append(&buttons);
     frame.append(&inner);
     frame.update_property(&[gtk::accessible::Property::Label(&format!("Invitation: {title}, {when}"))]);
+    if focused {
+        let frame = frame.downgrade();
+        // Once the new buttons are in the window.
+        glib::idle_add_local_once(move || {
+            if let Some(frame) = frame.upgrade() {
+                focus_answer(&frame);
+            }
+        });
+    }
+}
+
+/// Whether the focus is in `frame` (a button of the card).
+fn has_focus(frame: &gtk::Box) -> bool {
+    let focus = frame.root().and_then(|root| root.downcast::<gtk::Window>().ok()).and_then(|window| gtk::prelude::GtkWindowExt::focus(&window));
+    focus.is_some_and(|focus| focus.is_ancestor(frame))
+}
+
+/// Gives the focus to the answer chosen in `frame`'s card, or to its first button where none is.
+fn focus_answer(frame: &gtk::Box) {
+    fn toggles(widget: &gtk::Widget, found: &mut Vec<gtk::ToggleButton>) {
+        let mut child = widget.first_child();
+        while let Some(each) = child {
+            if let Some(toggle) = each.downcast_ref::<gtk::ToggleButton>() {
+                found.push(toggle.clone());
+            }
+            toggles(&each, found);
+            child = each.next_sibling();
+        }
+    }
+    let mut found = Vec::new();
+    toggles(frame.upcast_ref(), &mut found);
+    if let Some(toggle) = found.iter().find(|toggle| toggle.is_active()).or(found.first()) {
+        toggle.grab_focus();
+    } else if let Some(group) = frame.first_child().and_then(|inner| inner.last_child()) {
+        group.child_focus(gtk::DirectionType::TabForward);
+    }
 }
 
 /// The meeting's line: its service by name ("Proton Meet", "Zoom Meeting") and Join, a plain button, the prominent

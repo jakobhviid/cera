@@ -30,6 +30,7 @@ use crate::mail::{MailError, sdk};
 pub mod calendar;
 mod choices;
 pub mod notice;
+pub mod once;
 
 pub use choices::{Choices, NewMail};
 
@@ -121,8 +122,9 @@ pub fn worth(arrival: &Arrival, watch: &Watch) -> Result<(), Quiet> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     /// Posts a notification for one message: `id` the SDK's local ID, for its buttons; `remote` Proton's, for its
-    /// notification's ID ([`mail_id`]).
-    Post { id: u64, remote: String, thread: u64, from: String, from_name: String, subject: String },
+    /// notification's ID ([`mail_id`]). `invite` names the event of an invitation's mail, from the calendar's store
+    /// (`invite_names`), so the notice says it and not Proton's generic subject.
+    Post { id: u64, remote: String, thread: u64, from: String, from_name: String, subject: String, invite: Option<Box<crate::invite_names::InviteName>> },
     /// Posts one notification for `ids`, newest first, replacing any summary of the account still shown. `news`: new
     /// mail joined it, so it is shown again as a new notification (a popup), where a summary that only shrank (its mail
     /// read elsewhere) changes in place, quietly: a notification server shows no popup for one replaced in place
@@ -208,6 +210,7 @@ impl Notifications {
                     from: arrival.from.clone(),
                     from_name: arrival.from_name.clone(),
                     subject: arrival.subject.clone(),
+                    invite: None,
                 });
             }
         }

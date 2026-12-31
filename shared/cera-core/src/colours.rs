@@ -138,7 +138,8 @@ pub const SOFT_DARK_HOVER: f64 = 0.37;
 /// by the least step that gives it [`GRAPHIC_FLOOR`] against [`DARK_GROUND`] (at most 20% for Proton's twenty colours,
 /// whose darkest, `#273eb2`, becomes `#5265c1`), since a dark tint of a dark colour on a dark window is a dark shape
 /// on a dark ground (the calendar review's finding 4). Proton's colours stay data: Cera only chooses how to draw them.
-/// The sidebar's check, the mini month and the agenda's dot keep the colour itself.
+/// Every graphic of a calendar's own colour (the sidebar's check, the agenda's dot, an invitation's outline) is drawn
+/// in [`Soft::edge`] too, and the mini month's marks are the window's own colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Soft {
     /// The edge (3 points on the leading side) and what the fills are mixed from.
@@ -299,6 +300,34 @@ mod tests {
         assert_eq!(Soft::of("nonsense", true), Soft::of("#273eb2", true));
         assert_eq!(lifted([255, 255, 255]), [255, 255, 255]);
         assert!(contrast_of(lifted([0, 0, 0]), DARK_GROUND) >= GRAPHIC_FLOOR);
+    }
+
+    /// What a calendar draws as a graphic in the dark (its check in the sidebar, its dot, an invitation's outline and
+    /// hatching, the dashes of a change on its way) is [`Soft::edge`], the lifted colour: 3:1 on the window for each of
+    /// Proton's twenty and the default blue, where the colours themselves reach it for only some of them (the events
+    /// flow review, D18). The figures are in the failure message of a change that loses it.
+    #[test]
+    fn a_calendars_marks_have_three_to_one_in_the_dark() {
+        let mut colours: Vec<(&str, &str)> = crate::places::palette();
+        colours.push(("default blue", "#273eb2"));
+        let (mut raw_worst, mut lifted_worst, mut under) = ((f64::MAX, ""), (f64::MAX, ""), 0);
+        for (name, colour) in &colours {
+            let raw = contrast_of(parse(colour).unwrap(), DARK_GROUND);
+            let mark = contrast_of(Soft::of(colour, true).edge, DARK_GROUND);
+            if raw < raw_worst.0 {
+                raw_worst = (raw, name);
+            }
+            if mark < lifted_worst.0 {
+                lifted_worst = (mark, name);
+            }
+            under += usize::from(raw < GRAPHIC_FLOOR);
+            // The tick on a check filled with it reads too.
+            let fill = Fill::of(&hex(Soft::of(colour, true).edge));
+            assert!(fill.contrast() >= TEXT_FLOOR, "{name}: the tick on the lifted check");
+        }
+        eprintln!("marks on the dark window: the colours themselves from {:.2} ({}), under 3:1 for {under} of {}; lifted from {:.2} ({})", raw_worst.0, raw_worst.1, colours.len(), lifted_worst.0, lifted_worst.1);
+        assert!(lifted_worst.0 >= GRAPHIC_FLOOR, "{} lifted is at {:.2}", lifted_worst.1, lifted_worst.0);
+        assert!(raw_worst.0 < GRAPHIC_FLOOR, "the lift is needed: the darkest colour is at {:.2}", raw_worst.0);
     }
 
     /// The window's text on dark Soft's fills, hovered and past too, keeps AA for every colour, however bright.

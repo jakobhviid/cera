@@ -1041,17 +1041,35 @@ fn change(
     }
 }
 
+/// Whether the person is working in a message's body: the focus is in a card but not on its head, or an invitation's
+/// card there is answering (`crate::invitation_card::ANSWERING`, from the choice until a little after the answer is
+/// sent). An invitation's answers, a link, a field in a message: what a message arriving must not move (the events
+/// flow review, D10: the reply an answer makes joins the thread as the answer is given).
+fn working_in_a_body(column: &gtk::Box, cards: &[Card]) -> bool {
+    let focus = column.root().and_then(|root| root.downcast::<gtk::Window>().ok()).and_then(|window| gtk::prelude::GtkWindowExt::focus(&window));
+    focus.is_some_and(|focus| cards.iter().any(|card| card.head != focus && focus.is_ancestor(&card.widget)))
+        || cards.iter().any(|card| crate::invitation_card::is_answering(&card.widget))
+}
+
+/// Whether the view keeps what is read where it is as a message is put above it: scrolled down already, or the person
+/// working in a body (the card they answer an invitation in stays under their pointer, and the reply their answer
+/// makes joins the thread above it, out of sight, as it would below the fold).
+fn keeps_its_place(scrolled_to: f64, in_a_body: bool) -> bool {
+    scrolled_to > 1.0 || in_a_body
+}
+
 /// Puts a message that arrived at the newest end, whatever else the column holds (an inline reply is at that end too),
-/// and lights it for a moment. Where the view is not at the top, it keeps what the person reads where it is as the
-/// card is put above it.
+/// and lights it for a moment. Where the view is not at the top, or the person is working in a body, it keeps what
+/// the person reads where it is as the card is put above it.
 fn arrive(column: &gtk::Box, viewport: &gtk::Viewport, cards: &[Card], newest_first: bool, widget: &gtk::Widget) {
     let neighbour = if newest_first { cards.first() } else { cards.last() };
     let adjustment = viewport.vadjustment();
+    let in_a_body = working_in_a_body(column, cards);
     match neighbour {
         None => column.append(widget),
         Some(first) if newest_first => {
             column.insert_child_after(widget, first.widget.prev_sibling().as_ref());
-            if let Some(adjustment) = adjustment.filter(|adjustment| adjustment.value() > 1.0) {
+            if let Some(adjustment) = adjustment.filter(|adjustment| keeps_its_place(adjustment.value(), in_a_body)) {
                 let before = adjustment.upper();
                 let handler: Rc<Cell<Option<glib::SignalHandlerId>>> = Rc::default();
                 let held = Rc::clone(&handler);
@@ -2090,6 +2108,29 @@ mod tests {
                 assert!(oldest.parent().is_none(), "the card of the message that went left the column");
                 assert!(cards.iter().find(|card| card.row.id == 3).is_some_and(|card| !card.marks.unread.is_visible()), "another card's marks did not");
             }
+        });
+    }
+
+    /// The reply an answer makes joins the thread above the invitation's card as the answer is given (the events flow
+    /// review, D10): the view keeps the card where it is while its answer is being given, and scrolled down or
+    /// working in a body, never when the person is reading from the top.
+    #[test]
+    fn the_view_keeps_what_is_read_in_its_place_while_an_answer_is_given() {
+        assert!(!keeps_its_place(0.0, false), "reading from the top, the new message is seen above");
+        assert!(keeps_its_place(0.0, true), "an answer being given: the card stays");
+        assert!(keeps_its_place(300.0, false), "scrolled down: what is read stays");
+        crate::gtk_test::run("the_view_keeps_what_is_read_in_its_place_while_an_answer_is_given", || {
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let cards = vec![plain(2), plain(1)];
+            for card in &cards {
+                column.append(&card.widget);
+            }
+            assert!(!working_in_a_body(&column, &cards), "nothing is being answered");
+            // The class an invitation's card carries from the choice until a little after its answer was sent, on a
+            // widget deep in the card.
+            let deep = std::iter::successors(cards[1].widget.first_child(), |child| child.first_child()).last().unwrap_or_else(|| cards[1].widget.clone());
+            deep.add_css_class("cera-answering");
+            assert!(working_in_a_body(&column, &cards), "a card answering, however deep, is a body being worked in");
         });
     }
 

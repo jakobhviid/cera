@@ -58,6 +58,7 @@ pub mod identity;
 pub mod initials;
 pub mod intents;
 pub mod invitations;
+pub mod invite_names;
 pub mod keymap;
 pub mod keyring;
 pub mod keyring_page;

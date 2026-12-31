@@ -29,6 +29,7 @@ mod gtk_test;
 mod header_fit;
 mod icons;
 mod invitation_card;
+mod invite_rows;
 mod keyring_page;
 mod keys;
 mod krunner;

@@ -911,7 +911,23 @@ address.
   Show Headers) and in Go To too ("Moving between the areas").
 - **An invitation** shows a calendar card above the body ("Moving between the windows", 2), read when the
   conversation opens; a body shown again (Load, Show Quoted Text, the background's switcher) shows the card as it was
-  read, with any answer given from it, asking Proton nothing.
+  read, with any answer given from it, asking Proton nothing. **Answering leaves the card where it is, and the focus
+  on it** (the events flow review, D10; built on GNOME 2026-12-31): the answer's own reply joins the thread a moment
+  later, above the card in the newest-first order, and the pane then keeps what is read where it is, as it does for
+  a pane scrolled down (a card in the middle of being answered counts as work in a body, from the choice until 20 s
+  after the answer went), so the card does not move down by the reply's height; the answer's toggle keeps the focus
+  through the card's redrawing. Tested: `keeps_its_place`, `working_in_a_body` (`conversation.rs`).
+- **A message that is an invitation names its event** (the review's R12; built on GNOME 2026-12-31): Proton's subject
+  is the same for every invitation ("Invitation for an event starting on Monday, December 28th, 2026 at 10:00 AM
+  (GMT+01:00)", and "Update for…", "Cancellation of…", "Re: Invitation for…" for an answer). A list row says
+  **"Invitation · Thu 14:00 · Design sync"** (the kind, then the time, then the title, so a narrow list cuts the
+  title and not the time; "Updated", "Cancelled", "Answer" the others), and the row's accessible name says it too. The
+  event is found in the person's own calendars on this computer by the subject's time and the sender (the organiser;
+  for an answer, an attendee), never from the message's `invite.ics`, which is an encrypted attachment not kept until
+  the message is opened; two events that fit name nothing (the subject stays Proton's). It asks Proton nothing
+  (`cera_core::invite_names`; `naming_an_invitations_mail_asks_nothing`). The time is said short and near ("Today
+  14:00", "Tomorrow 14:00", "Thu 14:00" within a week, "Sat 20 Jun, 14:00", with the year in another year; an all-day
+  event no clock). A row is named when the list shows it, and again after a minute if its event was not known yet.
 - **The body** in the platform's web view, JavaScript off, no network, Cera's scheme for inline pictures; quoted text
   folded, Show Quoted Text under the body showing it and Hide Quoted Text folding it again (in the "…" menu and Go To
   too). **Message text zoom** changes only the body, never the list, the headers or the window. It offers 50%, 67%,
@@ -1620,8 +1636,15 @@ dragging mail in.
   of it in the window's ground as the fill (**37%** hovered, as far as white text allows at AA), 10% (18% hovered) of it
   for an event that has ended, the opaque ghost's fill, and the dot of a list row and a Month dot row. The words are
   the theme's, which keep AA on every colour (tested over the whole sRGB cube). Light Soft, Vivid and the colours'
-  other uses are as they were: the sidebar's check, the mini month and a label's chip keep the colour itself, and
-  Vivid's fill is the colour itself in the dark too. It is `cera_core::colours::Soft` (`Soft::of(colour, dark)`), tested
+  other uses are as they were: the mini month and a label's chip keep the colour itself, and Vivid's fill is the
+  colour itself in the dark too. **Every other mark of a calendar's colour on the dark window is the lifted colour
+  too** (the events flow review, D18; built on GNOME 2026-12-31): the sidebar's check (its box and tick), an unanswered
+  invitation's hatching and outline, and the dashed outline of an event waiting for Proton. Light keeps the colour
+  itself. The figures, against `#222226`, tested over Proton's twenty colours and the default blue
+  (`a_calendars_marks_have_three_to_one_in_the_dark`): the raw colours go as low as **1.77:1** (Soil), and seven of
+  the twenty-one are under 3:1 (the default blue 1.83:1); the lifted colours are all **3.01:1 or more**, and the
+  tick on a lifted check keeps 4.5:1. A label's dot in Mail's sidebar and a swatch in Calendar Settings are not yet
+  lifted (ROADMAP). It is `cera_core::colours::Soft` (`Soft::of(colour, dark)`), tested
   over Proton's twenty, so the Mac draws the same; GNOME makes every colour's styles again when the style changes, and
   **Preferences' Soft and Vivid samples are drawn by the same rule** (a sample is the default blue, an orange and a
   green, as the grid draws them in the style shown).
@@ -3208,7 +3231,7 @@ buttons. A click opens the right window at the message, event or account.
 
 | Kind | Says | Buttons |
 |---|---|---|
-| New mail | Sender; subject; the account label first with two or more | Archive, Mark as Read, Reply (opens a composer) |
+| New mail | Sender; subject; the account label first with two or more. For an invitation's, an update's, a cancellation's or an answer's mail: "Anna invited you to “Design review”" and the time (below) | Archive, Mark as Read, Reply (opens a composer) |
 | Reminder | Event; "In 10 minutes · Room 4" | Join (with a link), Snooze (5 minutes) |
 | Invitation | "Anna invited you to Design review"; the time | Accept, Maybe, Decline |
 | An answer to one's event | "Anna accepted Design review" | none; quiet |
@@ -3237,6 +3260,15 @@ buttons. A click opens the right window at the message, event or account.
   switch per folder and label, None), Calendar Reminders and New Invitations (for every account), and says that GNOME
   Settings can turn Cera's notifications off and chooses what the lock screen shows; Go To finds each. Not yet: a
   sender's picture as the icon, "Anna accepted Design review".
+- **A notification for an invitation's mail names the event** (the events flow review, R12; built on GNOME 2026-12-31,
+  the words the core's, so the Mac says the same): "Jane Doe invited you to “Design sync”" with "Thu 14:00" under it
+  (also "…changed…", "…cancelled…", "…answered “…”"; "You are invited to “…”" when the sender is not known). The
+  event is the one the person's calendar holds, matched as the list rows are ("The list"), so it asks Proton
+  nothing. **One invitation is one notice** (`cera_core::notify::once`): the calendar's own invitation notice and the
+  mail's are the same event, so the mail's is not shown if the calendar's is, and is withdrawn when the
+  calendar's comes after it (that one has the answers). Mail not yet matched (the event had not reached the calendar store)
+  waits up to 30 minutes for it, then is posted as Proton named it. Non-English subjects stay as Proton wrote them.
+  Flatpak impact: none.
 - **A click** on a notification (maintainer, 2026-12-29: "very prominent"): a new message's brings up the Mail window
   on the place the message is in now (the Inbox, or a chosen folder), of the message's own account, with its row
   selected and the message open in the reading pane, read by Mail's own rule (Preferences, Mark as Read), as a click

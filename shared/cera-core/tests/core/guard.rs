@@ -5308,6 +5308,66 @@ async fn deciding_notifications_asks_nothing() {
     assert_eq!(all, 0, "deciding notifications asked Proton {all} times");
 }
 
+/// Naming the event of an invitation's mail, for a notification or a list row (the events flow review, R12), reads
+/// the subject, the sender and the calendar's store, and asks Proton nothing: not for a mail whose event the store
+/// holds, not for one it does not, nor for a subject that is not Proton's; and each reading says the same. (An
+/// answer's naming, by the event's attendees, is the unit tests' and the VM's: the fake keeps no attendees.)
+#[tokio::test(flavor = "multi_thread")]
+async fn naming_an_invitations_mail_asks_nothing() {
+    use cera_core::calendar::Invitee;
+    use cera_core::invite_names::{Kind as MailKind, Mail};
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let packet = crate::calendar::invitations(&fake).await;
+    let email = message_body_test_addresses()[0].email.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [{
+            "ID": CALENDAR, "Type": 0,
+            "Members": [{ "ID": "member1", "Name": "My calendar", "Color": "#273EB2", "Email": email, "Display": 1, "Permissions": 127 }],
+        }] })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let invited = cera_core::calendar::EventFields { attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL)], ..fields("Lab review", 10, 11) };
+    account.create_event(CALENDAR, &invited).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let event: Value = kept(&created, &packet.lock().expect("the packet").clone());
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [event], "More": 0 })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let calendars = account.calendars().await.expect("the list");
+    let week = account.period(&calendars, &at(0), &at(0).checked_add(7.days()).expect("a week")).await.expect("the week");
+    assert_eq!(week.len(), 1, "the event is in the store");
+
+    let subject = "Invitation for an event starting on Monday, December 28th, 2026 at 10:00 AM (GMT+01:00)";
+    let elsewhere = "Invitation for an event starting on Tuesday, December 29th, 2026 at 10:00 AM (GMT+01:00)";
+    let mails = [
+        Mail { id: 1, subject, from: std::slice::from_ref(&email) },
+        Mail { id: 3, subject: elsewhere, from: std::slice::from_ref(&email) },
+        Mail { id: 4, subject: "Lunch on Monday?", from: std::slice::from_ref(&email) },
+        Mail { id: 5, subject, from: &["stranger@example.com".to_owned()] },
+    ];
+    let before = settled_count(&fake).await;
+    let mut first = None;
+    for _ in 0..4 {
+        let names = account.invite_names(&mails, &jiff::tz::TimeZone::get("Europe/Copenhagen").expect("a zone")).await.expect("names");
+        match &first {
+            None => first = Some(names),
+            Some(first) => assert_eq!(&names, first, "the same each time"),
+        }
+    }
+    let names = first.expect("read");
+    assert_eq!(names.keys().copied().collect::<Vec<_>>(), [1], "the invitation is named; a time with no event, a subject that is not Proton's and a stranger's are not: {names:?}");
+    assert_eq!((names[&1].kind, names[&1].title.as_str()), (MailKind::Invitation, "Lab review"));
+    let all = settled_count(&fake).await - before;
+    assert_eq!(all, 0, "naming an invitation's mail asked Proton {all} times");
+}
+
 /// What the core process's notifications were told, as the Mac's poster would post them.
 #[derive(Default)]
 struct Posted {
@@ -5340,7 +5400,10 @@ impl cera_core::remote::notices::Notices for Posted {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_core_process_notifies_asking_nothing_of_its_own() {
     let soon = jiff::Timestamp::now().as_second().unsigned_abs() + 3600;
-    let fake = inbox_with(vec![inbox_message("m-new", "Cera test: a notice", soon, true)]).await;
+    // An invitation's mail among them, whose event the store does not hold (no calendar was read): its notice is
+    // asked for no name from Proton, and keeps Proton's subject.
+    const INVITATION: &str = "Invitation for an event starting on Monday, December 28th, 2026 at 10:00 AM (GMT+01:00)";
+    let fake = inbox_with(vec![inbox_message("m-new", "Cera test: a notice", soon, true), inbox_message("m-invite", INVITATION, soon - 60, true)]).await;
     let (core, account) = fake.sign_in().await;
     account.inbox(10, WAIT).await.expect("the inbox");
     let served = cera_core::remote::Served {
@@ -5368,6 +5431,17 @@ async fn the_core_process_notifies_asking_nothing_of_its_own() {
     assert_eq!((notice.title.as_str(), notice.body.as_str()), ("A", "Cera test: a notice"));
     assert_eq!(notice.account, None, "one account: no label");
     assert!(notice.id.starts_with("mail/") && notice.id.ends_with("/m-new"), "{}", notice.id);
+    let invitation = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(notice) = posted.posted.lock().expect("posted").iter().find(|notice| notice.id.ends_with("/m-invite")).cloned() {
+                return notice;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the invitation's mail posted");
+    assert_eq!(invitation.body, INVITATION, "no event in the store: Proton's subject stays");
     let all = settled_count(&fake).await - before;
     assert_eq!(all, 0, "notifying asked Proton {all} times");
     // The person's leave is asked once an account is there, and once only.

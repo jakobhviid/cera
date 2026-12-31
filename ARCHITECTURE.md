@@ -2444,6 +2444,21 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   posted when it comes rather than dropped (seen missing on the lab VM, 2026-12-29; tested:
   `a_reminder_brought_after_its_time_while_cera_looks_is_posted_when_it_comes`); one whose event has begun by then is
   not, as asking the log sooner would be more requests than the person's own use.
+- **An invitation's mail is named from the store, never from Proton** (`cera_core::invite_names`, the events flow
+  review's R12). Proton's invitation mails carry one generic English subject per kind ("Invitation for an event
+  starting on {day}, {date} at {time} (GMT+hh:mm)", "Update for…", "Cancellation of…", "Re: Invitation for…"), and the
+  event's `invite.ics` is an encrypted attachment the store does not hold until the message is opened. `read_subject`
+  reads the kind and the start from the subject; `OpenAccount::invite_names` finds the event in the person's own
+  calendars (`held_events` a few hours around the start: the calendar store only) whose start and organiser (for an
+  answer, an attendee) fit the mail, and names nothing if none or two do. The words (`InviteName::row_subject`,
+  `notice_title`, `when`) are the core's, so a Mac list or notification says the same; GNOME draws them in a list row
+  (`invite_rows.rs`, kept per row and subject, asked again after a minute where the event was not there yet) and in
+  `notify::notice::message`. `notify::once::Once` makes one invitation one notice: the calendar notifier and the mail
+  notifier see the same event, and the mail's notice is dropped, or withdrawn, once the calendar's is shown; a mail
+  not yet matched waits up to 30 minutes for its event, then is posted as Proton named it. Naming asks no request
+  (`naming_an_invitations_mail_asks_nothing`; the notifier's budget holds with an invitation mail in the inbox,
+  `the_core_process_notifies_asking_nothing_of_its_own`). Left: other languages' subjects stay Proton's; a list row is
+  named when read, so a calendar store change does not rename a row until the list is read again.
 - **On GNOME** (`linux/cera/src/notifications.rs`): `gio::Notification` through the application, which reaches GNOME
   Shell's `org.gtk.Notifications` outside a sandbox and the Notification portal inside one; one task per open account
   on the runtime follows its two notifiers. A click opens the message in Mail or the event's popover in Calendar

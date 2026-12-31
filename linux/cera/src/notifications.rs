@@ -220,11 +220,11 @@ fn show(user_id: &str, news: Told) {
         Told::Mail(changes) => {
             for change in changes {
                 match change {
-                    Change::Post { id, remote, thread, from, from_name, subject } => {
+                    Change::Post { id, remote, thread, from, from_name, subject, invite } => {
                         if reading(user_id, id, thread) {
                             continue;
                         }
-                        let said = notice::message(user_id, (id, &remote, thread), (&from, &from_name), &subject, &words);
+                        let said = notice::message(user_id, (id, &remote, thread), (&from, &from_name), &subject, invite.as_deref(), &words);
                         post(&app, said.id.clone(), &gio_of(&said));
                     }
                     Change::Summary { ids, news } => {

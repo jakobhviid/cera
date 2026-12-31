@@ -341,7 +341,17 @@ pub struct Words<'a> {
 
 /// A new message's notice: the sender, by their card's name where their address is on one; the subject; Archive, Mark
 /// as Read and Reply; a click shows it in Mail.
-pub fn message(user_id: &str, (id, remote, thread): (u64, &str, u64), (from, from_name): (&str, &str), subject: &str, words: &Words) -> Notice {
+///
+/// An invitation's mail whose event the calendar's store names (`invite`, `crate::invite_names`) says the event in
+/// calendar words in place of Proton's generic subject: "Jane Doe invited you to “Design sync”", "Thu 14:00".
+pub fn message(
+    user_id: &str,
+    (id, remote, thread): (u64, &str, u64),
+    (from, from_name): (&str, &str),
+    subject: &str,
+    invite: Option<&crate::invite_names::InviteName>,
+    words: &Words,
+) -> Notice {
     let name = words.names.name(Some(user_id), from_name, from);
     let sender = if name.is_empty() { from.to_owned() } else { name };
     let subject = if subject.trim().is_empty() { "(No Subject)" } else { subject.trim() };
@@ -349,9 +359,9 @@ pub fn message(user_id: &str, (id, remote, thread): (u64, &str, u64), (from, fro
     Notice {
         id: super::mail_id(user_id, remote),
         kind: Kind::Message,
-        title: sender.clone(),
+        title: invite.map_or_else(|| sender.clone(), |invite| invite.notice_title(words.names, user_id)),
         account: words.account.map(str::to_owned),
-        body: subject.to_owned(),
+        body: invite.map_or_else(|| subject.to_owned(), |invite| invite.when(&Zoned::now().with_time_zone(words.zone.clone()), words.clock)),
         click: Some(of(|account, id| Target::Message { account, id })),
         buttons: vec![
             Button { key: ARCHIVE, title: "Archive", target: of(|account, id| Target::Archive { account, id }) },
@@ -544,15 +554,39 @@ mod tests {
     #[test]
     fn a_message_says_its_sender_and_subject_with_three_buttons() {
         let names = CardNames::default();
-        let notice = message("u1", (7, "m-remote", 3), ("anna@example.com", "Anna"), "  ", &words(&names, Some("Work")));
+        let notice = message("u1", (7, "m-remote", 3), ("anna@example.com", "Anna"), "  ", None, &words(&names, Some("Work")));
         assert_eq!(notice.id, "mail/u1/m-remote");
         assert_eq!((notice.title.as_str(), notice.body.as_str()), ("Anna", "(No Subject)"));
         assert_eq!(notice.body_after_account(), "Work: (No Subject)");
         let keys: Vec<_> = notice.buttons.iter().map(|button| (button.key, button.title)).collect();
         assert_eq!(keys, Kind::Message.buttons(), "the kind's buttons, in its order");
         assert_eq!(notice.group.as_deref(), Some("mail/u1/thread/3"));
-        let nameless = message("u1", (7, "r", 3), ("anna@example.com", ""), "Hi", &words(&names, None));
+        let nameless = message("u1", (7, "r", 3), ("anna@example.com", ""), "Hi", None, &words(&names, None));
         assert_eq!((nameless.title.as_str(), nameless.body_after_account().as_str()), ("anna@example.com", "Hi"));
+    }
+
+    #[test]
+    fn an_invitations_mail_says_its_event_not_proton_s_subject() {
+        let names = CardNames::default();
+        let invite = crate::invite_names::InviteName {
+            kind: crate::invite_names::Kind::Invitation,
+            title: "Design sync".into(),
+            who: Some(crate::invitations::Person { name: Some("Jane Doe".into()), email: "jane@example.com".into() }),
+            start: Timestamp::from_second(4_000_000_000).expect("a time").to_zoned(TimeZone::UTC),
+            all_day: false,
+            calendar_id: "c".into(),
+            event_id: "e".into(),
+        };
+        let subject = "Invitation for an event starting on Monday, December 28th, 2026 at 10:00 AM (GMT+01:00)";
+        let named = message("u1", (7, "m", 3), ("jane@example.com", "Jane Doe"), subject, Some(&invite), &words(&names, Some("Work")));
+        assert_eq!(named.title, "Jane Doe invited you to “Design sync”");
+        assert!(named.body.contains("2096") && named.body.contains(':'), "its day and time follow: {}", named.body);
+        assert!(!named.body.contains("Invitation for"), "Proton's subject is gone");
+        assert_eq!(named.id, "mail/u1/m", "the same notification, so the one withdrawn is the one posted");
+        assert_eq!(named.buttons.iter().map(|button| button.key).collect::<Vec<_>>(), Kind::Message.buttons().iter().map(|button| button.0).collect::<Vec<_>>());
+        assert_eq!(named.sender.as_ref().map(|sender| sender.name.as_str()), Some("Jane Doe"), "its picture is still the sender's");
+        let unnamed = message("u1", (7, "m", 3), ("jane@example.com", "Jane Doe"), subject, None, &words(&names, None));
+        assert_eq!((unnamed.title.as_str(), unnamed.body.as_str()), ("Jane Doe", subject));
     }
 
     #[test]
@@ -572,7 +606,7 @@ mod tests {
     #[test]
     fn a_click_and_each_button_are_answered_from_what_the_notice_carries() {
         let names = CardNames::default();
-        let notice = message("u1", (7, "r", 3), ("a@example.com", "A"), "Hi", &words(&names, None));
+        let notice = message("u1", (7, "r", 3), ("a@example.com", "A"), "Hi", None, &words(&names, None));
         let answers = notice.answers();
         assert_eq!(answered(&answers, CLICK), Some(Target::Message { account: "u1".into(), id: 7 }));
         assert_eq!(answered(&answers, ARCHIVE), Some(Target::Archive { account: "u1".into(), id: 7 }));

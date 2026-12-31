@@ -258,8 +258,8 @@ async fn show(notes: &Notes, served: &[Served], user_id: &str, news: Told, clock
         Told::Mail(changes) => {
             for change in changes {
                 match change {
-                    Change::Post { id, remote, thread, from, from_name, subject } => {
-                        let mut notice = notice::message(user_id, (id, &remote, thread), (&from, &from_name), &subject, &words);
+                    Change::Post { id, remote, thread, from, from_name, subject, invite } => {
+                        let mut notice = notice::message(user_id, (id, &remote, thread), (&from, &from_name), &subject, invite.as_deref(), &words);
                         if let Some(sender) = &mut notice.sender {
                             sender.picture = mine.notification_photo(id, &open).await;
                         }
