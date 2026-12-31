@@ -36,6 +36,11 @@ ROADMAP.md, which holds only what is left:
 Small items ride with the package nearest them (the maintainer: "pair it with some real work that's close instead of
 making tasks too small"); a check alone is never a task; within a wave, packages touch different files.
 
+**The other platform's half is planned at the merge.** A feature built on one platform is approved for both
+(maintainer, 2026-12-31). When a package merges that leaves docs/parity.md's other column behind ("Designed", "not
+yet"), plan that half in the same ROADMAP edit: onto the nearest package of the other platform, or into the pool for
+its next wave. A parity row with nothing behind it on one side is a planning gap.
+
 ## Worktrees and their names
 
 Agents work in Paseo's worktrees (`~/.local/share/paseo/worktrees/2ju219xu/claude-*`), never in the main checkout,
