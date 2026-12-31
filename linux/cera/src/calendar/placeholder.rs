@@ -1674,7 +1674,9 @@ mod tests {
 
             card.title().set_text("Design review with Jane at 14 on Meet");
             let (when, clash, button) = card.said();
-            assert_eq!(when, "Monday 1 February 2027", "the drag's day, the time read");
+            // The year is named only when it is not the real one.
+            let year = if jiff::Zoned::now().year() == 2027 { "" } else { " 2027" };
+            assert_eq!(when, format!("Monday 1 February{year}"), "the drag's day, the time read");
             assert_eq!(clash, "Overlaps “Standup” 09:30 to 10:15");
             assert_eq!(button, "Add and Invite Jane");
             assert!(card.add_button().is_sensitive());
@@ -1755,7 +1757,9 @@ mod tests {
             assert_eq!(start.datetime(), jiff::civil::date(2027, 2, 1).at(13, 0, 0, 0));
             // A day outside the week shown: the When line says so.
             card.title().set_text("Lunch 15 March at 13 ");
-            assert_eq!(card.said().0, "Monday 15 March 2027, not in this week");
+            // The year is named only when it is not the real one.
+            let year = if jiff::Zoned::now().year() == 2027 { "" } else { " 2027" };
+            assert_eq!(card.said().0, format!("Monday 15 March{year}, not in this week"));
         });
     }
 
