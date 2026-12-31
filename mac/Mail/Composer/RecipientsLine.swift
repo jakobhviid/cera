@@ -2,7 +2,8 @@
 // the lock or the problem, the tooltip, what VoiceOver says), and the text being typed, which the core turns into
 // tokens at a comma or a semicolon and answers with the list under the field, Go To's rules (DESIGN.md, "What Go To is
 // for, and its rules"): the first row highlighted, ↑ and ↓ move, Return takes it, Escape closes the list. ⌫ at the
-// field's start gives the last token back to edit. A token's menu: Copy Address, Move to To, Cc or Bcc, Remove.
+// field's start gives the last token back to edit. A token's menu: Copy Address, Move to To, Cc or Bcc, Remove; a click
+// on a person's token opens the person popover (mac/Shared/Person/). Contacts dragged from Cera Contacts become tokens.
 #if CERA_MAIL
 import AppKit
 import CeraClientBridge
@@ -28,8 +29,15 @@ struct RecipientsLine: View {
     var body: some View {
         Flow(spacing: 4) {
             ForEach(Array(model.tokens(field).enumerated()), id: \.offset) { at, token in
-                Token(token: token)
-                    .contextMenu { menu(token, at: at) }
+                // A person's token opens their popover (a click, Return or Space), in the account writing; a group's
+                // has none (DESIGN.md, "One person popover everywhere").
+                if let email = token.email {
+                    PersonName(name: token.title, address: email, account: model.state?.account) { Token(token: token) }
+                        .contextMenu { menu(token, at: at) }
+                } else {
+                    Token(token: token)
+                        .contextMenu { menu(token, at: at) }
+                }
             }
             TextField("", text: text)
                 .textFieldStyle(.plain)

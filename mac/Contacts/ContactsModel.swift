@@ -86,6 +86,7 @@ final class ContactsModel {
         case .newContact: newContact()
         case .addToContacts(let name, let address, let account): addToContacts(name: name, address: address, account: account)
         case .showContact(let card, let edit): show(card: card, edit: edit)
+        case .addAddressTo(let card, let address): addAddress(address, to: card)
         case .showPlace(let key): place = key
         default: return
         }
@@ -211,6 +212,14 @@ final class ContactsModel {
         selection = [card]
         guard edit, editor == nil else { return }
         ask(.form(key: card, account: nil)) { [self] answer in openForm(answer) }
+    }
+
+    /// Add to Existing Contact…: the contact shown, in its editor with `address` as one more email, as the core makes the
+    /// form; where it has the address already, the core's words say so.
+    func addAddress(_ address: String, to card: String) {
+        show(card: card, edit: false)
+        guard editor == nil else { return }
+        ask(.addAddress(key: card, address: address)) { [self] answer in openForm(answer) }
     }
 
     func editContact() {
