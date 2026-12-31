@@ -119,6 +119,10 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   card closing for want of room, `placeholder::point`): for an event that spans the grid the card opens below, and for
   a mid-day event in an 800 px tall window there may be room neither below nor above for its height, so GTK would
   close it as it closed the new event's card. If so, place it over the tile's right part as the new event's card is.
+- **From MN2 (native Meet, merged 2026-12-31):** Proton's Meet core (1.3.11, `fetch_access_token`) sends the joining
+  name in the clear (`DisplayName`) beside `EncryptedDisplayName` when it asks for the call's token: Proton's, to
+  report or patch with MN4; `cera-call`'s room test (`a_room_joins_publishes_receives_and_leaves`, 40 video frames or
+  more in about 3 s) fails under load with 39: make its count independent of timing.
 - **From MH (the Mac's Calendar grid, merged 2026-12-31), with MI:** the English dates left in `cera_calendar::card`
   and the refused change's "Dismiss" line; plain ⌃⌘= does not zoom in on a US keyboard, only ⌃⌘⇧= (`+` is
   unshifted on a Danish one).
@@ -911,13 +915,12 @@ the first release keep their place ahead of all of it, and Meet takes only slots
      the gate (67 s on a clean build). The live try (`tools/meet-try`, its own workspace, Vox Nubis beside Cera)
      joined lab A's Personal room and Proton's web client decrypted it both ways: 14 requests of Meet's core and 5 of
      its MLS service for a join and a leave.
-   - *MN2, the meeting in the core* (Opus, high): the join (the link's info, the password's SRP proof, the LiveKit
-     token, the MLS join and its WebSocket), the lobby, the participants and chat as the core's state over the wire;
-     the session it needs and its ending; budget tests for joining, a minute in a meeting and leaving, measured
-     against the try's join (`tools/meet-try`: 14 requests of the core for a join and a leave); a patch making the
-     core's `JoinRequestChange` public, so a waiting room's request is told by its kind, not its name. It drives
-     `cera_call::Room`: `set_group_key` on each MLS epoch, Meet's chat from `RoomEvent::Data` and out by `send_data`,
-     participants and tracks mapped to the meeting's people.
+   - *MN2, the meeting in the core:* merged 2026-12-31, wire protocol 29. `cera_core::meeting` (one meeting for one
+     account: its phases, people, waiting room, chat, and every row and word a window draws), `cera_meet::meeting::run`
+     (the join, epoch keys to the call, chat in the web client's envelope checked against the MLS sender, the end
+     always leaving the call, the group, then the fork with `Child=1`), `cera_meet::live` on Proton's core and
+     `cera_call::Room`; budget tests on a fake Meet core (13 requests of Meet's core for a join and a leave). Checked
+     live twice, chat both ways. Until MN4 links Meet the core refuses to open a meeting.
    - *MN3, the call engine:* merged 2026-12-31. `shared/cera-call`, Vox's `vox-call` (76c9a3d) copied with its
      notices (`NOTICE.md`, THIRD-PARTY-NOTICES.md), behind the feature `engine` with two gate lines (about 50 s on a
      clean build); `cera_call::Room` on LiveKit's own protocol (`livekit-protocol`), one subscriber connection for
@@ -925,7 +928,9 @@ the first release keep their place ahead of all of it, and Meet takes only slots
      the DTLS role a setting. Checked live against Proton's web client with no frame failed either way.
    - *MN4, GNOME's Meet window, and where Meet links open* (Opus, medium): from Vox's GTK call window, drawn as Cera's
      other windows are (DESIGN.md; a native window needs no extra work to be seamless), the meeting's name as title,
-     the lobby, the grid, chat, mute, camera; `proton-meet:` registered on GNOME; `libvpx-devel` in the toolbox and
+     the lobby, the grid, chat, mute, camera, drawn from `cera_core::meeting`'s rows; `proton-meet:` registered on GNOME;
+     the waiting room checked against Proton (a guest asking, the host admitting or denying), which needs a room with
+     a waiting room, not the lab's free Personal room; `libvpx-devel` in the toolbox and
      the gate, `cera-call`'s `video` feature built, and the room's opened frames decoded (`ReceivedFrame`: keyframe,
      after a loss). With it, on both platforms, MT1's
      switch becomes the person's choice **"Open Meet links in"** (maintainer, 2026-12-31: "Let's have it on both
@@ -1880,9 +1885,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 - **After a drag from the Mac's Contacts list, the first click in another window brought Contacts forward** (10G2,
   test VM 2, synthetic clicks only): check it with a real pointer.
-
-- **Proton's web Meet showed "Reconnected" once after a native participant left** (MN1's try, 2026-12-31; cause not
-  in its log): look again with MN2's and MN3's join.
 
 - **The Mac Calendar's marks and gestures not seen on the VM** (MH, 2026-12-31): the declined, Maybe, unanswered,
   offline and refused tiles and ⌥⌘-click Show Only (on a lab account with a second calendar and invitations), pinch
