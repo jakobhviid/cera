@@ -1,14 +1,14 @@
 //! Preferences (DESIGN.md, "Settings and Preferences"): a window with a sidebar of pages beside them, as Vox Nubis's
 //! and Verso's have it, in the order a person looks for them, with a little space between the groups
 //! (`cera_core::settings_rows::Page::GROUPS`): Accounts (the accounts and Add Account… alone), General | Appearance
-//! (Style, Colours and App Icon), Notifications | Mail (Reading and Composing), Calendar, Contacts | Privacy and
-//! Security | Shortcuts Outside Cera and AI Agents. Calendar ends with the System Calendar and Calendars from the
-//! System (`system`); Contacts holds Contacts from the System.
+//! (Style, Colours and App Icon), Notifications | Mail (Reading and Composing), Calendar, Sync | Privacy and
+//! Security | Shortcuts Outside Cera and AI Agents. Sync (`sync`) holds everything that moves data between places: the
+//! main contacts account and Copy Contacts To, and the system calendar and contacts and the server for other apps.
 //! A page with nothing to show is left out of the sidebar (`cera_core::settings_rows::Page::shown_on_linux`); in a
 //! Flatpak, Appearance shows Style alone.
 //! One at a time: asked again, the open one comes to the front. Opened from each window's main menu, Go To and
 //! Ctrl+comma, and from the top bar's menu. It comes up over the window it was asked from and at that window's page
-//! (Mail's from Mail, Calendar's from Calendar, Contacts' from Contacts), never
+//! (Mail's from Mail, Calendar's from Calendar, Contacts' from Contacts, which is Sync), never
 //! raising another window; asked from outside the windows, it is a window of its own at the first page. It is built
 //! on the model's accounts ([`Host`]), so no Mail window needs to show for it.
 //!
@@ -48,6 +48,7 @@ mod folders;
 mod index;
 mod rules;
 mod shortcuts;
+mod sync;
 mod system;
 
 use crate::mail_window::MailWindow;
@@ -219,7 +220,7 @@ fn icon(page: Page) -> &'static str {
         Page::General => "preferences-system-symbolic",
         Page::Mail => "mail-unread-symbolic",
         Page::Calendar => "x-office-calendar-symbolic",
-        Page::Contacts => "x-office-address-book-symbolic",
+        Page::Sync => "emblem-synchronizing-symbolic",
         Page::Notifications => "cera-preferences-notifications-symbolic",
         Page::Privacy => "cera-preferences-privacy-symbolic",
         Page::Appearance => "cera-preferences-appearance-symbolic",
@@ -356,7 +357,7 @@ fn build(host: &Host, accounts: Accounts, asked: &Asked) {
                 Page::General => general_page(host),
                 Page::Mail => mail_page(host, &accounts),
                 Page::Calendar => calendar_page(host, &accounts),
-                Page::Contacts => contacts_page(&accounts, host.closed_accounts().iter().map(|(account, _)| (account.user_id.clone(), crate::model::label(account))).collect()),
+                Page::Sync => sync::page(host, &accounts, host.closed_accounts().iter().map(|(account, _)| (account.user_id.clone(), crate::model::label(account))).collect()),
                 Page::Notifications => notifications_page(host, &accounts),
                 Page::Privacy => privacy_page(host, &accounts),
                 Page::Appearance => appearance::page(),
@@ -865,52 +866,8 @@ fn calendar_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
         add_proton(&invitations, host, accounts, SettingId::InvitationsAutomatically, Value::Switch(|now| now.invitations_automatically.unwrap_or(false), ProtonSetting::InvitationsAutomatically));
         add_proton(&invitations, host, accounts, SettingId::MeetLinksAutomatically, Value::Switch(|now| now.meet_links_automatically.unwrap_or(false), ProtonSetting::MeetLinksAutomatically));
         page.add(&invitations);
-        page.add(&system::group(accounts));
-        page.add(&system::calendars_group(accounts));
     }
     page
-}
-
-/// Contacts (DESIGN.md, "Settings and Preferences"): Contacts from the System, the address books of this computer
-/// synced into a Proton account. Where no account is open there is nothing to sync into, and the page says so.
-fn contacts_page(accounts: &Accounts, signed_out: Vec<(String, String)>) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::new();
-    if let Some(saving) = save_contacts_in_group(accounts, signed_out) {
-        page.add(&saving);
-    }
-    if accounts.is_empty() {
-        let none = adw::PreferencesGroup::new();
-        none.add(&adw::ActionRow::builder().title("Add an account to sync contacts into").css_classes(["dim-label"]).build());
-        page.add(&none);
-    }
-    page.add(&system::contacts_group(accounts));
-    page
-}
-
-/// Save Contacts In (DESIGN.md, "Save Contacts In"): which account new contacts are saved in and whose card is read
-/// first, "The Account in Use" or one account by its label. Shown only with two or more accounts. An account that is
-/// signed out is offered only while it is the one chosen (`cera_core::save_in::offered`).
-fn save_contacts_in_group(accounts: &Accounts, signed_out: Vec<(String, String)>) -> Option<adw::PreferencesGroup> {
-    let mut known: Vec<(String, String, bool)> =
-        accounts.iter().map(|held| (held.account.user_id.clone(), held.label.clone(), false)).collect();
-    known.extend(signed_out.into_iter().map(|(user_id, label)| (user_id, label, true)));
-    let chosen = settings::get().save_contacts_in;
-    let (options, selected) = cera_core::save_in::offered(&known, chosen.as_deref())?;
-    let group = adw::PreferencesGroup::builder().title(cera_core::settings_rows::SAVING_CONTACTS).build();
-    let titles: Vec<&str> = options.iter().map(|(_, title)| title.as_str()).collect();
-    let row = searchable(
-        adw::ComboRow::builder().model(&gtk::StringList::new(&titles)).selected(u32::try_from(selected).unwrap_or(0)).build(),
-        SettingId::SaveContactsIn,
-    );
-    row.set_subtitle(SettingRow::of(SettingId::SaveContactsIn).meaning);
-    row.connect_selected_notify(move |row| {
-        if let Some((key, _)) = options.get(row.selected() as usize) {
-            let account = Some(key.clone()).filter(|key| !key.is_empty());
-            settings::change(|kept| kept.save_contacts_in = account);
-        }
-    });
-    group.add(&row);
-    Some(group)
 }
 
 /// The folders (with those inside them, by their path) and labels new mail may notify from beside the Inbox.
@@ -1529,7 +1486,7 @@ mod tests {
             let keys: Vec<String> = rows.iter().map(|row| row.widget_name().to_string()).collect();
             assert_eq!(
                 keys,
-                ["accounts", "general", "appearance", "notifications", "mail", "calendar", "contacts", "privacy", "shortcuts", "agents"]
+                ["accounts", "general", "appearance", "notifications", "mail", "calendar", "sync", "privacy", "shortcuts", "agents"]
             );
             // The header function runs as the list is laid out: ask it for each row as the list does.
             let window = gtk::Window::builder().child(&list).build();
@@ -1541,34 +1498,6 @@ mod tests {
             let spaced: Vec<String> = rows.iter().filter(|row| row.header().is_some()).map(|row| row.widget_name().to_string()).collect();
             assert_eq!(spaced, ["appearance", "mail", "privacy", "shortcuts"]);
             window.destroy();
-        });
-    }
-
-    /// Contacts has its page: Contacts from the System, and with no account open, a line that says why it is empty.
-    #[test]
-    fn the_contacts_page_holds_contacts_from_the_system() {
-        crate::gtk_test::run("the_contacts_page_holds_contacts_from_the_system", || {
-            let page = contacts_page(&Rc::new(Vec::new()), Vec::new());
-            let mut groups = Vec::new();
-            let mut at = page.first_child();
-            fn collect(widget: &gtk::Widget, groups: &mut Vec<adw::PreferencesGroup>) {
-                if let Some(group) = widget.downcast_ref::<adw::PreferencesGroup>() {
-                    groups.push(group.clone());
-                }
-                let mut child = widget.first_child();
-                while let Some(each) = child {
-                    collect(&each, groups);
-                    child = each.next_sibling();
-                }
-            }
-            while let Some(each) = at {
-                collect(&each, &mut groups);
-                at = each.next_sibling();
-            }
-            assert_eq!(groups.len(), 2, "the line about no account, and the group");
-            assert_eq!(groups[1].title(), "Contacts from the System");
-            assert!(!groups[1].is_visible(), "nothing to sync into without an account");
-            assert_eq!(icon(Page::Contacts), "x-office-address-book-symbolic");
         });
     }
 }

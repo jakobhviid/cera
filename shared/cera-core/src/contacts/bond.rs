@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 mod backup;
 mod groups;
 mod outside;
+pub mod page;
 mod preview;
 mod record;
 mod run;

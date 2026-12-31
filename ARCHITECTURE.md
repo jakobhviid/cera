@@ -867,7 +867,7 @@ opened, a week never fetched) pretends to work.
   with the dim line in `Listed`); typing in it asks nothing (`tests/core/remote.rs`). Flatpak impact: none (no
   permission, no file: the reader keeps nothing and a typed row is not learned).
 
-**Save Contacts In** (DESIGN.md, "Contacts from the system" beside it) is `Preferences::save_contacts_in`, an account's
+**Save Contacts In** (DESIGN.md, "Contacts from the system" beside it; Preferences' Sync page calls it Main Contacts Account) is `Preferences::save_contacts_in`, an account's
 id or none (The Account in Use), and the rules are `cera_core::save_in`: which accounts the choice offers (none with fewer
 than two; a signed-out one only while chosen), the account a new contact goes to (`default_index`), and the order the
 lookups read the accounts' cards in (`lookup_order`: the chosen account, then the account the mail came to, then the
@@ -1958,8 +1958,23 @@ follower's cards in silence. What each step does, and why:
   seen, so the Sync page can say it first. A card Proton refuses is noted and not tried again until main's changes.
 - **Turning a follower off** (`leave`) removes its copies (one request) or keeps them as ordinary cards, and clears
   its record; kept copies keep their UIDs, so following again finds them with no request.
+- **The Sync page is read here, and drawn by the window** (`bond/page.rs`, `page::read`; DESIGN.md, "Sync"): from the
+  open accounts, Save Contacts In's choice (the page calls it Main Contacts Account) and the data folder it gives the
+  page's whole content in the core's words, so the Mac's Settings can draw the same: the main account and its count,
+  each other account as `Off` (with how many of Cera's copies of the main account's contacts it already holds, known
+  by their UIDs: another computer's bond, or one turned off keeping them, which turning it on finds again with no
+  request), `On` (the progress line and bar, what was added or changed outside Cera, what Proton refused) or
+  `FollowsAnother` (its record names another main account than Save Contacts In's now, or it is the main account itself
+  and still follows: the page offers to turn it off, the one way out, since `run` refuses it,
+  `Refusal::FollowsAnother`), the drawing (boxes, "copies", the arrow only while a copy is on), the backups with why
+  Restore waits, and the lines above each group. A copy found by its UID is not hidden from the area without a bond
+  made on this computer: it cannot be told from a copy kept as an ordinary card, so the page says it and offers the
+  switch. The preview also says how long the first copy takes (`Preview::pace_title`, from `FIRST_COPY_BATCH` and
+  `FIRST_COPY_GAP`). GNOME settles the area (`area::settle`) and restarts the runner after a bond is made or left and
+  when Copy Encryption Keys Too changes (`contacts_area::bond_changed`); the Mac's core process does the same when its
+  page calls the bond through the bridge. Reading the page, again and again while a copy goes on, asks Proton nothing.
 
-Requests (`guard.rs`): the preview 0; a backup 1 when the store lacks the cards (the fill's own, 0 when it holds them
+Requests (`guard.rs`): the preview 0 and the Sync page's read 0 in every state it can be in; a backup 1 when the store lacks the cards (the fill's own, 0 when it holds them
 and their pictures); the first copy of 25 contacts 3, one a run; a change 1 and a deletion 1; the follower's own
 brought in 2 (the batch into main and the deletion after) or deleted 1; a restore 2; main is asked nothing by the copy.
 The copies come back in the follower's next event poll, which the event source asks for as the web app's count allows
@@ -1982,10 +1997,12 @@ groups unfiltered, `contact_groups_all`). Why each part:
   in `remote/background.rs`, as the served accounts change) and after a bond is made or left. It reads each account's
   record (the store; no request) and sets, on each follower whose main is among `accounts`, the main whose copies it
   hides, by the copies' UID mark (`bond::main_mark`), so a copy the event loop brings in later is hidden at once. A
-  change rings the account's `watch_contacts`, so every window reads again by the watch it already has.
+  change rings the account's `watch_contacts`, so every window reads again by the watch it already has. The Sync page
+  calls it again after it makes or leaves a bond (`contacts_area::bond_changed` on GNOME).
 - **Hidden by the follower's record, not by the UID alone.** A follower turned off keeping its copies shows them again
   as ordinary cards, as Leave says; a UID alone could not tell those from a bond's. The other side of it: Cera on a
-  second computer, where the bond was not made, shows the copies until it is made there too (S3).
+  second computer, where the bond was not made, shows the copies until it is made there too: the Sync page says so ("Work holds 390 of Cera's copies of Private's
+  contacts already") by the copies' UIDs, and turning the switch on finds them with no request.
 - **Only beside the main account.** A copy whose original cannot be shown (the main account signed out, or its
   session ended) is shown as the follower's card, so no one vanishes from Cera.
 - **The follower's own contacts** (not yet brought in, or added outside Cera) are its own, shown as ever.
@@ -1998,6 +2015,8 @@ groups unfiltered, `contact_groups_all`). Why each part:
   (`contacts_area`), the Mac's core process the same (`Background`), each from the preferences on disk at every run.
 - **`cera-dev`'s live limit is in the record.** A bond joined with `only <prefix>` (the lab accounts' check) keeps
   the prefix in `cera_bond.only_prefix`, so the app's runner, started with no limit, touches only those contacts too.
+  The Sync page makes a bond with the same limit when the app runs with `CERA_DEV_BOND_ONLY=<prefix>` in its environment
+  (the lab check through the window; unset for a person).
   `CERA_DEV_APP=1` has `cera-dev` work on the GNOME app's own folders and keyring while it is closed, on a lab VM, so a
   bond made there is the app's.
 

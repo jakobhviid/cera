@@ -35,6 +35,18 @@ pub fn save_in_changed() {
     settle();
 }
 
+/// A bond was made or left, or an option the runner reads changed: the area is settled again (a follower's copies hidden
+/// or shown) and the runner started again, where the records left each follower.
+pub fn bond_changed() {
+    settle();
+}
+
+/// Stops the runner, for the Sync page to turn a follower off without a run copying to it meanwhile; [`bond_changed`]
+/// starts it again.
+pub fn stop_runner() {
+    RUNNER.with(|runner| runner.take());
+}
+
 /// Which settle is the last asked for: an earlier one still under way gives way to it.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 /// One settle at a time, so the last asked for is the last to set the accounts' area.

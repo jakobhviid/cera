@@ -190,7 +190,9 @@ struct Section {
     reveal: gtk::ToggleButton,
     regenerate: adw::ButtonRow,
     credentials: RefCell<Option<(String, String)>>,
-    dialog: adw::PreferencesDialog,
+    /// What a dialog the section asks for comes up over, and how it says something short (Preferences' toast).
+    parent: gtk::Widget,
+    toast: Rc<dyn Fn(&str)>,
 }
 
 /// The password as the row shows it until revealed.
@@ -207,7 +209,7 @@ impl Section {
             let Some(section) = weak.upgrade() else { return };
             if let Some(text) = value(&section) {
                 button.clipboard().set_text(&text);
-                section.dialog.add_toast(adw::Toast::new(&format!("{what} copied to clipboard")));
+                (section.toast)(&format!("{what} copied to clipboard"));
             }
         });
         button
@@ -264,7 +266,7 @@ impl Section {
                     Ok(credentials) => {
                         section.credentials.replace(Some(credentials));
                     }
-                    Err(problem) => section.dialog.add_toast(adw::Toast::new(&format!("The keyring did not answer: {problem}"))),
+                    Err(problem) => (section.toast)(&format!("The keyring did not answer: {problem}")),
                 }
                 section.fill();
             },
@@ -272,17 +274,25 @@ impl Section {
     }
 }
 
-/// An account's section on its Preferences page: Serve to Other Apps (off until turned on), the server's URL, the
-/// username and password with their copy buttons, and New Password….
-pub fn group(dialog: &adw::PreferencesDialog, open: &Arc<OpenAccount>, account: &Account) -> adw::PreferencesGroup {
+/// An account's section on the Sync page, in With Other Apps on This Computer: Serve to Other Apps (off until turned
+/// on), the server's URL, the username and password with their copy buttons, and New Password…. With several accounts
+/// (`label`) the switch says whose it is.
+pub fn group(parent: &gtk::Widget, toast: Rc<dyn Fn(&str)>, open: &Arc<OpenAccount>, account: &Account, label: Option<&str>, first: bool) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder()
-        .title("Calendars and Contacts for Other Apps")
+        .title(cera_core::settings_rows::SERVE_TO_OTHER_APPS)
         .description(
             "Thunderbird, Evolution and other apps on this computer can read and change this account's calendars and contacts \
              through Cera. Only apps on this computer can reach it, with this username and password.",
         )
         .build();
     let switch = adw::SwitchRow::builder().title("Serve to Other Apps").build();
+    if let Some(label) = label {
+        switch.set_subtitle(label);
+    }
+    if first {
+        // Go To lands on the first account's.
+        switch.set_widget_name(cera_core::settings_rows::SettingId::ServeToOtherApps.key());
+    }
     let server = adw::ActionRow::builder().title("Server").subtitle_selectable(true).build();
     let username = adw::ActionRow::builder().title("Username").subtitle_selectable(true).build();
     let password = adw::ActionRow::builder().title("Password").subtitle_selectable(true).build();
@@ -297,7 +307,8 @@ pub fn group(dialog: &adw::PreferencesDialog, open: &Arc<OpenAccount>, account: 
         reveal: reveal.clone(),
         regenerate: regenerate.clone(),
         credentials: RefCell::new(None),
-        dialog: dialog.clone(),
+        parent: parent.clone(),
+        toast,
     });
     server.add_suffix(&section.copy_button("Server", |_| url(), &section));
     username.add_suffix(&section.copy_button("Username", |section| section.credentials.borrow().as_ref().map(|(username, _)| username.clone()), &section));
@@ -339,13 +350,13 @@ pub fn group(dialog: &adw::PreferencesDialog, open: &Arc<OpenAccount>, account: 
             let Some(section) = weak.upgrade() else { return };
             Section::read(&section, &account.user_id, Some((Arc::clone(&open), account.clone())));
         });
-        ask.present(Some(&section.dialog));
+        ask.present(Some(&section.parent));
     });
 
     // Kept while its page is open, and filled again when the server starts or stops.
     SECTIONS.with(|sections| sections.borrow_mut().push(Rc::clone(&section)));
     let weak = Rc::downgrade(&section);
-    dialog.connect_closed(move |_| {
+    group.connect_destroy(move |_| {
         if let Some(closed) = weak.upgrade() {
             SECTIONS.with(|sections| sections.borrow_mut().retain(|section| !Rc::ptr_eq(section, &closed)));
         }
@@ -378,7 +389,7 @@ fn connect_switch(section: &Rc<Section>, open: Arc<OpenAccount>, account: Accoun
                 if let Err(problem) = changed
                     && let Some(section) = weak.upgrade()
                 {
-                    section.dialog.add_toast(adw::Toast::new(&format!("Could not change it: {problem}")));
+                    (section.toast)(&format!("Could not change it: {problem}"));
                 }
                 listen_as_needed();
             },

@@ -220,9 +220,9 @@ contact list) are views over each account's state, never copies.
   The follower's own contacts (not yet brought in, or added in its web interface) still show as its own; a group of
   the follower's holding copies alone is the bond's copy of the main account's and is not listed. With the main
   account signed out, the copies show as the follower's cards, so no one vanishes; a follower turned off keeping its
-  copies shows them as ordinary cards. Without a bond nothing changes: Save Contacts In's order. The rule is the
-  core's (`cera_core::contacts::area`), in its reads, so the Mac's apps follow it as they are; making and leaving a
-  bond is the Sync page's (S3). Flatpak impact: none.
+  copies shows them as ordinary cards. Without a bond nothing changes: the main account's order (Save Contacts In's).
+  The rule is the core's (`cera_core::contacts::area`), in its reads, so the Mac's apps follow it as they are; making
+  and leaving a bond is the Sync page's ("Sync", built on GNOME 2026-12-31). Flatpak impact: none.
 
 ### The three windows
 
@@ -2612,7 +2612,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
 - **Duplicates,** within one account: Look for Duplicates… and Merge… for the contacts selected.
 - **vCard import and export, a basic:** Import… (or a dropped `.vcf`; asks which account when several, and shows how
   many cards before adding), Export… for the selection or all, a card dragged out is a `.vcf`. The system's address
-  books synced into Proton are set in Settings, Contacts ("The desktop's integration", Contacts from the system); their
+  books synced into Proton are set in Settings, Sync ("The desktop's integration", Contacts from the system); their
   contacts are listed here as any other.
 - **On GNOME:** `AdwOverlaySplitView` around `AdwNavigationSplitView`, groups overlaying at most 860sp, one pane at
   most 560sp; with one account and no groups, no sidebar (GNOME Contacts' two panes). Duplicates also as a "Possible
@@ -2641,7 +2641,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   and a row does what its words say. This meets the test of "What Go To is for, and its rules": from what is on the
   screen, the person can tell exactly what Enter will do, without remembering anything done earlier in the list; there is
   no checkbox, no Apply button, no modifier on Enter and no hidden key. Show Mail and New Event With… wait for 10G.
-  Settings has a Contacts page with Save Contacts In (two accounts or more). Flatpak impact: none.
+  Settings has a Sync page with Main Contacts Account (two accounts or more). Flatpak impact: none.
 - **Built on GNOME (2026-12-27), seeing the contacts:** the window opens by Ctrl+Alt+3, "Contacts" in the main menu's
   first section of Mail and Calendar (and "Mail", "Calendar" in its own) and Go To's "Go to Contacts"; one window,
   raised when asked for again. Every open account's contacts merged, each row an avatar (the contact's own picture
@@ -3363,7 +3363,7 @@ buttons. A click opens the right window at the message, event or account.
   default. **Not yet on the Mac:** `.ics` and `webcal:`, which Cera Calendar declares once its Import… and Subscribe
   sheets are built (10E2), since a file handed to an app that cannot read it would only be refused; the words of a
   refused link or file (the core's reading refuses it and nothing opens).
-- **Events in the system calendar** (opt-in, off by default): Settings, Calendar, "Show Events in the System
+- **Events in the system calendar** (opt-in, off by default): Settings, Sync, "Show Events in the System
   Calendar", per account and then per calendar, mirrors those events one way into the system's calendar store, so
   the desktop's own clock and widgets show them. Turning it on says plainly, before it starts: "This copies your
   decrypted events out of Cera's encrypted store into the system's calendar, where other apps on this computer can
@@ -3371,7 +3371,7 @@ buttons. A click opens the right window at the message, event or account.
   the account signs out. **On GNOME:** Evolution Data Server, which the top bar's calendar reads. **On KDE Plasma:**
   Akonadi, which Plasma's clock reads through its events plugin (**unverified**). **On the Mac:** EventKit, a
   calendar of Cera's own in the system's store (Calendar.app, widgets, Siri). **Built on GNOME (2026-12-28):** the
-  Calendar page of Preferences ends with a "System Calendar" group: its description ("The events of the calendars
+  Sync page of Preferences has a "System Calendar" group: its description ("The events of the calendars
   you choose, for the top bar's clock, GNOME Calendar and other apps on this computer. They are read-only copies
   there: a change made to them in another app is not taken back, and the next change in Cera writes over it."), then
   one expanding row per account, "Show Events in the System Calendar" with the account's address, whose switch asks
@@ -3387,8 +3387,9 @@ buttons. A click opens the right window at the message, event or account.
   Remove them from the system calendar too?") with Remove…, which saves those events in an `.ics` file in Cera's
   folder (`system-calendar/backups`) first; until then the copies stay. A computer without Evolution Data Server
   shows the rows off and says so. **Not yet:** Plasma, the Mac.
-- **Save Contacts In** (built on GNOME, 2026-12-30; shown only with two or more accounts): Preferences, Contacts,
-  Saving, one row with **The Account in Use** (the rule before: a new contact goes to the account the window is on)
+- **Main Contacts Account, once Save Contacts In** (built on GNOME, 2026-12-30; shown only with two or more accounts;
+  moved to Sync and renamed 2026-12-31, "Sync" below, Go To still finds it by its old name): Preferences, Sync, Between
+  Your Accounts, one row with **The Account in Use** (the rule before: a new contact goes to the account the window is on)
   and each account by its label (one that is signed out is offered only while it is the choice, "Work (signed out)").
   With one chosen, **New Contact**, **Add to Contacts…**, **Save as New Contact**, an import and **Add to Existing
   Contact…** go to that account without asking, the form naming the account in its Account row, where it can still be
@@ -3397,9 +3398,9 @@ buttons. A click opens the right window at the message, event or account.
   suggestions and Go To's people read the chosen account's card first and the others' only where it has none; a person
   in both accounts is one row, never merged. A chosen account that is signed out falls back to The Account in Use. All
   from the store: no request (`tests/core/guard.rs`, `saving_contacts_in_one_account_asks_proton_nothing`). The rule
-  and the lookup order are the core's (`cera_core::save_in`), for the Mac to follow; the setting moves to the Sync page
-  with S3 (ROADMAP, "Contacts across accounts"), where the main account of a bond is the account chosen here.
-- **Contacts from the system** (opt-in, off by default; the maintainer would use it, 2026-12-26): Settings, Contacts,
+  and the lookup order are the core's (`cera_core::save_in`), for the Mac to follow; the main account of a bond is the
+  account chosen here.
+- **Contacts from the system** (opt-in, off by default; the maintainer would use it, 2026-12-26): Settings, Sync,
   "Contacts from the System", one row per address book of this computer's, each off or synced into one account (with
   one account a switch, with several a choice of Off or "Into Work"), one way, the system's address book the truth for
   what it holds: a contact added, changed or deleted there is added, changed or deleted in Proton, and a contact that is
@@ -3431,7 +3432,7 @@ buttons. A click opens the right window at the message, event or account.
   synced into a lab account: made, changed, deleted with its backup, and emptied with nothing changed in Proton).
 - **Calendars from the system** (opt-in, off by default; the rules for recurring events are
   `docs/design/system-calendars.md`, the orchestrator's choice of 2026-12-29, pending the maintainer): Settings,
-  Calendar, "Calendars from the System", the twin of Contacts from the System, one row per calendar of this computer's
+  Sync, "Calendars from the System", the twin of Contacts from the System, one row per calendar of this computer's
   (Cera's own copies of the events mirror left out), each off or synced into one Proton calendar of one account, a
   choice of Off or "Into Personal" (with several accounts "Into Work · Personal") among the calendars the person may
   write to; one way, the system's calendar the truth for what it holds: an event added, changed or deleted there is
@@ -3474,8 +3475,8 @@ buttons. A click opens the right window at the message, event or account.
 - **Calendars and contacts for other apps** (opt-in per account, off by default; the maintainer, 2026-12-28): a
   local CalDAV and CardDAV server, so an app on this computer that cannot speak to Proton (Thunderbird, Evolution, a
   DAV client of the person's own) reads and changes the account's calendars and contacts through Cera, as Proton
-  Bridge serves mail. Each account's page in Preferences (Accounts, the account) has a group "Calendars and Contacts
-  for Other Apps" after Mail Rules: its description ("Thunderbird, Evolution and other apps on this computer can read
+  Bridge serves mail. Preferences, Sync, With Other Apps on This Computer has a group "Serve to Other Apps" for each
+  account (with several accounts its switch names the account; moved there from the account's page, 2026-12-31): its description ("Thunderbird, Evolution and other apps on this computer can read
   and change this account's calendars and contacts through Cera. Only apps on this computer can reach it, with this
   username and password."), then "Serve to Other Apps", a switch, off. Turned on, the rows below it show: **Server**,
   the URL to give the app (`http://localhost:8232/dav/`: the first start takes the first free port from 8232 and keeps
@@ -3496,8 +3497,57 @@ port, turn this off and on again." and Cera serves nowhere else; "Starting…" w
   mail its guests. An app that writes too much at once is asked to wait a moment ("Too many changes from other apps at
   once; Cera takes them again shortly"). Only apps on this computer reach it: it listens on the loopback interface alone and a
   web page cannot use it. **On GNOME:** built (2026-12-29; tested against the fake Proton with requests as Thunderbird,
-  Evolution and DAVx5 send them). **On the Mac:** the same server through the bridge, in Settings, Calendar; not
+  Evolution and DAVx5 send them). **On the Mac:** the same server through the bridge, in Settings, Sync; not
   built.
+- **Sync** (Preferences' page, built on GNOME 2026-12-31 as package S3; the maintainer chose the plain page over a
+  guided one, 2026-12-31: "It's well enough explained"; the design pass's prototype of both is in the history, commit
+  df9427c3; checked on the VM the same day with both lab accounts: the page, the preview, a bond made through it, the
+  progress, a contact added outside Cera moved, turning off with the copies removed, the backups removed). One page for everything that moves data between places, **by direction**, each group shown
+  only where it applies and a line or two above it saying what it does (never a long block; where more is needed, a
+  small drawing). It comes last among the apps' pages, after Mail and Calendar; the Contacts page it replaces was
+  left with nothing once Save Contacts In and Contacts from the System moved here, so there is none. A Contacts
+  window asks Preferences at this page. Nothing else in Preferences grows to explain itself (maintainer, 2026-12-30).
+  - **Between Your Accounts** (two accounts or more; "One of your accounts is the main one: new contacts are saved
+    there and its cards are read first. The others can hold a copy of its contacts, for their own web interface."):
+    **Main Contacts Account** (the row Save Contacts In was: The Account in Use, or an account by its label), and under
+    it **a drawing** of the accounts as boxes: the main account ("main · 400 contacts"), a one-way arrow ("each change,
+    one way"), and each follower with "copies" and "400 of Private's, kept for its web interface"; with no copy on, no
+    arrow and "nothing moves between them", the follower's box saying "its own 12 contacts". **Copy Contacts To**
+    ("A change to a contact in Private reaches Work. Never the other way: Work's copies are Cera's, not yours to
+    edit."): a switch per account (it only shows the state; the row is what is activated, by a click, Enter or Space,
+    and asks the question, since a switch that put itself back inside its own change signal looped GTK on the VM), its second line the progress as the core says it ("Copied 120 of 400", "In step: 400
+    contacts") with a bar while the first copy goes, and under it, when they apply, "1 contact added in Work outside
+    Cera" with **Move to Private** and **Delete** (Delete asks first, a backup written before), "2 copies were changed
+    in Work outside Cera" and what Proton refused. After the switches, while any is on: **When a Contact Is Added
+    Outside Cera** (Ask, Move to Private, Delete) and **Copy Encryption Keys Too** (a switch, off). **Backups**, when
+    there are any: a row for each account's file ("Work: 12 contacts", its time) with **Restore…** (waiting, with
+    why, while that account follows) and **Remove**, each asking first, and the folder they are in said.
+  - **The preview is the confirm step, a real `AdwAlertDialog`** ("Copy Private's Contacts to Work?"), drawn from the
+    stores with no request: the drawing, then "Private → Work" ("Cera's copies follow Private"), "Private's 400
+    contacts are copied to Work" (and "30 of them there already by address"), "Private and Work are backed up first,
+    every contact with its picture" (and how many pictures and details are fetched for it), **how long it takes** ("Takes
+    about an hour and a half", "Five contacts a minute, nearest first. You will not see it: Cera shows Private's list";
+    from the pace, `Preview::pace_title`), and, when the follower has contacts of its own, "Work has 12 contacts of its
+    own" with **Bring Them Into Private** (the default) or **Delete Them from Work**, what each does under it. Taking the
+    side with few contacts as the main one is called out above the drawing ("Private has 20 contacts and Work has
+    400. Did you mean Work as the main account?"). Buttons: Cancel and **Back Up and Copy**, no default, so Return
+    answers nothing; the switch goes on only after the backups are written and the bond made, the row saying "Backing
+    up…" meanwhile. Turning a switch off asks too: "Turn Off Copy Contacts To for Work?", with **Keep Them as
+    Ordinary Cards**, **Remove the Copies** and Cancel.
+  - **What the page watches.** It reads the stores again every few seconds while a copy goes on, and slowly otherwise
+    (no request). Where the bond records a main account other than Main Contacts Account now (Save Contacts In
+    changed), the account's row says so ("Its copies follow Business, not Private. Turn this off to remove or keep
+    them") and the switch is the way out; the copies do not follow the new main account in silence. An account that
+    holds Cera's copies of the main account's contacts with no bond here (another computer's, or one turned off
+    keeping them) says so ("Work holds 390 of Cera's copies of Private's contacts already; turning this on finds them
+    again", known by the copies' IDs): they are hidden only by a bond made on this computer, since a copy kept as an
+    ordinary card cannot be told from one apart from the follower's record.
+  - **With Other Apps on This Computer** ("Calendars and contacts that other apps here can read, or that Cera reads from
+    them. The arrow says which way each goes."): **Show Events in the System Calendar** (Cera → System), **Calendars
+    from the System** and **Contacts from the System** (System → Proton), **Serve to Other Apps**, per account (both
+    ways), each with its tag at the end of its heading, and each as it was described above. GNOME only for now.
+  - **On the Mac:** Settings' Sync page shows Main Contacts Account; the rest comes with the bond's bridge, from the same
+    words (`cera_core::contacts::bond::page`). Flatpak impact: none (the backups are files in the app's data folder).
 - **Later: the rest of syncing with the system's own.** Contacts out from Proton into the system's address book, and
   calendars out from Proton into the system's, each in Settings beside the above, off by default, saying what leaves
   Cera's encrypted store as the events mirror does. Two-way follows only if a change made in the system's store can be
@@ -3509,15 +3559,15 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 
 | Group | Settings |
 |---|---|
-| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders (its own page behind Mail Rules), Calendars and Contacts for Other Apps (Cera's, off: the server's URL, the username and password, New Password…), Security (opens Proton's page), Sign Out… |
+| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders (its own page behind Mail Rules), Security (opens Proton's page), Sign Out… |
 | General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
 | Appearance | Style (Follow System, Light, Dark; maintainer, 2026-12-29) · Colours (Soft, Vivid; Cera's own, Soft; maintainer, 2026-12-29: "both") · App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 3 Seconds, the default since 2026-12-29 so a message passed over with the arrow keys stays unread, or Manually; an earlier After 2 Seconds reads as After 3, a kept When Opened stays) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Message Backgrounds (Automatic, Every Message Light, Every Message Dark: Standard on each message's switcher, "Message backgrounds") |
 | List | List Density (Comfortable, Compact, Relaxed) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Signature in Replies and Forwards (Cera's, on) · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
-| Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) · Calendars from the System (per calendar: off, or synced into one Proton calendar of one account) |
-| Contacts | Save Contacts In (Cera's, with two or more accounts: The Account in Use, or one account) · Contacts from the System (per address book: off, or synced into one account) |
+| Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) |
+| Sync | Between Your Accounts: Main Contacts Account (Cera's, with two or more accounts: The Account in Use, or one account) · Copy Contacts To (a switch per other account, its progress, what happened outside Cera) · When a Contact Is Added Outside Cera (Ask) · Copy Encryption Keys Too (off) · Backups. With Other Apps on This Computer: Show Events in the System Calendar (per account and calendar, off; Cera → System) · Calendars from the System (per calendar: off, or synced into one Proton calendar of one account; System → Proton) · Contacts from the System (per address book: off, or synced into one account; System → Proton) · Serve to Other Apps (per account, off: the server's URL, the username and password, New Password…; both ways) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Pictures From Gravatar and Libravatar (Sender Pictures; off by default, the maintainer's decision, 2026-12-29; off removes what was fetched; "Sender pictures") · Website Icons (Sender Pictures; on by default, the maintainer's decision, 2026-12-29; off asks no website and removes what was kept; "Sender pictures") · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Shortcuts Outside Cera | GNOME: a row per action (Go To, New Message, New Event, New Contact, Mail, Calendar, Contacts), each the desktop's key or "Not Set" with Set… or Change…, Go To suggesting Super+K; each action's command with Copy, and the steps on GNOME and KDE Plasma ("Go To from anywhere") |
 | AI Agents | The family's MCP page: Allow AI Agents, off until switched on; while on, the accounts an agent sees (a switch each, all off at first), the command that adds Cera to an agent with Copy, and how many agents are connected |
@@ -3526,10 +3576,10 @@ Settings the system already has are left out: sounds and banners (System Setting
 switch on GNOME, which a line points to); the default mail and calendar app on GNOME (GNOME Settings, Default Apps).
 - **On GNOME:** a window with a sidebar of pages (Vox Nubis, Verso), **in the order a person looks for them
   (maintainer, 2026-12-29)**: who, then the app as a whole, then each app in the windows' order, then trust, then the
-  advanced: Accounts, General, Appearance (Style, Colours and App Icon), Notifications, Mail, Calendar, Contacts,
+  advanced: Accounts, General, Appearance (Style, Colours and App Icon), Notifications, Mail, Calendar, Sync,
   Privacy and Security, Shortcuts Outside Cera ("Go To from anywhere"), AI Agents; Ctrl+,. The sidebar leaves a little
   space between the groups, as GNOME's Settings does (a separator above the first page of each): Accounts and General |
-  Appearance and Notifications | Mail, Calendar and Contacts | Privacy and Security | Shortcuts Outside Cera and AI
+  Appearance and Notifications | Mail, Calendar and Sync | Privacy and Security | Shortcuts Outside Cera and AI
   Agents (`cera_core::settings_rows::Page`). Appearance and Notifications, which nearly everyone changes, come above the
   apps' pages. An account's
   signature and a filter edit in `AdwPreferencesDialog`s.
@@ -3548,7 +3598,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 - **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
   when asked for again; Escape closes it. **It comes up over the window it was asked from, at that window's page,
   never raising another (maintainer, 2026-12-29):** from Calendar over Calendar at Calendar's page, from Mail over
-  Mail at Mail's, from Contacts over Contacts at Contacts' (Contacts from the System); a setting found by Go To at its own row. One already open comes to the
+  Mail at Mail's, from Contacts over Contacts at Sync; a setting found by Go To at its own row. One already open comes to the
   front over the window asking, on the page it shows. Asked from outside the windows (the top bar's menu, Go To from
   anywhere, a notification) it is a window of its own at its first page. It is built on the accounts the core has
   open, not on the Mail window, so no Mail window shows for it; only Add Account… and Sign In Again…, which are done
@@ -3557,8 +3607,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   own picture (The Contacts window, "The account's picture"), one that must sign
   in again marked so, and Add Account… alone: each account's Blocked Senders is on that account's own page, in Mail
   Rules; an account opens its own page, "Accounts, built on GNOME (2026-12-28)" below), **Mail**
-  (Reading and Composing), **Calendar**, **Contacts** (Contacts from the System, the address books of this computer
-  synced into an account; with no account open the page says to add one) and **Privacy and Security**. **Calendar** (built 2026-12-27) holds, in View:
+  (Reading and Composing), **Calendar**, **Sync** (built 2026-12-31, "Sync" above: Main Contacts Account, Copy Contacts To
+  and its backups, and the system's calendars and contacts and the server for other apps; with no account open the page says to add one) and **Privacy and Security**. **Calendar** (built 2026-12-27; the system calendar's rows moved to Sync, 2026-12-31) holds, in View:
   Week Starts On (Proton's: System Default, Monday, Saturday or Sunday, the days Proton's SDK knows; `core/v4/settings/
   weekstart`), Days per Week (Cera's own: 7, or 5 for Monday to Friday whatever day weeks start on), Day Starts and Day
   Ends (Cera's own, whole hours: the grid opens scrolled to the start and tints the hours outside; one moved past the
@@ -3569,7 +3619,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Automatically (Proton's `AutoImportInvite`: Proton adds an invitation to the calendar marked pending) and Add Proton
   Meet Links Automatically (Proton's `AutoAddConferenceLink`, which Cera follows as Proton's other apps do: a new
   event with invitees gets a Proton Meet link when saved). Each of Proton's is each account's own, as
-  Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. The page ends with System Calendar and Calendars from the System. General holds Run in Background and Show in
+  Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. System Calendar and Calendars from the System are on Sync. General holds Run in Background and Show in
   Top Bar (Cera's own; the Tray rows), Open at Login, Unread Count and Colour Icon; Notifications holds what
   "Notifications" above says (built 2026-12-27), with **Window at Launch** (Launch, first on the page: Mail, the
   default, Calendar or Contacts, the window a plain start opens when no window was open at quit; the windows open at

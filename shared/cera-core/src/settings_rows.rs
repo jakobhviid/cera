@@ -26,7 +26,9 @@ pub enum Page {
     Notifications,
     Mail,
     Calendar,
-    Contacts,
+    /// Everything that moves data between places: the accounts' contacts, and the other apps on this computer
+    /// (`crate::contacts::bond::page`; DESIGN.md, "Sync").
+    Sync,
     Privacy,
     /// Shortcuts Outside Cera: keys of the desktop's own that start Go To and the rest from anywhere
     /// (`crate::outside_shortcuts`).
@@ -42,7 +44,7 @@ impl Page {
         Page::Notifications,
         Page::Mail,
         Page::Calendar,
-        Page::Contacts,
+        Page::Sync,
         Page::Privacy,
         Page::Shortcuts,
         Page::Agents,
@@ -54,7 +56,7 @@ impl Page {
     pub const GROUPS: [&'static [Page]; 5] = [
         &[Page::Accounts, Page::General],
         &[Page::Appearance, Page::Notifications],
-        &[Page::Mail, Page::Calendar, Page::Contacts],
+        &[Page::Mail, Page::Calendar, Page::Sync],
         &[Page::Privacy],
         &[Page::Shortcuts, Page::Agents],
     ];
@@ -73,7 +75,7 @@ impl Page {
             Page::Notifications => "notifications",
             Page::Mail => "mail",
             Page::Calendar => "calendar",
-            Page::Contacts => "contacts",
+            Page::Sync => "sync",
             Page::Privacy => "privacy",
             Page::Shortcuts => "shortcuts",
             Page::Agents => "agents",
@@ -89,7 +91,7 @@ impl Page {
             Page::Notifications => "Notifications",
             Page::Mail => "Mail",
             Page::Calendar => "Calendar",
-            Page::Contacts => "Contacts",
+            Page::Sync => "Sync",
             Page::Privacy => "Privacy and Security",
             Page::Shortcuts => "Shortcuts Outside Cera",
             Page::Agents => "AI Agents",
@@ -225,6 +227,10 @@ setting_ids! {
     RemindersNotify = "reminders-notify",
     InvitationsNotify = "invitations-notify",
     GoToShortcut = "go-to-shortcut",
+    CopyContactsTo = "copy-contacts-to",
+    ContactsAddedOutside = "contacts-added-outside",
+    CopyEncryptionKeys = "copy-encryption-keys",
+    ServeToOtherApps = "serve-to-other-apps",
 }
 
 /// A setting Go To finds.
@@ -275,7 +281,10 @@ pub const COLOURS: &str = "Colours";
 pub const ACCESS: &str = "Access";
 pub const WITH_THE_DESKTOP: &str = "With the Desktop";
 pub const CALENDAR: &str = "Calendar";
-pub const SAVING_CONTACTS: &str = "Saving";
+pub const BETWEEN_YOUR_ACCOUNTS: &str = "Between Your Accounts";
+pub const COPY_CONTACTS_TO: &str = "Copy Contacts To";
+pub const WITH_OTHER_APPS: &str = "With Other Apps on This Computer";
+pub const SERVE_TO_OTHER_APPS: &str = "Serve to Other Apps";
 pub const CONTACTS_FROM_THE_SYSTEM: &str = "Contacts from the System";
 pub const CALENDARS_FROM_THE_SYSTEM: &str = "Calendars from the System";
 
@@ -483,7 +492,7 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Copies the events of the calendars you choose into this computer's calendar, for the top bar's clock and other apps",
         keywords: "evolution, top bar clock, gnome calendar",
         platforms: LINUX,
-        ..row(SettingId::SystemCalendar, Page::Calendar, SYSTEM_CALENDAR, "Show Events in the System Calendar", Owner::Cera)
+        ..row(SettingId::SystemCalendar, Page::Sync, SYSTEM_CALENDAR, "Show Events in the System Calendar", Owner::Cera)
     },
     SettingRow {
         meaning: "Addresses Proton deletes the mail of before it reaches any mailbox; Unblock lets one write to you again",
@@ -491,21 +500,46 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::BlockedSenders, Page::Accounts, BLOCKED_SENDERS, "Blocked Senders", Owner::Proton)
     },
     SettingRow {
-        meaning: "Where a new contact goes, and whose card is read first: the account in use, or always one account; the others' cards are read only where it has none",
-        keywords: "default account, main account, new contacts",
-        ..row(SettingId::SaveContactsIn, Page::Contacts, SAVING_CONTACTS, "Save Contacts In", Owner::Cera)
+        meaning: "Where a new contact goes, and whose card is read first: the account in use, or always one account; the others' cards are read only where it has none. It is also the account the others may copy",
+        keywords: "save contacts in, default account, new contacts",
+        platforms: BOTH,
+        ..row(SettingId::SaveContactsIn, Page::Sync, BETWEEN_YOUR_ACCOUNTS, "Main Contacts Account", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Lets another account hold a copy of the main account's contacts, for its own web interface; one way, never back",
+        keywords: "follow, mirror, duplicate",
+        platforms: LINUX,
+        ..row(SettingId::CopyContactsTo, Page::Sync, COPY_CONTACTS_TO, "Copy Contacts To", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "What happens to a contact added to a copy's account outside Cera: asked about, moved into the main account, or deleted",
+        keywords: "outside, web interface, added elsewhere",
+        platforms: LINUX,
+        ..row(SettingId::ContactsAddedOutside, Page::Sync, COPY_CONTACTS_TO, "When a Contact Is Added Outside Cera", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Off: a copy carries the details only, and the other account keeps its own keys and trust for each address",
+        keywords: "keys, trust, copy keys",
+        platforms: LINUX,
+        ..row(SettingId::CopyEncryptionKeys, Page::Sync, COPY_CONTACTS_TO, "Copy Encryption Keys Too", Owner::Cera)
     },
     SettingRow {
         meaning: "Copies the contacts of an address book on this computer into a Proton account and keeps them in step",
         keywords: "gnome contacts, carddav, icloud",
         platforms: LINUX,
-        ..row(SettingId::SystemContacts, Page::Contacts, CONTACTS_FROM_THE_SYSTEM, "Sync Contacts from the System", Owner::Cera)
+        ..row(SettingId::SystemContacts, Page::Sync, CONTACTS_FROM_THE_SYSTEM, "Sync Contacts from the System", Owner::Cera)
     },
     SettingRow {
         meaning: "Copies the events of a calendar on this computer into a Proton calendar and keeps them in step",
         keywords: "caldav, google calendar, sync events",
         platforms: LINUX,
-        ..row(SettingId::SystemCalendars, Page::Calendar, CALENDARS_FROM_THE_SYSTEM, "Sync Calendars from the System", Owner::Cera)
+        ..row(SettingId::SystemCalendars, Page::Sync, CALENDARS_FROM_THE_SYSTEM, "Sync Calendars from the System", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Thunderbird, Evolution and other apps on this computer read and change this account's calendars and contacts through Cera",
+        keywords: "thunderbird, local server, other apps",
+        platforms: LINUX,
+        ..row(SettingId::ServeToOtherApps, Page::Sync, SERVE_TO_OTHER_APPS, "Serve to Other Apps", Owner::Cera)
     },
     SettingRow {
         meaning: "Which new mail shows a notification: the Inbox's, the Inbox's and chosen folders', or none",
@@ -694,7 +728,7 @@ impl SettingRow {
     /// Whether the setting is about telling accounts apart, so it shows (in the window and in Go To) only with two or
     /// more accounts.
     pub fn needs_several_accounts(&self) -> bool {
-        self.id == SettingId::SaveContactsIn
+        matches!(self.id, SettingId::SaveContactsIn | SettingId::CopyContactsTo | SettingId::ContactsAddedOutside | SettingId::CopyEncryptionKeys)
     }
 }
 
@@ -841,7 +875,7 @@ mod tests {
                 "Notifications",
                 "Mail",
                 "Calendar",
-                "Contacts",
+                "Sync",
                 "Privacy and Security",
                 "Shortcuts Outside Cera",
                 "AI Agents"
@@ -879,22 +913,35 @@ mod tests {
         assert_eq!(rows[1].detail.as_deref(), Some("Accounts · Private · Blocked Senders · Proton"));
         assert_eq!(rows[0].title, rows[1].title);
         assert_eq!(account_of_row(&rows[1].id), Some("u2"));
-        // No other row changes with the accounts but the two that need several (one more Blocked Senders, and Save
-        // Contacts In), and the rows without accounts are as before.
-        assert_eq!(goto_rows_for(Platform::Linux, &two).len(), goto_rows(Platform::Linux).len() + 2);
+        // No other row changes with the accounts but those that need several (one more Blocked Senders, and Main
+        // Contacts Account with Copy Contacts To and its two options), and the rows without accounts are as before.
+        assert_eq!(goto_rows_for(Platform::Linux, &two).len(), goto_rows(Platform::Linux).len() + 1 + 4);
         assert_eq!(goto_rows_for(Platform::Linux, &one).len(), goto_rows(Platform::Linux).len());
         assert_eq!(goto_rows(Platform::Linux).iter().filter(|row| of_row(&row.id) == Some(SettingId::BlockedSenders)).count(), 1);
     }
 
-    /// The system's contacts have a page of their own; its calendars sit with Calendar; Accounts keeps the accounts.
+    /// Sync gathers what moves data between places: the accounts' contacts and the other apps on this computer; Accounts
+    /// keeps the accounts, and no page is left with Contacts alone.
     #[test]
-    fn contacts_from_the_system_are_on_the_contacts_page() {
-        assert_eq!(SettingRow::of(SettingId::SystemContacts).page, Page::Contacts);
-        assert_eq!(SettingRow::of(SettingId::SystemCalendars).page, Page::Calendar);
+    fn what_moves_data_is_on_the_sync_page() {
+        for id in [
+            SettingId::SaveContactsIn,
+            SettingId::CopyContactsTo,
+            SettingId::ContactsAddedOutside,
+            SettingId::CopyEncryptionKeys,
+            SettingId::SystemContacts,
+            SettingId::SystemCalendar,
+            SettingId::SystemCalendars,
+            SettingId::ServeToOtherApps,
+        ] {
+            assert_eq!(SettingRow::of(id).page, Page::Sync, "{id:?}");
+        }
+        assert_eq!(SettingRow::of(SettingId::SaveContactsIn).title, "Main Contacts Account");
         let rows = goto_rows(Platform::Linux);
         let contacts = rows.iter().find(|row| row.id == "set:system-contacts").expect("found by name");
-        assert_eq!(contacts.detail.as_deref(), Some("Contacts · Contacts from the System"));
+        assert_eq!(contacts.detail.as_deref(), Some("Sync · Contacts from the System"));
         assert!(ROWS.iter().filter(|row| row.page == Page::Accounts).all(|row| row.id == SettingId::BlockedSenders), "Accounts holds the accounts alone");
+        assert!(SettingRow::of(SettingId::SaveContactsIn).keywords().any(|word| word == "save contacts in"), "the old name still finds it");
     }
 
     /// Typed as people name them, the settings come first among Go To's rows, the commands beside them.

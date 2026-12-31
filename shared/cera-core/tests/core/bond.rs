@@ -621,3 +621,82 @@ async fn the_runner_copies_at_the_start_and_at_each_change_and_only_for_save_con
     assert_eq!(work_book.ids().len(), 3, "put in place of the copy, never a second");
     drop(runner);
 }
+
+/// What Preferences' Sync page reads (`bond::page`), from the stores alone: nothing before two accounts are open; no
+/// main account, no drawing; then the follower off with its own contacts counted, copying with its progress line and
+/// its arrow, in step, a follower whose copies follow another account than Save Contacts In's now, and copies found
+/// again after a turn-off that kept them. The backups are listed with why Restore waits while the account follows.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sync_page_reads_where_each_account_stands() {
+    use cera_core::contacts::bond::page::{self, Held, State};
+    let two = two(false).await;
+    let data = two.private.paths().data;
+    let held = [Held { account: &two.main, label: "Private" }, Held { account: &two.follower, label: "Work" }];
+    let read = async |save_in: Option<&str>| page::read(&held, save_in, &data, &options()).await.expect("the page").between.expect("two accounts");
+    let alone = page::read(&held[..1], Some(PRIVATE), &data, &options()).await.expect("the page");
+    assert!(alone.between.is_none(), "one account: nothing between accounts");
+
+    make(&two.main, "Friend", 4).await;
+    make(&two.follower, "Colleague", 2).await;
+    let chosen = read(None).await;
+    assert!(chosen.main.is_none() && chosen.drawing().is_none(), "no main account chosen");
+    assert_eq!(chosen.followers.len(), 2, "each account may follow until one is chosen");
+
+    let off = read(Some(PRIVATE)).await;
+    assert_eq!(off.main.as_ref().map(|main| (main.label.as_str(), main.contacts)), Some(("Private", 4)));
+    assert_eq!(off.followers.len(), 1);
+    assert!(matches!(off.followers[0].state, State::Off { copies_found: 0 }));
+    assert_eq!((off.followers[0].contacts, off.followers[0].own), (2, 2));
+    let drawn = off.drawing().expect("a drawing");
+    assert_eq!((drawn.followers[0].detail.as_str(), drawn.arrow), ("its own 2 contacts", "nothing moves between them"));
+    assert!(off.backups.is_empty());
+
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+    let listed = read(Some(PRIVATE)).await;
+    // Each fake account keeps its own data folder; the app has one for both.
+    assert_eq!(listed.backups.len(), 1);
+    assert!(listed.backups[0].restore_waits.is_none(), "the main account restores freely: {:?}", listed.backups[0]);
+    let work_data = two.work.paths().data;
+    let work_page = page::read(&held, Some(PRIVATE), &work_data, &options()).await.expect("the page").between.expect("two accounts");
+    assert_eq!(work_page.backups.len(), 1);
+    assert_eq!(work_page.backups[0].file.label, "Work");
+    assert!(
+        work_page.backups[0].restore_waits.as_deref().is_some_and(|words| words.starts_with("Turn off Copy Contacts To for Work first")),
+        "Restore waits while Work follows: {:?}",
+        work_page.backups[0]
+    );
+    let copying = listed.followers[0].clone();
+    let State::On(on) = &copying.state else { panic!("copying: {copying:?}") };
+    assert_eq!(on.phase, Phase::Bringing, "its own two are brought into Private first");
+    assert!(on.line.starts_with("Bringing Work's own contacts into Private"), "{}", on.line);
+    run_through(&two, &options()).await;
+    let step = read(Some(PRIVATE)).await;
+    let State::On(on) = &step.followers[0].state else { panic!("in step") };
+    assert_eq!((on.phase, on.fraction), (Phase::Following, None));
+    assert_eq!(on.line, "In step: 6 contacts");
+    let drawn = step.drawing().expect("a drawing");
+    assert_eq!((drawn.followers[0].tag, drawn.arrow, drawn.arrow_shown), (Some("copies"), "each change, one way", true));
+    assert_eq!(step.main.as_ref().map(|main| main.contacts), Some(6), "Work's two now in Private as well");
+
+    // Save Contacts In moved to Work: Work is the main account, and Private is the one whose copies follow another.
+    let another = read(Some(WORK)).await;
+    assert_eq!(another.main.as_ref().map(|main| main.label.as_str()), Some("Work"));
+    assert_eq!(another.followers.iter().map(|follower| follower.label.as_str()).collect::<Vec<_>>(), ["Private", "Work"], "Work is main and still follows");
+    assert!(matches!(another.followers[0].state, State::Off { .. }));
+    let State::FollowsAnother { recorded } = &another.followers[1].state else { panic!("follows another: {another:?}") };
+    assert_eq!(recorded, "Private");
+    assert!(another.followers[1].is_on(), "still bound until turned off");
+    assert_eq!(
+        another.followers[1].line(another.main.as_ref()),
+        "It copies Private's contacts, but it is the main account now. Turn this off to remove or keep the copies"
+    );
+
+    bond::leave(&two.follower, Leave::KeepCopies, &options()).await.expect("left");
+    let found = read(Some(PRIVATE)).await;
+    assert!(matches!(found.followers[0].state, State::Off { copies_found: 6 }), "the copies are known by their IDs: {found:?}");
+    assert_eq!(found.followers[0].own, 0);
+    assert!(found.followers[0].line(found.main.as_ref()).contains("holds 6 of Cera's copies of Private's contacts already"));
+    let work_page = page::read(&held, Some(PRIVATE), &work_data, &options()).await.expect("the page").between.expect("two accounts");
+    assert!(work_page.backups.iter().all(|backup| backup.restore_waits.is_none()), "nothing follows: Restore is open again");
+}

@@ -381,6 +381,9 @@ const BOND_DELETION: Budget = Budget { first: 1, again: 0 };
 const BOND_OWN_BROUGHT_IN: Budget = Budget { first: 2, again: 0 };
 const BOND_OWN_DELETED: Budget = Budget { first: 1, again: 0 };
 const BOND_RESTORED: Budget = Budget { first: 2, again: 0 };
+/// Preferences' Sync page and its preview (`contacts::bond::page`): opening it, reading it again while a copy goes on,
+/// and the preview before confirming read the stores alone, in every state it can be in: nothing.
+const SYNC_PAGE_READ: Budget = Budget { first: 0, again: 0 };
 
 /// The bond in step and left alone (`contacts::area::Runner`): its runner waits on the main account's contacts ringing,
 /// never on a timer, so a day with no change asks nothing; a ring that changes nothing the bond copies (a group made in
@@ -9597,6 +9600,46 @@ async fn the_bonds_preview_and_backup_keep_to_their_budgets() {
     bond::back_up(&two.main, "Private", Duration::ZERO).await.expect("backed up again");
     let again = settled_count(&two.private).await - before - first;
     within("a backup with one picture on the web not kept", &BOND_BACKED_UP, first, again);
+}
+
+/// Opening the Sync page, again while the first copy goes on, in step, and with the copies following another account:
+/// the stores' alone, on both accounts.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sync_page_and_its_preview_ask_proton_nothing() {
+    use cera_core::contacts::bond::page::{self, Held};
+    use cera_core::contacts::bond::{self, OwnContacts};
+    let two = crate::bond::two(false).await;
+    crate::bond::make(&two.main, "Friend", 25).await;
+    crate::bond::make(&two.follower, "Colleague", 5).await;
+    let options = crate::bond::options();
+    let data = two.private.paths().data;
+    let held = [Held { account: &two.main, label: "Private" }, Held { account: &two.follower, label: "Work" }];
+    let both = async || settled_count(&two.private).await + settled_count(&two.work).await;
+
+    let before = both().await;
+    let preview = bond::preview(&two.main, "Private", &two.follower, "Work").await.expect("a preview");
+    assert_eq!(preview.pace_title().as_deref(), Some("Takes about 5 minutes"), "the pace is said from the counts alone");
+    page::read(&held, Some(crate::bond::PRIVATE), &data, &options).await.expect("the page");
+    let first = both().await - before;
+    page::read(&held, Some(crate::bond::PRIVATE), &data, &options).await.expect("the page again");
+    let again = both().await - before - first;
+    within("the Sync page and its preview, no bond", &SYNC_PAGE_READ, first, again);
+
+    let backups = crate::bond::backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options).await.expect("joined");
+    for (what, save_in) in [("mid-copy", Some(crate::bond::PRIVATE)), ("the copies following another account", Some(crate::bond::WORK)), ("no main account", None)] {
+        let before = both().await;
+        let read = page::read(&held, save_in, &data, &options).await.expect("the page");
+        let first = both().await - before;
+        page::read(&held, save_in, &data, &options).await.expect("the page again");
+        let again = both().await - before - first;
+        within(&format!("the Sync page {what}"), &SYNC_PAGE_READ, first, again);
+        assert!(read.between.is_some());
+    }
+    crate::bond::run_through(&two, &options).await;
+    let before = both().await;
+    page::read(&held, Some(crate::bond::PRIVATE), &data, &options).await.expect("the page in step");
+    within("the Sync page in step", &SYNC_PAGE_READ, both().await - before, 0);
 }
 
 /// The first copy at its pace, one request a run; in step, nothing; then a change and a deletion in the main account,

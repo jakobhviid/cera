@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::run::listed;
-use super::{OwnContacts, contacts, main_mark};
+use super::{FIRST_COPY_BATCH, FIRST_COPY_GAP, OwnContacts, contacts, main_mark};
 use crate::core::OpenAccount;
 use crate::mail::MailError;
 
@@ -129,6 +129,67 @@ impl Preview {
     }
 }
 
+/// "Five", "twelve", "40": a count in words up to twelve.
+fn count_word(count: usize) -> String {
+    const WORDS: [&str; 13] = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+    WORDS.get(count).map_or_else(|| count.to_string(), |word| (*word).to_owned())
+}
+
+/// How long `minutes` is, to five minutes below an hour and to a half hour from an hour on: "about 20 minutes", "about an hour", "about an
+/// hour and a half", "about 3 hours".
+fn about(minutes: u64) -> String {
+    if minutes < 60 {
+        return format!("about {} minutes", ((minutes + 2) / 5 * 5).max(5));
+    }
+    let halves = (minutes + 15) / 30;
+    let (hours, half) = (halves / 2, halves % 2 == 1);
+    match (hours, half) {
+        (1, false) => "about an hour".to_owned(),
+        (1, true) => "about an hour and a half".to_owned(),
+        (hours, false) if hours < 48 => format!("about {hours} hours"),
+        (hours, true) if hours < 48 => format!("about {hours} hours and a half"),
+        (hours, _) => format!("about {} days", (hours + 12) / 24),
+    }
+}
+
+impl Preview {
+    /// How long the first copy takes at its pace, said first: "Takes about an hour and a half". None when there is
+    /// nothing to copy.
+    pub fn pace_title(&self) -> Option<String> {
+        let requests = self.main.contacts.div_ceil(FIRST_COPY_BATCH);
+        (requests > 0).then(|| {
+            if requests == 1 {
+                "Takes a moment".to_owned()
+            } else {
+                let minutes = u64::try_from(requests).unwrap_or(u64::MAX).saturating_mul(FIRST_COPY_GAP.as_secs()) / 60;
+                format!("Takes {}", about(minutes))
+            }
+        })
+    }
+
+    /// The pace under it: "Five contacts a minute, nearest first. You will not see it: Cera shows Private's list".
+    pub fn pace_detail(&self) -> String {
+        let per_minute = FIRST_COPY_BATCH * 60 / usize::try_from(FIRST_COPY_GAP.as_secs()).unwrap_or(1).max(1);
+        let mut line = format!("{} a minute, nearest first. You will not see it: Cera shows {}'s list", capital(&format!("{} contacts", count_word(per_minute))), self.main.label);
+        if per_minute == 1 {
+            line = line.replacen("1 contacts", "1 contact", 1);
+        }
+        line
+    }
+
+    /// Both in one line, for a window that has one place for it: "Takes about an hour and a half; five contacts a
+    /// minute, nearest first".
+    pub fn pace_line(&self) -> Option<String> {
+        let per_minute = FIRST_COPY_BATCH * 60 / usize::try_from(FIRST_COPY_GAP.as_secs()).unwrap_or(1).max(1);
+        self.pace_title().map(|title| format!("{title}; {} contacts a minute, nearest first", count_word(per_minute)))
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
 /// What the bond of `main` (labelled `main_label`) and `follower` would do, from the stores alone.
 pub async fn preview(main: &OpenAccount, main_label: &str, follower: &OpenAccount, follower_label: &str) -> Result<Preview, MailError> {
     let mains = listed(main).await?;
@@ -187,6 +248,22 @@ mod tests {
         shown.pictures_to_fetch = 3;
         assert_eq!(shown.backup_line(), "Private and Work are backed up first, every contact with its picture (3 pictures fetched for it)");
         assert!(preview(400, 0).own_choices().is_empty(), "nothing to choose with none of its own");
+    }
+
+    #[test]
+    fn the_preview_says_how_long_the_first_copy_takes_at_its_pace() {
+        let title = |contacts| preview(contacts, 0).pace_title();
+        assert_eq!(title(0), None, "nothing to copy, nothing to wait for");
+        assert_eq!(title(7).as_deref(), Some("Takes a moment"), "one request");
+        assert_eq!(title(25).as_deref(), Some("Takes about 5 minutes"), "three requests, two minutes each");
+        assert_eq!(title(100).as_deref(), Some("Takes about 20 minutes"));
+        assert_eq!(title(400).as_deref(), Some("Takes about an hour and a half"), "forty requests, eighty minutes");
+        assert_eq!(title(300).as_deref(), Some("Takes about an hour"));
+        assert_eq!(title(1000).as_deref(), Some("Takes about 3 hours and a half"));
+        assert_eq!(title(20000).as_deref(), Some("Takes about 3 days"));
+        let shown = preview(400, 0);
+        assert_eq!(shown.pace_detail(), "Five contacts a minute, nearest first. You will not see it: Cera shows Private's list");
+        assert_eq!(shown.pace_line().as_deref(), Some("Takes about an hour and a half; five contacts a minute, nearest first"));
     }
 
     #[test]

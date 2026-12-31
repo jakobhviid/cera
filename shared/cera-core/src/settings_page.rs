@@ -524,7 +524,7 @@ pub fn login_offer_row() -> SettingsRow {
     }
 }
 
-/// Save Contacts In's control: "The Account in Use" and each account by its label, shown only with two or more
+/// Main Contacts Account's (Save Contacts In's) control: "The Account in Use" and each account by its label, shown only with two or more
 /// accounts (`crate::save_in::offered`).
 fn save_contacts_in_control(inputs: &Inputs<'_>) -> Option<Control> {
     let accounts: Vec<(String, String, bool)> =
@@ -794,7 +794,7 @@ mod tests {
     #[test]
     fn the_pages_are_gnomes_by_name_in_gnomes_order() {
         let titles: Vec<&str> = pages(Platform::Mac).into_iter().map(Page::title).collect();
-        assert_eq!(titles, ["Accounts", "General", "Appearance", "Notifications", "Mail", "Calendar", "Contacts", "Privacy and Security", "AI Agents"]);
+        assert_eq!(titles, ["Accounts", "General", "Appearance", "Notifications", "Mail", "Calendar", "Sync", "Privacy and Security", "AI Agents"]);
         let all = made(&Preferences::default(), &[account("u1", "Work", false)]);
         let heads: Vec<&str> = all.iter().filter(|row| row.head).map(|row| row.title.as_str()).collect();
         assert_eq!(heads, titles);
@@ -854,7 +854,7 @@ mod tests {
         rows(&Inputs { platform: Platform::Linux, preferences, login: None, accounts, agents_connected: 0, proton: true, hour: &hour, agent_command: None })
     }
 
-    /// Save Contacts In (Preferences, Contacts) shows with two accounts or more only, offers "The Account in Use" and
+    /// Main Contacts Account (Preferences, Sync) shows with two accounts or more only, offers "The Account in Use" and
     /// each account by its label, and a change of it is kept as the account's key (none for "The Account in Use").
     #[test]
     fn save_contacts_in_shows_with_two_accounts_and_is_kept_by_account() {
@@ -863,7 +863,7 @@ mod tests {
         let accounts = [account("u1", "Work", false), account("u2", "Private", false)];
         let two = made_on_linux(&Preferences::default(), &accounts);
         let row = two.iter().find(|row| row.key == "set:save-contacts-in").expect("the row");
-        assert_eq!((row.page.as_str(), row.group.as_str(), row.title.as_str()), ("contacts", "Saving", "Save Contacts In"));
+        assert_eq!((row.page.as_str(), row.group.as_str(), row.title.as_str()), ("sync", "Between Your Accounts", "Main Contacts Account"));
         let Control::Choice { options, selected } = &row.slots[0].control else { panic!("a choice") };
         assert_eq!(options.iter().map(|choice| choice.title.as_str()).collect::<Vec<_>>(), ["The Account in Use", "Work", "Private"]);
         assert_eq!(selected, "", "The Account in Use until one is chosen");
