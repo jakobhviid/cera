@@ -3557,7 +3557,7 @@ and drag and drop between the apps and out to others.
   one routing to Contacts (`Route::AddAddressTo`), whose window asks `ContactsRequest::AddAddress` for the contact's
   form with the address one more email (`ContactFields::with_email_added`, from the store; refused in GNOME's words
   where it is there).
-  **Go To over the Mail window** (MC, protocol 29) is `GoTo::OpenMail { text, view, day_first }`, `view` the list's
+  **Go To over the Mail window** (MC, protocol 31) is `GoTo::OpenMail { text, view, day_first }`, `view` the list's
   number on the wire. The connection keeps its lists in one `Lists` (each open mailbox, the place it lists and the
   rows selected in it), shared with its Go To session, so the core reads the selection itself rather than taking it
   from the app: the commands on it (`commands::rows` over `mailbox::context`), the open message's actions and sender,
