@@ -353,6 +353,16 @@ Each package is gated and merged alone; a beta after each wave.
     a note with the answer, the person's own reminders kept by an answer). *EV3d, The Calendar in Mail* merged 2026-12-31 (`cera_core::invite_names`, `notify::once`,
     the card kept in place while answered, the calendar's dark marks lifted to 3:1). Last, *E6, Busy Times* (Opus).
   - **The Mac:** *10D* after EV2b (the core's layout settled), *10E* after EV3.
+- **Linux batch 4, the events flow's and Mail's leftovers** (Sonnet, high; planned 2026-12-31, running): from "Found, to
+  fix": Mail's popovers moved to `popovers::unparent_when_closed` (the crash EV2a fixed for the calendar's); a new
+  event's kept copy failing to read for about 2 s (the null field in Proton's sync answer, guarded in the core and
+  recorded in "Using the SDK"); from EV3a, the pane's person rows opening the person popover and the calendar's
+  reminders read for a store saved before EV3a; from EV3b, Try Again on the card's refused answer, This Event | All
+  Events kept after a save, the held bar's words at 360 wide, the Delete key and an emptied pane; from EV3c, dragging an
+  invitation's copy to another calendar, and Reply with a Note opening with its note selected; from EV3d, the dark
+  style's leftovers (Vivid's fills, Mail's label dots, the label chips' text at 4.5:1 as text, Calendar Settings'
+  swatches). Left out on purpose: what an update changed on Mail's card and the Invitations list's overlaps (design
+  work, with E6 or a later events package).
 
 ## For the maintainer to check live, with the beta
 
