@@ -140,15 +140,19 @@ beta's notes are made from them; earlier subjects ("Mail: triage (step 3)") are 
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
 cargo clippy -p cera-meet --features meet --all-targets -- -D warnings
+cargo clippy -p cera-call --features engine --all-targets -- -D warnings
 cargo test --workspace
+cargo test -p cera-call --features engine
 ```
 
-`tools/agents/gate.sh` runs the four in the toolbox, under the machine's one gate lock, with the app's GTK tests under
+`tools/agents/gate.sh` runs the six in the toolbox, under the machine's one gate lock, with the app's GTK tests under
 a broadway display; `tools/agents/merge.sh` rebases, gates and fast-forwards `develop` (the `orchestrate` skill).
 
 The second clippy builds without the tests: the SDK's test features (`test-utils`) join the build only with them, so
 code that leans on one (`ApiConfig::default`) passes the first and breaks the real build. The third builds Proton
-Meet's core (`third_party/proton-meet/`), which nothing else in the workspace builds until a window links it.
+Meet's core (`third_party/proton-meet/`), which nothing else in the workspace builds until a window links it. The
+fourth and the last build and test Meet's call engine (`shared/cera-call`, webrtc-rs and libopus), kept out of the
+workspace's own build the same way (about 50 s more on a clean build, 6 s on an unchanged one).
 
 ## Picking up the work
 

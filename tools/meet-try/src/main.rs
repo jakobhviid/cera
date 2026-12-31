@@ -1,6 +1,7 @@
 //! `meet-try`: a lab account joins its own Personal room natively, on Proton's Meet core in Cera (`cera-meet`) and
-//! Vox Nubis's call engine, for MN1's live try (docs/design/meet-native-spike.md, "MN1"). For the lab's accounts
-//! alone, on `cera-dev`'s kept sessions; never a person's (AGENTS.md).
+//! Cera's call engine (`cera-call`, Vox Nubis's engine on LiveKit's signalling), for native Meet's live tries
+//! (docs/design/meet-native-spike.md, "MN1" and "MN3"). For the lab's accounts alone, on `cera-dev`'s kept sessions;
+//! never a person's (AGENTS.md).
 //!
 //! What it does, every request counted and listed at the end:
 //! 1. opens Cera's core on `cera-dev`'s stores and the account's kept session (Cera's own requests, by its guard);
@@ -9,14 +10,13 @@
 //! 3. reads the user and the upcoming meetings, where the Personal room is (`--stage api` stops here);
 //! 4. joins it as Meet's apps do: the link's password proved, the LiveKit token, the MLS group (`--stage join` stays
 //!    in the group alone for `--seconds`);
-//! 5. joins the LiveKit room (`--stage media`, the default): Vox's engine sends a test pattern and a tone, encrypted
-//!    with the epoch's key, and opens every frame others send;
+//! 5. joins the LiveKit room (`--stage media`, the default) as `cera_call::Room`: it sends a test pattern and a tone,
+//!    sealed with each epoch's key as the core gives it, and opens every frame others send;
 //! 6. leaves (LiveKit, then the MLS group) and ends the fork, always with `DELETE core/v4/auth?Child=1`.
 //!
 //! It stops at once when Meet's requests pass their limits (`cera_meet::Limits::JOIN`), and leaves cleanly.
 //!
-//! Build and run in the `cera` toolbox, from this folder (its own workspace, so webrtc-rs and Vox's engine stay out of
-//! Cera's lock; Vox Nubis beside Cera, `../vox-nubis`, as AGENTS.md has it):
+//! Build and run in the `cera` toolbox, from this folder (its own workspace, so the try stays out of Cera's lock):
 //!
 //! ```sh
 //! cargo run -- "Jane Doe" --video clip.ivf --audio tone.ogg --seconds 60
@@ -31,10 +31,9 @@
 //!   -application voip tone.ogg
 //! ```
 
-mod frames;
+mod call;
 #[path = "../../cera-dev/src/keyring.rs"]
 mod keyring;
-mod livekit;
 mod media;
 mod wire;
 
@@ -99,17 +98,6 @@ fn args() -> Result<Args, String> {
     }
     parsed.seconds = parsed.seconds.min(120);
     Ok(parsed)
-}
-
-/// Takes the token out of any URL in `text` (`access_token=...`), for an error that quotes an address.
-pub fn redact(text: &str) -> String {
-    match text.split_once("access_token=") {
-        Some((before, after)) => {
-            let rest = after.split_once('&').map_or("", |(_, rest)| rest);
-            format!("{before}access_token=...&{rest}")
-        }
-        None => text.to_owned(),
-    }
 }
 
 /// `cera-dev`'s stores, as it finds them.
@@ -212,18 +200,16 @@ async fn run(wire: wire::Wire) -> Result<(), String> {
         joined = true;
         let (group_key, epoch) = app.get_group_key().await.map_err(error)?;
         println!("Joined the MLS group at epoch {epoch}.");
-        let keys = Arc::new(livekit::Keys::default());
-        keys.install(frames::FrameKey::derive(&group_key, epoch)?);
-        drop(group_key);
-        let (handler_app, handler_keys) = (app.clone(), keys.clone());
+        // Each epoch's group key goes to the room as the core gives it; the room derives the frame key.
+        let (key_tx, key_rx) = tokio::sync::mpsc::unbounded_channel::<(String, u64)>();
+        let _ = key_tx.send((group_key, epoch));
+        let handler_app = app.clone();
         app.set_mls_group_update_handler(move |_room, _reason| {
-            let (app, keys) = (handler_app.clone(), handler_keys.clone());
+            let (app, keys) = (handler_app.clone(), key_tx.clone());
             Box::pin(async move {
-                if let Ok((group_key, epoch)) = app.get_group_key().await
-                    && let Ok(Ok(key)) = tokio::task::spawn_blocking(move || frames::FrameKey::derive(&group_key, epoch)).await
-                {
-                    println!("The MLS group moved to epoch {epoch}; its frame key is in.");
-                    keys.install(key);
+                if let Ok((group_key, epoch)) = app.get_group_key().await {
+                    println!("The MLS group moved to epoch {epoch}; its key goes to the room.");
+                    let _ = keys.send((group_key, epoch));
                 }
             })
         })
@@ -258,12 +244,15 @@ async fn run(wire: wire::Wire) -> Result<(), String> {
             return Ok(());
         }
         let read = |path: &Option<PathBuf>| path.as_ref().map(std::fs::read).transpose().map_err(error);
-        let media = livekit::Media {
-            video: read(&args.video)?.map(|bytes| media::ivf_frames(&bytes)).transpose()?.unwrap_or_default(),
+        let video = read(&args.video)?;
+        let video_size = video.as_deref().and_then(media::ivf_size).unwrap_or((640, 360));
+        let media = call::Media {
+            video: video.map(|bytes| media::ivf_frames(&bytes)).transpose()?.unwrap_or_default(),
             audio: read(&args.audio)?.map(|bytes| media::ogg_opus_packets(&bytes)).transpose()?.unwrap_or_default(),
+            video_size,
         };
         println!("Joining LiveKit's room; sending {} video frames and {} audio packets in a loop for {} s.", media.video.len(), media.audio.len(), args.seconds);
-        stats = Some(livekit::run(&info.websocket_url, &info.access_token, keys, media, args.seconds, stop).await?);
+        stats = Some(call::run(&info.websocket_url, &info.access_token, key_rx, media, args.seconds, stop).await?);
         Ok::<(), String>(())
     }
     .await;
@@ -293,7 +282,7 @@ async fn run(wire: wire::Wire) -> Result<(), String> {
     outcome
 }
 
-fn report(core: &Core, user_id: &str, requests: &Requests, wire: &wire::Wire, stats: Option<&livekit::Stats>) {
+fn report(core: &Core, user_id: &str, requests: &Requests, wire: &wire::Wire, stats: Option<&call::Report>) {
     println!("\n== Cera's own requests (its guard), by kind");
     for account in core.guard().accounts() {
         let label = if account == user_id { "the account" } else { "another key" };
@@ -311,6 +300,6 @@ fn report(core: &Core, user_id: &str, requests: &Requests, wire: &wire::Wire, st
         println!("  +{:>6} ms  {} {} {}", seen.after_ms, seen.method, seen.host, seen.path);
     }
     if let Some(stats) = stats {
-        println!("\n== LiveKit (one signalling WebSocket)\n  {stats:#?}");
+        println!("\n== LiveKit (cera_call::Room: one signalling WebSocket)\n  {stats:#?}");
     }
 }

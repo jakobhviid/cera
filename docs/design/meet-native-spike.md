@@ -285,3 +285,28 @@ chooses aws-lc-rs); LiveKit's ICE-lite server wants the client `active` in DTLS 
 (the try puts `a=setup:passive` in LiveKit's offer, for the engine's package to make a setting); the core's
 `JoinRequestChange` is private, so a waiting room's request is told by its name alone (the try admits at most two;
 the Personal room had no waiting room).
+
+## MN3: the call engine (2026-12-31)
+
+The second native package, on the branch `meet/mn3-call-engine`: `shared/cera-call`, Vox Nubis's `vox-call` at
+76c9a3d (its engine, codecs, audio and video, copied with their notice, `shared/cera-call/NOTICE.md`; Talk's runtime
+left out) joined to a LiveKit room of Cera's own (`cera_call::Room`; ARCHITECTURE.md, "Proton Meet natively"). The
+room is what Meet's layer (MN2) drives: keys in per epoch, this client's media and data out, the others' media opened
+and their data in, as events. Behind the feature `engine`, built and tested by two lines of the gate.
+
+**What the try's two open questions turned out to be:**
+- **The DTLS role.** webrtc-rs answers an offer that leaves the role open as the DTLS client, as browsers do, except
+  an ICE-lite offer, which it answers as the server; LiveKit's media server is ICE-lite and completes DTLS only as
+  the server. So the engine's answering role is a setting (`DtlsRole`), set to the client for LiveKit, which the
+  offer's `a=ice-lite` does not override; the offer is no longer edited.
+- **The 14 frames that did not open.** Not the key change: the try joined a video frame's RTP packets by timestamp
+  as they came, so a frame with a packet lost or reordered was opened broken. The room rebuilds frames with
+  webrtc-rs's sample builder, in order, and never opens one missing a packet (`cera_call::assemble`); what does not
+  open is counted by why (lost, no key yet, failed, malformed), so a sender ahead in a key change is told apart from a
+  broken frame.
+
+**Tested** on a fake LiveKit on loopback (`shared/cera-call/tests/room.rs`), the engine's own links standing in for
+the media server: one WebSocket and nothing else, the ICE-lite subscriber offer answered as the DTLS client, both
+tracks announced and published, one remote participant's microphone and camera on the one subscriber connection told
+by their IDs, frames opened both ways across a key change with none failing, a server-injected frame dropped, data
+packets both ways, muting and leaving told to LiveKit; and LiveKit ending the room.

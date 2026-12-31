@@ -760,6 +760,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "cera-call"
+version = "0.0.0"
+dependencies = [
+ "aes-gcm",
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "getrandom 0.3.4",
+ "livekit-protocol",
+ "nnnoiseless",
+ "opus",
+ "pbkdf2",
+ "prost",
+ "rtc",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-tungstenite",
+ "webrtc",
+ "zeroize",
+]
+
+[[package]]
 name = "cera-core"
 version = "0.0.0"
 dependencies = [
@@ -3234,7 +3262,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
- "rustls-native-certs",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -5159,27 +5186,16 @@ dependencies = [
 name = "meet-try"
 version = "0.0.0"
 dependencies = [
- "aes-gcm",
- "base64 0.22.1",
- "bytes",
+ "cera-call",
  "cera-core",
  "cera-meet",
- "futures-util",
  "getrandom 0.3.4",
- "livekit-protocol",
  "mail-muon",
- "pbkdf2",
- "prost",
- "rtc",
  "serde_json",
- "sha2 0.10.9",
- "talk-api",
  "tempfile",
  "tokio",
- "tokio-tungstenite 0.28.0",
  "tracing",
  "tracing-subscriber",
- "vox-call",
  "zeroize",
 ]
 
@@ -6982,7 +6998,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tls_codec",
  "tokio",
- "tokio-tungstenite 0.28.0",
+ "tokio-tungstenite",
  "tokio-tungstenite-wasm",
  "tracing",
  "tracing-subscriber",
@@ -7526,11 +7542,8 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
- "cookie",
- "cookie_store",
  "encoding_rs",
  "futures-core",
- "futures-util",
  "h2",
  "http",
  "http-body",
@@ -7542,13 +7555,11 @@ dependencies = [
  "js-sys",
  "log",
  "mime",
- "mime_guess",
  "native-tls",
  "percent-encoding",
  "pin-project-lite",
  "quinn",
  "rustls",
- "rustls-native-certs",
  "rustls-pki-types",
  "serde",
  "serde_json",
@@ -9033,26 +9044,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "talk-api"
-version = "0.0.0"
-dependencies = [
- "bytes",
- "futures-util",
- "reqwest 0.12.28",
- "rustls",
- "rustls-native-certs",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.18",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite 0.30.0",
- "url",
- "x509-parser 0.18.1",
-]
-
-[[package]]
 name = "tap"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9311,23 +9302,7 @@ dependencies = [
  "tokio",
  "tokio-native-tls",
  "tokio-rustls",
- "tungstenite 0.28.0",
-]
-
-[[package]]
-name = "tokio-tungstenite"
-version = "0.30.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
-dependencies = [
- "futures-util",
- "log",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tungstenite 0.30.0",
+ "tungstenite",
 ]
 
 [[package]]
@@ -9344,7 +9319,7 @@ dependencies = [
  "rustls",
  "thiserror 2.0.18",
  "tokio",
- "tokio-tungstenite 0.28.0",
+ "tokio-tungstenite",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -9555,24 +9530,6 @@ dependencies = [
  "sha1 0.10.6",
  "thiserror 2.0.18",
  "utf-8",
-]
-
-[[package]]
-name = "tungstenite"
-version = "0.30.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
-dependencies = [
- "bytes",
- "data-encoding",
- "http",
- "httparse",
- "log",
- "rand 0.10.3",
- "rustls",
- "rustls-pki-types",
- "sha1 0.11.0",
- "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -9810,23 +9767,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vox-call"
-version = "0.0.0"
-dependencies = [
- "async-trait",
- "bytes",
- "getrandom 0.3.4",
- "nnnoiseless",
- "opus",
- "rtc",
- "serde_json",
- "talk-api",
- "thiserror 2.0.18",
- "tokio",
- "webrtc",
-]
 
 [[package]]
 name = "walkdir"

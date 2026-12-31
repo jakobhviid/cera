@@ -556,7 +556,9 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | Proton Meet's core: its store (each user's record and encrypted keys) is plain SQLite, made with the core's own bundled SQLite, which cannot link beside Cera's SQLCipher | Patch `meet/0002` (third_party/README.md): Cera's SQLCipher, each store under a raw key (`App::new_with_store_key`). `cera_meet::Meet::open` takes the key and is made only after Cera's core is open, which starts SQLite once (`stores::ready`) |
 | Proton Meet's core: it sends the client identity `App::new` is given, and Proton's own tool joins as a Meet app (`meet-cli`: `macos-meet@0.0.1`) | The glue gives Cera's own (`cera_meet::Identity::cera`: `linux-mail-cera@<version>`, "Signing in", the client identity, and the user agent `Cera/<version> (linux)`). Meet's API and its MLS service accepted it in the live try (2026-12-31): the Personal room read, its link proved, the MLS group joined, LiveKit's token given |
 | Proton Meet's core: with it in the build, rustls has two crypto providers (Cera's aws-lc-rs through reqwest 0.13, the core's ring through reqwest 0.12), and the first TLS client made without naming one panics ("Could not automatically determine the process-level CryptoProvider"), after the fork was made and before it was taken (the live try's first run, 2026-12-31; that fork lapsed unused) | `cera_meet::Meet::open` installs aws-lc-rs as the process's provider before the core makes a client; one already installed is kept. Whatever links the core must open Meet through it |
-| *Open, LiveKit with Vox's engine:* LiveKit's media server is ICE-lite and offers each link `a=setup:actpass`, and needs the client to answer `active`; webrtc-rs answers `passive`, so the subscriber link never connects and LiveKit sends `Leave` (reason 14, ConnectionTimeout, action Resume) a third of a second after the publisher connects (the live try, 2026-12-31) | The try (`tools/meet-try`) gives the engine LiveKit's offer with `a=setup:passive` in place of `actpass`, so it answers `active`; both links then connect. The engine's package is to make it a setting of the engine (the DTLS role), not a change to the SDP |
+| LiveKit's media server, with Vox Nubis's engine on webrtc-rs: LiveKit's offers are ICE-lite (`a=ice-lite`) and leave the DTLS role open (`a=setup:actpass`), and the server completes DTLS only as the server; webrtc-rs answers an open role as the DTLS client (`active`) except when the offer is ICE-lite, which it answers as the server (`passive`, `rtc` 0.21's `create_answer`), so the subscriber link never connected and LiveKit sent `Leave` (reason 14, ConnectionTimeout) a third of a second after the publisher connected (MN1's live try, 2026-12-31) | The engine's answering DTLS role is a setting (`cera_call::engine::DtlsRole`, webrtc-rs's `with_answering_dtls_role`), and a LiveKit room sets it to the client (`RoomOptions::answering_dtls_role`), which an ICE-lite offer does not override; the offer is never edited (MN1's try put `a=setup:passive` in it). Tested: `an_ice_lite_offer_is_answered_by_the_dtls_role_set` (`passive` by webrtc-rs's own choice, `active` set), and the room against a fake LiveKit whose offers are ICE-lite (`shared/cera-call/tests/room.rs`) |
+| LiveKit's Rust signalling crate, `livekit-signaling`, asks LiveKit Cloud for its regions and the server for `rtc/validate` by itself, requests the person's use never makes | `cera_call::Room` speaks LiveKit's protobuf (`livekit-protocol`) over one WebSocket of its own to the URL and token Meet's API gives: one request a room (`RoomStats::websockets`, tested against the fake LiveKit). A dropped socket ends the room (`RoomEvent::Left`); nothing reconnects by itself, so no loop can ask again |
+| LiveKit's frame encryption on webrtc-rs: MN1's try joined a remote video frame's packets by timestamp as they came, so a frame with a packet lost or late was opened broken and counted as one that failed to open (14 in two minutes with Proton's web client, none of them under a key the try lacked) | Frames are rebuilt by webrtc-rs's sample builder in sequence order before they are opened (`cera_call::assemble`): one missing a packet is never opened, and the next is told it follows a loss, so the sender is asked for a keyframe. What does not open is counted by why (`RoomStats`: `frames_lost`, `no_key` for a sender ahead in a key change, `failed`, `malformed`); each epoch's key stays for opening after the next comes (`frames::KeyRing`). Tested: `a_frame_missing_a_packet_is_lost_not_failed`, `a_frame_before_its_key_is_told_apart`, and a key change in the room against the fake LiveKit with no frame failing |
 
 ### The request guard
 
@@ -2732,6 +2734,44 @@ rules over SSH). Built 2026-12-28 on GNOME: the Read and Interface groups; actin
   windows (going to a place, opening a message) waits on ROADMAP.md: it would start the window's own fetches.
 - **Flatpak impact:** none beyond the socket's place, the app's own runtime folder, which `flatpak run
   dev.hviid.Cera --mcp` reaches from its own sandbox; no permission is added, as nothing listens on the network.
+
+## Proton Meet natively
+
+Native Meet (ROADMAP.md, "Proton Meet inside Cera"; docs/design/meet-native-spike.md) is two crates no window links
+yet, each behind a feature the gate builds on its own lines (AGENTS.md, "The green gate"), so the rest of Cera's
+builds and tests never wait for them:
+- **`shared/cera-meet`** (feature `meet`): the glue between Cera's core and Proton's Meet core (third_party/README.md,
+  "proton-meet"): the core made for one account with Cera's identity, on a fork of the account's session always
+  ended with `Child=1`, every request counted and stopped past a limit (`Requests`).
+- **`shared/cera-call`** (feature `engine`): the call. Vox Nubis's engine, codecs and audio, copied
+  (`shared/cera-call/NOTICE.md`), joined to a LiveKit room as Meet's clients join it (`cera_call::Room`). The
+  meeting's state (joining, the lobby, the participants, chat) is Meet's layer's, which drives the room:
+  - *in:* each MLS epoch's group key as Meet's core gives it (`Room::set_group_key`; the frame key derived by
+    PBKDF2 on a blocking thread), this client's encoded Opus and video (`send_audio`, `send_video` with what the
+    encoder said of the frame), data packets (`send_data`: LiveKit's user packets on `_reliable` or `_lossy`),
+    muting (`set_muted`, told to LiveKit), leaving;
+  - *out:* `RoomEvent`s: joined, participants and their tracks as LiveKit says (names as given, for Meet's layer to
+    open), this client's tracks published, each remote track by its participant's and its own ID, its Opus packets
+    and video frames opened (`assemble::ReceivedFrame`, for a decoder: keyframe, after a loss), data, speakers, the
+    two connections' states, and the end, always last.
+  - *Frame encryption* (`cera_call::frames`, built without the feature too): LiveKit's as Meet uses it, AES-GCM-128
+    under a PBKDF2-SHA-256 key per epoch, the key index the epoch modulo 256, a few bytes of each frame clear (an
+    Opus packet's first, a VP8 keyframe's ten and a delta frame's three, none of VP9's), the IV and index in a
+    trailer. A frame is sealed after its encoder and before the payloader, never sent unsealed (none goes before the
+    first key), and opened after it is rebuilt and before its decoder; a frame the server injected (the join's
+    `sif_trailer`) is dropped. The VP9 payloader takes keyframe and size from the encoder, since a sealed VP9 frame
+    shows neither.
+  - *Signalling and connections:* LiveKit's protobuf over one WebSocket (protocol 16, `/rtc`), its TLS on aws-lc-rs
+    named (two rustls providers are linked once Meet's core is in); a publisher this client offers (its tracks
+    announced first, its data channels) and one subscriber LiveKit offers and renegotiates, carrying every remote
+    track, answered as the DTLS client; a keyframe asked of one remote track at most once a second.
+  - *Not yet:* simulcast (one layer is valid LiveKit), the audio level header LiveKit reads speakers from, a resume
+    after a dropped socket, screen share (a second video track on the publisher, MN6), and video encoding and
+    decoding, which is Vox Nubis's `video` module (libvpx), copied but not built until Meet's window brings libvpx
+    into the toolbox.
+- **Flatpak impact:** none yet (nothing is linked into the app). Once a window links the engine: no new permission
+  for the call itself (UDP and TCP to LiveKit's servers, the network Cera has), the camera, microphone and screen
+  through the portals MN6 adds, libopus built in, and libvpx from the GNOME runtime.
 
 ## Linux
 

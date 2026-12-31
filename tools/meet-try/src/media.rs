@@ -22,6 +22,13 @@ pub fn ivf_frames(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     Ok(frames)
 }
 
+/// The picture's size an IVF file's header gives.
+pub fn ivf_size(bytes: &[u8]) -> Option<(u16, u16)> {
+    let width = u16::from_le_bytes([*bytes.get(12)?, *bytes.get(13)?]);
+    let height = u16::from_le_bytes([*bytes.get(14)?, *bytes.get(15)?]);
+    Some((width, height))
+}
+
 /// The Opus packets of an Ogg Opus file, its two header packets left out.
 pub fn ogg_opus_packets(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut packets = Vec::new();

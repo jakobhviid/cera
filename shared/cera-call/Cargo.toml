@@ -1,0 +1,77 @@
+[package]
+name = "cera-call"
+description = "Cera's calls: Vox Nubis's call engine (webrtc-rs, Opus, VP8 and VP9) on LiveKit's signalling, with LiveKit's frame encryption, for Proton Meet"
+version.workspace = true
+# Vox Nubis's edition, so the copied files stay close to Vox Nubis's (NOTICE.md).
+edition = "2021"
+rust-version.workspace = true
+# The engine, codecs, audio and video are Vox Nubis's under MIT (NOTICE.md, THIRD-PARTY-NOTICES.md); the room, the
+# assembler and the frame encryption are Cera's.
+license = "AGPL-3.0-only AND MIT"
+publish = false
+
+# Without `engine` the crate is the frame encryption alone (`frames`), which needs no WebRTC, so the workspace's own
+# build and tests take it in a second. With it, the engine and the LiveKit room, built only by the gate's own lines
+# (tools/agents/gate.sh) until a window links it. `video` is Vox Nubis's libvpx (the system's libvpx-devel), which the
+# toolbox does not have yet: nothing builds it before Meet's window (MN4).
+[features]
+engine = [
+    "dep:webrtc",
+    "dep:rtc",
+    "dep:bytes",
+    "dep:async-trait",
+    "dep:tokio",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:nnnoiseless",
+    "dep:opus",
+    "dep:livekit-protocol",
+    "dep:prost",
+    "dep:tokio-tungstenite",
+    "dep:futures-util",
+    "dep:rustls",
+    "dep:rustls-native-certs",
+]
+video = ["engine", "dep:libvpx-native-sys"]
+# Google's audio processing module, linked from the system (Vox Nubis's feature of the same name).
+apm = ["engine", "dep:webrtc-audio-processing"]
+# The same, built from source, and its echo canceller's tuning (Vox Nubis's features of the same names).
+apm-bundled = ["apm", "webrtc-audio-processing/bundled"]
+aec3-config = ["apm-bundled", "webrtc-audio-processing/experimental-aec3-config"]
+
+[dependencies]
+# The frame encryption (frames.rs): AES-GCM-128 under a PBKDF2-SHA-256 key, as LiveKit's and Proton Meet's clients.
+# All already in Cera's lock, through Proton's SDK.
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+zeroize = "1"
+getrandom = "0.3"
+thiserror = { workspace = true }
+# The engine, as Vox Nubis's vox-call has it: WebRTC in Rust (ICE, DTLS-SRTP, RTP and RTCP).
+webrtc = { version = "0.21", optional = true }
+rtc = { version = "0.21", default-features = false, optional = true }
+bytes = { version = "1", optional = true }
+async-trait = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["net", "rt"], optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+# Noise suppression: RNNoise in pure Rust.
+nnnoiseless = { version = "0.5", default-features = false, optional = true }
+# Opus: the reference implementation (libopus), built from source.
+opus = { version = "0.4", optional = true }
+webrtc-audio-processing = { version = "2.1", optional = true }
+libvpx-native-sys = { version = "5", optional = true }
+# LiveKit's signalling: its protobuf messages (Apache-2.0) over one WebSocket of Cera's own, not LiveKit's
+# `livekit-signaling` crate, which asks LiveKit Cloud for its regions and the server for `rtc/validate` by itself.
+livekit-protocol = { version = "0.13", optional = true }
+prost = { version = "0.14", optional = true }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
+# The WebSocket's TLS on Cera's provider, named, never the process's default (two are linked once Meet's core is in).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
+rustls-native-certs = { version = "0.8", optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net"] }
