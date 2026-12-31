@@ -42,7 +42,7 @@ pub async fn run(
     let (room, mut events) = Room::connect(url, token, RoomOptions::default()).await.map_err(|why| why.to_string())?;
     let mut report = Report::default();
     let started = Instant::now();
-    let mut note = |report: &mut Report, line: String| report.timeline.push(format!("+{} ms {line}", started.elapsed().as_millis()));
+    let note = |report: &mut Report, line: String| report.timeline.push(format!("+{} ms {line}", started.elapsed().as_millis()));
     let mut audio_tick = tokio::time::interval(Duration::from_millis(20));
     let mut video_tick = tokio::time::interval(Duration::from_millis(1000 / 15));
     let mut second = tokio::time::interval(Duration::from_secs(1));

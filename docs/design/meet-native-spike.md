@@ -310,3 +310,27 @@ the media server: one WebSocket and nothing else, the ICE-lite subscriber offer 
 tracks announced and published, one remote participant's microphone and camera on the one subscriber connection told
 by their IDs, frames opened both ways across a key change with none failing, a server-injected frame dropped, data
 packets both ways, muting and leaving told to LiveKit; and LiveKit ending the room.
+
+**The live check** (2026-12-31, one run, `tools/meet-try` on `cera_call::Room`, `--seconds 150`): lab A joined its
+own Personal room natively as in MN1, and Proton's web client joined as a guest on `ind-cera-gnome-1` (Electron
+43.8.12, fake camera and microphone, under the VM's lock). Both links connected at once, the subscriber as the DTLS
+client with LiveKit's offer unedited; the web showed the native tile "Jane Doe (Cera)" decrypted with Meet's shield
+(review/cera/mn3-a.png), and its log said end-to-end encryption on for each and no frame it could not open. The
+group moved from epoch 1 to 2 as the web joined and the native key followed within 0.1 s. In the 89 s the web was
+there the native side opened 4426 audio and 1760 video frames of its tracks, with none lost, none without a key,
+none failed and no keyframe asked; it sent 6051 audio and 1794 video frames in its 120 s. A chat line typed in the
+web (mn3-b.png) reached the engine as one data packet (reading it is MN2's); the web showed the native participant
+leaving (mn3-c.png).
+
+Every request of the run:
+
+| Who | Requests |
+|---|---|
+| Cera's core, opening the account and its event loop for the run (its guard) | `GET core/v4/features` ×2, `GET feature/v2/frontend`, `POST data/v1/stats/multiple`, `GET core/v4/settings`, `GET mail/v4/settings`, `GET mail/v4/conversations`, `GET mail/v4/conversations/count`, `GET mail/v4/messages`, `GET mail/v4/messages/count`, `GET core/v6/events/{id}`, `mail/v6/events/{id}`, `contacts/v6/events/{id}` ×6 each: 28 (the mail reads are the core's own refresh of a store last opened hours before) |
+| The try, on the account's session | `POST auth/v4/sessions/forks`: 1 |
+| Meet's core through muon | the same 9 as MN1's run, `DELETE core/v4/auth?Child=1` last; the wire list and the observer's agree |
+| Meet's core to the MLS service | `POST v1/session`, `GET .well-known/cks`, `GET v1/groupInfo`, `POST v1/groupInfo`, the MLS WebSocket: 5 |
+| `cera_call::Room` | LiveKit's signalling WebSocket: 1 (then ICE and media, no HTTP) |
+
+The web guest made 41 in about two and a half minutes, `GET meet/api/v1/groupInfo` ×11 among them. Lab A's own
+session stayed signed in; the VM's Electron and the link were removed after.
