@@ -115,15 +115,13 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   that is more than one place.
 - **Save Contacts In's chosen account winning over the account met** has no core test yet (unit tests cover the
   order); `FakeProton::with_user` (S1) now gives each fake its own user id, so one can be written.
-- **Flaky under load on the Mac:** `public_key::a_from_change_keeps_the_drafts_choice` failed once in
-  `mac/build-rust.sh test` and passes alone (3 of 3).
-- **Flaky under a loaded gate:** `guard::a_bodys_remote_pictures_are_fetched_once_a_run` and
-  `guard::the_trays_menu_with_several_accounts_asks_nothing` (found with 10B).
+- **The SDK's tracker pass can ask Proton's proxy twice for one message** (found with the unsteady-tests round 2,
+  2026-12-31): an `open` that overlaps a pass not yet written as checked (`Privacy::checked`) starts a second, which
+  asks about every picture again (`DryRun=1`, 2 more a picture). A trap of the SDK's where Cera meets it (AGENTS.md):
+  coalesce the passes per message in `cera-core`, with a budget test on the fake opening a body twice at once. Rides
+  with the next package in the core's bodies and pictures.
 - **The SDK's `get_attachment` fails in the Mac core's sandbox** ("Operation not permitted"), cause not found; it
   matters for any Mac path that still opens files through the disk (found with 10B).
-- **Flaky under a loaded gate:** `scale::a_row_that_changed_is_read_alone_and_put_in_its_place` and
-  `senders::a_chosen_account_that_is_not_open_leaves_the_photos_order_and_asks_nothing` (both pass alone; found with
-  EV2a).
 - **From EV3c (the invitee, merged 2026-12-31):** Mail's invitation card does not say what an update changed, and the
   Invitations list does not show overlaps (design work, with E6 or a later events package); the Mac does not use
   `EventDragged` yet, so its invitation-copy drag needs the core's rule (`drag::event_onto`, `own_copy`; with 10G2).
@@ -1943,6 +1941,12 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the
 `orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
 
+- **To watch:** other tests in `guard.rs` take a `settled_count` baseline right after sign-in and a listing, before
+  the event loops' first polls and the bodies' prefetch have come; under load those land late and count against
+  the test (round 2, 2026-12-31, fixed four this way). A test that fails so is fixed with
+  `FakeProton::waits_for_first_polls` and `views::bodies_asked` before its baseline.
+- `guard::the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes` failed its count once in a merge
+  gate (2026-12-31, round 2's merge, on a tree that did not touch it; guard.rs:413); likely the baseline race above.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
   time (`RUST_BACKTRACE=1`).
