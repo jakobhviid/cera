@@ -360,8 +360,9 @@ it off once it is checked.
 - **A note with an answer** (EV3c): one written in Proton's web calendar shows in Cera, and one sent from Cera shows
   on the web (the lab's accounts show it between themselves only).
 - **Snooze's Custom…** (1B) and **Schedule Send's Custom…**: times picked on a paid plan, on GNOME and the Mac (10C).
-  With TT1 and TT2: a typed Snooze time (`fri 14:30`, `2 timer`, `3 days at 10`) sent on a paid plan comes back at
-  that minute.
+  Typed times (TT1, TT2): a typed Snooze time (`fri 14:30`, `2 timer`, `3 days at 10`) sent on a paid plan comes
+  back at that minute, and GNOME's Snooze and Schedule Send Custom… dialogs with a typed time (the lab's free
+  accounts reach Expiration's only).
 - **Contact groups** (4B, built on GNOME): New Group…, Rename… and Delete Group…; Add to Group… for several contacts
   and its Undo; a contact dropped on a group; the card's Add to Group and Remove from Group; a merge of contacts in
   groups keeping them. Each is tested against the fake Proton only, the lab accounts being free. The Mac's (10F and
@@ -827,10 +828,10 @@ times listed, and what is typed in its field is read as a time, English and Dani
 keyboard alone. Two packages, as the maintainer asked ("very small tasks that dont deserve an entire LLM run each"):
 - **TT1** merged 2026-12-30 (`cera_calendar::typed`, `cera_core::times`, `snoozing::Level`, wire protocol 16's
   `GoTo::OpenSnooze`, `cera-dev typed`; the doc's "What TT1 built").
-- **TT2, typed times on GNOME** (Sonnet, after TT1): Snooze's level drawn from the core, the Custom… dialogs' typed
-  field for Snooze, Schedule Send and Expiration, Schedule Send held to 90 days as Proton's web client is (no upper
-  limit now), the Calendar's date mode, `snooze fri 14` at Go To's top level; `snoozing::read_time` retired with GNOME
-  drawing `snoozing::Level`, so `tomorrow` shows once on GNOME too; `Picking` folded into `times::Purpose`.
+- **TT2** merged 2026-12-31 (GNOME's Snooze drawn from `snoozing::Level`, `time_dialog.rs` with the typed field for
+  Snooze, Schedule Send and Expiration, Schedule Send held to 90 days, the Calendar's date mode, `snooze fri 14` at Go
+  To's top level, `Picking` folded into `times::Purpose`). Left: the composer's Custom… dialogs start the week on
+  Monday, having no week-start setting of their own; they are to follow the Calendar's.
 - **The Mac** draws the same level in its pickers package (10A's "the pickers' destinations"): a cera-client call for
   `GoTo::OpenSnooze`, the Snooze picker drawing its rows and dimmed line, and Custom… once the Mac has the dialog.
 

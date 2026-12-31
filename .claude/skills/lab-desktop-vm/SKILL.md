@@ -200,3 +200,5 @@ takes it all away after.
   `run-in-session.sh find /usr/share/icons/Adwaita -name '*name*'`.
 - **Never Sign Out of a lab account from a host that shares its session:** the VM's session is its own, so signing
   out there ends only it.
+- **The first synthetic click on a toast's button can be dropped** (TT2, 2026-12-31: an Undo click did nothing). Check
+  that the toast closed and the change went back, or use the key (Ctrl+Z) instead.
