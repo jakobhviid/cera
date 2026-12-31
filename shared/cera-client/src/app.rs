@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, Tint};
+use cera_wire::calendar::{TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, Tint};
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -108,6 +108,7 @@ pub struct PeriodRow {
     pub cells: Vec<DayCell>,
     pub lines: Vec<String>,
     pub top: u32,
+    pub height: u32,
     pub soft: Vec<Tint>,
 }
 
@@ -560,6 +561,12 @@ pub struct Tint {
     pub hover: u32,
     pub past_fill: u32,
     pub past_hover: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct TileFont {
+    pub title: u32,
+    pub time: u32,
 }
 
 #[uniffi::remote(Record)]
@@ -1652,7 +1659,7 @@ pub enum ViewKind {
     CalendarSidebar,
     /// A period of the Calendar window laid out: `view` holding `date` (`YYYY-MM-DD`), the mini month at `mini`'s
     /// month, an hour `hour` points tall, Month's weeks `rows` lines of bars.
-    CalendarPeriod { view: CalendarView, date: String, mini: String, hour: u32, month: MonthRoom },
+    CalendarPeriod { view: CalendarView, date: String, mini: String, hour: u32, month: MonthRoom, font: TileFont },
     /// Search Events' finds for the line `find`, from the store.
     CalendarSearch { find: String },
 }
@@ -1670,7 +1677,7 @@ impl From<ViewKind> for View {
             ViewKind::Contacts { place, find, order, style } => Self::Contacts { place, find, order, style },
             ViewKind::Card { key } => Self::Card { key },
             ViewKind::CalendarSidebar => Self::CalendarSidebar,
-            ViewKind::CalendarPeriod { view, date, mini, hour, month } => Self::CalendarPeriod { view, date, mini, hour, month },
+            ViewKind::CalendarPeriod { view, date, mini, hour, month, font } => Self::CalendarPeriod { view, date, mini, hour, month, font },
             ViewKind::CalendarSearch { find } => Self::CalendarSearch { find },
         }
     }
@@ -2362,6 +2369,45 @@ pub fn focus_accounts_command() -> String {
 #[uniffi::export]
 pub fn shortcuts_words() -> ShortcutsWords {
     ShortcutsWords { search: crate::words::SEARCH_SHORTCUTS.to_owned(), space: crate::words::SPACE.to_owned() }
+}
+
+/// What a pinch on the time grid has made (`cera_wire::zoom::pinch_command`): the command to send, if the pinch has
+/// passed a step, and the scale left to count from.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Pinch {
+    pub command: Option<String>,
+    pub rest: f64,
+}
+
+/// The time grid's zoom sums (`cera_wire::zoom`, which GNOME's grid calls through `cera_core::calendar_zoom`): the
+/// height the 24 hours need for `hours` shown in a viewport `viewport` tall, so the day always ends at the foot.
+#[uniffi::export]
+pub fn calendar_grid_height(viewport: f64, hours: i32) -> i32 {
+    cera_wire::zoom::grid_height(viewport, hours)
+}
+
+/// The scroll that keeps the hour `anchor` pixels down the viewport (none: the hour at the top, or the foot of the day
+/// if it was at the foot) where it is when the grid's height goes from `old` to `new`.
+#[uniffi::export]
+pub fn calendar_scroll_after_zoom(old: f64, new: f64, value: f64, anchor: Option<f64>, page: f64) -> f64 {
+    match anchor {
+        Some(anchor) => cera_wire::zoom::anchored_scroll(old, new, value, anchor.clamp(0.0, page), page),
+        None => cera_wire::zoom::resized_scroll(old, new, value, page),
+    }
+}
+
+/// The scroll a grid `grid_height` tall opens at: the whole hour before now on a period holding today (`now_hour`),
+/// never before Day Starts, with its label whole.
+#[uniffi::export]
+pub fn calendar_opening_scroll(now_hour: Option<i32>, day_starts: i32, grid_height: f64) -> f64 {
+    cera_wire::zoom::opening_scroll(cera_wire::zoom::opening_hour(now_hour, day_starts), grid_height)
+}
+
+/// What a pinch of `scale` does (`cera_wire::zoom::pinch_command`).
+#[uniffi::export]
+pub fn calendar_pinch(scale: f64) -> Pinch {
+    let (command, rest) = cera_wire::zoom::pinch_command(scale);
+    Pinch { command: command.map(str::to_owned), rest }
 }
 
 /// The longest file an import reads, in bytes: the app sends the bytes of no longer one (the core says so in its words).

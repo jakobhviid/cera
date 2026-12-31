@@ -937,6 +937,7 @@ dependencies = [
 name = "cera-bridge"
 version = "0.0.0"
 dependencies = [
+ "cera-calendar",
  "cera-core",
  "cera-wire",
  "jiff",

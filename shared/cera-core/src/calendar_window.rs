@@ -98,22 +98,22 @@ pub fn event_spoken(occurrence: &EventOccurrence, calendar: &str, zone: &TimeZon
 
 /// What a screen reader says for a day's head or Month's number: its whole name, and "today" on today.
 #[must_use]
-pub fn day_spoken(date: Date, today: Date) -> String {
-    let name = date.strftime("%A %-d %B").to_string();
+pub fn day_spoken(date: Date, today: Date, names: &DateNames) -> String {
+    let name = names.day_in_full(date, false);
     if date == today { format!("{name}, today") } else { name }
 }
 
 /// A day's head's tooltip and what choosing it does: "Show Monday 28 December".
 #[must_use]
-pub fn show_day_words(date: Date) -> String {
-    date.strftime("Show %A %-d %B").to_string()
+pub fn show_day_words(date: Date, names: &DateNames) -> String {
+    format!("Show {}", names.day_in_full(date, false))
 }
 
 /// What a screen reader says for a count of events that do not fit, drawn "+3" or "3 more".
 #[must_use]
-pub fn more_spoken(date: Date, count: usize) -> String {
+pub fn more_spoken(date: Date, count: usize, names: &DateNames) -> String {
     let events = if count == 1 { "event" } else { "events" };
-    format!("{count} more {events} on {}", date.strftime("%A %-d %B"))
+    format!("{count} more {events} on {}", names.day_in_full(date, false))
 }
 
 /// A zone's city as the grid's head names it: "America/New_York" as "New York".
@@ -316,6 +316,10 @@ pub struct Look<'a> {
     pub secondary: Option<(String, TimeZone)>,
     /// The time grid's shortest tile, in minutes (`calendar_zoom::least_minutes`).
     pub least: Minutes,
+    /// The height of an hour of the time grid as the app draws it, and of a line of a tile's title and of its time
+    /// (`calendar_zoom::tile_lines`): each tile's height and lines are the core's.
+    pub hour: f64,
+    pub font: (f64, f64),
     /// The room Month's weeks have for bars and dot rows, in the app's unit (`view::lay_out_month`).
     pub month: view::MonthSizes,
     /// The banner's words, Proton out of reach.
@@ -397,11 +401,17 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
         When::Timed { start, .. } => Some((look.clock)(start.with_time_zone(look.zone.clone()).time())),
         When::AllDay { .. } => None,
     };
+    // A Maybe is marked by more than its colour: "?" before its time (before the title, where it has no time).
+    let maybe = maybe(occurrence);
+    let marked = |words: String| if maybe { cera_calendar::invitee::maybe_time(&words) } else { words };
+    let (start_words, detail) = (start_words.map(marked), marked(when_text(&occurrence.occurrence.when, look.zone, look.clock)));
+    let title = title_words(&occurrence.summary);
+    let title = if start_words.is_none() { marked(title) } else { title };
     PeriodRow {
         key,
         kind: "event".into(),
-        title: title_words(&occurrence.summary),
-        detail: Some(when_text(&occurrence.occurrence.when, look.zone, look.clock)),
+        title,
+        detail: Some(detail),
         spoken: event_spoken(occurrence, &item.calendar.name, look.zone, look.clock),
         date: Some(iso(crate::calendar::found::first_day(&occurrence.occurrence.when, look.zone))),
         colour: Some(item.calendar.color.clone()),
@@ -409,7 +419,17 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
         area: area.into(),
         start_words,
         lines: card_lines(item, look.zone, look.clock),
-        soft: soft_tints(&item.calendar.color),
+        soft: {
+            let mut soft = soft_tints(&item.calendar.color);
+            if maybe {
+                // A Maybe is filled at half the tint (`invitee::MAYBE_FILL`).
+                for tint in &mut soft {
+                    tint.fill = (f64::from(tint.fill) * cera_calendar::invitee::MAYBE_FILL).round() as u32;
+                    tint.hover = (f64::from(tint.hover) * cera_calendar::invitee::MAYBE_FILL).round() as u32;
+                }
+            }
+            soft
+        },
         ..PeriodRow::default()
     }
 }
@@ -474,7 +494,7 @@ fn head_row(look: &Look<'_>) -> PeriodRow {
     if look.week_numbers {
         states.push("week-numbers".to_owned());
     }
-    let title = period.title(look.week_numbers);
+    let title = period.title(look.week_numbers, look.names);
     PeriodRow {
         key: "head".into(),
         kind: "head".into(),
@@ -488,9 +508,22 @@ fn head_row(look: &Look<'_>) -> PeriodRow {
         end: i32::from(look.day_hours.1) * 60,
         count: u32::try_from(crate::calendar_zoom::snap(look.hours)).unwrap_or(12),
         labels: vec![iso(period.step(false)), iso(period.step(true)), iso(look.today)],
+        lines: zoom_words(look),
         ..PeriodRow::default()
     }
 }
+
+/// The View menu's three zoom items as the table words them for the hours shown ("Zoom In to 10 Hours", "Zoom Out to
+/// 16 Hours", "Reset Zoom to 12 Hours"), in that order; an item that would do nothing (the fewest hours shown, the
+/// whole day, the first choice) or a view with no hours is left empty, and its menu item dimmed.
+fn zoom_words(look: &Look<'_>) -> Vec<String> {
+    let hours = matches!(look.period.view, View::Day | View::Week).then(|| crate::calendar_zoom::snap(look.hours));
+    let context = crate::calendar_commands::Context { view: look.period.view, hours, ..crate::calendar_commands::Context::default() };
+    ZOOM_COMMANDS.iter().map(|name| crate::calendar_commands::definition(name).and_then(|definition| (definition.title)(&context)).unwrap_or_default()).collect()
+}
+
+/// The commands that zoom the hours, in the order the head's `lines` word them.
+pub const ZOOM_COMMANDS: [&str; 3] = ["zoom-in", "zoom-out", "zoom-reset"];
 
 /// The mini month: its title, weekday letters and 42 days, marked for the period shown, dotted where an event is.
 fn mini_row(look: &Look<'_>, events: &[cera_calendar::layout::Event]) -> PeriodRow {
@@ -524,7 +557,7 @@ fn mini_row(look: &Look<'_>, events: &[cera_calendar::layout::Event]) -> PeriodR
             if busy.get(usize::try_from(at).unwrap_or(0)).copied().unwrap_or(false) {
                 states.push("dot".to_owned());
             }
-            DayCell { date: iso(date), number: date.day().to_string(), states, heat: 0, spoken: mini_day_name(date, look.today, mark) }
+            DayCell { date: iso(date), number: date.day().to_string(), states, heat: 0, spoken: mini_day_name(date, look.today, mark, look.names) }
         })
         .collect();
     let labels = (0..7).map(|at| look.names.short_weekdays[usize::from(mini.day(at).weekday().to_monday_zero_offset().unsigned_abs())].chars().take(2).collect()).collect();
@@ -593,11 +626,11 @@ fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::E
             kind: "day".into(),
             title: look.names.short_weekdays[usize::from(date.weekday().to_monday_zero_offset().unsigned_abs())].clone(),
             detail: Some(date.day().to_string()),
-            spoken: day_spoken(date, look.today),
+            spoken: day_spoken(date, look.today, look.names),
             date: Some(iso(date)),
             states,
             day: u32::try_from(index).unwrap_or(0),
-            labels: vec![show_day_words(date)],
+            labels: vec![show_day_words(date, look.names)],
             ..PeriodRow::default()
         });
     }
@@ -621,7 +654,7 @@ fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::E
                     kind: "more".into(),
                     area: "all-day".into(),
                     title: format!("{count} more"),
-                    spoken: more_spoken(date, count),
+                    spoken: more_spoken(date, count, look.names),
                     date: Some(iso(date)),
                     day: u32::try_from(day).unwrap_or(0),
                     row: u32::try_from(view::ALL_DAY_ROWS).unwrap_or(3),
@@ -642,6 +675,12 @@ fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::E
         tile.width = fraction(block.width);
         tile.depth = u32::try_from(block.depth).unwrap_or(0);
         tile.covered_from = block.covered_from.map(minutes);
+        let height = crate::calendar_zoom::event_height(block.end - block.start, look.hour);
+        tile.height = u32::try_from(height).unwrap_or(0);
+        tile.line = match crate::calendar_zoom::tile_lines(f64::from(height), look.font.0, look.font.1) {
+            crate::calendar_zoom::TileLines::One => 0,
+            crate::calendar_zoom::TileLines::Wrapped { title } => u32::try_from(title).unwrap_or(u32::MAX),
+        };
         rows.push(tile);
     }
     for (at, more) in laid.more.iter().enumerate() {
@@ -651,7 +690,7 @@ fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::E
             kind: "more".into(),
             area: "grid".into(),
             title: format!("+{}", more.count),
-            spoken: more_spoken(date, more.count),
+            spoken: more_spoken(date, more.count, look.names),
             date: Some(iso(date)),
             day: u32::try_from(more.day).unwrap_or(0),
             start: minutes(more.start),
@@ -681,12 +720,12 @@ fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::
             kind: "day".into(),
             title: date.day().to_string(),
             detail: (index < 7).then(|| look.names.short_weekdays[usize::from(date.weekday().to_monday_zero_offset().unsigned_abs())].clone()),
-            spoken: day_spoken(date, look.today),
+            spoken: day_spoken(date, look.today, look.names),
             date: Some(iso(date)),
             states,
             row: u32::try_from(index / 7).unwrap_or(0),
             day: u32::try_from(index % 7).unwrap_or(0),
-            labels: vec![show_day_words(date)],
+            labels: vec![show_day_words(date, look.names)],
             ..PeriodRow::default()
         });
     }
@@ -730,7 +769,7 @@ fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::
                         kind: "more".into(),
                         area: "month".into(),
                         title: format!("{count} more"),
-                        spoken: more_spoken(date, count),
+                        spoken: more_spoken(date, count, look.names),
                         date: Some(iso(date)),
                         row: week_row,
                         day: u32::try_from(day).unwrap_or(0),
@@ -759,7 +798,7 @@ fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::
                     kind: "more".into(),
                     area: "dot".into(),
                     title: format!("{} more", dots.more),
-                    spoken: more_spoken(date, dots.more),
+                    spoken: more_spoken(date, dots.more, look.names),
                     date: Some(iso(date)),
                     row: week_row,
                     day: u32::try_from(day).unwrap_or(0),
@@ -793,7 +832,7 @@ fn year_rows(look: &Look<'_>, events: &[cera_calendar::layout::Event], rows: &mu
                     1 => "1 event".to_owned(),
                     count => format!("{count} events"),
                 };
-                DayCell { date: iso(date), number: date.day().to_string(), states, heat: view::heat(count), spoken: format!("{}, {events}", date.strftime("%A %-d %B %Y")) }
+                DayCell { date: iso(date), number: date.day().to_string(), states, heat: view::heat(count), spoken: format!("{}, {events}", look.names.day_in_full(date, true)) }
             })
             .collect();
         let mut states = Vec::new();
@@ -829,15 +868,13 @@ pub const SEARCH_LIMIT: usize = 200;
 
 /// A found day's heading: "Today", "Tomorrow" or the day with its weekday, its year only when it is not this one.
 #[must_use]
-pub fn search_day_name(date: Date, today: Date) -> String {
+pub fn search_day_name(date: Date, today: Date, names: &DateNames) -> String {
     if date == today {
         "Today".to_owned()
     } else if Some(date) == today.tomorrow().ok() {
         "Tomorrow".to_owned()
-    } else if date.year() == today.year() {
-        date.strftime("%A %-d %B").to_string()
     } else {
-        date.strftime("%A %-d %B %Y").to_string()
+        names.day_in_full(date, date.year() != today.year())
     }
 }
 
@@ -851,14 +888,15 @@ pub fn search_more(left_out: usize) -> String {
 /// What was searched, and what was not: every event once the shown calendars are whole, else how far the fill has
 /// come, else the weeks already looked at (`span`); Proton cannot search events on its server.
 #[must_use]
-pub fn search_scope(filled: &crate::calendar::Filled, span: Option<(&jiff::Zoned, &jiff::Zoned)>) -> String {
+pub fn search_scope(filled: &crate::calendar::Filled, span: Option<(&jiff::Zoned, &jiff::Zoned)>, names: &DateNames) -> String {
     const PROTON: &str = "Proton cannot search calendar events on its server, as they are encrypted.";
     if let Some(says) = filled.says() {
         return format!("{says} {PROTON}");
     }
     match span {
         Some((from, to)) => {
-            let (from, to) = (from.strftime("%B %Y").to_string(), to.strftime("%B %Y").to_string());
+            let month = |at: &jiff::Zoned| format!("{} {}", names.month(at.date()), at.year());
+            let (from, to) = (month(from), month(to));
             let weeks = if from == to { from } else { format!("{from} to {to}") };
             format!("Searching the weeks already loaded, {weeks}, while every event is brought onto this computer. {PROTON}")
         }
@@ -900,7 +938,7 @@ pub struct Searched<'a> {
 /// what the limit left out (`more`) and what was searched (`scope`). The items are in time order. No request: the
 /// store alone is read.
 #[must_use]
-pub fn search_rows(searched: Option<&Searched<'_>>, find: &str, today: Date, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Vec<PeriodRow> {
+pub fn search_rows(searched: Option<&Searched<'_>>, find: &str, today: Date, zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> Vec<PeriodRow> {
     let note = |title: &str, detail: Option<String>| PeriodRow {
         key: "note".into(),
         kind: "note".into(),
@@ -910,7 +948,7 @@ pub fn search_rows(searched: Option<&Searched<'_>>, find: &str, today: Date, zon
         ..PeriodRow::default()
     };
     let Some(searched) = searched else { return vec![note(SEARCH_READING, None)] };
-    let scope = search_scope(searched.filled, searched.span);
+    let scope = search_scope(searched.filled, searched.span, names);
     let Some(query) = cera_calendar::search::Query::new(find) else { return vec![note(SEARCH_TITLE, Some(scope))] };
     let finds: Vec<&Item> = searched
         .items
@@ -935,7 +973,7 @@ pub fn search_rows(searched: Option<&Searched<'_>>, find: &str, today: Date, zon
             rows.push(PeriodRow { key: format!("section:{heading}"), kind: "section".into(), title: heading.to_owned(), spoken: heading.to_owned(), ..PeriodRow::default() });
         }
         for (date, at) in groups {
-            let name = search_day_name(*date, today);
+            let name = search_day_name(*date, today, names);
             let states = if *date == today { vec!["today".to_owned()] } else { Vec::new() };
             rows.push(PeriodRow { key: format!("day:{date}"), kind: "day".into(), spoken: name.clone(), title: name, date: Some(iso(*date)), states, ..PeriodRow::default() });
             for at in at {
@@ -1049,6 +1087,8 @@ mod tests {
             week_numbers: true,
             secondary: None,
             least: 15,
+            hour: 48.0,
+            font: (13.0, 12.0),
             month: view::MonthSizes { room: 100.0, bar: 22.0, dot: 16.0 },
             held: None,
             hidden: 0,
@@ -1135,6 +1175,54 @@ mod tests {
         assert!(hours.secondary.is_empty());
     }
 
+    /// A tile's height and the lines of title it holds are the core's, from the hour the app draws and its fonts: never
+    /// shorter than 20 points, one line with the start under 36, and wrapped over the lines it holds above that.
+    #[test]
+    fn a_tile_is_never_shorter_than_a_readable_line_and_holds_the_lines_the_core_counts() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let monday = date(2026, 12, 28);
+        let items = vec![
+            timed("Short", &zone, monday, (9, 0), (9, 15)),
+            timed("Half", &zone, monday, (10, 0), (10, 30)),
+            timed("Long", &zone, monday, (12, 0), (15, 0)),
+        ];
+        let tile = |rows: &[PeriodRow], title: &str| rows.iter().find(|row| row.title == title).map(|row| (row.height, row.line)).expect("a tile");
+        // 48 points an hour (the look's): a quarter is 12 points, which the 20 point least raises.
+        let rows = period_rows(&look(View::Week, monday, &zone, &names), &items);
+        assert_eq!(tile(&rows, "Short"), (20, 0), "a short event keeps its title readable on one line");
+        assert_eq!(tile(&rows, "Half"), (22, 0), "half an hour at 48 points an hour is 24 less the gap, under 36: one line");
+        let (height, lines) = tile(&rows, "Long");
+        assert_eq!(height, 142);
+        assert_eq!(lines, 9, "three hours hold nine lines of 13 points under the 12 point time and its padding");
+        // Zoomed in to 120 points an hour: the half hour has 58 points, so the title may wrap.
+        let mut zoomed = look(View::Week, monday, &zone, &names);
+        zoomed.hour = 120.0;
+        let rows = period_rows(&zoomed, &items);
+        assert_eq!(tile(&rows, "Half"), (58, 3));
+        // An app that gave no fonts counts every tile one line.
+        let mut bare = look(View::Week, monday, &zone, &names);
+        bare.font = (0.0, 0.0);
+        assert_eq!(tile(&period_rows(&bare, &items), "Long").1, 0);
+    }
+
+    /// The View menu's zoom words for the hours shown, and none where the view has no hours.
+    #[test]
+    fn the_head_words_the_zoom_menu_for_the_hours_shown() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let monday = date(2026, 12, 28);
+        let mut week = look(View::Week, monday, &zone, &names);
+        assert_eq!(period_rows(&week, &[])[0].lines, ["Zoom In to 10 Hours", "Zoom Out to 16 Hours", ""]);
+        week.hours = 24;
+        assert_eq!(period_rows(&week, &[])[0].lines, ["Zoom In to 20 Hours", "", "Reset Zoom to 12 Hours"], "the whole day: nothing further out");
+        week.hours = 4;
+        assert_eq!(period_rows(&week, &[])[0].lines, ["", "Zoom Out to 5 Hours", "Reset Zoom to 12 Hours"]);
+        for view in [View::Month, View::Year] {
+            assert_eq!(period_rows(&look(view, monday, &zone, &names), &[])[0].lines, ["", "", ""], "{view:?} has no hours");
+        }
+    }
+
     #[test]
     fn a_secondary_zone_names_both_cities_and_reads_each_hour_on_the_first_day() {
         let zone = TimeZone::get("Europe/Copenhagen").expect("Copenhagen");
@@ -1203,6 +1291,25 @@ mod tests {
         assert_eq!((more.title.as_str(), more.count), ("1 more", 1));
     }
 
+    /// A Maybe's tile says "?" before its time, as GNOME's tile does (`invitee::maybe_time`), and a Yes's does not.
+    #[test]
+    fn a_maybe_tile_has_its_mark_before_its_time() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let monday = date(2026, 12, 28);
+        let mut maybe = timed("Lunch", &zone, monday, (12, 30), (13, 30));
+        maybe.occurrence.invited = Some(crate::calendar::Invited { answer: Some(Answer::Maybe) });
+        let mut yes = timed("Review", &zone, monday, (9, 0), (10, 0));
+        yes.occurrence.invited = Some(crate::calendar::Invited { answer: Some(Answer::Yes) });
+        let rows = period_rows(&look(View::Week, monday, &zone, &names), &[maybe, yes]);
+        let tile = |title: &str| rows.iter().find(|row| row.title == title && row.kind == "event").expect("a tile").clone();
+        assert_eq!(tile("Lunch").start_words.as_deref(), Some("? 12:30"));
+        assert_eq!(tile("Lunch").detail.as_deref(), Some("? 12:30 to 13:30"));
+        assert!(tile("Lunch").states.contains(&"maybe".to_owned()));
+        assert_eq!(f64::from(tile("Lunch").soft[0].fill), (f64::from(tile("Review").soft[0].fill) * 0.5).round(), "a Maybe's fill is half a Yes's");
+        assert_eq!(tile("Review").start_words.as_deref(), Some("09:00"));
+    }
+
     #[test]
     fn an_events_words_say_its_states() {
         let zone = TimeZone::UTC;
@@ -1210,8 +1317,8 @@ mod tests {
         item.occurrence.invited = Some(crate::calendar::Invited { answer: None });
         item.occurrence.sending = true;
         assert_eq!(event_spoken(&item.occurrence, "Work", &zone, &clock), "Lunch, 12:30 to 13:30, Work, invitation not answered, not yet at Proton");
-        assert_eq!(more_spoken(date(2026, 12, 28), 1), "1 more event on Monday 28 December");
-        assert_eq!(day_spoken(date(2026, 12, 28), date(2026, 12, 29)), "Monday 28 December");
+        assert_eq!(more_spoken(date(2026, 12, 28), 1, &DateNames::default()), "1 more event on Monday 28 December");
+        assert_eq!(day_spoken(date(2026, 12, 28), date(2026, 12, 29), &DateNames::default()), "Monday 28 December");
         item.occurrence.invited = Some(crate::calendar::Invited { answer: Some(Answer::Maybe) });
         item.occurrence.sending = false;
         assert_eq!(event_spoken(&item.occurrence, "Work", &zone, &clock), "Lunch, 12:30 to 13:30, Work, you said maybe");

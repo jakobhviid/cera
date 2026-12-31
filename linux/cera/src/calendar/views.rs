@@ -1021,7 +1021,7 @@ fn day_head_button(date: Date, today: Date) -> gtk::Button {
     if date == today {
         button.add_css_class("today");
     }
-    button.set_tooltip_text(Some(&cera_core::calendar_window::show_day_words(date)));
+    button.set_tooltip_text(Some(&cera_core::calendar_window::show_day_words(date, super::date_names())));
     say(&button, &day_name(date, today));
     button
 }
@@ -1035,12 +1035,12 @@ fn say(button: &gtk::Button, words: &str) {
 
 /// What a screen reader says for a day's head or number: its whole name, and "today" on today.
 fn day_name(date: Date, today: Date) -> String {
-    cera_core::calendar_window::day_spoken(date, today)
+    cera_core::calendar_window::day_spoken(date, today, super::date_names())
 }
 
 /// What a screen reader says for a count of events that do not fit, drawn "+3" or "3 more".
 fn more_name(date: Date, count: usize) -> String {
-    cera_core::calendar_window::more_spoken(date, count)
+    cera_core::calendar_window::more_spoken(date, count, super::date_names())
 }
 
 /// What a screen reader is told of the empty time chosen (as the arrows announce it): in Month a day, else a day and
@@ -1383,7 +1383,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
         if date.month() != month_number {
             number.add_css_class("dimmed");
         }
-        number.set_tooltip_text(Some(&cera_core::calendar_window::show_day_words(date)));
+        number.set_tooltip_text(Some(&cera_core::calendar_window::show_day_words(date, super::date_names())));
         say(&number, &day_name(date, today));
         let window = window.clone();
         number.connect_clicked(move |_| window.show_day(date));
@@ -1669,7 +1669,7 @@ fn more_button(window: &CalendarWindow, date: Date, count: usize, label: &str) -
 /// A count's button as drawn and named.
 fn more_button_drawn(date: Date, count: usize, label: &str) -> gtk::Button {
     let more = gtk::Button::builder().label(label).css_classes(["flat", "cera-more"]).build();
-    more.set_tooltip_text(Some(&cera_core::calendar_window::show_day_words(date)));
+    more.set_tooltip_text(Some(&cera_core::calendar_window::show_day_words(date, super::date_names())));
     say(&more, &more_name(date, count));
     more
 }

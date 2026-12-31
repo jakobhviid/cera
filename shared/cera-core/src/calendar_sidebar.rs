@@ -37,8 +37,8 @@ pub fn marks(mini: &Period, shown: &Period) -> Vec<Mark> {
 
 /// The words a mini month's day is named by for a screen reader, with its mark: "Wednesday 30 December 2026, today,
 /// in the week shown".
-pub fn day_name(date: Date, today: Date, mark: Mark) -> String {
-    let mut name = date.strftime("%A %-d %B %Y").to_string();
+pub fn day_name(date: Date, today: Date, mark: Mark, names: &cera_calendar::view::DateNames) -> String {
+    let mut name = names.day_in_full(date, true);
     if date == today {
         name.push_str(", today");
     }
@@ -73,6 +73,7 @@ pub fn kind_headings(kinds: &[CalendarKind], account_headed: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use cera_calendar::view::DateNames;
     use super::*;
     use jiff::civil::{Weekday, date};
 
@@ -110,9 +111,9 @@ mod tests {
     #[test]
     fn a_day_is_named_with_its_mark() {
         let today = date(2026, 12, 30);
-        assert_eq!(day_name(today, today, Mark::Band { first: false, last: false }), "Wednesday 30 December 2026, today, in the week shown");
-        assert_eq!(day_name(date(2026, 12, 13), today, Mark::Ring), "Sunday 13 December 2026, the day shown");
-        assert_eq!(day_name(date(2026, 12, 13), today, Mark::None), "Sunday 13 December 2026");
+        assert_eq!(day_name(today, today, Mark::Band { first: false, last: false }, &DateNames::default()), "Wednesday 30 December 2026, today, in the week shown");
+        assert_eq!(day_name(date(2026, 12, 13), today, Mark::Ring, &DateNames::default()), "Sunday 13 December 2026, the day shown");
+        assert_eq!(day_name(date(2026, 12, 13), today, Mark::None, &DateNames::default()), "Sunday 13 December 2026");
     }
 
     /// A kind's heading only where the account has two kinds, or is the only account (no heading of its own).

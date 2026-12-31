@@ -36,7 +36,8 @@ pub mod calendar_repeat;
 pub mod calendar_share;
 pub mod calendar_sheets;
 pub mod calendar_window;
-pub mod calendar_zoom;
+/// The time grid's zoom, which lives in `cera_wire::zoom` so the Mac's app, which links the wire alone, reads the same sums.
+pub use cera_wire::zoom as calendar_zoom;
 pub mod contacts_commands;
 pub mod content_search;
 pub mod composer_commands;

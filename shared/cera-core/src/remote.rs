@@ -36,6 +36,7 @@ mod mailbox;
 mod meet;
 pub mod menu_bar;
 pub mod notices;
+mod refresh;
 mod restart;
 mod settings;
 pub mod spotlight;
@@ -161,13 +162,16 @@ pub struct Serving {
     /// What the menu bar item says now ([`menu_bar::View`]), for the Next event row at the foot of Mail's sidebar, which
     /// reads what the item read; none where there is no item.
     pub next_event: Option<watch::Receiver<Arc<menu_bar::View>>>,
+    /// The month and weekday names the Calendar's titles and spoken dates are written in, the platform's own
+    /// (English where it gave none).
+    pub names: Arc<cera_calendar::view::DateNames>,
 }
 
 impl Serving {
     /// A service of `identity` that checks each peer's user alone and has no page, owner or folder.
     #[must_use]
     pub fn new(identity: Identity, clock: Clock) -> Self {
-        Self { identity, clock, page: None, peer: None, asked: None, data: None, login: None, agent_command: None, next_event: None }
+        Self { identity, clock, page: None, peer: None, asked: None, data: None, login: None, agent_command: None, next_event: None, names: Arc::default() }
     }
 }
 
@@ -561,6 +565,9 @@ pub struct Opening {
     pub login: Option<Arc<dyn LoginItem>>,
     /// The command an AI agent's tool runs, for the AI Agents page to copy.
     pub agent_command: Option<String>,
+    /// The locale's month and weekday names, which the Calendar's titles and spoken dates are written in
+    /// (`DateNames::default` is English).
+    pub names: cera_calendar::view::DateNames,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -669,6 +676,7 @@ impl Process {
             login: opening.login.clone(),
             agent_command: opening.agent_command.clone(),
             next_event: Some(next_event),
+            names: Arc::new(opening.names.clone()),
         };
         Service::start(&opening.socket, opening.own_folder, serving, &tokio::runtime::Handle::current())
     }

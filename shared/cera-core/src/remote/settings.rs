@@ -191,7 +191,7 @@ fn done() -> Ran {
     Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() }
 }
 
-fn touched(inner: &Inner, proton: bool) {
+pub(super) fn touched(inner: &Inner, proton: bool) {
     inner.revs.send_modify(|revs| {
         revs.here += 1;
         if proton {

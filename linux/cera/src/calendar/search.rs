@@ -344,13 +344,13 @@ fn page(window: &CalendarWindow, state: &Rc<State>) -> gtk::Widget {
 
 /// "Today", "Tomorrow" or the day with its weekday, its year only when it is not this one.
 fn day_name(date: Date, today: Date) -> String {
-    cera_core::calendar_window::search_day_name(date, today)
+    cera_core::calendar_window::search_day_name(date, today, super::date_names())
 }
 
 /// What was searched, and what was not (DESIGN.md, Search): every event once the shown calendars are whole, else how
 /// far the fill has come, else the weeks already looked at; Proton cannot search events on its server.
 fn scope_note(loaded: &Loaded) -> String {
-    cera_core::calendar_window::search_scope(&loaded.filled, loaded.span.as_ref().map(|(from, to)| (from, to)))
+    cera_core::calendar_window::search_scope(&loaded.filled, loaded.span.as_ref().map(|(from, to)| (from, to)), super::date_names())
 }
 
 /// Escape in the list or the page gives the grid back, as it does in the field.

@@ -10268,7 +10268,7 @@ async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and
     let fake = remote::kept_calendars().await;
     let process = remote::process(&fake).await;
     let started = settled_count(&fake).await;
-    let period = |view: CalendarView, date: jiff::civil::Date| View::CalendarPeriod { view, date: date.to_string(), mini: date.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 } };
+    let period = |view: CalendarView, date: jiff::civil::Date| View::CalendarPeriod { view, date: date.to_string(), mini: date.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
     let read = |rows: &Rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "head" && !row.states.iter().any(|state| state == "loading")));
     let look = || async {
         let mut apps = Vec::new();
@@ -10348,6 +10348,69 @@ async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and
     process.quit();
 }
 
+/// Refresh from the Calendar app (`remote::refresh`, ⌥⌘R and the View menu): the one press asks Proton what GNOME's
+/// Refresh asks through the core's own call (the event loop's poll and the change log of each calendar shown), and
+/// nothing else; a press again at once asks the poll alone, the logs having just been asked, and a press while one is
+/// on its way asks nothing more.
+const THE_CALENDAR_APPS_REFRESH: Budget = Budget { first: 5, again: 3 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_apps_refresh_asks_what_gnomes_refresh_asks_and_no_more() {
+    use cera_core::calendar::shown::Shown;
+    use cera_core::refresh::{JUST_ASKED, Refreshed};
+    use cera_wire::calendar::{CalendarView, MonthRoom};
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Command, Outcome};
+    use cera_wire::views::{Rows, View};
+    let zone = jiff::tz::TimeZone::system();
+    let today = jiff::Timestamp::now().to_zoned(zone.clone()).date();
+    // GNOME's press through the core's own call, on a fake of its own, the logs not asked lately.
+    let own = {
+        let fake = crate::calendar::calendar().await;
+        two_calendars_listed(&fake).await;
+        let (_core, account) = fake.sign_in().await;
+        the_windows_first_look(&account, &zone).await;
+        settled_count(&fake).await;
+        tokio::time::sleep(JUST_ASKED + Duration::from_secs(1)).await;
+        let before = settled_count(&fake).await;
+        assert_eq!(account.refresh(&Shown::default(), false, WAIT).await.expect("refreshed"), Refreshed::Asked);
+        settled_count(&fake).await - before
+    };
+
+    let fake = remote::kept_calendars().await;
+    let process = remote::process(&fake).await;
+    let (app, _) = remote::app(&process, App::Calendar).await;
+    let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
+    remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().filter(|row| row.kind == "calendar").count() == 2)).await;
+    let period = View::CalendarPeriod { view: CalendarView::Week, date: today.to_string(), mini: today.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
+    let mut week = app.open(period).await.expect("open");
+    remote::until(&mut week, |rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "head" && !row.states.iter().any(|state| state == "loading")))).await;
+    settled_count(&fake).await;
+    tokio::time::sleep(JUST_ASKED + Duration::from_secs(1)).await;
+    let press = || Command { name: "refresh".into(), ..Command::default() };
+    let before = settled_count(&fake).await;
+    let (_, outcome) = app.command(press()).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    let first = settled_count(&fake).await - before;
+    // At once again: the logs were just asked, so the poll alone.
+    let before = settled_count(&fake).await;
+    app.command(press()).await.expect("answered");
+    let again = settled_count(&fake).await - before;
+    eprintln!("GNOME's Refresh through the core's call: {own} requests");
+    within("the Calendar app's Refresh", &THE_CALENDAR_APPS_REFRESH, first, again);
+    assert_eq!(first, own, "the app's press asked {first} times, GNOME's {own}");
+    assert!(again < first, "a press at once asked {again} times, the first {first}");
+    // Two presses at once ask once.
+    tokio::time::sleep(JUST_ASKED + Duration::from_secs(1)).await;
+    let before = settled_count(&fake).await;
+    let (one, two) = tokio::join!(app.command(press()), app.command(press()));
+    one.expect("answered");
+    two.expect("answered");
+    let both = settled_count(&fake).await - before;
+    assert_eq!(both, own, "two presses at once asked {both} times, one press {own}");
+    process.quit();
+}
+
 /// An invitation's own copy (DESIGN.md, "An invitation is yours"): what the card says of it (what an update changed,
 /// the notes sent with the answers) is read from the store, nothing asked; the person's own reminders are one write
 /// of the copy's personal part and the copy read again, and the same reminders again ask nothing; an answer with a
@@ -10404,7 +10467,7 @@ async fn the_event_row(app: &cera_client::Client, title: &str) -> (cera_client::
     let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
     remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "calendar"))).await;
     drop(sidebar);
-    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 } };
+    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
     let mut period = app.open(week).await.expect("open");
     let shown = |rows: &Rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "event" && row.title == title));
     let rows = remote::until(&mut period, shown).await;

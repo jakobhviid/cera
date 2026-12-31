@@ -33,6 +33,7 @@ pub async fn serve(socket: &str) -> Result<(), String> {
         spotlight: None,
         login: None,
         agent_command: None,
+        names: cera_calendar::view::DateNames::default(),
     };
     let process = Process::start(opening).await.map_err(|error| error.to_string())?;
     if let Some(core) = process.core()

@@ -47,6 +47,7 @@ pub(crate) fn opening(fake: &FakeProton) -> Opening {
         spotlight: None,
         login: None,
         agent_command: None,
+        names: cera_calendar::view::DateNames::default(),
     }
 }
 
@@ -1095,6 +1096,69 @@ async fn a_composer_over_the_wire_makes_tokens_and_closes_unwritten_with_nothing
     process.quit();
 }
 
+/// The zoom of the hours (`calendar_zoom`, GNOME's own steps) over the wire: the head says how many hours Day and Week
+/// show and what each zoom item of the View menu says and whether it would do anything, a zoom command keeps the
+/// choice on this computer and the period says so at once, to every app, and Month has no hours to zoom. The Calendar's
+/// titles and spoken dates are written in the platform's names for the months and weekdays.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_apps_zoom_and_its_dates_in_the_platforms_words_are_the_cores() {
+    use cera_wire::calendar::{CalendarView, MonthRoom, PeriodRow};
+    let fake = kept_calendars().await;
+    let mut names = cera_calendar::view::DateNames::default();
+    names.months[11] = "december".to_owned();
+    names.weekdays[0] = "mandag".to_owned();
+    names.short_weekdays[0] = "man".to_owned();
+    let process = Process::start(Opening { names, ..opening(&fake) }).await.expect("the core process starts");
+    if let Some(core) = process.core() {
+        fake.watch_guard(core.guard());
+    }
+    let (calendar, _events) = app(&process, App::Calendar).await;
+    let period = |view: CalendarView| View::CalendarPeriod { view, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
+    let head = |rows: &Rows| -> Option<PeriodRow> {
+        let Rows::CalendarPeriod(rows) = rows else { return None };
+        rows.iter().find(|row| row.kind == "head").cloned()
+    };
+    let hours = |count: u32| move |rows: &Rows| head(rows).is_some_and(|head| head.count == count);
+    let mut week = calendar.open(period(CalendarView::Week)).await.expect("open");
+    let rows = until(&mut week, hours(12)).await;
+    let first = head(&rows).expect("the head");
+    assert_eq!(first.lines, ["Zoom In to 10 Hours", "Zoom Out to 16 Hours", ""], "the first choice has nothing to reset");
+    assert!(first.title.starts_with("december 2026 and"), "the platform's month name: {}", first.title);
+    let Rows::CalendarPeriod(all) = &rows else { panic!("not the period") };
+    let monday = all.iter().find(|row| row.kind == "day" && row.date.as_deref() == Some("2026-12-28")).expect("Monday");
+    assert_eq!(monday.spoken, "mandag 28 december", "a day's words in the platform's names");
+    assert_eq!(monday.labels, ["Show mandag 28 december"]);
+
+    let zoom = |name: &str| Command { name: name.into(), ..Command::default() };
+    let (_, outcome) = calendar.command(zoom("zoom-in")).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    let rows = until(&mut week, hours(10)).await;
+    assert_eq!(head(&rows).expect("the head").lines, ["Zoom In to 8 Hours", "Zoom Out to 12 Hours", "Reset Zoom to 12 Hours"]);
+    // Kept on this computer and shown at once to every app: another app's window opens at it.
+    let (other, _events) = app(&process, App::Calendar).await;
+    let mut second = other.open(period(CalendarView::Week)).await.expect("open");
+    until(&mut second, hours(10)).await;
+    // To the fewest, where a step does nothing and is said to do nothing.
+    for _ in 0..4 {
+        calendar.command(zoom("zoom-in")).await.expect("answered");
+    }
+    let rows = until(&mut week, hours(4)).await;
+    assert_eq!(head(&rows).expect("the head").lines, ["", "Zoom Out to 5 Hours", "Reset Zoom to 12 Hours"]);
+    let (_, outcome) = calendar.command(zoom("zoom-in")).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() }, "a step that does nothing is done, and does nothing");
+    calendar.command(zoom("zoom-out")).await.expect("answered");
+    until(&mut week, hours(5)).await;
+    calendar.command(zoom("zoom-reset")).await.expect("answered");
+    let rows = until(&mut week, hours(12)).await;
+    assert_eq!(head(&rows).expect("the head").lines, ["Zoom In to 10 Hours", "Zoom Out to 16 Hours", ""]);
+    until(&mut second, hours(12)).await;
+    // Month shows no hours, so no zoom item says anything.
+    let mut month = calendar.open(period(CalendarView::Month)).await.expect("open");
+    let rows = until(&mut month, |rows| head(rows).is_some()).await;
+    assert_eq!(head(&rows).expect("the head").lines, ["", "", ""]);
+    process.quit();
+}
+
 /// A fake Proton whose account has two calendars of its own, shown, and in the first an event on Monday 28 December
 /// 2026, 10 to 11 in Copenhagen, which Proton lists for every range asked; signed in once and kept, as [`kept`].
 pub(crate) async fn kept_calendars() -> FakeProton {
@@ -1145,7 +1209,7 @@ async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
     assert!(cal1.spoken.starts_with("cal1, shown"), "{}", cal1.spoken);
     assert!(cal1.menu.iter().any(|act| act.act == "calendar-only" && act.served), "Show Only This Calendar served: {:?}", cal1.menu);
 
-    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 } };
+    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
     let event = |rows: &Rows| -> Option<PeriodRow> {
         let Rows::CalendarPeriod(rows) = rows else { return None };
         rows.iter().find(|row| row.kind == "event" && row.title == "Lab review").cloned()
@@ -1193,7 +1257,7 @@ async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
 
     // Month, as the app opens it: a view for its first look, then one with the room its cells have, each closing the
     // one before once open. The timed event is a dot row in its day (`lay_out_month`).
-    let month = |room: u32| View::CalendarPeriod { view: CalendarView::Month, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room, bar: 22, dot: 16 } };
+    let month = |room: u32| View::CalendarPeriod { view: CalendarView::Month, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room, bar: 22, dot: 16 }, font: Default::default() };
     let first = calendar.open(month(100)).await.expect("open");
     drop(period);
     let mut lines = calendar.open(month(60)).await.expect("open");

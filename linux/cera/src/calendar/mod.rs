@@ -317,6 +317,12 @@ pub fn date_names() -> &'static cera_calendar::view::DateNames {
                 names.short_weekdays[index] = name;
             }
         }
+        let full = [libc::DAY_2, libc::DAY_3, libc::DAY_4, libc::DAY_5, libc::DAY_6, libc::DAY_7, libc::DAY_1];
+        for (index, day) in full.into_iter().enumerate() {
+            if let Some(name) = read(day) {
+                names.weekdays[index] = name;
+            }
+        }
         names
     })
 }
@@ -1930,7 +1936,7 @@ impl CalendarWindow {
         let inner = self.inner();
         let numbers = inner.week_numbers.get();
         let steps = period.title_steps(today(&inner.zone()), numbers, date_names());
-        let long = period.title(numbers);
+        let long = period.title(numbers, date_names());
         inner.step_title.set(steps, &long);
         let enable = |name: &str, on: bool| {
             if let Some(action) = inner.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {

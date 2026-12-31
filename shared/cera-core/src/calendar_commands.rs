@@ -373,7 +373,7 @@ pub const COMMANDS: &[Definition] = &[
         name: "zoom-in",
         aliases: &["fewer hours", "bigger", "larger", "closer", "hour height", "zoom hours"],
         linux: &["<Control>plus", "<Control>equal"],
-        mac: None,
+        mac: Some("⌃⌘+"),
         title: |context| {
             let now = context.hours?;
             let next = crate::calendar_zoom::zoom_in(now);
@@ -384,7 +384,7 @@ pub const COMMANDS: &[Definition] = &[
         name: "zoom-out",
         aliases: &["more hours", "smaller", "whole day", "further", "hour height", "zoom hours"],
         linux: &["<Control>minus"],
-        mac: None,
+        mac: Some("⌃⌘−"),
         title: |context| {
             let now = context.hours?;
             let next = crate::calendar_zoom::zoom_out(now);
@@ -395,7 +395,7 @@ pub const COMMANDS: &[Definition] = &[
         name: "zoom-reset",
         aliases: &["actual size", "default zoom", "normal size", "hour height", "zoom hours"],
         linux: &["<Control>0"],
-        mac: None,
+        mac: Some("⌃⌘0"),
         title: |context| {
             let now = context.hours?;
             let default = crate::calendar_zoom::DEFAULT_HOURS;

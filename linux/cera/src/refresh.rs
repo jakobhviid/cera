@@ -67,7 +67,7 @@ pub fn run(model: &Model, failed: Rc<dyn Fn(&str)>) {
         crate::tasks::run(async move { open.refresh(&shown, everywhere, WAIT).await }, move |result| {
             if let Err(error) = result {
                 tracing::info!(%error, "an account's Refresh failed");
-                failed(&format!("{} could not be refreshed: {error}", crate::model::label(&account)));
+                failed(&cera_core::refresh::failed_words(&crate::model::label(&account), &error));
             }
             left.set(left.get() - 1);
             if left.get() == 0 {

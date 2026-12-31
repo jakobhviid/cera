@@ -284,7 +284,7 @@ impl Sidebar {
                     day.button.remove_css_class(class);
                 }
             }
-            day.button.update_property(&[gtk::accessible::Property::Label(&cera_core::calendar_sidebar::day_name(date, today, mark))]);
+            day.button.update_property(&[gtk::accessible::Property::Label(&cera_core::calendar_sidebar::day_name(date, today, mark, super::date_names()))]);
         }
         inner.dates.replace(dates);
     }

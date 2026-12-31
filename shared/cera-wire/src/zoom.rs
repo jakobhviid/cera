@@ -1,6 +1,7 @@
 //! The time grid's zoom (DESIGN.md, "Calendar", "Zoom of the hours"): how many hours of the day Day and Week show at
 //! once, the steps between the choices, and the sums a window needs to resize the grid and keep the hour under the
-//! pointer where it is. No platform code: both apps read these.
+//! pointer where it is. No platform code: both apps read these (`cera_core::calendar_zoom` is this module; it lives in
+//! the wire crate so the Mac's apps, which link the wire and not the core, call the same functions).
 
 /// The hours in view the person can choose, fewest last. 24 is the whole day.
 pub const HOURS_STEPS: &[i32] = &[24, 20, 16, 12, 10, 8, 6, 5, 4];
@@ -17,6 +18,19 @@ pub const MIN_EVENT_HEIGHT: i32 = 20;
 pub const TWO_LINES_HEIGHT: f64 = 36.0;
 /// How far a touchpad pinch must scale before it counts as one step.
 pub const PINCH_STEP: f64 = 1.25;
+
+/// The zoom command a pinch of `scale` (the gesture's scale since it began, 1.0 at rest) makes: `zoom-in` or `zoom-out`
+/// once it has passed [`PINCH_STEP`] either way, and the scale that is left to count from (1.0 after a step, the same
+/// before one), so one long pinch can take several steps ([`pinched`]'s rule, said as the commands the apps send).
+pub fn pinch_command(scale: f64) -> (Option<&'static str>, f64) {
+    if scale >= PINCH_STEP {
+        (Some("zoom-in"), 1.0)
+    } else if scale <= 1.0 / PINCH_STEP {
+        (Some("zoom-out"), 1.0)
+    } else {
+        (None, scale)
+    }
+}
 
 /// The step nearest `hours`, for a value read from a file or a step list that changed.
 pub fn snap(hours: i32) -> i32 {
@@ -154,6 +168,16 @@ pub fn hours_words(hours: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pinch_says_the_command_it_makes() {
+        assert_eq!(pinch_command(1.0), (None, 1.0));
+        assert_eq!(pinch_command(1.1), (None, 1.1));
+        assert_eq!(pinch_command(PINCH_STEP), (Some("zoom-in"), 1.0));
+        assert_eq!(pinch_command(0.5), (Some("zoom-out"), 1.0));
+        let (command, rest) = pinch_command(1.0 / PINCH_STEP);
+        assert_eq!((command, rest), (Some("zoom-out"), 1.0));
+    }
 
     #[test]
     fn the_steps_run_from_the_whole_day_to_four_hours() {

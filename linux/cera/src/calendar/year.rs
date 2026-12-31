@@ -39,7 +39,7 @@ pub fn content(window: &CalendarWindow, period: &Period, items: &[Item], today: 
         }
         flow.append(&cell);
     }
-    flow.update_property(&[gtk::accessible::Property::Label(&period.title(false))]);
+    flow.update_property(&[gtk::accessible::Property::Label(&period.title(false, super::date_names()))]);
     (flow.upcast(), this_month)
 }
 

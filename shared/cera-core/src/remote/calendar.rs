@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use cera_calendar::view::{self, DateNames, Period, View};
+use cera_calendar::view::{self, Period, View};
 use cera_wire::calendar::CalendarView;
 use cera_wire::frame::Frame;
 use cera_wire::messages::{Command, Outcome, ViewId};
@@ -168,6 +168,11 @@ const INVITATIONS_AFTER: Duration = Duration::from_secs(2);
 impl Calendars {
     fn shown(&self, data: Option<&std::path::Path>) -> &watch::Sender<Shown> {
         self.shown.get_or_init(|| watch::channel(data.map(|data| Shown::load(&data.join(shown::FILE))).unwrap_or_default()).0)
+    }
+
+    /// Which calendars show now, as Refresh reads them.
+    pub(super) fn shown_now(&self, data: Option<&std::path::Path>) -> Shown {
+        self.shown(data).borrow().clone()
     }
 
     fn lists(&self, inner: &Arc<super::Inner>) -> Arc<Shared<Arc<Lists>>> {
@@ -803,6 +808,7 @@ pub(super) struct Asked {
     pub(super) mini: String,
     pub(super) hour: u32,
     pub(super) month: cera_wire::calendar::MonthRoom,
+    pub(super) font: cera_wire::calendar::TileFont,
 }
 
 /// A period's rows: the days read once the accounts are listed, laid out as GNOME's grid.
@@ -827,16 +833,22 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
     let current = reading.current.clone();
     let kept = Linger(Some((reading, lists)));
     let clock = inner.serving.clock.clone();
-    let names = DateNames::default();
+    let names = Arc::clone(&inner.serving.names);
     let hour = f64::from(asked.hour);
+    let font = (f64::from(asked.font.title) / 10.0, f64::from(asked.font.time) / 10.0);
     let month = view::MonthSizes { room: f64::from(asked.month.room), bar: f64::from(asked.month.bar.max(1)), dot: f64::from(asked.month.dot.max(1)) };
-    let show_declined = preferences.show_declined;
-    let day_hours = (preferences.day_starts, preferences.day_ends);
-    let hours = preferences.calendar_hours;
+    // The settings are read as each set of rows is made, and the rows are made again as one changes (the zoom of the
+    // hours, the day's hours, Show Declined Events).
+    let (current, _following) = follow_settings(current, inner.revs.subscribe());
+    let settings = data.clone();
     feed(
         view,
         current,
-        move |reading| {
+        move |(reading, _)| {
+            let preferences = settings.as_deref().map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default();
+            let show_declined = preferences.show_declined;
+            let day_hours = (preferences.day_starts, preferences.day_ends);
+            let hours = preferences.calendar_hours;
             let zone = zone.clone();
             let now = jiff::Timestamp::now().to_zoned(zone.clone());
             let today = now.date();
@@ -854,6 +866,8 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
                 week_numbers: reading.week_numbers,
                 secondary: reading.secondary.clone(),
                 least: crate::calendar_zoom::least_minutes(hour),
+                hour,
+                font,
                 month,
                 held,
                 hidden: reading.hidden,
@@ -869,6 +883,38 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
     )
     .await;
     drop((viewing, kept));
+}
+
+/// A reading's watch joined with the settings' revision, so a period's rows are made again when either moves (a
+/// setting of this computer's changed: the zoom of the hours, the day's hours). The task that joins them ends with the
+/// guard returned.
+fn follow_settings(
+    mut reading: watch::Receiver<Arc<Reading>>,
+    mut revs: watch::Receiver<super::settings::Revs>,
+) -> (watch::Receiver<(Arc<Reading>, u64)>, Following) {
+    let (sender, receiver) = watch::channel((Arc::clone(&reading.borrow_and_update()), revs.borrow_and_update().here));
+    let task = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                moved = reading.changed() => if moved.is_err() { return },
+                moved = revs.changed() => if moved.is_err() { return },
+            }
+            let now = (Arc::clone(&reading.borrow_and_update()), revs.borrow_and_update().here);
+            if sender.send(now).is_err() {
+                return;
+            }
+        }
+    });
+    (receiver, Following(task.abort_handle()))
+}
+
+/// The task that [`follow_settings`] runs, ended when it is dropped.
+struct Following(tokio::task::AbortHandle);
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// Keeps what it holds a moment after it is dropped (a view closed: its task aborted), so the next view of the same
@@ -977,6 +1023,7 @@ pub(super) async fn search(inner: Arc<super::Inner>, view: ViewId, find: String,
     let loaded = inner.calendars.loaded(&lists);
     let show_declined = inner.serving.data.as_deref().map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default().show_declined;
     let clock = inner.serving.clock.clone();
+    let names = Arc::clone(&inner.serving.names);
     feed(
         view,
         loaded.current.clone(),
@@ -984,10 +1031,10 @@ pub(super) async fn search(inner: Arc<super::Inner>, view: ViewId, find: String,
             let zone = zone();
             let today = jiff::Timestamp::now().to_zoned(zone.clone()).date();
             let clock_of = |time: jiff::civil::Time| today.to_datetime(time).to_zoned(zone.clone()).map(|at| clock(&at)).unwrap_or_default();
-            let Some(read) = &loaded.read else { return Some(window::search_rows(None, &find, today, &zone, &clock_of)) };
+            let Some(read) = &loaded.read else { return Some(window::search_rows(None, &find, today, &zone, &clock_of, &names)) };
             let items: Vec<Item> = read.items.iter().filter(|item| show_declined || !window::declined(&item.occurrence)).cloned().collect();
             let searched = window::Searched { items: &items, filled: &read.filled, span: read.span.as_ref().map(|(from, to)| (from, to)) };
-            Some(window::search_rows(Some(&searched), &find, today, &zone, &clock_of))
+            Some(window::search_rows(Some(&searched), &find, today, &zone, &clock_of, &names))
         },
         Rows::CalendarSearch,
         ViewChanges::CalendarSearch,
@@ -995,6 +1042,31 @@ pub(super) async fn search(inner: Arc<super::Inner>, view: ViewId, find: String,
     )
     .await;
     drop((loaded, lists));
+}
+
+// ---- the zoom of the hours ----
+
+/// Zoom In, Zoom Out and Reset Zoom as GNOME's window does them (`calendar_zoom`): the hours Day and Week show, one step
+/// or back to the first choice, kept on this computer and shown at once in every Calendar window; nothing is asked of
+/// Proton. A step that would do nothing is done, and does nothing.
+pub(super) fn zoom(inner: &Arc<super::Inner>, name: &str) -> Outcome {
+    let Some(data) = inner.serving.data.as_deref() else { return Outcome::Refused { words: "Cera keeps no settings here.".into() } };
+    let path = data.join(crate::preferences::FILE);
+    let before = Preferences::load(&path);
+    let hours = match name {
+        "zoom-in" => crate::calendar_zoom::zoom_in(before.calendar_hours),
+        "zoom-out" => crate::calendar_zoom::zoom_out(before.calendar_hours),
+        _ => crate::calendar_zoom::DEFAULT_HOURS,
+    };
+    if hours == before.calendar_hours {
+        return Outcome::Done { changed: Vec::new() };
+    }
+    if let Err(error) = (Preferences { calendar_hours: hours, ..before }).save(&path) {
+        tracing::warn!(%error, "Cera could not keep the hours shown");
+        return Outcome::Refused { words: "Cera could not keep the hours shown.".into() };
+    }
+    super::settings::touched(inner, false);
+    Outcome::Done { changed: Vec::new() }
 }
 
 // ---- which calendars show ----
@@ -1186,6 +1258,7 @@ pub(super) async fn go_to(inner: &Arc<super::Inner>, facts: &cera_wire::messages
         copied: copied.as_deref(),
         undo,
         invited: title.as_deref().zip(invited),
+        hours: matches!(view, View::Day | View::Week).then(|| crate::calendar_zoom::snap(preferences.calendar_hours)),
         ..crate::calendar_commands::Context::default()
     };
     let commands = crate::calendar_commands::rows(crate::commands::Platform::Mac, &context)

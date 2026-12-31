@@ -72,11 +72,52 @@ pub trait Keychain: Send + Sync {
     fn delete(&self, name: String) -> Result<(), KeychainError>;
 }
 
+/// The month and weekday names of the person's language, as the platform's date formatter writes them (the Calendar's
+/// titles and spoken dates are made of them, `cera_calendar::view::DateNames`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DateWords {
+    /// January first, in full.
+    pub months: Vec<String>,
+    /// January first, short.
+    pub short_months: Vec<String>,
+    /// Monday first, short.
+    pub short_weekdays: Vec<String>,
+    /// Monday first, in full.
+    pub weekdays: Vec<String>,
+}
+
+impl DateWords {
+    /// The core's names: a list of the wrong length, or a name left empty, keeps the English one.
+    #[must_use]
+    pub fn names(&self) -> cera_calendar::view::DateNames {
+        fn kept<const N: usize>(given: &[String], english: [String; N]) -> [String; N] {
+            let mut kept = english;
+            if given.len() == N {
+                for (name, given) in kept.iter_mut().zip(given) {
+                    if !given.trim().is_empty() {
+                        given.trim().clone_into(name);
+                    }
+                }
+            }
+            kept
+        }
+        let english = cera_calendar::view::DateNames::default();
+        cera_calendar::view::DateNames {
+            months: kept(&self.months, english.months),
+            short_months: kept(&self.short_months, english.short_months),
+            short_weekdays: kept(&self.short_weekdays, english.short_weekdays),
+            weekdays: kept(&self.weekdays, english.weekdays),
+        }
+    }
+}
+
 /// What only the Mac knows, for the core process. Called on the bridge's threads, never the main thread.
 #[uniffi::export(with_foreign)]
 pub trait Platform: Send + Sync {
     /// A time of day in the person's clock ("14:05", "2:05 PM"), the Unix second given.
     fn time_words(&self, unix: i64) -> String;
+    /// The month and weekday names of the person's language, asked once as the core starts.
+    fn date_words(&self) -> DateWords;
     /// The check of the app at the socket `fd`'s other end (mac-process-model.md, 3, "Who may connect"): its
     /// identifier when it is one of Cera's apps of this build's team, why not when it is not.
     fn check_peer(&self, fd: i32) -> PeerAnswer;
@@ -606,6 +647,7 @@ impl CoreProcess {
             spotlight: Some(Arc::new(Indexer(spotlight))),
             login: Some(Arc::new(Login(Arc::clone(&platform)))),
             agent_command,
+            names: platform.date_words().names(),
         };
         Ok(Arc::new(Self {
             runtime,
@@ -948,6 +990,22 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_platforms_date_words_become_the_cores_names_and_a_bad_list_keeps_english() {
+        let list = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        let danish = super::DateWords {
+            months: list(&["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november", "december"]),
+            short_months: list(&["jan.", "feb."]),
+            short_weekdays: list(&["man.", "tirs.", "ons.", "tors.", "fre.", "lør.", "søn."]),
+            weekdays: list(&["mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", " "]),
+        };
+        let names = danish.names();
+        assert_eq!(names.months[2], "marts");
+        assert_eq!(names.short_weekdays[6], "søn.");
+        assert_eq!(names.short_months[0], "Jan", "a list of the wrong length keeps the English names");
+        assert_eq!((names.weekdays[0].as_str(), names.weekdays[6].as_str()), ("mandag", "Sunday"), "a name left empty keeps its English one");
+    }
+
     use super::*;
 
     struct NoKeychain;
@@ -969,6 +1027,9 @@ mod tests {
     impl Platform for Quiet {
         fn time_words(&self, _unix: i64) -> String {
             String::new()
+        }
+        fn date_words(&self) -> DateWords {
+            DateWords { months: Vec::new(), short_months: Vec::new(), short_weekdays: Vec::new(), weekdays: Vec::new() }
         }
         fn check_peer(&self, _fd: i32) -> PeerAnswer {
             PeerAnswer::Refused { why: "a test".to_owned() }

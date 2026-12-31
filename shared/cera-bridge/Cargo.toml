@@ -23,6 +23,7 @@ bindgen = ["uniffi/cli"]
 
 # The core and its process alone: nothing of Linux's crosses to the Mac (ARCHITECTURE.md, "The Mac").
 [dependencies]
+cera-calendar = { workspace = true }
 cera-core = { workspace = true }
 cera-wire = { workspace = true }
 # Vox Nubis's version; the SDK's own pin (0.29) is behind features Cera does not build.

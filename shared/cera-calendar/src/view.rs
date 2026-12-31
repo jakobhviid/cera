@@ -195,7 +195,7 @@ impl Period {
         match self.view {
             View::Day => {
                 let day = self.anchor;
-                steps.push(format!("{} {} {}{}", day.strftime("%A"), day.day(), full(day), year(day)));
+                steps.push(format!("{} {} {}{}", names.weekday(day), day.day(), full(day), year(day)));
                 steps.push(format!("{} {} {}{}", weekday(day), day.day(), month(day), year(day)));
             }
             View::Week => {
@@ -229,23 +229,24 @@ impl Period {
     /// Its title, as the header shows it: "Sunday 27 December 2026", "Week 52, December 2026" (or with
     /// `week_numbers` off "December 2026"), "December 2026", "2026". A week over two months names both; its number is the
     /// web calendar's ([`crate::editing::week_number`]).
-    pub fn title(&self, week_numbers: bool) -> String {
+    pub fn title(&self, week_numbers: bool, names: &DateNames) -> String {
         match self.view {
-            View::Day => self.anchor.strftime("%A %-d %B %Y").to_string(),
+            View::Day => names.day_in_full(self.anchor, true),
             View::Week => {
                 let (first, last) = (self.first, self.last());
                 let number = crate::editing::week_number(self.first, self.days);
+                let (first_month, last_month) = (names.month(first), names.month(last));
                 let months = if (first.year(), first.month()) == (last.year(), last.month()) {
-                    first.strftime("%B %Y").to_string()
+                    format!("{first_month} {}", first.year())
                 } else if first.year() == last.year() {
-                    format!("{} and {}", first.strftime("%B"), last.strftime("%B %Y"))
+                    format!("{first_month} and {last_month} {}", last.year())
                 } else {
-                    format!("{} and {}", first.strftime("%B %Y"), last.strftime("%B %Y"))
+                    format!("{first_month} {} and {last_month} {}", first.year(), last.year())
                 };
                 if week_numbers { format!("Week {number}, {months}") } else { months }
             }
-            View::Month | View::Agenda => self.anchor.strftime("%B %Y").to_string(),
-            View::Year => self.anchor.strftime("%Y").to_string(),
+            View::Month | View::Agenda => format!("{} {}", names.month(self.anchor), self.anchor.year()),
+            View::Year => self.anchor.year().to_string(),
         }
     }
 }
@@ -259,6 +260,29 @@ pub struct DateNames {
     pub short_months: [String; 12],
     /// Monday first.
     pub short_weekdays: [String; 7],
+    /// Monday first, in full.
+    pub weekdays: [String; 7],
+}
+
+impl DateNames {
+    /// The month's name in full, January 0 (`month` is a date's month, 1 to 12).
+    #[must_use]
+    pub fn month(&self, date: Date) -> &str {
+        &self.months[month_index(date)]
+    }
+
+    /// The weekday's name in full.
+    #[must_use]
+    pub fn weekday(&self, date: Date) -> &str {
+        &self.weekdays[usize::from(date.weekday().to_monday_zero_offset().unsigned_abs())]
+    }
+
+    /// The day with its weekday, "Monday 28 December", and its year ("Monday 28 December 2026") when `year`.
+    #[must_use]
+    pub fn day_in_full(&self, date: Date, year: bool) -> String {
+        let base = format!("{} {} {}", self.weekday(date), date.day(), self.month(date));
+        if year { format!("{base} {}", date.year()) } else { base }
+    }
 }
 
 impl Default for DateNames {
@@ -267,7 +291,9 @@ impl Default for DateNames {
         let months = names(&["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]);
         let short_months = names(&["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]);
         let short_weekdays = names(&["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+        let weekdays = names(&["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]);
         Self {
+            weekdays: weekdays.try_into().unwrap_or_default(),
             months: months.try_into().unwrap_or_default(),
             short_months: short_months.try_into().unwrap_or_default(),
             short_weekdays: short_weekdays.try_into().unwrap_or_default(),
@@ -727,25 +753,44 @@ mod tests {
     }
 
     #[test]
+    fn the_long_title_and_the_full_names_are_written_in_the_locales_words() {
+        let mut danish = DateNames::default();
+        danish.months[0] = "januar".to_owned();
+        danish.months[11] = "december".to_owned();
+        danish.weekdays[6] = "søndag".to_owned();
+        danish.weekdays[0] = "mandag".to_owned();
+        let week = |day: Date| Period::new(View::Week, day, Weekday::Monday, 7);
+        assert_eq!(week(date(2026, 12, 27)).title(true, &danish), "Week 52, december 2026");
+        assert_eq!(week(date(2026, 12, 30)).title(false, &danish), "december and januar 2027", "a week over two months");
+        assert_eq!(Period::new(View::Day, date(2026, 12, 27), Weekday::Monday, 7).title(true, &danish), "søndag 27 december 2026");
+        assert_eq!(Period::new(View::Month, date(2027, 1, 4), Weekday::Monday, 7).title(true, &danish), "januar 2027");
+        let steps = Period::new(View::Day, date(2026, 12, 28), Weekday::Monday, 7).title_steps(date(2026, 12, 9), true, &danish);
+        assert_eq!(steps[0], "mandag 28 december", "the longest step's weekday is in full, in the locale's word");
+        assert_eq!(danish.day_in_full(date(2026, 12, 28), false), "mandag 28 december");
+        assert_eq!(danish.day_in_full(date(2027, 1, 3), true), "søndag 3 januar 2027");
+        assert_eq!(danish.day_in_full(date(2026, 12, 29), false), "Tuesday 29 december", "a weekday the platform did not name stays English");
+    }
+
+    #[test]
     fn periods_cover_their_days_and_step() {
         let sunday = date(2026, 12, 27);
         let week = Period::new(View::Week, sunday, Weekday::Monday, 7);
         assert_eq!((week.first, week.last()), (date(2026, 12, 21), sunday));
-        assert_eq!(week.title(true), "Week 52, December 2026");
-        assert_eq!(week.title(false), "December 2026", "no number with week numbers off");
+        assert_eq!(week.title(true, &DateNames::default()), "Week 52, December 2026");
+        assert_eq!(week.title(false, &DateNames::default()), "December 2026", "no number with week numbers off");
         assert_eq!(Period::new(View::Week, sunday, Weekday::Sunday, 7).first, sunday, "a week from Sunday");
         let working = Period::new(View::Week, sunday, Weekday::Monday, 5);
         assert_eq!(working.last(), date(2026, 12, 25));
         let next = Period::new(View::Week, week.step(true), Weekday::Monday, 7);
         assert_eq!(next.first, date(2026, 12, 28));
-        assert_eq!(next.title(true), "Week 53, December 2026 and January 2027");
+        assert_eq!(next.title(true, &DateNames::default()), "Week 53, December 2026 and January 2027");
 
         let month = Period::new(View::Month, sunday, Weekday::Monday, 7);
         assert_eq!((month.first, month.last(), month.weeks()), (date(2026, 11, 30), date(2027, 1, 3), 5));
-        assert_eq!(month.title(true), "December 2026");
+        assert_eq!(month.title(true, &DateNames::default()), "December 2026");
         assert_eq!(Period::new(View::Month, date(2026, 1, 31), Weekday::Monday, 7).step(true), date(2026, 2, 28));
         let day = Period::new(View::Day, sunday, Weekday::Monday, 7);
-        assert_eq!(day.title(true), "Sunday 27 December 2026");
+        assert_eq!(day.title(true, &DateNames::default()), "Sunday 27 December 2026");
         assert_eq!(day.step(false), date(2026, 12, 26));
         let agenda = Period::new(View::Agenda, sunday, Weekday::Monday, 7);
         assert_eq!((agenda.first, agenda.days), (date(2026, 12, 1), 31));
@@ -757,7 +802,7 @@ mod tests {
     fn a_year_covers_its_days_and_steps_by_a_year() {
         let year = Period::new(View::Year, date(2028, 6, 15), Weekday::Monday, 7);
         assert_eq!((year.first, year.last(), year.days), (date(2028, 1, 1), date(2028, 12, 31), 366), "a leap year");
-        assert_eq!(year.title(true), "2028");
+        assert_eq!(year.title(true, &DateNames::default()), "2028");
         assert_eq!(year.step(true), date(2029, 6, 15));
         assert_eq!(Period::new(View::Year, date(2028, 2, 29), Weekday::Monday, 7).step(true), date(2029, 2, 28));
         assert_eq!(Period::new(View::Year, date(2027, 1, 1), Weekday::Monday, 7).days, 365);
@@ -1004,17 +1049,17 @@ mod tests {
     #[test]
     fn week_titles_use_iso_numbers_at_year_edges() {
         let week53 = Period::new(View::Week, date(2026, 12, 28), Weekday::Monday, 7);
-        assert_eq!(week53.title(true), "Week 53, December 2026 and January 2027");
-        assert_eq!(week53.title(false), "December 2026 and January 2027");
+        assert_eq!(week53.title(true, &DateNames::default()), "Week 53, December 2026 and January 2027");
+        assert_eq!(week53.title(false, &DateNames::default()), "December 2026 and January 2027");
         let week1 = Period::new(View::Week, date(2027, 1, 4), Weekday::Monday, 7);
-        assert_eq!(week1.title(true), "Week 1, January 2027");
+        assert_eq!(week1.title(true, &DateNames::default()), "Week 1, January 2027");
 
         let sunday53 = Period::new(View::Week, date(2026, 12, 27), Weekday::Sunday, 7);
-        assert_eq!(sunday53.title(true), "Week 53, December 2026 and January 2027");
+        assert_eq!(sunday53.title(true, &DateNames::default()), "Week 53, December 2026 and January 2027");
         let sunday1 = Period::new(View::Week, date(2027, 1, 3), Weekday::Sunday, 7);
-        assert_eq!(sunday1.title(true), "Week 1, January 2027");
+        assert_eq!(sunday1.title(true, &DateNames::default()), "Week 1, January 2027");
         let sunday_alone = Period::new(View::Week, date(2027, 1, 3), Weekday::Sunday, 1);
-        assert_eq!(sunday_alone.title(true), "Week 53, January 2027");
+        assert_eq!(sunday_alone.title(true, &DateNames::default()), "Week 53, January 2027");
     }
 
     #[test]

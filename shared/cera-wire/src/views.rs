@@ -54,10 +54,11 @@ pub enum View {
     /// A period of the Calendar window laid out ([`crate::calendar::PeriodRow`]): `view` holding `date` (`YYYY-MM-DD`),
     /// the sidebar's mini month at `mini`'s month, an hour of the time grid `hour` points tall as the app draws
     /// it (so its shortest tile counts as tall as it is drawn, `cera_core::calendar_zoom::least_minutes`), and the room
-    /// Month's weeks have for bars and dot rows, in the app's points (`month`). Its events are
+    /// Month's weeks have for bars and dot rows, in the app's points (`month`), and the height of a line of a tile's
+    /// title and of its time (`font`), for the lines each tile holds. Its events are
     /// read as GNOME's window reads them (the store, and Proton for what the store lacks of the days shown), once for
     /// every app with the same days open, again a moment after the store rings.
-    CalendarPeriod { view: crate::calendar::CalendarView, date: String, mini: String, hour: u32, month: crate::calendar::MonthRoom },
+    CalendarPeriod { view: crate::calendar::CalendarView, date: String, mini: String, hour: u32, month: crate::calendar::MonthRoom, #[serde(default)] font: crate::calendar::TileFont },
     /// Search Events' finds for the line `find` ([`crate::calendar::PeriodRow`]: notes, sections, days and events),
     /// from what the store holds of the shown calendars, as GNOME's search reads it: no request to Proton.
     CalendarSearch { find: String },
@@ -236,7 +237,7 @@ impl Rows {
             Self::CalendarSidebar(_) => View::CalendarSidebar,
             Self::CalendarSearch(_) => View::CalendarSearch { find: String::new() },
             Self::CalendarPeriod(_) => {
-                View::CalendarPeriod { view: crate::calendar::CalendarView::Week, date: String::new(), mini: String::new(), hour: 0, month: crate::calendar::MonthRoom::default() }
+                View::CalendarPeriod { view: crate::calendar::CalendarView::Week, date: String::new(), mini: String::new(), hour: 0, month: crate::calendar::MonthRoom::default(), font: crate::calendar::TileFont::default() }
             }
         }
     }

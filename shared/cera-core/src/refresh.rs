@@ -22,6 +22,12 @@ use crate::problem::Problem;
 /// be the one the store already has.
 pub const JUST_ASKED: Duration = Duration::from_secs(5);
 
+/// What a window says of an account whose Refresh failed (a toast on GNOME, the press's refusal on the Mac).
+#[must_use]
+pub fn failed_words(label: &str, error: &dyn std::fmt::Display) -> String {
+    format!("{label} could not be refreshed: {error}")
+}
+
 /// What a Refresh of an account did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refreshed {

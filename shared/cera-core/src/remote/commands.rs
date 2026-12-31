@@ -63,6 +63,12 @@ pub(super) async fn run(inner: &Arc<Inner>, command: Command) -> Ran {
     match command.name.as_str() {
         name if !command.rows.is_empty() && super::mailbox::ON_ROWS.contains(&name) => on_rows(inner, command).await,
         "mark-read" => mark_read(inner, command).await,
+        // Refresh waits for each account's poll: the one-at-a-time lock is let go first.
+        "refresh" => {
+            drop(_one_at_a_time);
+            Ran { outcome: super::refresh::all(inner).await, pending: Vec::new() }
+        }
+        name if crate::calendar_window::ZOOM_COMMANDS.contains(&name) => Ran { outcome: super::calendar::zoom(inner, name), pending: Vec::new() },
         name if super::calendar::COMMANDS.contains(&name) => {
             drop(_one_at_a_time);
             Ran { outcome: super::calendar::command(inner, &command).await, pending: Vec::new() }

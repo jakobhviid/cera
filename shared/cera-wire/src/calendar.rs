@@ -160,6 +160,11 @@ pub struct PeriodRow {
     /// A Month dot row's top, or its "3 more"'s, in points under its day's number (`area` `dot`).
     #[serde(default)]
     pub top: u32,
+    /// A grid tile's height in points at the hour height asked for, never under 20 so its title is a readable line
+    /// (`cera_core::calendar_zoom::event_height`); `line` is then how many lines of title it holds (0: the title and its
+    /// start on one line).
+    #[serde(default)]
+    pub height: u32,
     /// An event's Soft tints, the light style's then the dark style's (`cera_core::colours::Soft::of`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub soft: Vec<Tint>,
@@ -175,6 +180,15 @@ pub struct Tint {
     pub hover: u32,
     pub past_fill: u32,
     pub past_hover: u32,
+}
+
+/// The height of one line of a tile's title and of its time in the app's fonts, in tenths of a point, as the grid draws
+/// them: what the core needs to say how many lines of title a tile holds (`cera_core::calendar_zoom::tile_lines`). None
+/// (0) counts every tile one line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TileFont {
+    pub title: u32,
+    pub time: u32,
 }
 
 /// The room Month's weeks have for events, in points: what is under a day's number in a week, and the height of a
