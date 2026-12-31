@@ -119,6 +119,11 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   card closing for want of room, `placeholder::point`): for an event that spans the grid the card opens below, and for
   a mid-day event in an 800 px tall window there may be room neither below nor above for its height, so GTK would
   close it as it closed the new event's card. If so, place it over the tile's right part as the new event's card is.
+- **From MA (the Mac's Mail sidebar, merged 2026-12-31), with MB:** the Colour submenu names its colours with a
+  check, no swatches (SwiftUI's context menus draw no coloured images: an `NSMenu` may); dragging a row up to pin it
+  and reordering Favorites; Move to Favorite 1 to 9; Go To's New Folder… left out on the Mac; the Next event row can
+  come up to a minute after the core starts (it follows the menu bar summary's tick); the account's problem mark is
+  built but not seen live (the VM could not be taken offline).
 - **From 10G3 (the Mac's invitation card, merged 2026-12-31):** the card does not keep its place while an answer's
   reply joins the thread above it (it moves down a row; with ME); Reply with a Note is on neither platform's Mail
   card, only in Calendar's pane (with E6 or a later events package).
@@ -1682,8 +1687,8 @@ package moves these into the core first, with tests and no behaviour change, bef
   Page) are left out until their window comes. *10B, 10C:* the notices as list rows.
 - *10D* (from 8C): the Calendar window says what it shows through `Looking.shows` (only the accounts the agent
   sees) and classifies itself through `Looking.classify` (Mail's and Contacts' do).
-- *10A, left:* search scope, opening a list or a selection, reply rules, New Message's account; the sidebar's row
-  menus and keys; Mark All as Read and Empty; the pickers' destinations and a drop's meaning; Snooze's choices and the
+- *10A, left:* search scope, opening a list or a selection, reply rules, New Message's account; the pickers'
+  destinations; Snooze's choices and the
   sender dialogs' words.
 - *The Mac's composer, left from 10C* (merged 2026-12-30, wire protocol 13): an inserted picture drawn (a placeholder
   mark now), addresses made links as they are typed, Insert (booking links), the person popover and dragging on
@@ -1784,7 +1789,7 @@ the beta.
 
 | ID | Package | Rows (docs/parity.md) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
-| MA | **Mail's sidebar, completed**, and the parity pass's record: the stale statuses and "not yet (M3)" notes fixed, rows 89 and 90 made one, rows added for what DESIGN.md has and parity lacks (Open Map and Open Website on the card) | Favorites with their keys, row menus (New Folder, Rename, Colour, Delete, Empty, Mark All as Read with Undo; Colour always offered, an account with folder colours off saying so and choosing one turning them on with Undo, as GNOME since batch 5), the account's problem mark, the Next event row at the foot | `mac/Mail/Viewer/MailWindow.swift`, `mac/Shared/Frame/Tree.swift`; core `mail_window` | none | M | Sonnet, high |
+| MA | **Mail's sidebar, completed** (merged 2026-12-31, wire protocol 27: `cera_core::place_menus` holding the sidebar's menus and words, GNOME reading them; `cera_core::favorites`, the rule and its file, with `go-to-favorite-1` to `9` on ⌘1 to ⌘9; the Next event row from the core; the Mac's row menus and sheets, Colour as GNOME's, the account's problem mark, foot lines with Undo; docs/parity.md's Mac column checked against the code, 273 rows) | | `mac/Mail/Viewer/` | none | yes | Sonnet |
 | MB | **Mail's list, completed** | Filter and sort, density, the list header, avatars from the core's `senders`, card names, "3 Messages Selected" with its actions, Back to the List and stepping | `mac/Mail/Viewer/MailList.swift`, `MailModel.swift`; core `list_views`, `senders` | MA | L | Sonnet, high |
 | MC | **Go To on the selection, and the pickers** | Go To's commands on the selection's rest, Move to and Snooze on hover, the pickers' rows left from 9D | `mac/Shared/GoTo/`; core `goto`, `pickers`, `commands` | none | L | Opus, high |
 | MD | **Mail's search** | Message mode (⇧⌘K), tokens and scope, the local index and Proton's results merged once each, Search Message Content | `mac/Mail/Viewer/Search*.swift`; core `finding`, `searching`, wire | MC | L | Opus, high |
@@ -1798,17 +1803,18 @@ the beta.
 | MR | **The frame** | Refresh and "Updating…" in all three apps, a window's place restored, Go To from anywhere (off by default), the menu bar icon's and the Dock's unread count, Cera in other apps' Share menu and Services, Calendar's Dock icon with today's date; the window switcher only once decision 12 is settled | `mac/Shared/Frame/`, `mac/Shared/Client/`, `mac/Core/`, each `*App.swift` | MC | M | Sonnet, high |
 | MK | **Areas, states and accessibility** | Moving between the areas by keyboard; empty, loading and one-failed states with Retry; the request guard's "Trying again at" in each window; reduced motion, focus rings, VoiceOver over Mail's list and cards (rows added to docs/parity.md first) | every window's views, `mac/Shared/States/` | all above | L | Sonnet, high |
 
-| MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MA, MB, ME | M | Sonnet, high |
+| MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MA, MC, MG1, MH, MP; **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
+Waves: **P1** MC, MG1, MH, MP (MA merged); **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
 ME, MF; **P4** MM; **P5** MK alone, since it touches every window.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
 composer (out of 10G, 2026-12-31: the core's rule first), Favorites in the sidebar,
 the list header, "3 Messages Selected" with its actions, the lock's words and popover with Trust This Key, the Proton
 badge, the person pane beside the conversation, Recent Mail and Upcoming Events on the contact card. The Mac's halves
-ride MA, MB, ME and MI above; GNOME's go into one GNOME package beside the first P wave (Sonnet, high, `linux/`'s Mail
-viewer and the contact card), the core's rules first so both draw the same.
+ride MB, ME and MI above (Favorites built on the Mac with MA); GNOME's go into one GNOME package beside the first P
+wave (Sonnet, high, `linux/`'s Mail viewer and the contact card), the core's rules first so both draw the same; Favorites'
+rule is the core's already (`cera_core::favorites`, `go-to-favorite-N`), so GNOME reads it and does not decide it again.
 
 ### Order in one line
 
