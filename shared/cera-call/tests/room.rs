@@ -336,7 +336,10 @@ async fn a_room_joins_publishes_receives_and_leaves() {
                 if rotated_at.is_some_and(|at| tick == at + 15) {
                     room.set_group_key(EPOCH_2.to_owned(), 2).await.unwrap();
                 }
-                if rotated_at.is_some_and(|at| tick > at + 150) && !muted {
+                // Leaving waits for what the checks below count as well as for the ticks: under load the ticker
+                // fires its missed ticks at once, so 150 of them can pass in far less than a second and a half.
+                let enough = video_in.len() >= 45 && audio_in.len() >= 120 && sent_video >= 40;
+                if rotated_at.is_some_and(|at| tick > at + 150) && enough && !muted {
                     muted = true;
                     room.set_muted(Source::Microphone, true);
                 }
