@@ -473,25 +473,22 @@ pub(crate) async fn fed_until(jane: &FakeProton, john: &FakeProton, listed: (usi
     for (fake, rows) in [(jane, listed.0), (john, listed.1)] {
         pages_asked(fake, 2).await;
         bodies_asked(fake, rows).await;
+        // And the event loops' first polls, which the account's opening starts and which a loaded machine can make
+        // after the rows are shown: each is part of what the account was asked (`asked`).
+        for loop_ in ["core", "mail", "contacts"] {
+            fake.waits_for(&format!("the {loop_} event loop's first poll"), |request| request.url.path().ends_with(&format!("/{loop_}/v6/events/0"))).await;
+        }
     }
     (window, painted, late, kept)
 }
 
-/// What Proton was asked in all, and of it the inbox's pages, once the SDK's prefetch of the bodies listed is over
-/// (a slow Proton's answers come seconds apart, so this waits for two quiet seconds rather than `settled_count`'s
-/// tenth of one).
+/// What Proton was asked in all, and of it the inbox's pages, after [`fed_until`]: it waits for every request the
+/// SDK goes on to make once the rows are shown (the pages, the bodies, the event loops' first polls) while the
+/// accounts are open, and they close when it returns, so nothing more is made and this counts what is there, not
+/// what a stretch of quiet shows (a slow Proton's answers come seconds apart, and a loaded machine's quiet is not an
+/// end).
 pub(crate) async fn asked(fake: &FakeProton) -> (usize, usize) {
-    let count = || async { fake.server().received_requests().await.expect("requests are recorded").len() };
-    let mut before = count().await;
-    for _ in 0..30 {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let now = count().await;
-        if now == before {
-            break;
-        }
-        before = now;
-    }
-    (before, fake.requests("GET", "/mail/v4/messages").await.len())
+    (fake.server().received_requests().await.expect("requests are recorded").len(), fake.requests("GET", "/mail/v4/messages").await.len())
 }
 
 /// Waits until Proton has been asked for `pages` pages of the inbox. The SDK asks for the next page in the background

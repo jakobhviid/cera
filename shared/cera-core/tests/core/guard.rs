@@ -4049,6 +4049,12 @@ async fn quick_steps_through_periods_ask_only_for_the_one_stopped_on() {
     let mut reads = Vec::new();
     for at in 0..=12 {
         reads.push(step(at));
+        if at == 0 {
+            // The first step, made after a pause, asks at once: its four kinds are asked before the next step comes,
+            // as a held key's first press is read before the key repeats (the repeat's delay is far longer than the
+            // read's start). Under load the read's task can start after the step passing it, which asks nothing.
+            fake.waits_for_count("the month stepped from", 4, |request| request.url.path().ends_with("/calendar/v1/cal1/events")).await;
+        }
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
     for read in reads {

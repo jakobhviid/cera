@@ -326,10 +326,16 @@ impl FakeProton {
     /// is dropped, so a short test waits for the request itself, not for the requests to go quiet, which a loaded
     /// machine can show before the first one is made.
     pub async fn waits_for(&self, what: &str, is: impl Fn(&wiremock::Request) -> bool) {
+        self.waits_for_count(what, 1, is).await;
+    }
+
+    /// As [`waits_for`](Self::waits_for), until the fake has had `count` requests `is` holds for: a read that asks in
+    /// several requests (an event's four kinds) has asked them all, so a step made next supersedes a read already made.
+    pub async fn waits_for_count(&self, what: &str, count: usize, is: impl Fn(&wiremock::Request) -> bool) {
         let started = tokio::time::Instant::now();
         loop {
             let requests = self.server().received_requests().await.expect("requests are recorded");
-            if requests.iter().any(&is) {
+            if requests.iter().filter(|request| is(request)).count() >= count {
                 return;
             }
             assert!(started.elapsed() < Duration::from_secs(20), "the SDK never made {what}");
