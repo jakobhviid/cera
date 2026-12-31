@@ -107,6 +107,7 @@ struct State {
     contacts: HashMap<Ask, oneshot::Sender<(ContactsAnswer, Vec<u8>)>>,
     calendar: HashMap<Ask, oneshot::Sender<(CalendarAnswer, Vec<u8>)>>,
     drags: HashMap<Ask, oneshot::Sender<(cera_wire::drag::DragAnswer, Vec<u8>)>>,
+    places: HashMap<Ask, oneshot::Sender<(cera_wire::places::PlaceAnswer, Ask)>>,
     readings: HashMap<Ask, oneshot::Sender<(cera_wire::messages::ReadingAnswer, Vec<u8>)>>,
     sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
     composers: HashMap<Ask, oneshot::Sender<(ComposerAnswer, Option<ComposerEvents>)>>,
@@ -201,7 +202,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), places: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -362,6 +363,22 @@ impl Client {
             state.drags.insert(ask, answer);
         }
         self.shared.send(&ToCore::Drag { ask, request }).await?;
+        answered.await.map_err(|_| Lost)
+    }
+
+    /// Asks of a sidebar row (`cera_wire::places`), and gives the core's answer with the ask's number, which a later
+    /// [`Event::Failed`] names where Proton refuses what an act did; never sent again.
+    pub async fn place(&self, request: cera_wire::places::PlaceRequest) -> Result<(cera_wire::places::PlaceAnswer, Ask), Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.places.insert(ask, answer);
+        }
+        self.shared.send(&ToCore::Place { ask, request }).await?;
         answered.await.map_err(|_| Lost)
     }
 
@@ -582,6 +599,11 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     let _ = answered.send((answer, std::mem::take(&mut tail)));
                 }
             }
+            FromCore::Place { ask, answer } => {
+                if let Some(answered) = shared.state().places.remove(&ask) {
+                    let _ = answered.send((answer, ask));
+                }
+            }
             FromCore::Drag { ask, answer } => {
                 if let Some(answered) = shared.state().drags.remove(&ask) {
                     let _ = answered.send((answer, std::mem::take(&mut tail)));
@@ -670,6 +692,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
         state.contacts.clear();
         state.calendar.clear();
         state.drags.clear();
+        state.places.clear();
         state.readings.clear();
         state.sign_ins.clear();
         state.composers.clear();

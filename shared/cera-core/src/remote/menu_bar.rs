@@ -81,9 +81,17 @@ pub struct View {
     /// The status line: the item's tooltip and its accessibility label.
     pub tooltip: String,
     pub items: Vec<Item>,
+    /// The Next event row of Mail's sidebar (DESIGN.md, "The sidebar"): what the Mail window's places view carries as its
+    /// foot row, from the same reading, none while there is no event to name.
+    pub next_row: Option<crate::tray::NextRow>,
 }
 
 impl View {
+    /// What there is to say where there is no menu bar item: nothing shown, no row.
+    pub fn nothing() -> Self {
+        Self { shown: false, badge: Badge::None, title: None, tooltip: String::new(), items: Vec::new(), next_row: None }
+    }
+
     /// What the item says with no account read: the three apps, Settings and Quit, as a first run's does.
     pub fn bare(settings: &Preferences, now: &Zoned, clock: TrayClock<'_>) -> Self {
         Self::of(&Summary::default(), settings, now, clock)
@@ -99,6 +107,7 @@ impl View {
             title: if settings.next_event_in_menu_bar { summary.bar_words(now, clock) } else { None },
             tooltip: summary.status_line(now, clock),
             items,
+            next_row: summary.next_row(now, clock),
         }
     }
 
@@ -182,16 +191,7 @@ pub fn act_of(command: &Command, summary: &Summary) -> Act {
         Command::NewEvent => open(App::Calendar, Route::NewEvent),
         Command::NewContact => open(App::Contacts, Route::NewContact),
         Command::Event(at) => match summary.events.get(*at) {
-            Some(event) => open(
-                App::Calendar,
-                Route::Event {
-                    account: event.account.clone(),
-                    calendar: event.calendar_id.clone(),
-                    event: event.event_id.clone(),
-                    start: event.start.timestamp().as_second(),
-                    all_day: event.all_day,
-                },
-            ),
+            Some(event) => open(App::Calendar, event_route(event)),
             None => open(App::Calendar, Route::Present),
         },
         Command::Tomorrow => open(App::Calendar, Route::Tomorrow),
@@ -200,6 +200,18 @@ pub fn act_of(command: &Command, summary: &Summary) -> Act {
         Command::SignIn(account) => Act::InFront(Route::SignIn { account: account.clone() }),
         Command::Preferences => Act::InFront(Route::Settings),
         Command::Quit => Act::Quit,
+    }
+}
+
+/// The route that opens `event` in Cera Calendar's window, its popover open (a reminder's click, a menu bar row, the Next
+/// event row of Mail's sidebar).
+pub fn event_route(event: &crate::tray::Event) -> Route {
+    Route::Event {
+        account: event.account.clone(),
+        calendar: event.calendar_id.clone(),
+        event: event.event_id.clone(),
+        start: event.start.timestamp().as_second(),
+        all_day: event.all_day,
     }
 }
 

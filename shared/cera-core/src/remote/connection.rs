@@ -303,6 +303,11 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 });
             }
             ToCore::ComposerTyped { composer } => open.composers.typed(composer),
+            ToCore::Place { ask, request } => {
+                // The request's kind alone: a row's name and a colour are the person's.
+                tracing::debug!("an app's sidebar row");
+                tokio::spawn(place_run(Arc::clone(&inner), ask, request, out.clone()));
+            }
             ToCore::Drag { ask, request } => {
                 // The request's kind alone: what is dragged is the person's.
                 tracing::debug!("an app's drag");
@@ -380,6 +385,28 @@ async fn command_run(inner: Arc<Inner>, ask: u64, command: cera_wire::messages::
     }
     for (account, pending) in ran.pending {
         // As long as a GNOME window listens (`triage::WAIT`): one not answered by then is still in the SDK's queue.
+        match pending.done(crate::triage::WAIT).await {
+            Ok(()) | Err(crate::mail::MailError::Timeout(_)) => {}
+            Err(error) => {
+                account.note(&error);
+                let words = crate::triage::refused_words(&error.to_string());
+                if let Ok(frame) = Frame::of(&FromCore::Failed { ask, words }) {
+                    let _ = out.send(frame).await;
+                }
+                return;
+            }
+        }
+    }
+}
+
+/// A sidebar row's menu, dialog or act, in a task of its own as a command is: done once, its answer going nowhere where
+/// the app went; what the act left waiting for Proton is heard as a command's is.
+async fn place_run(inner: Arc<Inner>, ask: u64, request: cera_wire::places::PlaceRequest, out: mpsc::Sender<Frame>) {
+    let (answer, waiting) = super::places::answer(&inner, request).await;
+    if let Ok(frame) = Frame::of(&FromCore::Place { ask, answer }) {
+        let _ = out.send(frame).await;
+    }
+    for (account, pending) in waiting {
         match pending.done(crate::triage::WAIT).await {
             Ok(()) | Err(crate::mail::MailError::Timeout(_)) => {}
             Err(error) => {

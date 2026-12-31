@@ -76,20 +76,16 @@ fn accounts_of(window: &MailWindow, target: &Selected) -> Vec<(usize, Arc<OpenAc
     target.places.iter().filter_map(|&(account, id)| Some((account, window.open_account(account)?, id))).collect()
 }
 
-/// "is already empty", or "is already empty in every account" for a merged row.
-fn everywhere(target: &Selected) -> &'static str {
-    if target.places.len() > 1 { " in every account" } else { "" }
-}
-
-fn messages(count: u64) -> String {
-    if count == 1 { "1 message".to_owned() } else { format!("{count} messages") }
+/// A merged row acts in every account.
+fn in_every_account(target: &Selected) -> bool {
+    target.places.len() > 1
 }
 
 /// Mark All as Read: every unread message in the place (in each account's, for a merged row), as one change that the
 /// toast's Undo and Ctrl+Z take back, marking those messages unread again.
 fn mark_all_read(window: &MailWindow, target: &Selected) {
     let places = accounts_of(window, target);
-    let (window, title, where_) = (window.clone(), target.title.clone(), everywhere(target));
+    let (window, title, every) = (window.clone(), target.title.clone(), in_every_account(target));
     tasks::run(
         async move {
             let mut done = Vec::new();
@@ -110,7 +106,7 @@ fn mark_all_read(window: &MailWindow, target: &Selected) {
             let count: usize = done.iter().map(|(_, _, unread, _)| unread.messages.len()).sum();
             if count == 0 {
                 if !had_problem {
-                    window.toast(&format!("Nothing unread in {title}{where_}"));
+                    window.toast(&cera_core::place_menus::marked_words(0, &title, every));
                 }
                 return;
             }
@@ -125,7 +121,7 @@ fn mark_all_read(window: &MailWindow, target: &Selected) {
                 })
                 .collect();
             window.push_undo(Undo::Marks { groups, act: Act::Unread });
-            window.toast_with_undo(&format!("{} marked as read", messages(count as u64)));
+            window.toast_with_undo(&cera_core::place_menus::marked_words(count as u64, &title, every));
             triage::hear(&window, done.into_iter().map(|(_, _, _, pending)| pending).collect());
         },
     );
@@ -150,17 +146,9 @@ fn create(window: &MailWindow, target: &Selected, kind: Kind, inside: Option<(us
     if accounts.is_empty() {
         return;
     }
-    let heading = match (kind, inside.is_some()) {
-        (Kind::Label, _) => "New Label",
-        (_, true) => "New Subfolder",
-        _ => "New Folder",
-    };
-    let body = match (&inside, accounts.len()) {
-        (Some(_), _) => format!("Inside “{}”.", target.title),
-        (None, 1) if window.open_account_count() > 1 => format!("For {}.", window.account_label(accounts[0].0)),
-        (None, 1) => String::new(),
-        (None, _) => "Made in each of your accounts.".to_owned(),
-    };
+    let one = (accounts.len() == 1 && window.open_account_count() > 1).then(|| window.account_label(accounts[0].0));
+    let prompt = cera_core::place_menus::create_prompt(kind == Kind::Label, inside.map(|_| target.title.as_str()), one.as_deref(), accounts.len() > 1);
+    let (heading, body) = (prompt.heading, prompt.body);
     let places: Vec<Places> = window.account_places();
     let held: Vec<usize> = accounts.iter().map(|(account, _)| *account).collect();
     let problem = {
@@ -174,7 +162,7 @@ fn create(window: &MailWindow, target: &Selected, kind: Kind, inside: Option<(us
     };
     let window_for = window.clone();
     let parent = inside.map(|(_, parent)| parent);
-    ask_name(window, heading, &body, "", "_Create", problem, move |name| {
+    ask_name(window, &heading, &body, "", "_Create", problem, move |name| {
         let name = name.trim().to_owned();
         let accounts = accounts.clone();
         let made_in = window_for.clone();
@@ -216,9 +204,9 @@ fn rename(window: &MailWindow, target: &Selected) {
     let Some(open) = window.open_account(account) else { return };
     let places = window.account_places();
     let problem = move |name: &str| places.get(account).and_then(|places| name_problem(places, kind, name, Some(id)));
-    let heading = if kind == Kind::Label { "Rename Label" } else { "Rename Folder" };
+    let prompt = cera_core::place_menus::rename_prompt(kind == Kind::Label, &target.title);
     let window_for = window.clone();
-    ask_name(window, heading, "", &target.title, "_Rename", problem, move |name| {
+    ask_name(window, &prompt.heading, &prompt.body, &prompt.initial, "_Rename", problem, move |name| {
         let window = window_for.clone();
         tasks::run(async move { open.rename_place(id, &name).await.map_err(|error| error.to_string()) }, move |result| match result {
             Ok(pending) => triage::hear(&window, vec![pending]),
@@ -245,25 +233,17 @@ fn move_folder(window: &MailWindow, target: &Selected) {
     });
 }
 
-/// The folders a folder may go in, as the web app's picker words them: "No Parent Folder" first, each folder after
-/// with a dot for each level ("∙ Clients"), and the one it is in chosen.
+/// The folders a folder may go in, as the web app's picker words them (`cera_core::place_menus::parent_list`).
 pub fn parent_list(places: &Places, folder: Option<u64>) -> (Vec<Option<u64>>, Vec<String>, u32) {
-    let choices = cera_core::places::parent_choices(places, folder);
-    let current = folder.and_then(|folder| cera_core::places::parent_of(places, folder));
-    let mut ids = vec![None];
-    let mut words = vec!["No Parent Folder".to_owned()];
-    for choice in choices {
-        ids.push(Some(choice.id));
-        words.push(format!("{}{}", " ∙ ".repeat(choice.level), choice.name));
-    }
-    let chosen = ids.iter().position(|id| *id == current).unwrap_or(0);
+    let (ids, words, chosen) = cera_core::place_menus::parent_list(places, folder);
     (ids, words, u32::try_from(chosen).unwrap_or(0))
 }
 
 /// Asks which folder `id` (named `title`) goes in; `then` gets the choice when Move is pressed and it changed.
 pub fn ask_parent(parent: &impl IsA<gtk::Widget>, title: &str, places: &Places, id: u64, then: impl FnOnce(Option<u64>) + 'static) {
     let (ids, words, chosen) = parent_list(places, Some(id));
-    let dialog = adw::AlertDialog::new(Some(&format!("Move “{title}”")), Some("Into the folder chosen, or to the top with no parent folder."));
+    let (heading, body) = cera_core::place_menus::move_prompt(title);
+    let dialog = adw::AlertDialog::new(Some(&heading), Some(body));
     dialog.add_responses(&[("cancel", "_Cancel"), ("move", "_Move")]);
     dialog.set_response_appearance("move", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("move"));
@@ -327,22 +307,7 @@ fn turn_folder_colours_on(window: &MailWindow, account: usize, open: Arc<OpenAcc
     });
 }
 
-/// The toast's words when a colour chosen turned folder colours on for the account named `account`.
-pub fn folder_colours_on_words(account: &str) -> String {
-    format!("Folder colours turned on for {account}")
-}
-
-/// What deleting a folder or label does to its `count` messages, for the question asked first. Proton keeps the
-/// messages of a deleted folder in All Mail alone (seen on the lab accounts, 2026-12-27), and those of a deleted
-/// label where they are.
-pub fn delete_body(label: bool, count: u64) -> String {
-    match (label, count) {
-        (true, 0) => "No message has this label.".to_owned(),
-        (true, _) => format!("The label is taken off its {}. The messages stay where they are.", messages(count)),
-        (false, 0) => "The folder and the folders inside it are deleted. The folder holds no messages itself.".to_owned(),
-        (false, _) => format!("The folder and the folders inside it are deleted. Its {} stay in All Mail.", messages(count)),
-    }
-}
+pub use cera_core::place_menus::{delete_body, folder_colours_on_words};
 
 /// Delete…: asks first, saying how many messages are in it, then deletes the folder (and the folders in it) or label.
 fn delete(window: &MailWindow, target: &Selected) {
@@ -351,9 +316,8 @@ fn delete(window: &MailWindow, target: &Selected) {
     let (window, title) = (window.clone(), target.title.clone());
     let asked = Arc::clone(&open);
     tasks::run(async move { asked.messages_in(id).await.unwrap_or(0) }, move |count| {
-        let what = if kind == Kind::Label { "label" } else { "folder" };
-        let body = delete_body(kind == Kind::Label, count);
-        let dialog = adw::AlertDialog::new(Some(&format!("Delete the {what} “{title}”?")), Some(&body));
+        let (heading, body) = cera_core::place_menus::delete_question(kind == Kind::Label, &title, count);
+        let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
         dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         dialog.set_close_response("cancel");
@@ -378,7 +342,7 @@ fn empty(window: &MailWindow, target: &Selected) {
     let Some(kind) = target.kind.filter(|kind| matches!(kind, Kind::Spam | Kind::Trash)) else { return };
     let places = accounts_of(window, target);
     let name = if kind == Kind::Spam { "Spam" } else { "Trash" };
-    let (window, title, where_) = (window.clone(), target.title.clone(), everywhere(target));
+    let (window, title, every) = (window.clone(), target.title.clone(), in_every_account(target));
     let counting = places.clone();
     tasks::run(
         async move {
@@ -389,13 +353,15 @@ fn empty(window: &MailWindow, target: &Selected) {
             total
         },
         move |total| {
-            if total == 0 {
-                window.toast(&format!("{title} is already empty{where_}"));
-                return;
-            }
-            let body = format!("{} will be deleted for good. This cannot be undone.", messages(total));
-            let dialog = adw::AlertDialog::new(Some(&format!("Empty {name}?")), Some(&body));
-            dialog.add_responses(&[("cancel", "_Cancel"), ("empty", &format!("_Empty {name}"))]);
+            let (heading, body, button) = match cera_core::place_menus::empty_ask(name, &title, total, every) {
+                cera_core::place_menus::EmptyAsk::Nothing(said) => {
+                    window.toast(&said);
+                    return;
+                }
+                cera_core::place_menus::EmptyAsk::Ask { title, body, button } => (title, body, button),
+            };
+            let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
+            dialog.add_responses(&[("cancel", "_Cancel"), ("empty", &format!("_{button}"))]);
             dialog.set_response_appearance("empty", adw::ResponseAppearance::Destructive);
             dialog.set_close_response("cancel");
             let again = window.clone();

@@ -62,8 +62,8 @@ impl NextEvent {
         };
         self.label.set_label(&format!("{}: {}", row.lead, row.event.title));
         self.when.set_label(&format!(", {}", row.when));
-        self.button.set_tooltip_text(Some(&format!("{} (Show in Calendar)", row.words)));
-        self.button.update_property(&[gtk::accessible::Property::Label(&format!("{}, show in Calendar", row.words))]);
+        self.button.set_tooltip_text(Some(&row.tooltip()));
+        self.button.update_property(&[gtk::accessible::Property::Label(&row.spoken())]);
         let event = row.event;
         let target = (event.account.clone(), event.calendar_id.clone(), event.event_id.clone(), event.start.timestamp().as_second(), event.all_day).to_variant();
         // The target first: GTK checks an action's parameter type as the name is set, and a name with no target yet

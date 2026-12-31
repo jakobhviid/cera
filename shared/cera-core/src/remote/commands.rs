@@ -68,6 +68,10 @@ pub(super) async fn run(inner: &Arc<Inner>, command: Command) -> Ran {
             Ran { outcome: super::calendar::command(inner, &command).await, pending: Vec::new() }
         }
         FORGET_GO_TO => forget_go_to(inner),
+        name if crate::favorites::number_of(name).is_some() => {
+            drop(_one_at_a_time);
+            go_to_favorite(inner, name).await
+        }
         // A message on its way or a draft just discarded is taken back before anything else (Edit ▸ Undo Send).
         "undo" if inner.flying.newest_undo().is_some() => {
             let key = inner.flying.newest_undo().unwrap_or_default();
@@ -82,6 +86,23 @@ pub(super) async fn run(inner: &Arc<Inner>, command: Command) -> Ran {
             Some(definition) => refused(format!("{} is not served to the apps yet.", definition.title)),
             None => refused(format!("Cera has no command {name}.")),
         },
+    }
+}
+
+/// Go to Favorite 1 to 9 (⌘1 to ⌘9): carries the place the key numbers to the Mail app, which shows it. The favorites
+/// listed are those the sidebar lists now, read from the stores: no request.
+async fn go_to_favorite(inner: &Inner, name: &str) -> Ran {
+    let served = Arc::clone(&inner.accounts.borrow());
+    let present: Vec<String> =
+        super::views::places_now(&served).await.into_iter().map(|row| row.key).filter(|key| crate::favorites::can_pin(key)).collect();
+    let listed = inner.favorites.borrow().listed(&present);
+    let key = crate::favorites::number_of(name).and_then(|number| crate::favorites::Favorites::keyed(&listed, number));
+    match key {
+        Some(key) => {
+            inner.route(cera_wire::hello::App::Mail, cera_wire::messages::Route::ShowPlace { key: key.to_owned() });
+            Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() }
+        }
+        None => refused("There is no such Favorite."),
     }
 }
 
@@ -251,7 +272,7 @@ async fn on_rows(inner: &Inner, command: Command) -> Ran {
 
 /// Undo, ⌘Z: takes back the last change made through the wire that can still be taken back (ten minutes at most,
 /// `actions::UNDO_FOR`), or says there is nothing to undo. Only an account still open can take its change back.
-async fn undo(inner: &Inner) -> Ran {
+pub(super) async fn undo(inner: &Inner) -> Ran {
     let last = {
         let mut undos = inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let open: Vec<Arc<OpenAccount>> = inner.accounts.borrow().iter().filter_map(|served| served.open.clone()).collect();

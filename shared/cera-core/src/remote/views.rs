@@ -360,6 +360,7 @@ pub(super) fn place_rows(accounts: &[AccountPlaces]) -> Vec<PlaceRow> {
             account: alone.as_ref().map(|(account, _)| account.clone()),
             id: alone.map(|(_, id)| id),
             colour: None,
+            ..PlaceRow::default()
         });
         if with.len() >= 2 {
             for each in &place.each {
@@ -373,6 +374,7 @@ pub(super) fn place_rows(accounts: &[AccountPlaces]) -> Vec<PlaceRow> {
                     account: Some(account.key.clone()),
                     id: Some(each.id),
                     colour: None,
+                    ..PlaceRow::default()
                 });
             }
         }
@@ -389,6 +391,7 @@ pub(super) fn place_rows(accounts: &[AccountPlaces]) -> Vec<PlaceRow> {
             account: Some(account.key.clone()),
             id: None,
             colour: None,
+            ..PlaceRow::default()
         });
         fn folders(rows: &mut Vec<PlaceRow>, account: &str, places: &Places, list: &[Place], root: Option<&Place>, parent: &str) {
             for folder in list {
@@ -402,6 +405,7 @@ pub(super) fn place_rows(accounts: &[AccountPlaces]) -> Vec<PlaceRow> {
                     account: Some(account.to_owned()),
                     id: Some(folder.id),
                     colour: places.folder_colour(folder, root.unwrap_or(folder)).map(str::to_owned),
+                    ..PlaceRow::default()
                 });
                 folders(rows, account, places, &folder.children, Some(root.unwrap_or(folder)), &key);
             }
@@ -417,11 +421,74 @@ pub(super) fn place_rows(accounts: &[AccountPlaces]) -> Vec<PlaceRow> {
                 account: Some(account.key.clone()),
                 id: Some(label.id),
                 colour: label.color.clone(),
+                ..PlaceRow::default()
             });
         }
     }
     rows
 }
+
+/// The rows Mail's sidebar draws (`View::Places`): the places' rows (`place_rows`, which Go To reads too), under a
+/// Favorites section of the places pinned to the top where any is pinned and listed (the first nine numbered, the keys
+/// that go to them, `favorites`), and the Next event row at the foot where there is an event to name (DESIGN.md, "The
+/// sidebar"). The Mac's words: Apple's US English.
+pub(super) fn sidebar_rows(rows: Vec<PlaceRow>, favorites: &crate::favorites::Favorites, next: Option<&crate::tray::NextRow>) -> Vec<PlaceRow> {
+    use crate::commands::Platform;
+    let present: Vec<String> = rows.iter().filter(|row| crate::favorites::can_pin(&row.key)).map(|row| row.key.clone()).collect();
+    let listed = favorites.listed(&present);
+    let several = rows.iter().filter(|row| row.kind == "account").count() > 1;
+    let mut out = Vec::new();
+    if !listed.is_empty() {
+        out.push(PlaceRow {
+            key: crate::favorites::SECTION.to_owned(),
+            kind: crate::favorites::SECTION.to_owned(),
+            name: crate::place_menus::spelled(Platform::Mac, crate::favorites::TITLE),
+            ..PlaceRow::default()
+        });
+        for (at, key) in listed.iter().enumerate() {
+            let Some(row) = rows.iter().find(|row| row.key == *key) else { continue };
+            // Which account's, where the name alone would not say: a folder "Receipts" of one of several accounts, or
+            // an account's Inbox under the merged one.
+            let whose = |account: &Option<String>| {
+                let section = format!("account:{}", account.as_deref().unwrap_or_default());
+                rows.iter().find(|row| row.key == section).map(|row| row.name.clone())
+            };
+            let name = match (&row.parent, row.key.starts_with("all:")) {
+                (Some(parent), true) => {
+                    let title = rows.iter().find(|row| row.key == *parent).map_or_else(|| row.name.clone(), |parent| parent.name.clone());
+                    crate::finding::scope_name(&title, Some(&row.name))
+                }
+                (_, false) if several => crate::finding::scope_name(&row.name, whose(&row.account).as_deref()),
+                _ => row.name.clone(),
+            };
+            out.push(PlaceRow {
+                key: format!("{}{key}", crate::favorites::ROW),
+                parent: Some(crate::favorites::SECTION.to_owned()),
+                name,
+                opens: Some(key.clone()),
+                favorite: u8::try_from(at + 1).ok().filter(|number| usize::from(*number) <= crate::favorites::KEYED),
+                ..row.clone()
+            });
+        }
+    }
+    out.extend(rows);
+    if let Some(next) = next {
+        out.push(PlaceRow {
+            key: NEXT_EVENT.to_owned(),
+            kind: NEXT_EVENT.to_owned(),
+            name: format!("{}: {}", next.lead, next.event.title),
+            detail: Some(format!(", {}", next.when)),
+            spoken: Some(next.spoken()),
+            tip: Some(next.tooltip()),
+            route: Some(super::menu_bar::event_route(&next.event)),
+            ..PlaceRow::default()
+        });
+    }
+    out
+}
+
+/// The Next event row's key and kind.
+pub(super) const NEXT_EVENT: &str = "next-event";
 
 /// A folder's unread mail with its subfolders': a message is in one folder, so they add up.
 fn unread_within(folder: &Place) -> u64 {
@@ -592,10 +659,21 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
             let current = open.current.clone();
             // Before the store is first read there is nothing to send, unless no account is served at all.
             let served = inner.accounts.subscribe();
+            // Favorites and the Next event row ride with the places: each is told again when either changes.
+            let favorites = inner.favorites.subscribe();
+            let next = inner.serving.next_event.clone().unwrap_or_else(|| {
+                // No item to read from: a row that never changes, its sender kept as long as a view reads it.
+                let (hold, never) = watch::channel(Arc::new(super::menu_bar::View::nothing()));
+                tokio::spawn(async move { hold.closed().await });
+                never
+            });
+            let current = joined(joined(current, favorites), next);
             feed(
                 view,
                 current,
-                move |accounts| (!accounts.is_empty() || served.borrow().is_empty()).then(|| place_rows(accounts)),
+                move |((accounts, favorites), next)| {
+                    (!accounts.is_empty() || served.borrow().is_empty()).then(|| sidebar_rows(place_rows(accounts), favorites, next.next_row.as_ref()))
+                },
                 Rows::Places,
                 ViewChanges::Places,
                 out,
@@ -620,6 +698,7 @@ mod tests {
             account: None,
             id: None,
             colour: None,
+            ..PlaceRow::default()
         }])
     }
 

@@ -934,6 +934,7 @@ mod tests {
             account: account.map(str::to_owned),
             id: None,
             colour: None,
+            ..PlaceRow::default()
         }
     }
 

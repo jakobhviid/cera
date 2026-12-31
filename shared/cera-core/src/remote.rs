@@ -31,6 +31,7 @@ mod drag;
 mod goto;
 pub mod lock;
 mod looks;
+mod places;
 mod mailbox;
 mod meet;
 pub mod menu_bar;
@@ -157,13 +158,16 @@ pub struct Serving {
     pub login: Option<Arc<dyn LoginItem>>,
     /// The command an AI agent's tool runs (`Cera.app/Contents/MacOS/Cera --mcp`), for the AI Agents page to copy.
     pub agent_command: Option<String>,
+    /// What the menu bar item says now ([`menu_bar::View`]), for the Next event row at the foot of Mail's sidebar, which
+    /// reads what the item read; none where there is no item.
+    pub next_event: Option<watch::Receiver<Arc<menu_bar::View>>>,
 }
 
 impl Serving {
     /// A service of `identity` that checks each peer's user alone and has no page, owner or folder.
     #[must_use]
     pub fn new(identity: Identity, clock: Clock) -> Self {
-        Self { identity, clock, page: None, peer: None, asked: None, data: None, login: None, agent_command: None }
+        Self { identity, clock, page: None, peer: None, asked: None, data: None, login: None, agent_command: None, next_event: None }
     }
 }
 
@@ -234,12 +238,16 @@ pub(crate) struct Inner {
     restarting: Mutex<Option<Arc<restart::Closing>>>,
     /// How many Mail connections' composers are open or closing: a restart waits for none before it keeps their drafts.
     sessions: watch::Sender<usize>,
+    /// The places pinned to the top of Mail's sidebar (`favorites`), kept in Cera's folder.
+    favorites: watch::Sender<Arc<crate::favorites::Favorites>>,
 }
 
 impl Inner {
     /// What serves `serving`, with nothing yet: no account, app, view or route.
     fn fresh(serving: Serving) -> Self {
+        let favorites = serving.data.as_deref().map(crate::favorites::Favorites::load).unwrap_or_default();
         Self {
+            favorites: watch::channel(Arc::new(favorites)).0,
             serving,
             accounts: watch::channel(Arc::new(Vec::new())).0,
             views: views::Views::default(),
@@ -620,7 +628,7 @@ impl Process {
         );
         let agents_allowed = crate::preferences::Preferences::load(&opening.paths.data.join(crate::preferences::FILE)).ai_agents;
         // Held, the page at once; else nothing is bound until the accounts are open.
-        let service = if held { Self::serve(&opening, &asking, Some(held_page()))? } else { Self::serve_nowhere(&opening, &asking) };
+        let service = if held { Self::serve(&opening, &asking, Some(held_page()), menu_bar.subscribe())? } else { Self::serve_nowhere(&opening, &asking) };
         let mut process = Self {
             opening,
             service,
@@ -645,7 +653,12 @@ impl Process {
         Ok(process)
     }
 
-    fn serve(opening: &Opening, asking: &mpsc::UnboundedSender<Asked>, page: Option<Page>) -> io::Result<Service> {
+    fn serve(
+        opening: &Opening,
+        asking: &mpsc::UnboundedSender<Asked>,
+        page: Option<Page>,
+        next_event: watch::Receiver<Arc<menu_bar::View>>,
+    ) -> io::Result<Service> {
         let serving = Serving {
             identity: opening.identity.clone(),
             clock: Arc::clone(&opening.clock),
@@ -655,6 +668,7 @@ impl Process {
             data: Some(opening.paths.data.clone()),
             login: opening.login.clone(),
             agent_command: opening.agent_command.clone(),
+            next_event: Some(next_event),
         };
         Service::start(&opening.socket, opening.own_folder, serving, &tokio::runtime::Handle::current())
     }
@@ -797,7 +811,7 @@ impl Process {
         // The old one first: it takes its socket away, and the new binds in its place.
         let placeholder = Self::serve_nowhere(&self.opening, &self.asking);
         drop(std::mem::replace(&mut self.service, placeholder));
-        self.service = Self::serve(&self.opening, &self.asking, page)?;
+        self.service = Self::serve(&self.opening, &self.asking, page, self.menu_bar.subscribe())?;
         Ok(())
     }
 

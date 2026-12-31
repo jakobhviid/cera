@@ -825,6 +825,8 @@ impl MailWindow {
             unsubscribable: self.unsubscribable.get().is_some(),
             viewer: self.is_viewer(),
             sidebar: self.overlay.borrow().as_ref().is_some_and(|overlay| overlay.shows_sidebar()),
+            // Favorites are not drawn on GNOME yet (ROADMAP.md, "Designed on both platforms, built on neither").
+            favorites: 0,
         }
     }
 

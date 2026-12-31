@@ -39,23 +39,7 @@ pub struct Selected {
     pub colour_offer: ColourOffer,
 }
 
-/// What a folder's or label's Colour submenu holds (DESIGN.md, "The sidebar", "Context menus"; maintainer,
-/// 2026-12-31). Colour is always in a folder's menu, so an account with Proton's "Use folder colors" off
-/// (`EnableFolderColor`) never leaves the person wondering why it is missing.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum ColourOffer {
-    /// No Colour: a system place, a heading.
-    #[default]
-    None,
-    /// Proton's colours, the colour shown (a label's; a folder's while folder colours are on).
-    Shows,
-    /// Proton's colours under a line saying the account's folder colours are off: a choice sets the colour and turns
-    /// them on for the account, with Undo.
-    Off,
-    /// A subfolder that takes the colour of the folder at its top (named) while "Inherit color from parent folder" is
-    /// on: the submenu says so, with no colours to choose.
-    Inherited(String),
-}
+pub use cera_core::place_menus::ColourOffer;
 
 impl Selected {
     /// The place as a search scope names it (`cera_core::finding::scope_name`): "Inbox", or "Receipts · Work".
@@ -789,24 +773,10 @@ fn place_entry(account: usize, places: &Places, place: &Place, root: &Place, who
         recipients: false,
         kind: Some(place.kind),
         colour: place.color.clone(),
-        colour_offer: colour_offer(places, place, root),
+        colour_offer: cera_core::place_menus::colour_offer(places, place, root),
         children: place.children.iter().map(|child| place_entry(account, places, child, root, whose)).collect(),
         open_at_first: true,
         problem: None,
-    }
-}
-
-/// What `place`'s Colour offers, `root` the folder at the top it is in: a label's colour always shows; a folder's
-/// while the account's folder colours are on, a subfolder's then unless it takes `root`'s.
-fn colour_offer(places: &Places, place: &Place, root: &Place) -> ColourOffer {
-    if place.kind == Kind::Label {
-        ColourOffer::Shows
-    } else if !places.folder_colours.shown {
-        ColourOffer::Off
-    } else if places.folder_colours.inherited && !std::ptr::eq(place, root) {
-        ColourOffer::Inherited(root.name.clone())
-    } else {
-        ColourOffer::Shows
     }
 }
 
@@ -833,46 +803,17 @@ fn icon(kind: Kind) -> &'static str {
 }
 
 
-/// One entry of a row's context menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Item {
-    /// Its words, and the `places.` action it does.
-    Act(&'static str, &'static str),
-    /// The submenu of Proton's colours.
-    Colour,
-}
+use cera_core::place_menus::Item;
 
-/// A row's context menu as sections (DESIGN.md, "The sidebar", "Context menus"): a folder's Mark All as Read, New
-/// Subfolder…, Rename…, Move to Folder…, Colour and Delete…; a label's the same without the subfolder; Spam's and Trash's emptying;
-/// every other place's Mark All as Read; and a section heading's New Folder… and New Label….
+/// A row's context menu as sections (DESIGN.md, "The sidebar", "Context menus"), the core's
+/// (`cera_core::place_menus::sections`): GNOME draws no Favorites yet, so none is offered.
 fn sections(target: &Selected) -> Vec<Vec<Item>> {
-    if target.places.is_empty() {
-        return if target.heading().is_some() {
-            vec![vec![Item::Act("New Folder…", "new-folder"), Item::Act("New Label…", "new-label")]]
-        } else {
-            Vec::new()
-        };
-    }
-    let mut sections = vec![vec![Item::Act("Mark All as Read", "mark-all-read")]];
-    match target.kind {
-        Some(Kind::Folder) => {
-            sections.push(vec![
-                Item::Act("New Subfolder…", "new-subfolder"),
-                Item::Act("Rename…", "rename"),
-                Item::Act("Move to Folder…", "move-folder"),
-            ]);
-            sections[1].push(Item::Colour);
-            sections.push(vec![Item::Act("Delete…", "delete")]);
-        }
-        Some(Kind::Label) => {
-            sections.push(vec![Item::Act("Rename…", "rename"), Item::Colour]);
-            sections.push(vec![Item::Act("Delete…", "delete")]);
-        }
-        Some(Kind::Spam) => sections.push(vec![Item::Act("Empty Spam…", "empty")]),
-        Some(Kind::Trash) => sections.push(vec![Item::Act("Empty Trash…", "empty")]),
-        _ => {}
-    }
-    sections
+    cera_core::place_menus::sections(&cera_core::place_menus::Target {
+        heading: target.heading().is_some(),
+        has_places: !target.places.is_empty(),
+        kind: target.kind,
+        favourite: None,
+    })
 }
 
 /// The context menus' shared state: the row a menu was last opened on, which its actions act on.
@@ -1018,13 +959,7 @@ pub(crate) fn colour_glyph(glyph: &impl IsA<gtk::Widget>, colour: Option<&str>) 
     }
 }
 
-/// The Colour submenu's line on an account with folder colours off.
-pub const COLOURS_OFF: &str = "Folder colours are off in this account. Choosing one turns Use Folder Colours on.";
-
-/// The Colour submenu's line for a subfolder taking the colour of `parent`, the folder at its top.
-pub fn inherited_words(parent: &str) -> String {
-    format!("Takes the colour of “{parent}”. Change it there, or turn Inherit Colour from Parent Folder off in Preferences, Folders and Labels.")
-}
+pub use cera_core::place_menus::{COLOURS_OFF, inherited_words};
 
 fn items_have_colour(sections: &[Vec<Item>]) -> bool {
     sections.iter().flatten().any(|item| *item == Item::Colour)

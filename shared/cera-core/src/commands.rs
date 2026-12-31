@@ -53,6 +53,8 @@ pub struct Context {
     pub viewer: bool,
     /// The folders sidebar shows (it is hidden and shown with F9, and kept per window).
     pub sidebar: bool,
+    /// How many Favorites the sidebar lists now, of which the first nine are on keys (`favorites`).
+    pub favorites: usize,
 }
 
 impl Context {
@@ -581,6 +583,69 @@ pub const COMMANDS: &[Definition] = &[
         ..command("sort-unread", "Sort Unread First", |context| {
             listing(context) && context.shape.sort != Sort::UnreadFirst
         })
+    },
+    Definition {
+        aliases: "pinned, favourite mailbox, favorite mailbox",
+        linux: &["<Control>1"],
+        mac: Some("⌘1"),
+        places: &[Menu, Key],
+        ..command("go-to-favorite-1", "Go to Favorite 1", |context| context.favorites >= 1)
+    },
+    Definition {
+        aliases: "pinned, favourite mailbox, favorite mailbox",
+        linux: &["<Control>2"],
+        mac: Some("⌘2"),
+        places: &[Menu, Key],
+        ..command("go-to-favorite-2", "Go to Favorite 2", |context| context.favorites >= 2)
+    },
+    Definition {
+        aliases: "pinned, favourite mailbox, favorite mailbox",
+        linux: &["<Control>3"],
+        mac: Some("⌘3"),
+        places: &[Menu, Key],
+        ..command("go-to-favorite-3", "Go to Favorite 3", |context| context.favorites >= 3)
+    },
+    Definition {
+        aliases: "pinned, favourite mailbox, favorite mailbox",
+        linux: &["<Control>4"],
+        mac: Some("⌘4"),
+        places: &[Menu, Key],
+        ..command("go-to-favorite-4", "Go to Favorite 4", |context| context.favorites >= 4)
+    },
+    Definition {
+        aliases: "pinned, favourite mailbox, favorite mailbox",
+        linux: &["<Control>5"],
+        mac: Some("⌘5"),
+        places: &[Menu, Key],
+        ..command("go-to-favorite-5", "Go to Favorite 5", |context| context.favorites >= 5)
+    },
+    Definition {
+        aliases: "pinned, favourite mailbox, favorite mailbox",
+        linux: &["<Control>6"],
+        mac: Some("⌘6"),
+        places: &[Menu, Key],
+        ..command("go-to-favorite-6", "Go to Favorite 6", |context| context.favorites >= 6)
+    },
+    Definition {
+        aliases: "pinned, favourite mailbox, favorite mailbox",
+        linux: &["<Control>7"],
+        mac: Some("⌘7"),
+        places: &[Menu, Key],
+        ..command("go-to-favorite-7", "Go to Favorite 7", |context| context.favorites >= 7)
+    },
+    Definition {
+        aliases: "pinned, favourite mailbox, favorite mailbox",
+        linux: &["<Control>8"],
+        mac: Some("⌘8"),
+        places: &[Menu, Key],
+        ..command("go-to-favorite-8", "Go to Favorite 8", |context| context.favorites >= 8)
+    },
+    Definition {
+        aliases: "pinned, favourite mailbox, favorite mailbox",
+        linux: &["<Control>9"],
+        mac: Some("⌘9"),
+        places: &[Menu, Key],
+        ..command("go-to-favorite-9", "Go to Favorite 9", |context| context.favorites >= 9)
     },
     Definition {
         aliases: "read all, seen all, clear unread",

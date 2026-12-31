@@ -28,6 +28,7 @@ use cera_wire::composer::{
 use cera_wire::hello::{App, Refusal};
 use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, Settled, StripBlock};
 use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
+use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
 use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
@@ -638,6 +639,99 @@ pub struct PlaceRow {
     pub account: Option<String>,
     pub id: Option<u64>,
     pub colour: Option<String>,
+    pub opens: Option<String>,
+    pub detail: Option<String>,
+    pub spoken: Option<String>,
+    pub tip: Option<String>,
+    pub favorite: Option<u8>,
+    pub route: Option<Route>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Naming {
+    Folder,
+    Label,
+    Subfolder,
+    Rename,
+}
+
+#[uniffi::remote(Enum)]
+pub enum PlaceAct {
+    MarkAllRead,
+    Create { what: Naming, name: String },
+    Rename { name: String },
+    Colour { hex: String },
+    Delete,
+    Empty,
+    Move { parent: Option<u64> },
+    Favorite,
+    Unfavorite,
+    FolderColoursOff { account: String },
+    Undo,
+}
+
+#[uniffi::remote(Enum)]
+pub enum PlaceRequest {
+    Menu { key: String },
+    Prompt { key: String, what: Naming },
+    Name { key: String, what: Naming, name: String },
+    Parents { key: String },
+    Ask { key: String, act: PlaceAct },
+    Do { key: String, act: PlaceAct },
+}
+
+#[uniffi::remote(Enum)]
+pub enum PlaceAnswer {
+    Menu { sections: Vec<Vec<PlaceItem>> },
+    Prompt { prompt: NamePrompt },
+    Name { ok: bool, words: String },
+    Parents { heading: String, words: String, choices: Vec<ParentChoice>, current: u32, confirm: String, cancel: String },
+    Ask { question: Option<Question>, said: Option<String> },
+    Done { said: Option<String>, undo: Option<PlaceAct> },
+    Refused { words: String },
+}
+
+#[uniffi::remote(Record)]
+pub struct PlaceItem {
+    pub title: String,
+    pub enabled: bool,
+    pub then: PlaceThen,
+}
+
+#[uniffi::remote(Enum)]
+pub enum PlaceThen {
+    Do { act: PlaceAct },
+    Ask { act: PlaceAct },
+    Name { what: Naming },
+    Parents,
+    Colours { menu: ColourMenu },
+}
+
+#[uniffi::remote(Record)]
+pub struct ColourMenu {
+    pub note: Option<String>,
+    pub swatches: Vec<Swatch>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Swatch {
+    pub name: String,
+    pub hex: String,
+    pub current: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct NamePrompt {
+    pub heading: String,
+    pub words: String,
+    pub initial: String,
+    pub button: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ParentChoice {
+    pub id: Option<u64>,
+    pub words: String,
 }
 
 #[uniffi::remote(Record)]
@@ -2036,6 +2130,18 @@ impl AppClient {
         }
     }
 
+    /// Asks of a sidebar row (`cera_wire::places`): its menu, the dialogs a name and a parent are asked in, the question
+    /// before an act, and the act. Where the connection ended, a refusal. An act's `ask` is what a later `failed` names
+    /// where Proton refuses it.
+    pub async fn place(&self, request: PlaceRequest) -> PlaceFiled {
+        let lost = || PlaceFiled { answer: PlaceAnswer::Refused { words: words::LOST.to_owned() }, ask: 0 };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.place(request).await }).await {
+            Ok(Ok((answer, ask))) => PlaceFiled { answer, ask },
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
     /// Who says what the core says of the Calendar app's changes (its windows' foot line).
     pub fn listen_events(&self, listener: Arc<dyn EventsListener>) {
         locked(&self.inner.state).events_listener = Some(listener);
@@ -2379,6 +2485,13 @@ enum Asked {
 pub struct ContactsFiled {
     pub answer: ContactsAnswer,
     pub file: Vec<u8>,
+}
+
+/// The core's answer to a sidebar row's request, with the ask's number.
+#[derive(uniffi::Record)]
+pub struct PlaceFiled {
+    pub answer: PlaceAnswer,
+    pub ask: u64,
 }
 
 /// The core's answer to a drag's request, with the file it brings (a file promised to another app, attached to a

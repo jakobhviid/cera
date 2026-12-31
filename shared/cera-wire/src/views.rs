@@ -315,7 +315,7 @@ pub struct NoticeRow {
 }
 
 /// One row of the sidebar's places, in the order drawn. A tree is told by `parent`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaceRow {
     /// `all:inbox` for a place merged across accounts, `all:inbox:<account>` for one account's row under it,
     /// `account:<account>` for an account's section, `place:<account>:<id>` for its folder or label.
@@ -337,6 +337,26 @@ pub struct PlaceRow {
     pub id: Option<u64>,
     /// The colour it is drawn in, as `#rrggbb`: a label's dot, a folder's icon where Proton's folder colours show.
     pub colour: Option<String>,
+    /// The row whose list this row opens, where it is not its own: a favorite's (`favorite:<key>`) is its place's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
+    /// What is said after the name, drawn apart so a narrow row cuts the name and never this (the Next event row's
+    /// ", 14:00").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// What a screen reader says of the row where it is not the name and the count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<String>,
+    /// The row's tooltip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip: Option<String>,
+    /// The number of the key that goes to the row, 1 to 9 (a favorite on ⌘1 to ⌘9, `cera_core::favorites`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorite: Option<u8>,
+    /// Where the row goes where it opens another app's window instead of a list (the Next event row: the event in Cera
+    /// Calendar).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<crate::messages::Route>,
 }
 
 impl Keyed for PlaceRow {

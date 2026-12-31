@@ -88,6 +88,9 @@ pub enum ToCore {
     /// A drag begun, a file it promised, or Cera's items over or dropped on a target (`crate::drag`): one
     /// [`FromCore::Drag`] answers it, a file's bytes in its tail.
     Drag { ask: Ask, request: crate::drag::DragRequest },
+    /// A sidebar row's menu, dialogs and acts (`crate::places`): one [`FromCore::Place`] answers it. A `Do` of an act
+    /// asks Proton what the same choice asks in GNOME's window; the rest read the store.
+    Place { ask: Ask, request: crate::places::PlaceRequest },
 }
 
 /// How a body is asked for: its quoted text, its remote content and pictures inside it (none: as the person's mail
@@ -335,6 +338,8 @@ pub enum FromCore {
     Link { ask: Ask, opening: LinkOpening },
     /// The answer to [`ToCore::Drag`] `ask`, a file's bytes the frame's tail.
     Drag { ask: Ask, answer: crate::drag::DragAnswer },
+    /// The answer to [`ToCore::Place`] `ask`.
+    Place { ask: Ask, answer: crate::places::PlaceAnswer },
     /// The answer to [`ToCore::Contacts`] `ask`.
     Contacts { ask: Ask, answer: ContactsAnswer },
     /// What the rows selected in the mailbox `view` can have done to them now (`cera_core::mail_window`).

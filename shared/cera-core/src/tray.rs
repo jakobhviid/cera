@@ -607,6 +607,18 @@ pub struct NextRow {
     pub event: Event,
 }
 
+impl NextRow {
+    /// The row's tooltip: its words, and what it does.
+    pub fn tooltip(&self) -> String {
+        format!("{} (Show in Calendar)", self.words)
+    }
+
+    /// What a screen reader says of the row.
+    pub fn spoken(&self) -> String {
+        format!("{}, show in Calendar", self.words)
+    }
+}
+
 /// How far ahead the menu looks for events: to the end of tomorrow.
 const DAYS_AHEAD: i64 = 2;
 

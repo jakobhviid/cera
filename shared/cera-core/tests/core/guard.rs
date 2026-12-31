@@ -10970,6 +10970,98 @@ async fn a_colour_chosen_with_folder_colours_off_turns_them_on_once() {
     within("a colour chosen with folder colours off", &FOLDER_COLOUR_TURNED_ON, first, again);
 }
 
+/// The Mac's sidebar rows (`cera_core::place_menus`, `cera_core::favorites`, `remote::places`): a row's menu, the
+/// dialogs a name and a parent are asked in, what Delete and Empty ask first, and Favorites pinned and taken off read
+/// the store and the favorites file: nothing, the first time and every time after. The Next event row and Favorites
+/// ride the Places view, asking nothing either.
+const SIDEBAR_ROWS_ASK_NOTHING: Budget = Budget { first: 0, again: 0 };
+/// Each act asks Proton what GNOME's sidebar asks: a folder or label made, renamed, recoloured (folder colours on) or
+/// deleted, one request each.
+const SIDEBAR_ACTS_ASK_ONCE: Budget = Budget { first: 4, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mac_sidebars_rows_and_menus_ask_nothing_and_each_act_asks_once() {
+    use crate::places::{answer, label, with_places};
+    use cera_wire::hello::App;
+    use cera_wire::places::{Naming, PlaceAct, PlaceAnswer, PlaceRequest};
+    use cera_wire::views::{Rows, View};
+    use mail_core_api::services::proton::LabelType as ApiLabelType;
+
+    let fake = FakeProton::with(with_places()).await;
+    let made = label("f-new", "Cera test: Receipts", ApiLabelType::Folder, "#179FD9", None);
+    let renamed = label("f-new", "Cera test: Bills", ApiLabelType::Folder, "#179FD9", None);
+    let recoloured = label("f-work", "Work", ApiLabelType::Folder, "#179FD9", None);
+    for (verb, at, template) in [
+        ("POST", "/api/core/v4/labels", answer(&made)),
+        ("PUT", "/api/core/v4/labels/f-new", answer(&renamed)),
+        ("PUT", "/api/core/v4/labels/f-work", answer(&recoloured)),
+        ("DELETE", "/api/core/v4/labels/f-new", ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 }))),
+    ] {
+        Mock::given(method(verb)).and(path(at)).respond_with(template).mount(fake.server()).await;
+    }
+    let (core, account) = fake.sign_in().await;
+    fake.settled_count().await;
+    drop(account);
+    drop(core);
+    let process = remote::process(&fake).await;
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let mut view = mail.open(View::Places).await.expect("open");
+    let rows = remote::until(&mut view, |rows| matches!(rows, Rows::Places(rows) if rows.iter().any(|row| row.name == "Work"))).await;
+    let Rows::Places(rows) = rows else { panic!("the places") };
+    let work = rows.iter().find(|row| row.name == "Work").expect("Work").key.clone();
+    let inbox = rows.iter().find(|row| row.key.starts_with("all:inbox")).expect("the inbox").key.clone();
+    let heading = rows.iter().find(|row| row.kind == "account").map(|row| row.key.clone());
+
+    let ask = |request: PlaceRequest| {
+        let mail = &mail;
+        async move { mail.place(request).await.expect("answered").0 }
+    };
+    let before = settled_count(&fake).await;
+    let round = async || {
+        for key in [work.clone(), inbox.clone()].into_iter().chain(heading.clone()) {
+            let answer = ask(PlaceRequest::Menu { key }).await;
+            assert!(matches!(answer, PlaceAnswer::Menu { .. }), "{answer:?}");
+        }
+        let prompt = ask(PlaceRequest::Prompt { key: work.clone(), what: Naming::Subfolder }).await;
+        assert!(matches!(prompt, PlaceAnswer::Prompt { .. }), "{prompt:?}");
+        let name = ask(PlaceRequest::Name { key: work.clone(), what: Naming::Rename, name: "Clients".into() }).await;
+        assert!(matches!(name, PlaceAnswer::Name { ok: false, .. }), "a name taken: {name:?}");
+        let parents = ask(PlaceRequest::Parents { key: work.clone() }).await;
+        assert!(matches!(parents, PlaceAnswer::Parents { .. }), "{parents:?}");
+        for act in [PlaceAct::Delete, PlaceAct::Empty] {
+            let asked = ask(PlaceRequest::Ask { key: work.clone(), act }).await;
+            assert!(matches!(asked, PlaceAnswer::Ask { .. } | PlaceAnswer::Refused { .. }), "{asked:?}");
+        }
+        // Favorites: pinned and taken off, a file of the person's and no request.
+        let pinned = ask(PlaceRequest::Do { key: work.clone(), act: PlaceAct::Favorite }).await;
+        assert!(matches!(pinned, PlaceAnswer::Done { .. }), "{pinned:?}");
+        let off = ask(PlaceRequest::Do { key: work.clone(), act: PlaceAct::Unfavorite }).await;
+        assert!(matches!(off, PlaceAnswer::Done { .. }), "{off:?}");
+    };
+    round().await;
+    let first = settled_count(&fake).await - before;
+    let again_from = settled_count(&fake).await;
+    round().await;
+    let again = settled_count(&fake).await - again_from;
+    within("the sidebar's rows and menus", &SIDEBAR_ROWS_ASK_NOTHING, first, again);
+
+    // The acts, each Proton's one request.
+    let started = settled_count(&fake).await;
+    let said = ask(PlaceRequest::Do { key: work.clone(), act: PlaceAct::Create { what: Naming::Folder, name: "Cera test: Receipts".into() } }).await;
+    assert!(matches!(said, PlaceAnswer::Done { .. }), "{said:?}");
+    let said = ask(PlaceRequest::Do { key: work.clone(), act: PlaceAct::Colour { hex: "#179FD9".into() } }).await;
+    assert!(matches!(said, PlaceAnswer::Done { .. }), "{said:?}");
+    let rows = remote::until(&mut view, |rows| matches!(rows, Rows::Places(rows) if rows.iter().any(|row| row.name == "Cera test: Receipts"))).await;
+    let Rows::Places(rows) = rows else { panic!("the places") };
+    let new = rows.iter().find(|row| row.name == "Cera test: Receipts").expect("made").key.clone();
+    let said = ask(PlaceRequest::Do { key: new.clone(), act: PlaceAct::Rename { name: "Cera test: Bills".into() } }).await;
+    assert!(matches!(said, PlaceAnswer::Done { .. }), "{said:?}");
+    let said = ask(PlaceRequest::Do { key: new, act: PlaceAct::Delete }).await;
+    assert!(matches!(said, PlaceAnswer::Done { .. }), "{said:?}");
+    let acts = settled_count(&fake).await - started;
+    within("the sidebar's acts", &SIDEBAR_ACTS_ASK_ONCE, acts, 0);
+}
+
 /// Drag and drop on the Mac (10G2, `remote::drag`): a drag begun of contacts, an event or messages, what Cera's items
 /// say over a target and mean dropped on a composer's field, New Message and the grid, and contacts' `.vcf` and an
 /// event's `.ics` promised to another app, all read from the views and the store as GNOME's drags read them: nothing,
