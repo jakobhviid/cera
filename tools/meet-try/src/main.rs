@@ -16,6 +16,11 @@
 //!
 //! It stops at once when Meet's requests pass their limits (`cera_meet::Limits::JOIN`), and leaves cleanly.
 //!
+//! `--join-link F` is MN2's check instead: it joins the meeting whose link the file holds through Cera's own path
+//! (`cera_core::meeting::Meetings`, `cera_meet::live::MeetHost`, `cera_meet::meeting::run`), as a window will, and
+//! prints the meeting's state as it changes ([`through`]). `--stage api --link-file F` writes the Personal room's link
+//! for it and leaves the file; remove it after.
+//!
 //! Build and run in the `cera` toolbox, from this folder (its own workspace, so the try stays out of Cera's lock):
 //!
 //! ```sh
@@ -35,6 +40,7 @@ mod call;
 #[path = "../../cera-dev/src/keyring.rs"]
 mod keyring;
 mod media;
+mod through;
 mod wire;
 
 use std::path::PathBuf;
@@ -70,14 +76,18 @@ struct Args {
     video: Option<PathBuf>,
     audio: Option<PathBuf>,
     /// Where to put the room's guest link, for the web client on the lab's VM to join by: a file only its owner
-    /// reads, removed when the try ends; never printed.
+    /// reads, removed when the try ends (left by `--stage api`, for `--join-link`); never printed.
     link_file: Option<PathBuf>,
+    /// MN2's check: join the meeting whose link this file holds through Cera's own path (`cera_core::meeting`,
+    /// `cera_meet::live::MeetHost`, `cera_meet::meeting::run`) instead of the try's own steps. The file is left as it
+    /// is (the caller removes it).
+    join_link: Option<PathBuf>,
 }
 
 fn args() -> Result<Args, String> {
     let mut args = std::env::args().skip(1);
-    let account = args.next().ok_or("meet-try <lab account> [--stage api|join|media] [--seconds N] [--video F.ivf] [--audio F.ogg] [--link-file F]")?;
-    let mut parsed = Args { account, stage: Stage::Media, seconds: 30, video: None, audio: None, link_file: None };
+    let account = args.next().ok_or("meet-try <lab account> [--stage api|join|media] [--seconds N] [--video F.ivf] [--audio F.ogg] [--link-file F] [--join-link F]")?;
+    let mut parsed = Args { account, stage: Stage::Media, seconds: 30, video: None, audio: None, link_file: None, join_link: None };
     while let Some(flag) = args.next() {
         let value = args.next().ok_or_else(|| format!("{flag} wants a value"))?;
         match flag.as_str() {
@@ -93,6 +103,7 @@ fn args() -> Result<Args, String> {
             "--video" => parsed.video = Some(PathBuf::from(value)),
             "--audio" => parsed.audio = Some(PathBuf::from(value)),
             "--link-file" => parsed.link_file = Some(PathBuf::from(value)),
+            "--join-link" => parsed.join_link = Some(PathBuf::from(value)),
             _ => return Err(format!("no flag {flag}")),
         }
     }
@@ -144,8 +155,11 @@ async fn run(wire: wire::Wire) -> Result<(), String> {
         return Err("meet-try runs on the lab's accounts alone".to_owned());
     }
     let open = core.open_account(&account.user_id, false).await.map_err(error)?;
-    let session = open.lab_session();
     println!("Account: {} (kept session)", args.account);
+    if let Some(file) = &args.join_link {
+        return through(&core, open, &account.user_id, &args, file, &wire).await;
+    }
+    let session = open.lab_session();
 
     // The key passphrase, for the core's keys, in memory alone.
     let secret = session.expose_key_secret().await.ok_or("the session has no key passphrase")?;
@@ -274,12 +288,42 @@ async fn run(wire: wire::Wire) -> Result<(), String> {
     }
     drop(meet);
     let _ = std::fs::remove_dir_all(&stores);
-    if let Some(path) = &args.link_file {
+    // `--stage api` leaves the link for `--join-link`, whose caller removes it.
+    if let (Some(path), false) = (&args.link_file, args.stage == Stage::Api) {
         let _ = std::fs::remove_file(path);
     }
 
     report(&core, &account.user_id, &requests, &wire, stats.as_ref());
     outcome
+}
+
+/// MN2's check, through Cera's own path ([`through`]), and its report.
+async fn through(core: &Core, open: cera_core::core::OpenAccount, user_id: &str, args: &Args, file: &std::path::Path, wire: &wire::Wire) -> Result<(), String> {
+    let link = std::fs::read_to_string(file).map_err(error)?;
+    let link = link.lines().next().unwrap_or_default().trim().to_owned();
+    let read = |path: &Option<PathBuf>| path.as_ref().map(std::fs::read).transpose().map_err(error);
+    let video = read(&args.video)?;
+    let video_size = video.as_deref().and_then(media::ivf_size).unwrap_or((640, 360));
+    let media = call::Media {
+        video: video.map(|bytes| media::ivf_frames(&bytes)).transpose()?.unwrap_or_default(),
+        audio: read(&args.audio)?.map(|bytes| media::ogg_opus_packets(&bytes)).transpose()?.unwrap_or_default(),
+        video_size,
+    };
+    let stores = paths()?.cache.join("meet-try-meetings");
+    let name = format!("{} (Cera)", args.account);
+    let stop = || (wire.count() > WIRE_LIMIT).then(|| format!("more than {WIRE_LIMIT} requests on muon's wire"));
+    let outcome = through::run(Arc::new(open), user_id, &link, &name, media, args.seconds, "Hello from Cera (MN2)", stores.clone(), stop).await;
+    let _ = std::fs::remove_dir_all(&stores);
+    let (seen, requests, last) = outcome?;
+    println!("\n== The meeting's timeline");
+    for line in &seen.timeline {
+        println!("  {line}");
+    }
+    println!("\n== How it ended: {:?}", last.phase);
+    let requests = requests.unwrap_or_else(|| Requests::new(Limits::JOIN));
+    let stats = seen.stats.map(|stats| call::Report { stats, ..call::Report::default() });
+    report(core, user_id, &requests, wire, stats.as_ref());
+    Ok(())
 }
 
 fn report(core: &Core, user_id: &str, requests: &Requests, wire: &wire::Wire, stats: Option<&call::Report>) {

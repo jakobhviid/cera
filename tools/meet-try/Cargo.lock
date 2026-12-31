@@ -864,11 +864,17 @@ name = "cera-meet"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "cera-call",
  "cera-core",
+ "cera-wire",
+ "getrandom 0.3.4",
  "muon",
  "proton-meet-core",
  "rustls",
+ "secrecy",
+ "serde_json",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 

@@ -646,6 +646,7 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
             super::calendar::period(inner, view, super::calendar::Asked { view: kind, date, mini, hour, month, font }, out).await;
         }
         cera_wire::views::View::CalendarSearch { find } => super::calendar::search(inner, view, find, out).await,
+        cera_wire::views::View::Meeting { meeting } => super::meeting::subscribe(inner, view, meeting, out).await,
         cera_wire::views::View::Mailbox { place } => {
             let mailbox = inner.mailboxes.open(&inner, &place);
             subscribe_mailbox(inner, view, mailbox, out).await;

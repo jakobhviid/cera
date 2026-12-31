@@ -119,6 +119,8 @@ final class ClientModel {
         case .contactsSidebar, .contacts, .card: break
         // And the Calendar app's (mac/Calendar/).
         case .calendarSidebar, .calendarPeriod, .calendarSearch: break
+        // And a Proton Meet meeting's, by the meeting's window when one is built (MN5).
+        case .meeting: break
         }
     }
 

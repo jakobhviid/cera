@@ -34,6 +34,7 @@ mod looks;
 mod places;
 mod mailbox;
 mod meet;
+mod meeting;
 pub mod menu_bar;
 pub mod notices;
 mod refresh;
@@ -165,13 +166,28 @@ pub struct Serving {
     /// The month and weekday names the Calendar's titles and spoken dates are written in, the platform's own
     /// (English where it gave none).
     pub names: Arc<cera_calendar::view::DateNames>,
+    /// The Proton Meet meetings of this process (`crate::meeting`), and what opens them where the build links Meet's
+    /// core; without one every meeting asked for is refused in words.
+    pub meetings: crate::meeting::Meetings,
 }
 
 impl Serving {
-    /// A service of `identity` that checks each peer's user alone and has no page, owner or folder.
+    /// A service of `identity` that checks each peer's user alone and has no page, owner, folder or meetings.
     #[must_use]
     pub fn new(identity: Identity, clock: Clock) -> Self {
-        Self { identity, clock, page: None, peer: None, asked: None, data: None, login: None, agent_command: None, next_event: None, names: Arc::default() }
+        Self {
+            identity,
+            clock,
+            page: None,
+            peer: None,
+            asked: None,
+            data: None,
+            login: None,
+            agent_command: None,
+            next_event: None,
+            names: Arc::default(),
+            meetings: crate::meeting::Meetings::default(),
+        }
     }
 }
 
@@ -568,6 +584,9 @@ pub struct Opening {
     /// The locale's month and weekday names, which the Calendar's titles and spoken dates are written in
     /// (`DateNames::default` is English).
     pub names: cera_calendar::view::DateNames,
+    /// The Proton Meet meetings the apps may open ([`Serving::meetings`]): `Meetings::default()` where the build has
+    /// no Meet core.
+    pub meetings: crate::meeting::Meetings,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -677,6 +696,7 @@ impl Process {
             agent_command: opening.agent_command.clone(),
             next_event: Some(next_event),
             names: Arc::new(opening.names.clone()),
+            meetings: opening.meetings.clone(),
         };
         Service::start(&opening.socket, opening.own_folder, serving, &tokio::runtime::Handle::current())
     }

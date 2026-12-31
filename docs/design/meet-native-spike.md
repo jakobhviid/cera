@@ -283,8 +283,9 @@ last with the web check.
 **Traps met** (ARCHITECTURE.md, "Using the SDK"): rustls's two providers once the core is in the build (`Meet::open`
 chooses aws-lc-rs); LiveKit's ICE-lite server wants the client `active` in DTLS where webrtc-rs answers `passive`
 (the try puts `a=setup:passive` in LiveKit's offer, for the engine's package to make a setting); the core's
-`JoinRequestChange` is private, so a waiting room's request is told by its name alone (the try admits at most two;
-the Personal room had no waiting room).
+`JoinRequestChange` looked private, so the try told a waiting room's request by its name (it admits at most two; the
+Personal room had no waiting room). It is public (`proton_meet_core::domain::room::JoinRequestChange`, through
+`pub use models::*`), so MN2 tells it by its kind with no patch.
 
 ## MN3: the call engine (2026-12-31)
 
@@ -334,3 +335,65 @@ Every request of the run:
 
 The web guest made 41 in about two and a half minutes, `GET meet/api/v1/groupInfo` ×11 among them. Lab A's own
 session stayed signed in; the VM's Electron and the link were removed after.
+
+## MN2: the meeting in the core (2026-12-31)
+
+The third native package, on the branch `meet/mn2-meeting-core`: the meeting as Cera's core's state, run on Meet's
+core and `cera_call::Room`, and on the wire for the Mac (ARCHITECTURE.md, "Proton Meet natively" and "The wire",
+protocol 29). No window shows it yet (MN4, MN5).
+
+**What is built:**
+- `cera_core::meeting`: one meeting at a time, its state, the person's acts, and the rows and words a window draws
+  (the lobby, the waiting room, the people, the chat, each ending), built always; `remote::meeting` serves them as
+  `View::Meeting` and `ToCore::Meeting`.
+- `cera_meet::meeting::run`: the join (the link's password proved, the lobby, Join or a waiting room's request, the
+  MLS group, the call with its key in first), the meeting (each epoch's key, the host's Admit and Deny, chat both
+  ways in the web client's envelope, the people named by Meet's list) and its end (the call, the group, the fork,
+  always), on two traits, so the budget tests run it on fakes.
+- `cera_meet::live` (feature `meet`): the traits on Proton's core and `cera_call::Room`, and `MeetHost`, which forks
+  the account's session for each meeting (`OpenAccount::meet_fork`) and keeps the core's store under a key of its
+  own, removed at the end.
+- Waiting rooms: a guest asks and waits, the host is told each request by its kind and admits or denies. Tested on
+  the fakes only: the lab's Personal room has no waiting room.
+
+**Budgets** (`shared/cera-meet/tests/budget.rs`, the fake core's requests in the shapes the live runs listed;
+`shared/cera-core/tests/core/guard.rs` for the fork and the view): joining alone and leaving, 13 of Meet's core and 1
+fork of Cera's core, against MN1's 14 and 1 (the upcoming meetings, read by the try to find the Personal room, are not
+needed when a link names the meeting); one LiveKit WebSocket; a minute in a meeting, only the names of who comes in,
+one request for a newcomer told twice; leaving from the lobby 8; another name at join 4 more; past the limits
+(`Limits::MEETING`, 40 a minute and 200 in all) the meeting stops and still ends its fork. **Only the live check
+covers** the MLS service's requests and socket as Proton serves them, the waiting room's requests (no lab room has
+one), and the order the core sends them in.
+
+**The live check** (2026-12-31, lab A on `cera-dev`'s kept session, its Personal room, `tools/meet-try --join-link`,
+which joins through `Meetings`, `MeetHost` and `meeting::run` as a window will, sending a test pattern and a tone
+through the host's media sink). The link came from one `--stage api` run (the fork, the user, its addresses, the
+upcoming meetings, the fork's end: 5 of Meet's core). Proton's web client joined as a guest, "Web check", on
+`ind-cera-gnome-1` (Electron 43.8.12, fake camera and microphone, under the VM's lock; removed after).
+- *Run 1* (Cera first, the web 30 s later): the core's state went Opening, Lobby, Joining, In; the web's guest came in
+  as a person and was named "Web check" from Meet's list, lab A as host; the web showed the tile "Jane Doe (Cera)"
+  decrypted with Meet's shield (review/cera/mn2-a.png). A line typed in the web reached the core's chat from "Web
+  check", and Cera's "Hello from Cera (MN2)" showed in the web from "Jane Doe (Cera)" (mn2-b.png). Cera left after
+  two minutes, the web saying it left. It showed two things fixed before run 2: two names requests for the one
+  guest (LiveKit told of it twice), and 16 frames not sent because the key went into the call just after the
+  publisher connected.
+- *Run 2* (the web already in): one names request, the person's own name from the start, no frame held back for a
+  key; chat both ways again (mn2-c.png), and the web saw Cera leave (mn2-d.png). Joining after the web, Cera opened
+  4415 audio and 1765 video frames of the web's, with 168 counted `no_key` (the web's frames under the epoch before
+  Cera's join, which Cera never holds, until the web moved to the new one), one lost and none failed.
+
+Every request of each run:
+
+| Who | Run 1 (150 s asked, 120 s in) | Run 2 (90 s in) |
+|---|---|---|
+| Cera's core, its event loop while the run lasted (its guard) | `GET core/v4/features` ×2, `GET feature/v2/frontend`, `GET core/v6/events/{id}`, `mail/v6/events/{id}`, `contacts/v6/events/{id}` ×5 each: 18 | the same, the events ×4 each: 15 |
+| Cera's core, the fork (counted by its guard) | `POST auth/v4/sessions/forks`: 1 | 1 |
+| Meet's core through muon | `GET auth/v4/sessions/forks/{selector}`, `GET core/v4/users`, `GET core/v4/addresses`, `GET meet/v1/meetings/links/{link}/info`, `POST .../auth`, `GET .../links/{link}`, `POST .../access-tokens`, `GET .../participants` ×2, `DELETE core/v4/auth?Child=1`: 10 | the same with `GET .../participants` once: 9 |
+| Meet's core to the MLS service | `POST v1/session`, `GET .well-known/cks`, `GET v1/groupInfo`, `POST v1/groupInfo`, the MLS WebSocket: 5 | 5 |
+| `cera_call::Room` | LiveKit's signalling WebSocket: 1 | 1 |
+
+muon's wire list and the observer's agree in both; muon made none of its own. Each fork was ended with `Child=1` and
+lab A's own session stayed signed in (run 2 and the `--stage api` run each began on it). The web guest made 80 in
+about six minutes, among them `GET meet/api/v1/groupInfo` ×33, `POST meet/api/v1/metrics` ×13 and `GET tests/ping`
+×11, and `GET .../participants` twice, once for each time Cera came in.
+

@@ -9,18 +9,31 @@ publish.workspace = true
 
 [dependencies]
 cera-core = { workspace = true }
+cera-wire = { workspace = true }
+# The meeting's runner (`meeting`), built without Meet's core: its traits, its loop, the chat's envelope.
+async-trait = { workspace = true }
+tokio = { workspace = true }
+secrecy = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
 # Proton's Meet core, vendored and patched (third_party/README.md, "proton-meet"): only with `meet`, which the gate
 # builds once (tools/agents/gate.sh), so the rest of Cera's builds and tests never wait for it. The rest come with it,
-# at the versions the core's lock has: its muon (4, beside the SDK's own), its trait macro, its runtime, and zeroize
+# at the versions the core's lock has: its muon (4, beside the SDK's own) and zeroize
 # for the passphrase held in memory.
 proton-meet-core = { workspace = true, optional = true }
 muon = { version = "=4.0.0", registry = "proton_public", default-features = false, optional = true }
-async-trait = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+# Cera's call engine and its LiveKit room, which the meeting drives (`live`).
+cera-call = { path = "../cera-call", features = ["engine"], optional = true }
 zeroize = { version = "1", optional = true }
+# Each meeting's store key, made anew.
+getrandom = { version = "0.3", optional = true }
 # The TLS provider the glue installs as the process's default (Cera's own, aws-lc-rs), since the core brings ring
 # beside it and rustls then picks neither by itself.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"], optional = true }
 
 [features]
-meet = ["dep:proton-meet-core", "dep:muon", "dep:async-trait", "dep:tokio", "dep:zeroize", "dep:rustls"]
+meet = ["dep:proton-meet-core", "dep:muon", "dep:zeroize", "dep:rustls", "dep:cera-call", "dep:getrandom"]
+
+[dev-dependencies]
+# The budget tests' clock, paused for a minute in a meeting (`tests/budget.rs`).
+tokio = { workspace = true, features = ["test-util"] }

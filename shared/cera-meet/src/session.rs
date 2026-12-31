@@ -156,8 +156,10 @@ impl Meet {
     /// Ends the fork: `DELETE core/v4/auth?Child=1`, from the fork's own session, which ends it alone. Without
     /// `Child=1` Proton ends the account's session too, so nothing here sends it without (and the core's own
     /// `App::logout`, which does, is never called).
+    /// The end is counted and never refused, even once the count has stopped: a fork left open is worse than one
+    /// request more.
     pub async fn end_fork(&self) -> Result<(), Error> {
-        self.requests.ask("DELETE", "core/v4/auth?Child=1").map_err(Error::Refused)?;
+        self.requests.always("DELETE", "core/v4/auth?Child=1");
         let request = muon::http::DELETE!("/core/v4/auth").query(("Child", "1"));
         let session = self.app.http_client().get_session();
         let response = session.send_with_sdk(request, &self.sdk).await.map_err(|why| Error::Ending(why.to_string()))?;

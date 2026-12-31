@@ -62,6 +62,10 @@ pub enum View {
     /// Search Events' finds for the line `find` ([`crate::calendar::PeriodRow`]: notes, sections, days and events),
     /// from what the store holds of the shown calendars, as GNOME's search reads it: no request to Proton.
     CalendarSearch { find: String },
+    /// A Proton Meet meeting ([`crate::meeting::MeetingRow`]), by the key [`crate::meeting::MeetingAnswer::Opened`]
+    /// gave: its head, its lobby or waiting room, the people in it and asking to come in, and its chat, as the core
+    /// keeps them. Opening it asks Proton nothing; joining is the person's act ([`crate::meeting::MeetingRequest`]).
+    Meeting { meeting: String },
 }
 
 /// Which name the contacts list sorts by (the View menu's Sort by First Name and Sort by Surname).
@@ -196,6 +200,7 @@ pub enum Rows {
     CalendarSidebar(Vec<crate::calendar::CalendarRow>),
     CalendarPeriod(Vec<crate::calendar::PeriodRow>),
     CalendarSearch(Vec<crate::calendar::PeriodRow>),
+    Meeting(Vec<crate::meeting::MeetingRow>),
 }
 
 /// A view's changes.
@@ -216,6 +221,7 @@ pub enum ViewChanges {
     CalendarSidebar(Changes<crate::calendar::CalendarRow>),
     CalendarPeriod(Changes<crate::calendar::PeriodRow>),
     CalendarSearch(Changes<crate::calendar::PeriodRow>),
+    Meeting(Changes<crate::meeting::MeetingRow>),
 }
 
 impl Rows {
@@ -236,6 +242,7 @@ impl Rows {
             Self::Card(_) => View::Card { key: String::new() },
             Self::CalendarSidebar(_) => View::CalendarSidebar,
             Self::CalendarSearch(_) => View::CalendarSearch { find: String::new() },
+            Self::Meeting(_) => View::Meeting { meeting: String::new() },
             Self::CalendarPeriod(_) => {
                 View::CalendarPeriod { view: crate::calendar::CalendarView::Week, date: String::new(), mini: String::new(), hour: 0, month: crate::calendar::MonthRoom::default(), font: crate::calendar::TileFont::default() }
             }
@@ -259,6 +266,7 @@ impl Rows {
             (Self::CalendarSidebar(rows), ViewChanges::CalendarSidebar(changes)) => apply(rows, changes),
             (Self::CalendarPeriod(rows), ViewChanges::CalendarPeriod(changes)) => apply(rows, changes),
             (Self::CalendarSearch(rows), ViewChanges::CalendarSearch(changes)) => apply(rows, changes),
+            (Self::Meeting(rows), ViewChanges::Meeting(changes)) => apply(rows, changes),
             _ => return false,
         }
         true

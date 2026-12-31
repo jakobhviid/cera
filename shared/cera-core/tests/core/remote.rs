@@ -48,6 +48,7 @@ pub(crate) fn opening(fake: &FakeProton) -> Opening {
         login: None,
         agent_command: None,
         names: cera_calendar::view::DateNames::default(),
+        meetings: cera_core::meeting::Meetings::default(),
     }
 }
 
@@ -1354,4 +1355,100 @@ async fn go_to_over_the_calendar_window_hides_a_calendar_shows_a_date_and_search
     let after = fake.server().received_requests().await.expect("recorded").iter().filter(|request| !request.url.path().contains("/v6/events/")).count();
     assert_eq!(after, before, "typing in the date mode asks Proton nothing");
     process.quit();
+}
+
+/// What opens meetings in a test: each a lobby at once, its acts kept, Join putting the person in with one other.
+struct FakeMeets {
+    acts: Arc<std::sync::Mutex<Vec<cera_core::meeting::Act>>>,
+}
+
+/// A meeting's control, its publisher given once the meeting is added.
+struct FakeMeeting {
+    publisher: Arc<std::sync::Mutex<Option<cera_core::meeting::Publisher>>>,
+    acts: Arc<std::sync::Mutex<Vec<cera_core::meeting::Act>>>,
+}
+
+impl cera_core::meeting::Control for FakeMeeting {
+    fn act(&self, act: cera_core::meeting::Act) {
+        use cera_core::meeting::{Act, Ending, Line, Person, Phase, Sent};
+        self.acts.lock().expect("acts").push(act.clone());
+        let Some(publisher) = self.publisher.lock().expect("publisher").clone() else { return };
+        publisher.update(|state| match act {
+            Act::Join { name, .. } => {
+                state.phase = Phase::In;
+                state.name = name;
+                state.people = vec![
+                    Person { id: "p1".into(), me: true, microphone: true, camera: true, ..Person::default() },
+                    Person { id: "p2".into(), name: Some("Anna Berg".into()), host: true, microphone: true, camera: false, ..Person::default() },
+                ];
+            }
+            Act::Say(text) => state.chat.push(Line { id: "l1".into(), from: "p1".into(), text, at_ms: 0, mine: Some(Sent::Sent) }),
+            Act::Leave => state.phase = Phase::Ended(Ending::Left),
+            _ => {}
+        });
+    }
+}
+
+impl cera_core::meeting::Host for FakeMeets {
+    fn open(&self, meetings: &cera_core::meeting::Meetings, account: &str, link: cera_core::meet::Link) -> String {
+        use cera_core::meeting::{Phase, State};
+        let mut state = State::opening(account, "Jane Doe");
+        state.phase = Phase::Lobby;
+        state.title = Some("Design sync".into());
+        let cell = Arc::new(std::sync::Mutex::new(None));
+        let (key, publisher) = meetings.add(link, state, Arc::new(FakeMeeting { publisher: Arc::clone(&cell), acts: Arc::clone(&self.acts) }));
+        *cell.lock().expect("publisher") = Some(publisher);
+        key
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meeting_is_opened_joined_and_left_over_the_wire_its_rows_the_cores() {
+    use cera_wire::meeting::{MeetingAnswer, MeetingRequest, MeetingRow};
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    drop((account, core));
+    let acts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let meetings = cera_core::meeting::Meetings::new(Some(Arc::new(FakeMeets { acts: Arc::clone(&acts) })));
+    let process = Process::start(Opening { meetings, ..opening(&fake) }).await.expect("the core process starts");
+    if let Some(core) = process.core() {
+        fake.watch_guard(core.guard());
+    }
+    let (calendar, _) = app(&process, App::Calendar).await;
+    let href = "https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1";
+    let open = |href: &str| MeetingRequest::Open { account: Some(TEST_USER_ID.to_owned()), href: href.to_owned() };
+    assert_eq!(
+        calendar.meeting(open("https://zoom.us/j/1")).await.expect("answered"),
+        MeetingAnswer::Refused { words: "This is not a Proton Meet link".to_owned() }
+    );
+    let MeetingAnswer::Opened { meeting } = calendar.meeting(open(href)).await.expect("answered") else { panic!("opened") };
+    assert_eq!(calendar.meeting(open(href)).await.expect("answered"), MeetingAnswer::Opened { meeting: meeting.clone() }, "the same link, the same meeting");
+    assert_eq!(
+        calendar.meeting(open("https://meet.proton.me/join/id-OTHER#pwd-x")).await.expect("answered"),
+        MeetingAnswer::Refused { words: "Leave the meeting you are in first".to_owned() }
+    );
+
+    let mut view = calendar.open(View::Meeting { meeting: meeting.clone() }).await.expect("open");
+    let lobby = until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if rows.iter().any(|row| matches!(row, MeetingRow::Lobby(_))))).await;
+    let Rows::Meeting(rows) = lobby else { unreachable!() };
+    let MeetingRow::Head(head) = &rows[0] else { panic!("a head") };
+    assert_eq!((head.title.as_str(), head.beta.as_str()), ("Design sync", "Beta"));
+    let MeetingRow::Lobby(lobby) = &rows[1] else { panic!("the lobby") };
+    assert_eq!((lobby.join.as_str(), lobby.name.as_str()), ("Join Meeting", "Jane Doe"));
+
+    let ask = |request| calendar.meeting(request);
+    assert_eq!(ask(MeetingRequest::Join { meeting: meeting.clone(), name: "Jane".into(), microphone: true, camera: true }).await.expect("answered"), MeetingAnswer::Done);
+    let joined = until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if rows.iter().filter(|row| matches!(row, MeetingRow::Person(_))).count() == 2)).await;
+    let Rows::Meeting(rows) = joined else { unreachable!() };
+    let people: Vec<(&str, &str)> = rows.iter().filter_map(|row| if let MeetingRow::Person(person) = row { Some((person.name.as_str(), person.tag.as_str())) } else { None }).collect();
+    assert_eq!(people, [("Jane", "You"), ("Anna Berg", "Host")]);
+    assert_eq!(ask(MeetingRequest::Say { meeting: meeting.clone(), text: "Hello".into() }).await.expect("answered"), MeetingAnswer::Done);
+    until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if rows.iter().any(|row| matches!(row, MeetingRow::Line(line) if line.text == "Hello" && line.from == "You")))).await;
+    assert_eq!(ask(MeetingRequest::Leave { meeting: meeting.clone() }).await.expect("answered"), MeetingAnswer::Done);
+    until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if rows.iter().any(|row| matches!(row, MeetingRow::Note(note) if note.title == "You left the meeting")))).await;
+    assert_eq!(
+        ask(MeetingRequest::Say { meeting: "meeting-404".into(), text: "x".into() }).await.expect("answered"),
+        MeetingAnswer::Refused { words: "This meeting is no longer open".to_owned() }
+    );
+    assert_eq!(acts.lock().expect("acts").len(), 3, "Join, Say and Leave reached the meeting");
 }

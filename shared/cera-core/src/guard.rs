@@ -6,7 +6,8 @@
 //! ([`Guard::stops`]), for the window to show.
 //!
 //! Sign-in and sign-out are never stopped: their requests (`/auth/…`) are not counted, and a session with no account
-//! yet asks no guard.
+//! yet asks no guard. The one request under `/auth/` that is counted is a fork of the session for Proton Meet's core
+//! (`crate::meet::FORKS_PATH`), a person's act, one per meeting.
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash as _, Hasher as _};
@@ -216,6 +217,11 @@ fn same_key(method: Method, path: &[String], query: &[(String, Option<String>)],
     hasher.finish()
 }
 
+/// Whether `asked` is the fork of a session for Proton Meet's core (`POST /auth/v4/sessions/forks`).
+fn is_meet_fork(asked: Asked<'_>) -> bool {
+    asked.method == Method::POST && asked.path.iter().map(String::as_str).eq(crate::meet::FORKS_PATH.trim_start_matches('/').split('/'))
+}
+
 /// What a request is to the guard.
 #[derive(Clone, Copy)]
 pub struct Asked<'a> {
@@ -257,8 +263,9 @@ impl Guard {
 
     /// Counts the request `asked` of `account` at `now`, and refuses it if its kind is stopped or it stops it.
     pub fn check_at(&self, account: &str, asked: Asked<'_>, now: Instant) -> Result<(), Stopped> {
-        // Signing in and out, and the session's refresh: never stopped, so never counted.
-        if asked.path.first().is_some_and(|first| first == "auth") {
+        // Signing in and out, and the session's refresh: never stopped, so never counted. A fork for Proton Meet's core
+        // (`crate::meet`) is a person's act, one per meeting, and is counted as any other request.
+        if asked.path.first().is_some_and(|first| first == "auth") && !is_meet_fork(asked) {
             return Ok(());
         }
         let kind = kind_of(asked.method, asked.path);

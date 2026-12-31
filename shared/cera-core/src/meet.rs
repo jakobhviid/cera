@@ -10,6 +10,12 @@
 //!
 //! Routing asks Proton nothing (`tests/core/guard.rs`, `the_meet_switch_and_its_route_ask_proton_nothing`).
 
+use mail_muon::http::{HttpReq, HttpReqExt as _, Method};
+use secrecy::SecretString;
+use serde_json::{Value, json};
+
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
 use crate::preferences::Preferences;
 
 /// Where Proton Meet's web client is.
@@ -75,6 +81,55 @@ impl Link {
     pub fn https(&self) -> String {
         format!("{ORIGIN}{}", self.page())
     }
+
+    /// The meeting's link name, as Meet's API names the meeting: `/join/id-<name>`.
+    pub fn name(&self) -> Option<&str> {
+        let rest = self.path.strip_prefix("/join/id-")?;
+        let name = rest.split(['?', '/']).next().unwrap_or(rest);
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// The meeting's password, from the fragment (`#pwd-<password>`): never logged, never sent to Proton (Meet proves
+    /// it by SRP).
+    pub fn password(&self) -> Option<&str> {
+        self.fragment.as_deref()?.strip_prefix("pwd-").filter(|password| !password.is_empty())
+    }
+}
+
+/// The fork's request (`POST auth/v4/sessions/forks`), counted by the request guard although it is under `auth/`
+/// (`guard::check_at`): a fork is a person's act, one per meeting, and never sign-in or sign-out.
+pub const FORKS_PATH: &str = "/auth/v4/sessions/forks";
+
+/// A fork of the account's session for Meet's core in Cera, which takes it by its selector: the key passphrase goes
+/// beside it in memory, never in the fork's payload, since the core runs in this process.
+pub struct MeetFork {
+    pub selector: SecretString,
+    pub passphrase: SecretString,
+}
+
+impl std::fmt::Debug for MeetFork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MeetFork")
+    }
+}
+
+impl OpenAccount {
+    /// Forks the account's session for Meet's core, for one meeting: one request (`POST auth/v4/sessions/forks`, for
+    /// Cera's own client, `linux-mail-cera` or `macos-mail-cera`, dependent on this session, no payload). The fork is
+    /// ended by its own session with `Child=1` (`cera_meet::Meet::end_fork`), never otherwise: without it Proton ends
+    /// this session too (ARCHITECTURE.md, "Using the SDK").
+    pub async fn meet_fork(&self) -> Result<MeetFork, MailError> {
+        let session = self.context().session();
+        let secret = session.expose_key_secret().await.ok_or(MailError::Unsupported("a session with no key password"))?;
+        let passphrase = SecretString::from(std::str::from_utf8(secret.expose_secret().as_bytes()).map_err(sdk)?.to_owned());
+        drop(secret);
+        let body = json!({ "ChildClientID": crate::identity::client_id(), "Independent": 0 });
+        let request = HttpReq::new(Method::POST, FORKS_PATH).body_json(body).map_err(sdk)?;
+        let response = request.send_with(session).await.map_err(sdk)?;
+        let answer: Value = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
+        let selector = answer["Selector"].as_str().ok_or(MailError::Sdk("Proton's fork had no selector".to_owned()))?;
+        Ok(MeetFork { selector: SecretString::from(selector.to_owned()), passphrase })
+    }
 }
 
 /// Where a link goes.
@@ -115,6 +170,16 @@ pub fn browser_address(preferences: &Preferences, href: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_links_name_and_password_are_read_from_its_path_and_fragment() {
+        let link = Link::read("https://meet.proton.me/join/id-ABC123#pwd-s3cret").expect("a link");
+        assert_eq!((link.name(), link.password()), (Some("ABC123"), Some("s3cret")));
+        let bare = Link::read("proton-meet://meet.proton.me/join/id-ABC123?x=1").expect("a link");
+        assert_eq!((bare.name(), bare.password()), (Some("ABC123"), None));
+        assert_eq!(Link::read("https://meet.proton.me/join/other").and_then(|link| link.name().map(str::to_owned)), None);
+        assert!(!format!("{link:?}").contains("s3cret"), "the password is never in a log");
+    }
 
     #[test]
     fn a_meet_link_is_read_from_https_and_proton_meet_and_nothing_else() {

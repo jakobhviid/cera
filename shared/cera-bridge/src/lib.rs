@@ -648,6 +648,7 @@ impl CoreProcess {
             login: Some(Arc::new(Login(Arc::clone(&platform)))),
             agent_command,
             names: platform.date_words().names(),
+            meetings: cera_core::meeting::Meetings::default(),
         };
         Ok(Arc::new(Self {
             runtime,

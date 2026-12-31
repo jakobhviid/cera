@@ -10,7 +10,8 @@
 //!   route is a link the core carries to the app whose window it is.
 //! - [`views`]: the rows of each view and their changes; [`composer`]: a composer's session, its state and its text;
 //!   [`calendar`]: the Calendar window's sidebar and a period laid out; [`drag`]: what a drag carries between the apps
-//!   and gives others, and what a drop means; [`places`]: what the sidebar's rows offer and do.
+//!   and gives others, and what a drop means; [`places`]: what the sidebar's rows offer and do;
+//!   [`meeting`]: a Proton Meet meeting's rows and what an app asks of it.
 //! - [`socket`]: a socket at a long path, as the Mac's group container gives one; [`tree`]: whether the bundle tree
 //!   runs from where Cera's processes can check each other, the rule the core and the apps both hold to.
 //!
@@ -24,9 +25,10 @@ pub mod frame;
 pub mod hello;
 pub mod intents;
 pub mod invitation;
-pub mod places;
+pub mod meeting;
 pub mod messages;
 pub mod people;
+pub mod places;
 pub mod socket;
 pub mod tree;
 pub mod views;
@@ -34,4 +36,4 @@ pub mod zoom;
 
 /// The wire's own version, said at hello: raised with every change to a message after hello, so two builds that
 /// carry no build number (a build of one's own) and speak different messages refuse each other too.
-pub const PROTOCOL: u32 = 28;
+pub const PROTOCOL: u32 = 29;

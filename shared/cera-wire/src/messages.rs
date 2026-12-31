@@ -91,6 +91,9 @@ pub enum ToCore {
     /// A sidebar row's menu, dialogs and acts (`crate::places`): one [`FromCore::Place`] answers it. A `Do` of an act
     /// asks Proton what the same choice asks in GNOME's window; the rest read the store.
     Place { ask: Ask, request: crate::places::PlaceRequest },
+    /// A Proton Meet meeting opened, joined, acted in or left (`crate::meeting`): one [`FromCore::Meeting`] answers it.
+    /// Only opening and joining ask Proton (a person's acts); the rest goes over the meeting's own session and call.
+    Meeting { ask: Ask, request: crate::meeting::MeetingRequest },
 }
 
 /// How a body is asked for: its quoted text, its remote content and pictures inside it (none: as the person's mail
@@ -367,6 +370,8 @@ pub enum FromCore {
     CalendarSaid { words: String, undo: bool, retry: bool },
     /// Where the move keys put the event `key` until they rest, drawn as a ghost; none once the move is made or let go.
     CalendarGhost { key: String, ghost: Option<crate::calendar::EventGhost> },
+    /// The answer to [`ToCore::Meeting`] `ask`.
+    Meeting { ask: Ask, answer: crate::meeting::MeetingAnswer },
 }
 
 /// What the rows selected can have done to them: which of the core's commands are on (a verb with an opposite by the

@@ -104,6 +104,7 @@ struct State {
     asks: HashMap<Ask, oneshot::Sender<Outcome>>,
     goes: HashMap<Ask, oneshot::Sender<GoToAnswer>>,
     links: HashMap<Ask, oneshot::Sender<cera_wire::messages::LinkOpening>>,
+    meetings: HashMap<Ask, oneshot::Sender<cera_wire::meeting::MeetingAnswer>>,
     contacts: HashMap<Ask, oneshot::Sender<(ContactsAnswer, Vec<u8>)>>,
     calendar: HashMap<Ask, oneshot::Sender<(CalendarAnswer, Vec<u8>)>>,
     drags: HashMap<Ask, oneshot::Sender<(cera_wire::drag::DragAnswer, Vec<u8>)>>,
@@ -202,7 +203,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), places: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), places: HashMap::new(), meetings: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -296,6 +297,22 @@ impl Client {
             state.links.insert(ask, answer);
         }
         self.shared.send(&ToCore::Link { ask, account, href }).await?;
+        answered.await.map_err(|_| Lost)
+    }
+
+    /// Asks something of a Proton Meet meeting (`cera_wire::meeting::MeetingRequest`: open one from its link, join,
+    /// admit, chat, mute, leave), and gives the core's answer; never sent again.
+    pub async fn meeting(&self, request: cera_wire::meeting::MeetingRequest) -> Result<cera_wire::meeting::MeetingAnswer, Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.meetings.insert(ask, answer);
+        }
+        self.shared.send(&ToCore::Meeting { ask, request }).await?;
         answered.await.map_err(|_| Lost)
     }
 
@@ -589,6 +606,11 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     let _ = answered.send(opening);
                 }
             }
+            FromCore::Meeting { ask, answer } => {
+                if let Some(answered) = shared.state().meetings.remove(&ask) {
+                    let _ = answered.send(answer);
+                }
+            }
             FromCore::Contacts { ask, answer } => {
                 if let Some(answered) = shared.state().contacts.remove(&ask) {
                     let _ = answered.send((answer, std::mem::take(&mut tail)));
@@ -689,6 +711,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
         state.asks.clear();
         state.goes.clear();
         state.links.clear();
+        state.meetings.clear();
         state.contacts.clear();
         state.calendar.clear();
         state.drags.clear();

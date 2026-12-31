@@ -557,6 +557,9 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | Proton Meet's core: it sends the client identity `App::new` is given, and Proton's own tool joins as a Meet app (`meet-cli`: `macos-meet@0.0.1`) | The glue gives Cera's own (`cera_meet::Identity::cera`: `linux-mail-cera@<version>`, "Signing in", the client identity, and the user agent `Cera/<version> (linux)`). Meet's API and its MLS service accepted it in the live try (2026-12-31): the Personal room read, its link proved, the MLS group joined, LiveKit's token given |
 | Proton Meet's core: with it in the build, rustls has two crypto providers (Cera's aws-lc-rs through reqwest 0.13, the core's ring through reqwest 0.12), and the first TLS client made without naming one panics ("Could not automatically determine the process-level CryptoProvider"), after the fork was made and before it was taken (the live try's first run, 2026-12-31; that fork lapsed unused) | `cera_meet::Meet::open` installs aws-lc-rs as the process's provider before the core makes a client; one already installed is kept. Whatever links the core must open Meet through it |
 | LiveKit's media server, with Vox Nubis's engine on webrtc-rs: LiveKit's offers are ICE-lite (`a=ice-lite`) and leave the DTLS role open (`a=setup:actpass`), and the server completes DTLS only as the server; webrtc-rs answers an open role as the DTLS client (`active`) except when the offer is ICE-lite, which it answers as the server (`passive`, `rtc` 0.21's `create_answer`), so the subscriber link never connected and LiveKit sent `Leave` (reason 14, ConnectionTimeout) a third of a second after the publisher connected (MN1's live try, 2026-12-31) | The engine's answering DTLS role is a setting (`cera_call::engine::DtlsRole`, webrtc-rs's `with_answering_dtls_role`), and a LiveKit room sets it to the client (`RoomOptions::answering_dtls_role`), which an ICE-lite offer does not override; the offer is never edited (MN1's try put `a=setup:passive` in it). Tested: `an_ice_lite_offer_is_answered_by_the_dtls_role_set` (`passive` by webrtc-rs's own choice, `active` set), and the room against a fake LiveKit whose offers are ICE-lite (`shared/cera-call/tests/room.rs`); live, both links connected at once against Meet's LiveKit (MN3's check, 2026-12-31) |
+| Proton Meet's requests counted and stopped past a limit (`cera_meet::Requests`): the end of a fork asked through the same count would be refused once the count stopped, leaving the fork open on Proton, which is the case where it most needs ending (MN2, 2026-12-31) | `Requests::always`: a fork's end is counted and never refused (`Meet::end_fork`), and a meeting stopped past its limits still leaves and ends its fork. Tested: `a_forks_end_is_counted_and_never_refused`, `past_its_limits_a_meeting_stops_and_still_ends_its_fork` |
+| Proton Meet's core asks the meeting's list (`GET meet/v1/meetings/links/{link}/participants`) whenever it is asked, and LiveKit tells of one newcomer more than once (as it connects and again with its tracks): a fetch on each telling asked twice for one arrival (MN2's first live run, 2026-12-31) | `cera_meet::meeting::run` asks only when someone unnamed comes, one request on its way at most, and one more after it only where the list just read did not name someone who came meanwhile; the person's own name is the one they joined with, never asked. Tested: `a_newcomer_heard_twice_is_named_by_one_request`, `a_minute_in_a_meeting_asks_only_for_the_names_of_who_comes_in`; live, one request for the web's guest (MN2's second run) |
+| Proton Meet's core sends the name a person joins with in the clear (`DisplayName`) beside its sealed form (`EncryptedDisplayName`) when it asks for the call's token (`POST meet/v1/meetings/links/{link}/access-tokens`, `infra/http_client.rs`, `fetch_access_token`), in the public mirror's 1.3.11 | Not Cera's request to change: recorded for Proton (ROADMAP.md). The person chooses the name in the lobby, so Cera adds nothing to it beyond what they type |
 | LiveKit's Rust signalling crate, `livekit-signaling`, asks LiveKit Cloud for its regions and the server for `rtc/validate` by itself, requests the person's use never makes | `cera_call::Room` speaks LiveKit's protobuf (`livekit-protocol`) over one WebSocket of its own to the URL and token Meet's API gives: one request a room (`RoomStats::websockets`, tested against the fake LiveKit). A dropped socket ends the room (`RoomEvent::Left`); nothing reconnects by itself, so no loop can ask again |
 | LiveKit's frame encryption on webrtc-rs: MN1's try joined a remote video frame's packets by timestamp as they came, so a frame with a packet lost or late was opened broken and counted as one that failed to open (14 in two minutes with Proton's web client, none of them under a key the try lacked) | Frames are rebuilt by webrtc-rs's sample builder in sequence order before they are opened (`cera_call::assemble`): one missing a packet is never opened, and the next is told it follows a loss, so the sender is asked for a keyframe. What does not open is counted by why (`RoomStats`: `frames_lost`, `no_key` for a sender ahead in a key change, `failed`, `malformed`); each epoch's key stays for opening after the next comes (`frames::KeyRing`). Tested: `a_frame_missing_a_packet_is_lost_not_failed`, `a_frame_before_its_key_is_told_apart`, and a key change in the room against the fake LiveKit with no frame failing; live, 6186 of the web client's frames opened across its key change, none lost or failed (MN3's check, 2026-12-31) |
 
@@ -2752,12 +2755,40 @@ rules over SSH). Built 2026-12-28 on GNOME: the Read and Interface groups; actin
 
 ## Proton Meet natively
 
-Native Meet (ROADMAP.md, "Proton Meet inside Cera"; docs/design/meet-native-spike.md) is two crates no window links
-yet, each behind a feature the gate builds on its own lines (AGENTS.md, "The green gate"), so the rest of Cera's
-builds and tests never wait for them:
-- **`shared/cera-meet`** (feature `meet`): the glue between Cera's core and Proton's Meet core (third_party/README.md,
-  "proton-meet"): the core made for one account with Cera's identity, on a fork of the account's session always
-  ended with `Child=1`, every request counted and stopped past a limit (`Requests`).
+Native Meet (ROADMAP.md, "Proton Meet inside Cera"; docs/design/meet-native-spike.md) is the meeting in Cera's
+core, which no window shows yet, and two crates whose Proton and WebRTC parts are behind features the gate builds on
+its own lines (AGENTS.md, "The green gate"), so the rest of Cera's builds and tests never wait for them:
+- **The meeting, the core's** (`cera_core::meeting`, built always): one meeting at a time, opened from a Meet link
+  for an account (`Meetings::open`; the same link again is the same meeting, another while one is open is refused
+  with its words), its state (`State`: the phase, Opening, Lobby, Joining, Waiting, In or Ended with how, the
+  meeting's title, the person's name and devices, who is there with their names, the host, who speaks, the waiting
+  room's requests, the chat) published to whoever watches it, and the person's acts (`Act`: Join with a name and the
+  devices, Admit, Deny, Say, Mute, Leave) passed to what runs it (`Control`). The rows a window draws and every word
+  in them are the core's (`meeting::rows`, `meeting::words`): the lobby's ("Join Meeting", "Ask to Join", the waiting
+  room and lock notes), the people's ("You", "Host", "Admit", "Deny"), the chat's and each ending's ("You left the
+  meeting", "The host ended the meeting", "Cera stopped asking Proton"). What opens a meeting is a `Host` the build gives: none where Meet is not built, which says "Proton Meet is
+  not in this build of Cera". Every account is a key: a meeting is opened for one, and its state names it.
+- **`shared/cera-meet`**: the glue between Cera's core and Proton's Meet core (third_party/README.md,
+  "proton-meet"), and the meeting run on them:
+  - *`meeting::run`* (built always, on two traits, `MeetCore` and `Calls`, so the budget tests run it on fakes): the
+    link's password proved and the lobby shown (another name than the lobby's first asks for the call's token again,
+    since the name is sealed into it); Join, or a waiting room's request and the wait for the host's answer; the MLS
+    group joined and the call connected with the group's key in before any media; then, until the end, each epoch's
+    key to the call, the waiting room's requests told by their kind (`JoinRequestChange`, public in the core), chat
+    out in the web client's envelope (sealed by the core, published reliable with no topic) and in only where the
+    call's sender and the encryption group's are the same person, LiveKit's participants as people, named by
+    Meet's list (`GET …/participants`, decrypted with the meeting's key) only when someone unnamed comes, one request
+    on its way at most and one more after it only where the list just read did not name the newcomer, never polled
+    (the person's own name is the one they joined with). The end always leaves the call, then the MLS group, then
+    ends the fork, whatever ended the meeting, past the request limits too (`Requests::always`).
+  - *`live`* (feature `meet`): `MeetCore` on Proton's core (`Live`), `Calls` on `cera_call::Room` (`RoomCalls`,
+    whose media sink is the window's camera and microphone, and whose events the window also hears), and
+    `MeetHost`, the core's `Host`: for each meeting a fork of the account's session (`OpenAccount::meet_fork`,
+    `POST auth/v4/sessions/forks` for `linux-mail-cera`, which Cera's guard counts though it is an auth path), Meet's
+    core on it in a store of its own under a random key, removed when the meeting ends, and its requests counted
+    under `Limits::MEETING` (40 a minute, 200 in all).
+  - The core made for one account with Cera's identity, on a fork of the account's session always ended with
+    `Child=1`, every request counted and stopped past a limit (`Requests`).
 - **`shared/cera-call`** (feature `engine`): the call. Vox Nubis's engine, codecs and audio, copied
   (`shared/cera-call/NOTICE.md`), joined to a LiveKit room as Meet's clients join it (`cera_call::Room`). The
   meeting's state (joining, the lobby, the participants, chat) is Meet's layer's, which drives the room:
@@ -2784,6 +2815,15 @@ builds and tests never wait for them:
     after a dropped socket, screen share (a second video track on the publisher, MN6), and video encoding and
     decoding, which is Vox Nubis's `video` module (libvpx), copied but not built until Meet's window brings libvpx
     into the toolbox.
+- **What a meeting asks** (`shared/cera-meet/tests/budget.rs`, on a fake Meet core whose requests are the live
+  runs' shapes; `tests/core/guard.rs`, `a_meeting_forks_the_session_once_and_its_view_asks_nothing`): the fork, 1,
+  from Cera's core; joining alone and leaving, 13 of Meet's core (taking the fork, the user and its addresses, the
+  link's info, its password proved, the meeting, the call's token, the MLS session, the key service, the MLS socket,
+  the group's info read and joined; and at the end `DELETE core/v4/auth?Child=1`), MN1's 14 less the upcoming
+  meetings a link need not read; and one LiveKit WebSocket. A minute in a meeting asks nothing but the names of who
+  comes in; leaving from the lobby asks 8; another name at join 4 more; a meeting past its limits stops, refuses the
+  next request and still ends its fork. The meeting's view on the wire asks nothing. Seen live (MN2's check,
+  docs/design/meet-native-spike.md).
 - **Flatpak impact:** none yet (nothing is linked into the app). Once a window links the engine: no new permission
   for the call itself (UDP and TCP to LiveKit's servers, the network Cera has), the camera, microphone and screen
   through the portals MN6 adds, libopus built in, and libvpx from the GNOME runtime.
@@ -3533,6 +3573,19 @@ and drag and drop between the apps and out to others.
   card asks what GNOME's card asks and showing it again nothing (`guard.rs`,
   `a_messages_calendar_card_over_the_wire_asks_what_gnomes_card_does`). Reply with a Note is not on the card (GNOME's has
   none: the note is the Calendar's, `CalendarRequest::Note`).
+- **A Proton Meet meeting** (MN2; wire protocol 29; `cera_wire::meeting`, `remote::meeting`, `cera_core::meeting`):
+  `ToCore::Meeting { ask, request }` opens a meeting from a link for an account (`Open`, answered `Opened` with the
+  meeting's key, or `Refused` with the core's words) and carries the person's acts on it (`Join` with a name and the
+  devices, `Admit`, `Deny`, `Say`, `Mute`, `Leave`, answered `Done`, or `Refused` where the meeting is gone).
+  `View::Meeting { meeting }` is its rows, every word in them the core's: the head (title, status, Leave, the chat's
+  placeholder, the devices' buttons), the lobby (who is there, the waiting room's and lock's notes, the name field,
+  Join or Ask to Join, the encryption's line), the waiting note with Cancel, the ending's note with Close, each
+  request to come in with Admit and Deny, each person (name, "You", "Host", devices, speaking, what VoiceOver says)
+  and each chat line (who, the time in the person's zone, the text, "Sending…" or "Not sent"). A meeting no longer
+  open is its ending's note; an unknown key no rows. The view reads the meeting's state only, so it asks Proton
+  nothing (`a_meeting_forks_the_session_once_and_its_view_asks_nothing`). The core process's build has no Meet host
+  yet (MN4 links it), so Open is refused there with "Proton Meet is not in this build of Cera". Tested over the
+  socket with a fake host (`a_meeting_is_opened_joined_and_left_over_the_wire_its_rows_the_cores`).
 - **Drag and drop** (`ToCore::Drag`, `FromCore::Drag`; `cera_wire::drag`, `remote::drag`; protocol 25): what a drag
   carries between Cera's apps is the private pasteboard type `dev.hviid.cera.items` (exported in each app's
   `Info.plist`), one `Carried` per item (its kind, account and key), made by the core and handed back as it is, never

@@ -17,6 +17,10 @@ impl Limits {
     /// A join and a leave take about twenty (docs/design/meet-native-spike.md, "MN1"); a minute in a meeting asks
     /// for nothing but the MLS socket's pings. These leave room for a rejoin, never for a loop.
     pub const JOIN: Self = Self { per_minute: 40, total: 80 };
+    /// A whole meeting's (`crate::meeting`): its join and leave take 13, and then each newcomer's names one request
+    /// for all who came together, and the host's admits and denials one each. A minute as busy as forty is no
+    /// person's use; two hundred in all is a long, large meeting.
+    pub const MEETING: Self = Self { per_minute: 40, total: 200 };
 }
 
 /// One request, as it was asked: when, its method, and its path's shape ([`shape`]), with nothing a link or a fork
@@ -81,6 +85,15 @@ impl Requests {
         if let Some(why) = past {
             counts.stopped.get_or_insert(why);
         }
+    }
+
+    /// Counts a request that is never refused, even past a limit: the end of a session's fork, since a fork left open
+    /// is worse than one request more (`Meet::end_fork`).
+    pub fn always(&self, method: &str, path: &str) {
+        let now = Instant::now();
+        let Ok(mut counts) = self.0.lock() else { return };
+        let after = now.saturating_duration_since(counts.start);
+        counts.seen.push(Seen { after, method: method.to_owned(), path: shape(path), refused: false, unasked: false });
     }
 
     /// Every request asked or noted, in order.
@@ -176,6 +189,16 @@ mod tests {
         assert!(requests.ask_at("GET", "b", start + Duration::from_secs(30)).is_ok());
         assert!(requests.ask_at("GET", "c", start + Duration::from_secs(61)).is_ok(), "the first left the minute");
         assert!(requests.ask_at("GET", "d", start + Duration::from_secs(62)).is_err());
+    }
+
+    #[test]
+    fn a_forks_end_is_counted_and_never_refused() {
+        let requests = Requests::new(Limits { per_minute: 100, total: 1 });
+        assert!(requests.ask("GET", "core/v4/users").is_ok());
+        assert!(requests.ask("GET", "core/v4/users").is_err(), "stopped");
+        requests.always("DELETE", "core/v4/auth?Child=1");
+        let last = requests.seen().pop().expect("counted");
+        assert_eq!((last.path.as_str(), last.refused), ("core/v4/auth?Child=1", false));
     }
 
     #[test]

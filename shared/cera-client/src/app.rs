@@ -27,6 +27,7 @@ use cera_wire::composer::{
 };
 use cera_wire::hello::{App, Refusal};
 use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, Settled, StripBlock};
+use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, MeetingHead, MeetingNote, MeetingPerson, MeetingRequest, MeetingRow, Waiting};
 use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
@@ -1153,6 +1154,116 @@ pub struct FileCard {
 }
 
 #[uniffi::remote(Enum)]
+pub enum MeetingRequest {
+    Open { account: Option<String>, href: String },
+    Join { meeting: String, name: String, microphone: bool, camera: bool },
+    Admit { meeting: String, request: String },
+    Deny { meeting: String, request: String },
+    Say { meeting: String, text: String },
+    Mute { meeting: String, device: Device, muted: bool },
+    Leave { meeting: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum Device {
+    Microphone,
+    Camera,
+}
+
+#[uniffi::remote(Enum)]
+pub enum MeetingAnswer {
+    Opened { meeting: String },
+    Done,
+    Refused { words: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum MeetingRow {
+    Head(MeetingHead),
+    Lobby(Lobby),
+    Waiting(Waiting),
+    Note(MeetingNote),
+    Asking(Asking),
+    Person(MeetingPerson),
+    Line(ChatLine),
+}
+
+#[uniffi::remote(Record)]
+pub struct MeetingHead {
+    pub title: String,
+    pub beta: String,
+    pub status: String,
+    pub joined: bool,
+    pub leave: Option<String>,
+    pub chat: String,
+    pub chat_placeholder: String,
+    pub microphone: String,
+    pub camera: String,
+    pub microphone_on: bool,
+    pub camera_on: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct Lobby {
+    pub who: String,
+    pub waiting_room: Option<String>,
+    pub locked: Option<String>,
+    pub name_label: String,
+    pub name: String,
+    pub microphone: String,
+    pub camera: String,
+    pub join: String,
+    pub encrypted: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct Waiting {
+    pub words: String,
+    pub cancel: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct MeetingNote {
+    pub title: String,
+    pub words: String,
+    pub close: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct Asking {
+    pub key: String,
+    pub request: String,
+    pub words: String,
+    pub admit: String,
+    pub deny: String,
+    pub admit_spoken: String,
+    pub deny_spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct MeetingPerson {
+    pub key: String,
+    pub id: String,
+    pub name: String,
+    pub tag: String,
+    pub me: bool,
+    pub microphone_on: bool,
+    pub camera_on: bool,
+    pub speaking: bool,
+    pub spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ChatLine {
+    pub key: String,
+    pub from: String,
+    pub time: String,
+    pub text: String,
+    pub mine: bool,
+    pub state: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
 pub enum LinkOpening {
     Open { href: String, failed: String },
     Ask { href: String, title: String, words: String, before: String, host: String, after: String, cancel: String, copy: String, open: String },
@@ -1700,6 +1811,7 @@ pub enum ViewRows {
     CalendarSidebar { rows: Vec<CalendarRow> },
     CalendarPeriod { rows: Vec<PeriodRow> },
     CalendarSearch { rows: Vec<PeriodRow> },
+    Meeting { rows: Vec<MeetingRow> },
 }
 
 impl From<Rows> for ViewRows {
@@ -1719,6 +1831,7 @@ impl From<Rows> for ViewRows {
             Rows::CalendarSidebar(rows) => Self::CalendarSidebar { rows },
             Rows::CalendarPeriod(rows) => Self::CalendarPeriod { rows },
             Rows::CalendarSearch(rows) => Self::CalendarSearch { rows },
+            Rows::Meeting(rows) => Self::Meeting { rows },
         }
     }
 }
@@ -1964,6 +2077,11 @@ impl AppClient {
     pub fn open_conversation(&self, key: String, whole: bool, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
         self.open_view(View::Conversation { key, whole }, listener)
     }
+
+    /// Opens a Proton Meet meeting's rows, by the key [`AppClient::meeting`]'s `Open` gave.
+    pub fn open_meeting(&self, meeting: String, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
+        self.open_view(View::Meeting { meeting }, listener)
+    }
 }
 
 impl AppClient {
@@ -2085,6 +2203,17 @@ impl AppClient {
         match self.runtime.spawn(async move { client.link(account, asked).await }).await {
             Ok(Ok(opening)) => opening,
             Ok(Err(Lost)) | Err(_) => browser(href),
+        }
+    }
+
+    /// Asks something of a Proton Meet meeting (open one from its link, join, admit, chat, mute, leave), and gives the
+    /// core's answer; never sent again.
+    pub async fn meeting(&self, request: MeetingRequest) -> MeetingAnswer {
+        let lost = || MeetingAnswer::Refused { words: words::LOST.to_owned() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.meeting(request).await }).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(Lost)) | Err(_) => lost(),
         }
     }
 

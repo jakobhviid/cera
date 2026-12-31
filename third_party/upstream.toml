@@ -275,6 +275,19 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-meet/src/meeting.rs"
+source = "webclients"
+how = "follows"
+# MN2's meeting as Meet's web client keeps it: chat in its legacy envelope (sealed by the core, published reliable
+# with no topic) and read only from its sender; the people named by the meeting's list when someone comes, one
+# request on its way at most; the waiting room's requests.
+paths = [
+    "applications/meet/src/app/hooks/bridges/useChatMessage.ts",
+    "applications/meet/src/app/hooks/useParticipantNameMap.ts",
+    "applications/meet/src/app/hooks/protonMeetContainer/waitingRoom/useWaitingRoom.ts",
+]
+
+[[uses]]
 cera = "tools/meet-try/web-check"
 source = "webclients"
 how = "follows"
