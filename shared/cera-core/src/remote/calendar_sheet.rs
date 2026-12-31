@@ -512,7 +512,7 @@ async fn delete(inner: &Inner, key: &str, confirmed: bool) -> CalendarAnswer {
                 account.open.calendars_changed();
                 said_done(inner, words::holidays_removed_said(&calendar.name))
             }
-            Err(problem) => refused(&words::holidays_not_removed_said(&calendar.name, &words::refusal_words(&problem))),
+            Err(problem) => refused(words::holidays_not_removed_said(&calendar.name, &words::refusal_words(&problem))),
         };
     }
     let (title, body) = words::delete_question(&calendar.name);

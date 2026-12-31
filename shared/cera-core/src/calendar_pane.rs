@@ -46,6 +46,7 @@ pub fn other_zone(kept: &When, when: &When, zone: &TimeZone, clock: &dyn Fn(Time
 
 /// The When line's two lines for `when`: the day, then the times, the length, the repeat (`repeat`, its words once
 /// read, where `repeats`) and the event's own zone where it differs (`kept`, the occurrence as Proton keeps it).
+#[allow(clippy::too_many_arguments)]
 pub fn when_words(kept: &When, when: &When, repeats: bool, repeat: Option<&str>, zone: &TimeZone, today: Date, clock: &dyn Fn(Time) -> String, names: &DateNames) -> (String, String) {
     let (day, mut times) = cera_calendar::card::when_lines(when, zone, today, clock, names);
     if repeats {
@@ -279,6 +280,10 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                 let mut group = PaneGroup { edit: if can_change { "zone".into() } else { String::new() }, start: proton(start), end: proton(end), ..line(each, first.clone()) };
                 if first == last {
                     group.heading = words::TIME_ZONE.into();
+                    // One zone for both ends: the line under it asks for an end's own, as GNOME's page does.
+                    if can_change {
+                        group.under = Some(words::SET_END_TIME_ZONE.into());
+                    }
                 } else {
                     group.heading = words::START_TIME_ZONE.into();
                     group.under = Some(format!("{}: {last}", words::END_TIME_ZONE));
@@ -631,6 +636,7 @@ mod tests {
         let made = pane(&Making { item: &event, fields: Some(&fields), details: None, calendars: &calendars, zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, names: &DateNames::default(), name_of: &name_of, held: None, scope: None, given_note: None, changed: None });
         let group = |name: &str| made.groups.iter().find(|group| group.group == name).unwrap_or_else(|| panic!("no {name}"));
         assert_eq!(group("zone").edit, "zone");
+        assert_eq!(group("zone").under.as_deref(), Some(words::SET_END_TIME_ZONE), "both ends in one zone: the line to give the end its own");
         let repeat = group("repeat");
         assert_eq!(repeat.edit, "repeat");
         assert_eq!(repeat.choices.first().map(|choice| (choice.act.as_str(), choice.on)), Some(("none", true)));
