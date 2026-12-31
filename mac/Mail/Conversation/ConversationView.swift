@@ -114,6 +114,9 @@ private struct MessageCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             MessageHead(model: model, card: card)
             if model.open.contains(card.id) {
+                if let invitation = model.invitations[card.id] {
+                    InvitationView(model: model, account: card.account, shown: invitation)
+                }
                 if let body = model.bodies[card.id] {
                     if let failed = body.failed {
                         HStack {

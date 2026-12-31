@@ -3462,6 +3462,22 @@ and drag and drop between the apps and out to others.
   one routing to Contacts (`Route::AddAddressTo`), whose window asks `ContactsRequest::AddAddress` for the contact's
   form with the address one more email (`ContactFields::with_email_added`, from the store; refused in GNOME's words
   where it is there).
+- **A message's calendar card** (10G3; wire protocol 26; `cera_core::invitation_card`, `cera_wire::invitation`,
+  `remote::conversation`). The words of GNOME's invitation card (when, the organiser's zone, the state's reason, "Organised
+  by Jane Doe · 3 attendees", the strip of the day and what overlaps, Remove from Calendar, an attendee's answer's line)
+  are `cera_core::invitation_card`'s, which `linux/cera/src/invitation_card.rs` reads unchanged; the Mac's
+  `ReadingRequest::Invitation` answers with the whole card (`InvitationCard`) or the line an outside attendee's answer
+  says, read once as the conversation first shows the message (`OpenAccount::in_message`, `afresh`), after that as it was
+  read, asking Proton nothing; the strip is read from the store alone (`kept_day`), the places on it in thousandths. An
+  answer is GNOME's own path: `InvitationAnswer` shows it at once and holds it for the account's Undo Send delay
+  (`OpenAccount::hold`), answering with the words and who is told (`InvitationHeld`) and the card as it shows meanwhile;
+  `after_hold` then sends it through `answer_invitation` in a task of its own, which asks nothing for an answer the event
+  holds already; `InvitationSettle` waits for its end and gives the card as it then stands, with how it ended
+  (`Settled`: sent, undone, replaced by a later answer, or refused, in the words of `calendar::not_sent`); `InvitationUndo`
+  takes it back inside the wait; `InvitationRemove` takes a cancelled copy out of the calendar, mailing no one. Reading a
+  card asks what GNOME's card asks and showing it again nothing (`guard.rs`,
+  `a_messages_calendar_card_over_the_wire_asks_what_gnomes_card_does`). Reply with a Note is not on the card (GNOME's has
+  none: the note is the Calendar's, `CalendarRequest::Note`).
 - **Drag and drop** (`ToCore::Drag`, `FromCore::Drag`; `cera_wire::drag`, `remote::drag`; protocol 25): what a drag
   carries between Cera's apps is the private pasteboard type `dev.hviid.cera.items` (exported in each app's
   `Info.plist`), one `Carried` per item (its kind, account and key), made by the core and handed back as it is, never

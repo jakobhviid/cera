@@ -24,12 +24,29 @@ final class ConversationModel {
     private(set) var bodies: [UInt64: Body] = [:]
     /// The files fetched for Quick Look and Open, kept until the conversation closes.
     var preview: URL?
+    /// Each message's calendar card, or the line an attendee's answer says, as the core last gave it (10G3).
+    private(set) var invitations: [UInt64: InvitationShown] = [:]
+    /// The messages whose calendar part was asked for: once, when the conversation first shows the message.
+    private var invitationsAsked: Set<UInt64> = []
+    /// The words of an answer taken back, said when its wait ends.
+    private var tookBack: [UInt64: String] = [:]
 
     private var view: OpenView?
     private var listening: ConversationListening?
     /// The core's first cards have opened what they open; after, a card opens only by the person.
     private var seeded = false
     private var files: URL?
+
+    /// A message's calendar card as it shows now: the core's card, the answer held with its words and number (the card
+    /// stays while Undo may take it back), and what the core said where the answer was taken back or refused.
+    struct InvitationShown {
+        var card: InvitationCard?
+        var line: String?
+        var held: (said: String, hold: UInt64)?
+        var said: String?
+        /// The answer to choose again where Proton did not take it.
+        var retry: String?
+    }
 
     /// A body: the core's words and files above and under it, its HTML, and how it was asked for.
     struct Body {
@@ -91,6 +108,9 @@ final class ConversationModel {
         rows = []
         open = []
         bodies = [:]
+        invitations = [:]
+        invitationsAsked = []
+        tookBack = [:]
         seeded = false
         preview = nil
         if let files { try? FileManager.default.removeItem(at: files) }
@@ -106,9 +126,97 @@ final class ConversationModel {
             open.remove(gone)
             bodies[gone] = nil
         }
+        for gone in Set(invitations.keys).subtracting(ids) { invitations[gone] = nil }
         guard !seeded, !cards.isEmpty else { return }
         seeded = true
         for card in cards where card.opens { unfold(card.id) }
+    }
+
+    // MARK: The calendar card
+
+    /// The calendar part of message `id`, asked for the first time the conversation shows it (the SDK reads the
+    /// invitation, or puts an attendee's answer into the person's event); shown again, the card stays as it was read.
+    private func readInvitation(_ id: UInt64) {
+        guard let view, invitationsAsked.insert(id).inserted else { return }
+        Task {
+            let reply = await view.reading(ask: .invitation(message: id, afresh: true))
+            guard self.view != nil, case .invitation(let card, let line) = reply.answer, card != nil || line != nil else {
+                return
+            }
+            self.invitations[id] = InvitationShown(card: card, line: line)
+        }
+    }
+
+    /// An answer chosen on the card of `id` (`accept`, `maybe`, `decline`): shown at once and held for the account's Undo
+    /// Send delay, then sent by the core; its end puts the card as it then stands.
+    func answer(_ act: String, on id: UInt64) {
+        guard let view, invitations[id]?.card != nil else { return }
+        invitations[id]?.said = nil
+        invitations[id]?.retry = nil
+        Task {
+            let reply = await view.reading(ask: .invitationAnswer(message: id, answer: act))
+            switch reply.answer {
+            case .invitationHeld(let said, _, let hold, let card):
+                self.invitations[id] = InvitationShown(card: card, held: (said, hold))
+                let ended = await view.reading(ask: .invitationSettle(message: id, hold: hold))
+                // A later answer took its place: it owns the card now.
+                guard self.invitations[id]?.held?.hold == hold else { return }
+                guard case .invitationSettled(let outcome, let card, let said) = ended.answer else {
+                    self.invitations[id]?.held = nil
+                    return
+                }
+                if outcome == .replaced { return }
+                self.invitations[id] = InvitationShown(
+                    card: card, said: outcome == .undone ? self.tookBack[id] : said,
+                    retry: outcome == .refused ? act : nil)
+                self.tookBack[id] = nil
+            case .invitation(let card, _):
+                if let card { self.invitations[id]?.card = card }
+            case .refused(let words, let retry):
+                self.invitations[id]?.said = words
+                self.invitations[id]?.retry = retry ? act : nil
+            default:
+                break
+            }
+        }
+    }
+
+    /// Undo on the answer held on the card of `id`, inside its wait: nothing is sent.
+    func undo(_ id: UInt64) {
+        guard let view, let hold = invitations[id]?.held?.hold else { return }
+        Task {
+            let reply = await view.reading(ask: .invitationUndo(message: id, hold: hold))
+            switch reply.answer {
+            case .done(let said): if let said { self.tookBack[id] = said }
+            case .refused(let words, _): ClientModel.shared.say(words)
+            default: break
+            }
+        }
+    }
+
+    /// Remove from Calendar on a cancelled invitation: taken out with no one told, the card saying so.
+    func remove(_ id: UInt64) {
+        guard let view else { return }
+        Task {
+            let reply = await view.reading(ask: .invitationRemove(message: id))
+            switch reply.answer {
+            case .invitation(let card, _): if let card { self.invitations[id] = InvitationShown(card: card) }
+            case .refused(let words, _): self.invitations[id]?.said = words
+            default: break
+            }
+        }
+    }
+
+    /// Show in Calendar: Cera Calendar at the event, its card open.
+    func show(_ card: InvitationCard) {
+        guard let route = card.showRoute else { return }
+        ClientModel.shared.show(.calendar, route: route)
+    }
+
+    /// Join on the card's meeting line, by the core's one route for meeting links.
+    func join(_ card: InvitationCard, account: String) {
+        guard let href = card.meet?.href else { return }
+        ClientModel.shared.openLink(href, account: account)
     }
 
     // MARK: The bodies
@@ -129,6 +237,7 @@ final class ConversationModel {
         open.insert(id)
         load(id, showing: BodyShowing(
             quote: false, remote: nil, embedded: nil, background: "", linkLight: nil, linkDark: nil))
+        readInvitation(id)
     }
 
     /// The body of `id` asked for as `showing` says, with the window's link colours; the core fetches four at a time.

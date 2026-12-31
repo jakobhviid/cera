@@ -625,7 +625,9 @@ through data detectors and "Siri Found" suggestions. Cera's way, from that:
    organiser's if it differs), place, Join link, a strip of the person's own day around that time with conflicts
    outlined, Accept, Maybe, Decline, and Show in Calendar. Updates and cancellations show what changed ("New time:
    15:00"). An answer from an outside invitee is applied as the mail opens (ARCHITECTURE.md, `apply_reply`), and the
-   card says "Anna accepted".
+   card says "Anna accepted". Built in 10G3 (protocol 26): the card is drawn from the core's `InvitationCard` above
+   the body of the message that holds it, its answers one segmented control, an answer held for the Undo Send delay with
+   Undo in the card's own line (Mail has no toast on the Mac), Remove from Calendar for a cancellation.
 3. **An event leads back to its mail.** An event that came by invitation has Show Invitation in Mail; an event made
    from a dropped message keeps the message's link in its notes and a "Show Message" button. **Email Attendees…**
    opens a composer to every invitee, the subject the event's title.

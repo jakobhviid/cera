@@ -2979,7 +2979,18 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    answer from the card waits its turn behind the calendar's other changes, as one from the Calendar window does
    (2026-12-29). An answer Proton refuses once its wait is over puts the card back as it was and says so in a toast
    with **Try Again**, as the Calendar window's answers do ("“Lunch” is as it was: Proton did not take it (…)"),
-   which chooses the answer once more on the card, with the same wait and Undo (built 2026-12-31). Left: the calendar chosen, and Update Calendar, which waits for
+   which chooses the answer once more on the card, with the same wait and Undo (built 2026-12-31). **On the Mac** (10G3)
+   the same card sits above the body in Cera Mail's conversation, every word the core's (`cera_core::invitation_card`,
+   which GNOME's card reads too): the title, the time in the person's zone with how it repeats, the organiser's time
+   where it differs, the strip of the day drawn as a bar of the hours with the events in their calendars' colours, those
+   overlapping outlined in red and named under it, the meeting by its service with Join (prominent from ten minutes
+   before), the place, "Organised by Jane Doe · 3 attendees", "In Work" with the calendar's dot, why there are no answers,
+   or the person's answer in words over **Accept, Maybe and Decline as one segmented control**. Choosing another shows
+   it at once and holds it for the account's Undo Send delay, the card saying in its own line "Accepted “Lunch”. Jane Doe
+   is told in 10 s" with **Undo** beside it (a line in the card, where GNOME has a toast: the Mac's Mail has no toast); an
+   answer Proton refuses puts the card back as it was and says so on a line with **Try Again**. A cancellation still in
+   the calendar offers **Remove from Calendar**, which gives way to "Removed from your calendar", and Show in Calendar
+   opens Cera Calendar at the event. Left: the calendar chosen, and Update Calendar, which waits for
    a port of the web app's write of an update into the person's copy (the SDK's invitations answer only; Proton
    applies an update by itself where Add Invitations Automatically is on).
 3. **An event leads back to its mail.** Show Invitation in Mail on an event that came by invitation (built on GNOME,
