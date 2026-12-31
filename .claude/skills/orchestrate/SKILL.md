@@ -126,6 +126,12 @@ A brief is the agent's only context. Every Cera brief carried, and should carry:
 - "never run CPU burners, never hold the gate lock for a loop of your own" (other agents share the machine);
 - what to report: built, gate line, budgets, VM check with screenshots, left.
 
+**The wire protocol number is reserved in the brief.** `cera_wire::PROTOCOL` must only differ from every number
+used before (the core also holds the build to the app's), not grow in order, so each package that may change the wire
+gets its own number in its brief, never "the next free": on 2026-12-31 MH, MC, MG1 and MI each took a number another
+had taken, and each cost a rebase and a gate. ROADMAP.md, under the Mac's waves, lists the numbers reserved and the
+next free; a package that does not change the wire leaves its number unused.
+
 A Mac package's brief points to `mac-brief.md` beside this page (the Mac's rules, the build Mac, the test VMs, the
 report), and adds the package's row, its files and who else is at work.
 

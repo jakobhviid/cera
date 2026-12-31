@@ -1818,12 +1818,17 @@ the beta.
 Waves: **P1** MG1, MP (MA, MH and MC merged); **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
 ME, MF; **P4** MM; **P5** MK alone, since it touches every window.
 
+**Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37; the next
+free is 38.
+
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
 composer (out of 10G, 2026-12-31: the core's rule first), Favorites in the sidebar,
 the list header, "3 Messages Selected" with its actions, the lock's words and popover with Trust This Key, the Proton
 badge, the person pane beside the conversation, Recent Mail and Upcoming Events on the contact card. The Mac's halves
 ride MB, ME and MI above (Favorites built on the Mac with MA); GNOME's go into one GNOME package beside the first P
-wave (Sonnet, high, `linux/`'s Mail viewer and the contact card), the core's rules first so both draw the same; Favorites'
+wave: GD (Sonnet, high, `linux/`'s Mail viewer, started 2026-12-31) builds the list header, "3 Messages Selected", the
+lock's words and popover with Trust This Key, the Proton badge and the person pane; Recent Mail and Upcoming Events on
+the contact card wait for a package after MI (which left them), both platforms; the core's rules first so both draw the same; Favorites'
 rule is the core's already (`cera_core::favorites`, `go-to-favorite-N`), so GNOME reads it and does not decide it again.
 
 ### Order in one line
