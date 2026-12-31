@@ -97,6 +97,11 @@ on test VM 2 the first keys typed into a sheet opened from the File menu once we
 pressed "+"), not seen again; Delete Calendar…'s Open in Browser, followed by a sign-in on Proton's page, lands on the
 web calendar's view rather than the calendar's settings (to check with a web session already signed in).
 
+**Found 2026-12-31 (the orchestrator, answering the maintainer):** DESIGN.md's Join Meeting names Webex among the
+services, but `cera_calendar::links` recognises only Proton Meet, Zoom, Google Meet, Teams and Slack huddles, so an
+event with a Webex link shows no Join: recognise Webex's meeting links (and say each service's link form in a test),
+with the next package that touches the calendar's links.
+
 **From 9C (the Mac's notifications, 2026-12-30), small:** a later run of the core does not withdraw an earlier run's
 mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
 not found); the menu bar's "Post a Test Notification" row is to go.
