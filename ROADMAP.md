@@ -872,11 +872,12 @@ camera, microphone and screen portals it already asks for, and nothing more.
 
 **The order** (maintainer, 2026-12-31: the native spike before any web window, so no work is built twice; packages for
 the first release keep their place ahead of all of it, and Meet takes only slots they leave free):
-1. *MT1, what both routes need* (Opus, running): Meet's opt-in with its Beta mark (the Settings switch, off by
-   default, words from the core); one route in the core for every Meet link (`cera_core::meet`), opening the browser
-   until a window is chosen; Join on an event, a Meet link in a message and the invitation card going through it;
-   `proton-meet:` registered and routed the same way; DESIGN.md, ARCHITECTURE.md, parity rows. Its window and session
-   fork, if begun, are parked (below), not merged.
+1. *MT1, what both routes need,* merged 2026-12-31 (wire protocol 22: Meet's opt-in in Settings, General, "Open Proton
+   Meet in Cera" with its Beta mark, off by default; `cera_core::meet::route`, opening the browser for now; the Mac's
+   Join in Calendar, Go To, the menu bar and reminders, Meet links in a message, and `proton-meet:` in the core
+   process's Info.plist through it; GNOME's Join and links through it in `meeting.rs`). Left: the Mac's invitation card
+   in Mail routes its Join through it when the card is built; GNOME registers `proton-meet:` with GNOME's Meet window;
+   the Calendar's Join sends no account (the route needs none today).
 2. *MT-native, the spike* (Opus, in MT1's slot once it merges): could Cera join Meet natively in Rust on Vox Nubis's
    call engine (`../vox-nubis/shared/vox-call`: webrtc-rs, Opus, VP8 and VP9, screen share, calls through a media
    server, its call windows on GTK and the Mac)? Read first, on the branch `spike/meet-native`, never merged, ending
@@ -892,9 +893,9 @@ the first release keep their place ahead of all of it, and Meet takes only slots
    Proton's own web client in a browser on the VM, every request counted, any fork ended with `Child=1`.
 3. *The maintainer decides,* per platform: native, or the web window.
 4. Then either *the native packages* (planned from the spike's note, on MT1's route and switch), or the web route:
-   *MT1b, the Mac's Meet window* (Opus: WKWebView in the app mac-process-model.md says, permissions for
-   `meet.proton.me` only, links out to the browser, the session fork with one request at joining and one at closing
-   and its budget test, taken from `meet/web-window-parked` if MT1 parked any) and *MT2, GNOME's Meet helper* (Opus:
+   *MT1b, the Mac's Meet window* (Opus: from `meet/web-window-parked`, whose core is built and unit-tested; to add: the
+   Swift WKWebView window in the app mac-process-model.md says, a budget test of a whole meeting on the fake Proton,
+   the switch's words for a built window, docs and a VM check) and *MT2, GNOME's Meet helper* (Opus:
    the Electron helper as an optional download, fetched on the opt-in and verified by its checksum in Cera's release,
    updated with Cera's releases; the window with no menu bar and no Electron chrome, presenting itself as Chrome to
    Proton's page; the same switch, links and `proton-meet:` on GNOME; zypak in the Flatpak; the release skill's step
@@ -906,8 +907,12 @@ list; a worktree is detached from them before it is released, the branch kept):
 - `spike/meet-window`: the first spike's try-out code (95d4f733 the WebKitGTK, WKWebView and fork tries; b9ab73de the
   Electron helper and `proton-meet:` on GNOME). Its note is on develop, `docs/design/meet-spike.md`. The source for
   MT1b and MT2 if the web route is chosen.
-- `meet/web-window-parked`: whatever MT1 had begun of the window and the session fork, if anything (its commit
-  message says what is tested and what is missing).
+- `meet/web-window-parked`: 9a8f75e8, on top of MT1 (b66b146e): the session fork (`POST auth/v4/sessions/forks`,
+  child `web-meet`) and its ending, always `DELETE core/v4/auth?Child=1` (with the page script forcing the page's own
+  sign-out to use it), the window's rules (meet.proton.me only, its camera and microphone), the guard counting both,
+  the route's window option, the wire's `InCera` answer and the bridge's Meet window record. Clippy and its unit and
+  fake-Proton tests passed before MT1's last rebase; nothing has been built on 9a8f75e8 itself since. Missing: the
+  Swift window, a whole meeting's budget test, docs, the switch's words, a VM check. The source for MT1b.
 - `spike/meet-native`: the native spike's try-out, once it runs; its note goes to develop alone.
 
 **Traps, for ARCHITECTURE.md "Using the SDK" when it is built:** a forked session is ended with
