@@ -51,6 +51,12 @@ then area, the model's fit, sizes, and waves that may be a single package. "The 
 (2027-01-01) is the worked example: Meeting links joined the invitations for the same links and Join, the drafts'
 requests the composer, MK split into the Mac packages that already touch its windows.
 
+**Keep GNOME's work and the Mac's going side by side** (maintainer, 2027-01-01: "there is a benefit in keeping both
+mac an linux fixes going at the same time, as they dont depend on the same test and build servers"): the Mac's
+packages share the build Mac and the two macOS test VMs, GNOME's the gate's toolboxes and the GNOME VMs. So a wave
+holds work of both, and an item for both platforms is cut into its core-and-GNOME half and its Mac half when the Mac
+side's files are taken by a running package (the halves then merge apart, the core's first).
+
 **The other platform's half is planned at the merge.** A feature built on one platform is approved for both
 (maintainer, 2026-12-31). When a package merges that leaves docs/parity.md's other column behind ("Designed", "not
 yet"), plan that half in the same ROADMAP edit: onto the nearest package of the other platform, or into the pool for
