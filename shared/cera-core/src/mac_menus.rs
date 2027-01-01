@@ -25,6 +25,8 @@ pub mod act {
     pub const GO_TO: &str = "go-to";
     /// Help ▸ Keyboard Shortcuts, read from the menu bar.
     pub const KEYBOARD_SHORTCUTS: &str = "keyboard-shortcuts";
+    /// View ▸ Customize Toolbar…: the window's toolbar palette (Cera Mail's toolbar is customizable, D-0067).
+    pub const CUSTOMIZE_TOOLBAR: &str = "customize-toolbar";
 }
 
 /// Which table a command is read from.
@@ -488,6 +490,8 @@ fn mail_menus() -> Vec<MenuRow> {
                 command(Table::Mail, "zoom-in"),
                 command(Table::Mail, "zoom-out"),
                 command(Table::Mail, "zoom-reset"),
+                separator(),
+                own(act::CUSTOMIZE_TOOLBAR, "Customize Toolbar…", None),
             ],
         ),
         menu(

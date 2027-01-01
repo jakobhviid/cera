@@ -91,16 +91,15 @@ struct MailWindow: View {
             .area("conversation", order: 2)
             // What a drag of Cera's items over an inline reply would do, or why not.
             .overlay(alignment: .bottom) { DragHintLine() }
-        }
-        // Customizable (View, Customize Toolbar…, D-0067): the conversation's groups, the search field and the pane's
-        // button; what the person arranges is kept by the system under the id. On the window, not a column: a column's
-        // toolbar is not the window's, and Customize Toolbar… is the window's.
-        .toolbar(id: "cera.mail.window") {
-            ConversationToolbar(model: model)
-            ToolbarSpacer(.fixed)
-            SearchToolbarItem()
-            ToolbarItem(id: "cera.mail.inspector", placement: .automatic, showsByDefault: true) {
-                PersonPaneButton(pane: mail.pane)
+            // Customizable (View, Customize Toolbar…, D-0067): the conversation's groups, the search field and the
+            // pane's button; what the person arranges is kept by the system under the id.
+            .toolbar(id: "cera.mail.window") {
+                ConversationToolbar(model: model)
+                ToolbarSpacer(.fixed)
+                SearchToolbarItem()
+                ToolbarItem(id: "cera.mail.inspector", placement: .automatic, showsByDefault: true) {
+                    PersonPaneButton(pane: mail.pane)
+                }
             }
         }
         // The search field's suggestions, under it at the window's trailing end: in the window in front, the field being
