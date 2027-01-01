@@ -3773,6 +3773,11 @@ port, turn this off and on again." and Cera serves nowhere else; "Starting…" w
 
 One set of settings, laid out each platform's way. A Proton setting says so and is written to Proton.
 
+**On the Mac, laid out like macOS's System Settings:** a sidebar of pages on the left and the page on the right, not a
+toolbar of tabs, for a modern look and the same shape as on Linux (the maintainer, 2027-01-01, D-0050: "a layout for
+the setings that look like the mac settings panel (for the OS, not apps), as that looks much more modern", and "on
+the settings. A."). Built in the Mac revamp (D-0049).
+
 | Group | Settings |
 |---|---|
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders (its own page behind Mail Rules), Security (opens Proton's page), Sign Out… |
