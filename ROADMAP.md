@@ -191,6 +191,7 @@ maintainer says; each with where it is and how it shows):
 - the Mac's Calendar Settings reads the plan's entitlements once when it opens, as GNOME's does (DESIGN.md already says so: 'The plan's entitlements are read with the calendar's settings as the dialog opens, once'), so 'Show others when I'm busy' shows at once on a plan with busy slots; the guard SETTINGS_FROM_THE_APP from 2 to 3 (the maintainer, 2027-01-01, D-0083), counted in tests/core/requests.rs. Flatpak impact: none. (With W21P7.)
 - on the Mac, the Calendar window's layout kept between runs, and the Optional switch on an invitee's page once the wire carries its edit (FE's gaps, the maintainer, 2027-01-01, D-0085). Flatpak impact: none. (The layout with W21P7.)
 - on the Mac, a conversation row dragged out gives each of its messages as an .eml, not the first alone (docs/design/drag-and-drop.md, 'a conversation gives each of its messages'; W21P6 built the first only; D-0090, from the record), with the next Mac Mail package. Flatpak impact: none.
+- a plain-text message's footer in Proton's desktop words, 'Sent with Proton Mail secure email.' with its link written out, in place of the SDK's 'Sent from Proton Mail.' (cera_core's footer, both platforms; who gets it stays Proton's; the maintainer, 2027-01-01, D-0092). Flatpak impact: none.
 
 ### The found work's next waves (planned 2027-01-01)
 
