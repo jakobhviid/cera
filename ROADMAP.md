@@ -45,6 +45,7 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
+- Automatic colour on GNOME (D-0060, approved 2027-01-01): a new folder's or label's colour offers Automatic beside Proton's twenty in GNOME's editor and its New Folder… and New Label…, as the Mac does (the colour Cera picks from the name, saved to Proton). Flatpak impact: none.
 - A search field in Settings' sidebar (D-0059, approved 2027-01-01): on the Mac and GNOME, filtering the pages and rows by the core's words (cera_core::settings_rows); Go To's settings rows stay (DESIGN.md, "Settings and Preferences"). On the Mac with the Settings revamp if it fits. Flatpak impact: none.
 - **From FM3 (the Mac's frame and Settings, merged 2027-01-01, wire protocol 52):** not reached: MR2's Dock tile seen
   drawing the date with the app not running once the Dock tile extension is allowed (Login Items & Extensions, on a
@@ -140,8 +141,7 @@ not found).
   list's subtitle count following the sidebar, Move Up and Move Down in a Favorite's row menu, Move to… with the
   Favorites first, and the Favorites section and its heading's tooltip beside GNOME's (GF).
 - **From MG3 (Sync and Folders and Labels on the Mac, merged 2027-01-01):** the "Just Now" result row stays until the next act
-  or the look; Inherit Color from Parent Folder is a note while folder colours are off where GNOME dims it; a new
-  place's colour offers "Automatic" beside Proton's twenty, which GNOME lacks; the Sync page lacks GNOME's drawing of
+  or the look; Inherit Color from Parent Folder is a note while folder colours are off where GNOME dims it; the Sync page lacks GNOME's drawing of
   the accounts with arrows. GNOME's Preferences to draw the core's `rules::copy` and `rules::places` forms, so the
   last duplicate layout goes. On a VM with both lab accounts: moving and deleting what was added outside, in Sync, and
   the label editor in Folders and Labels.
