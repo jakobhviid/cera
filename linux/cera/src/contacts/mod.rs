@@ -290,6 +290,8 @@ pub struct Inner {
     /// The accounts whose stores rang since the list was last read: only they are read again.
     rung: RefCell<HashSet<String>>,
     has_sidebar: Cell<bool>,
+    /// The groups show at first, until the person chooses (`cera_core::contacts::sidebar::starts_open`, D-0076).
+    sidebar_first: Cell<bool>,
     goto: Rc<GoTo>,
     learned: Rc<Learned>,
 }
@@ -506,6 +508,7 @@ impl ContactsWindow {
             ring_pending: Cell::new(false),
             rung: RefCell::default(),
             has_sidebar: Cell::new(false),
+            sidebar_first: Cell::new(true),
             goto: GoTo::new(),
             learned: Learned::open("goto.json"),
         }));
@@ -919,9 +922,9 @@ impl ContactsWindow {
         inner.placing.set(false);
     }
 
-    /// Shows the groups, or hides them, as the person last left them (`windows.json`; shown until hidden).
+    /// Shows the groups, or hides them, as the person last left them (`windows.json`), until then as the window opens (collapsed with one account or bound ones).
     fn place_sidebar_as_kept(&self) {
-        self.place_sidebar(crate::window_state::get().layout(cera_core::windows::Kind::Contacts).sidebar);
+        self.place_sidebar(crate::window_state::get().layout(cera_core::windows::Kind::Contacts).sidebar_or(self.inner().sidebar_first.get()));
     }
 
     /// The list header keeps the window title (DESIGN.md, "The Contacts window"); the main menu is where the groups
@@ -1256,6 +1259,7 @@ impl ContactsWindow {
         inner.entries.replace(book);
         let groups = held.iter().any(|held| !held.groups.is_empty());
         let has_sidebar = held.len() > 1 || groups;
+        inner.sidebar_first.set(cera_core::contacts::sidebar::starts_open(held.iter().map(|held| held.follows.is_some())));
         inner.held.replace(held);
         // What Ctrl+Z would take back of an account no longer open is gone with it.
         self.forget_stale_undos();
@@ -2546,29 +2550,41 @@ mod tests {
             let window = quiet_window("hidden-groups");
             let inner = window.inner();
             inner.has_sidebar.set(true);
+            // Nothing chosen yet: with one account or bound ones the groups start collapsed (D-0076), with several
+            // accounts of their own open.
+            inner.sidebar_first.set(false);
+            window.place_sidebar_as_kept();
+            assert!(!inner.split.shows_sidebar(), "collapsed at first");
+            inner.sidebar_first.set(true);
+            window.place_sidebar_as_kept();
+            assert!(inner.split.shows_sidebar(), "open at first");
             crate::window_state::keep_sidebar(Kind::Contacts, true);
             window.place_sidebar_as_kept();
             assert!(inner.split.shows_sidebar(), "shown until hidden");
+            inner.sidebar_first.set(false);
+            window.place_sidebar_as_kept();
+            assert!(inner.split.shows_sidebar(), "what the person chose wins over the first sight");
+            inner.sidebar_first.set(true);
 
             // The person hides them (F9, the toggle or Go To go through this property).
             inner.split.set_show_sidebar(false);
-            assert!(!crate::window_state::get().layout(Kind::Contacts).sidebar, "kept");
+            assert!(!crate::window_state::get().layout(Kind::Contacts).sidebar_or(true), "kept");
             // The groups gone and back, as the contacts are read again with the first group made: still hidden.
             inner.has_sidebar.set(false);
             window.place_sidebar(false);
             inner.has_sidebar.set(true);
             window.place_sidebar_as_kept();
             assert!(!inner.split.shows_sidebar(), "hidden stays hidden");
-            assert!(!crate::window_state::get().layout(Kind::Contacts).sidebar, "the window's own placing keeps nothing");
+            assert!(!crate::window_state::get().layout(Kind::Contacts).sidebar_or(true), "the window's own placing keeps nothing");
 
             // Shown again by the person.
             inner.split.set_show_sidebar(true);
-            assert!(crate::window_state::get().layout(Kind::Contacts).sidebar);
+            assert!(crate::window_state::get().layout(Kind::Contacts).sidebar_or(false));
             // Folded to a narrow window the groups go, and what the person chose is not lost by that.
             window.place_sidebar(false);
-            assert!(crate::window_state::get().layout(Kind::Contacts).sidebar);
+            assert!(crate::window_state::get().layout(Kind::Contacts).sidebar_or(false));
             // Mail's layout is not Contacts'.
-            assert!(crate::window_state::get().layout(Kind::Mail).sidebar);
+            assert!(crate::window_state::get().layout(Kind::Mail).sidebar_or(true));
         });
     }
 

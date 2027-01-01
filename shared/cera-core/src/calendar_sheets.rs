@@ -318,6 +318,11 @@ pub struct Form {
     /// Settings: the calendar and what it gives its new events, where they were read.
     pub calendar: Option<CalendarInfo>,
     pub details: Option<CalendarDetails>,
+    /// The plan has Proton's busy slots (`OpenAccount::busy_slots_offered`): Calendar Settings then offers "Show others
+    /// when I'm busy"; hidden, not greyed, on a plan without them.
+    pub busy_offered: bool,
+    /// "Show others when I'm busy" as it is chosen now.
+    pub shows_busy: bool,
     pub length: u32,
     pub timed: Vec<Reminder>,
     pub all_day: Vec<Reminder>,
@@ -352,6 +357,8 @@ impl Form {
             joined: Vec::new(),
             calendar: None,
             details: None,
+            busy_offered: false,
+            shows_busy: false,
             length: 30,
             timed: Vec::new(),
             all_day: Vec::new(),
@@ -407,7 +414,9 @@ impl Form {
 
     /// Fills Calendar Settings from the calendar and what it gives its new events (none where Proton gave nothing
     /// for a calendar not the person's own).
-    pub fn fill_settings(&mut self, calendar: CalendarInfo, details: Option<CalendarDetails>) {
+    pub fn fill_settings(&mut self, calendar: CalendarInfo, details: Option<CalendarDetails>, busy_offered: bool) {
+        self.busy_offered = busy_offered && details.as_ref().is_some_and(|details| details.shows_busy.is_some());
+        self.shows_busy = details.as_ref().and_then(|details| details.shows_busy).unwrap_or(false);
         self.name = calendar.name.clone();
         self.description = calendar.description.clone();
         self.colour = calendar.color.clone();
@@ -440,6 +449,7 @@ impl Form {
             }
             "language" => self.language = value.to_owned(),
             "length" => self.length = value.parse().unwrap_or(self.length),
+            "busy" => self.shows_busy = value == "true",
             "target" => {
                 if let Some(at) = self.targets.iter().position(|target| format!("{}/{}", target.user_id, target.calendar_id) == value) {
                     self.target = at;
@@ -551,6 +561,8 @@ impl Form {
             change.event_minutes = may.event_length.then_some(self.length);
             change.timed_reminders = may.timed_reminders.then(|| self.timed.clone());
             change.all_day_reminders = may.all_day_reminders.then(|| self.all_day.clone());
+            // Only where the plan offers it, and only a change (`change_calendar` sends nothing for a setting as it was).
+            change.shows_busy = self.busy_offered.then_some(self.shows_busy);
         }
         change
     }
@@ -563,6 +575,7 @@ impl Form {
             || self.description.trim() != calendar.description
             || !self.colour.eq_ignore_ascii_case(&calendar.color)
             || details.is_some_and(|details| details.event_minutes != self.length || details.timed_reminders != self.timed || details.all_day_reminders != self.all_day)
+            || (self.busy_offered && details.is_some_and(|details| details.shows_busy != Some(self.shows_busy)))
     }
 
     /// The sheet the app draws, `working` while the action's request is on its way.
@@ -677,6 +690,19 @@ impl Form {
             // A holiday calendar has only all-day events, so these are its only notifications, as the web calendar names them.
             fields.push(section(if may.timed_reminders { ALL_DAY_NOTIFICATIONS } else { NOTIFICATIONS }, ""));
             fields.push(reminders("all-day", &self.all_day, true, clock));
+        }
+        // On a plan with busy slots only (hidden, not greyed, on one without), for every kind, as the web calendar offers it.
+        if self.busy_offered {
+            fields.push(section(cera_calendar::busy::BUSY_TIMES, ""));
+            fields.push(SheetField {
+                key: "busy".into(),
+                kind: "switch".into(),
+                title: cera_calendar::busy::SHOW_OTHERS.into(),
+                detail: cera_calendar::busy::SHOW_OTHERS_ABOUT.into(),
+                value: self.shows_busy.to_string(),
+                enabled: true,
+                ..SheetField::default()
+            });
         }
     }
 
@@ -804,6 +830,41 @@ mod tests {
         assert_eq!(form.sheet(1, &clock).about, SUBSCRIBE_ABOUT);
     }
 
+    /// "Show others when I'm busy" is a switch for every kind of calendar, on a plan with busy slots only: hidden, not
+    /// greyed, on one without, and a Save that leaves it as it was changes nothing.
+    #[test]
+    fn show_others_when_busy_is_offered_on_a_plan_with_busy_slots_only() {
+        let calendar = CalendarInfo {
+            id: "c".into(),
+            name: "Work".into(),
+            color: "#3CBB3A".into(),
+            kind: CalendarKind::Mine,
+            email: "a@example.com".into(),
+            owner: String::new(),
+            shown_at_proton: true,
+            member_id: "m".into(),
+            description: String::new(),
+            writable: true,
+            disabled: false,
+        };
+        let details = CalendarDetails { event_minutes: 30, timed_reminders: vec![], all_day_reminders: vec![], shows_busy: Some(false) };
+        let mut free = Form::new(Kind::Settings);
+        free.fill_settings(calendar.clone(), Some(details.clone()), false);
+        assert!(free.sheet(1, &clock).fields.iter().all(|field| field.key != "busy"), "no trace on a free plan");
+        assert_eq!(free.change().shows_busy, None);
+        let mut paid = Form::new(Kind::Settings);
+        paid.fill_settings(calendar, Some(details), true);
+        let sheet = paid.sheet(1, &clock);
+        let switch = sheet.fields.iter().find(|field| field.key == "busy").expect("the switch");
+        assert_eq!((switch.kind.as_str(), switch.title.as_str(), switch.value.as_str()), ("switch", cera_calendar::busy::SHOW_OTHERS, "false"));
+        assert_eq!(switch.detail, cera_calendar::busy::SHOW_OTHERS_ABOUT);
+        assert!(!paid.changed());
+        paid.set("busy", "true");
+        assert!(paid.changed(), "Save has something to send");
+        assert_eq!(paid.change().shows_busy, Some(true));
+        assert_eq!(paid.sheet(1, &clock).fields.iter().find(|field| field.key == "busy").map(|field| field.value.as_str()), Some("true"));
+    }
+
     #[test]
     fn settings_offer_what_the_kind_keeps_and_a_save_of_nothing_changes_nothing() {
         let calendar = CalendarInfo {
@@ -821,7 +882,7 @@ mod tests {
         };
         let details = CalendarDetails { event_minutes: 30, timed_reminders: vec![], all_day_reminders: vec![Reminder { minutes_before: 900, by_email: false }], shows_busy: None };
         let mut form = Form::new(Kind::Settings);
-        form.fill_settings(calendar, Some(details));
+        form.fill_settings(calendar, Some(details), false);
         assert!(!form.changed());
         let sheet = form.sheet(2, &clock);
         assert_eq!(sheet.title, "Holidays in Denmark Settings");

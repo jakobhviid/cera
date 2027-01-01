@@ -320,12 +320,23 @@ fn sidebar_rows(data: &Data) -> Vec<SidebarRow> {
         .into_iter()
         .enumerate()
         .map(|(at, line)| match line {
-            sidebar::Line::All => SidebarRow { key: "all".into(), kind: "all".into(), name: "All Contacts".into(), count: None, account: None, colour: None, menu: Vec::new(), settings: None },
-            sidebar::Line::Heading(name) => SidebarRow { key: format!("heading:{at}"), kind: "heading".into(), name, count: None, account: None, colour: None, menu: Vec::new(), settings: None },
+            sidebar::Line::All => SidebarRow {
+                key: "all".into(),
+                kind: "all".into(),
+                name: "All Contacts".into(),
+                count: None,
+                account: None,
+                colour: None,
+                menu: Vec::new(),
+                settings: None,
+                // Whether the sidebar shows at first, as the accounts are (D-0076): the window keeps what the person chooses.
+                open_at_first: Some(sidebar::starts_open(data.held.iter().map(|held| held.follows.is_some()))),
+            },
+            sidebar::Line::Heading(name) => SidebarRow { key: format!("heading:{at}"), kind: "heading".into(), name, count: None, account: None, colour: None, menu: Vec::new(), settings: None, open_at_first: None },
             sidebar::Line::AccountHeading { text, user_id } => {
-                SidebarRow { key: format!("account:{user_id}"), kind: "account".into(), name: text, count: None, account: Some(user_id), colour: None, menu: Vec::new(), settings: None }
+                SidebarRow { key: format!("account:{user_id}"), kind: "account".into(), name: text, count: None, account: Some(user_id), colour: None, menu: Vec::new(), settings: None, open_at_first: None }
             }
-            sidebar::Line::Note(name) => SidebarRow { key: format!("note:{at}"), kind: "note".into(), name: name.into(), count: None, account: None, colour: None, menu: Vec::new(), settings: None },
+            sidebar::Line::Note(name) => SidebarRow { key: format!("note:{at}"), kind: "note".into(), name: name.into(), count: None, account: None, colour: None, menu: Vec::new(), settings: None, open_at_first: None },
             sidebar::Line::Group { key, name, color, members } => {
                 let account = data.held.iter().find(|held| key.strip_prefix("group:").and_then(|rest| rest.strip_prefix(held.user_id.as_str())).is_some_and(|rest| rest.starts_with('/')));
                 SidebarRow {
@@ -337,14 +348,15 @@ fn sidebar_rows(data: &Data) -> Vec<SidebarRow> {
                     colour: Some(color),
                     menu: crate::contacts::window::commands(&crate::contacts::window::group_menu()),
                     settings: None,
+                open_at_first: None,
                 }
             }
             sidebar::Line::NewGroup(user_id) => {
-                SidebarRow { key: format!("new-group:{user_id}"), kind: "new-group".into(), name: crate::contacts::window::NEW_GROUP.into(), count: None, account: Some(user_id), colour: None, menu: Vec::new(), settings: None }
+                SidebarRow { key: format!("new-group:{user_id}"), kind: "new-group".into(), name: crate::contacts::window::NEW_GROUP.into(), count: None, account: Some(user_id), colour: None, menu: Vec::new(), settings: None, open_at_first: None }
             }
             // Only while copies are on: a follower's own contacts, and the foot line that opens Settings at Copy Contacts To.
             sidebar::Line::OnlyIn { key, text, user_id, count } => {
-                SidebarRow { key, kind: "only-in".into(), name: text, count: Some(count as u64), account: Some(user_id), colour: None, menu: Vec::new(), settings: None }
+                SidebarRow { key, kind: "only-in".into(), name: text, count: Some(count as u64), account: Some(user_id), colour: None, menu: Vec::new(), settings: None, open_at_first: None }
             }
             sidebar::Line::Copies(name) => SidebarRow {
                 key: format!("copies:{at}"),
@@ -355,6 +367,7 @@ fn sidebar_rows(data: &Data) -> Vec<SidebarRow> {
                 colour: None,
                 menu: Vec::new(),
                 settings: crate::settings_page::go_to_target("set:copy-contacts-to"),
+                open_at_first: None,
             },
         })
         .collect()

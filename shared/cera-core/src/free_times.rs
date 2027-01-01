@@ -182,6 +182,7 @@ mod tests {
     fn event(start: Zoned, end: Zoned) -> EventOccurrence {
         EventOccurrence {
             calendar_id: "c".into(),
+            uid: None,
             event_id: "e".into(),
             summary: "Test".into(),
             location: None,

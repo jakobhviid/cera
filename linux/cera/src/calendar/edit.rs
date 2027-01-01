@@ -1397,6 +1397,7 @@ mod arrow_tests {
             whose: None,
             occurrence: cera_core::calendar::EventOccurrence {
                 calendar_id: "c".into(),
+                uid: None,
                 event_id: id.into(),
                 summary: format!("Test {id}"),
                 location: None,

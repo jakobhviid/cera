@@ -266,6 +266,10 @@ const CALENDARS_AT_ONCE: usize = 4;
 #[derive(Clone, Debug)]
 pub struct EventOccurrence {
     pub calendar_id: String,
+    /// The event's iCalendar UID: the same meeting kept in two accounts' calendars has one (an invitation's copy in the
+    /// invited person's calendar carries the organiser's UID), which overlaps across accounts count once. None for an
+    /// event only just made, before the store has read it back.
+    pub uid: Option<String>,
     pub event_id: String,
     pub summary: String,
     pub location: Option<String>,
@@ -906,9 +910,11 @@ impl OpenAccount {
             let created = raw["CreateTime"].as_i64().unwrap_or_default();
             let refusal = refused.get(&id).cloned();
             let booked = crate::booking::booked_uid(&texts);
+            let uid = uid_of(&vevent);
             for occurrence in recurrence.between(from, to).map_err(sdk)? {
                 found.push(EventOccurrence {
                     calendar_id: calendar_id.to_owned(),
+                    uid: uid.clone(),
                     event_id: id.clone(),
                     summary: summary.clone(),
                     location: location.clone(),

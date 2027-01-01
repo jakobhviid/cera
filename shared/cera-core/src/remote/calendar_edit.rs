@@ -351,6 +351,7 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
     | CalendarRequest::Nudge { key, .. }
     | CalendarRequest::Copy { key }
     | CalendarRequest::Note { key, .. }
+    | CalendarRequest::Busy { key, .. }
     | CalendarRequest::Mail { key, .. }
     | CalendarRequest::Repeat { key, .. } = &mut request
     {
@@ -378,6 +379,7 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::Paste { view, date, slot } => Box::pin(paste(inner, view, &date, slot.as_deref())).await,
         CalendarRequest::Invitations => Box::pin(super::calendar_more::invitations(inner)).await,
         CalendarRequest::Note { key, note, answer } => Box::pin(super::calendar_more::note(inner, &key, &note, answer.as_deref())).await,
+        CalendarRequest::Busy { key, view, date } => Box::pin(super::calendar_more::busy(inner, &key, view, &date)).await,
         CalendarRequest::Mail { key, act } => Box::pin(super::calendar_more::mail(inner, &key, &act)).await,
         CalendarRequest::Repeat { key, chosen } => Box::pin(super::calendar_more::repeat(inner, &key, chosen)).await,
         CalendarRequest::Slot { view, date, chosen, at, by } => super::calendar_more::slot(inner, view, &date, chosen.as_ref(), at.as_deref(), &by),
@@ -411,6 +413,8 @@ async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
     let mut fields = open.read_target(&target).await.ok();
     let details = open.kept_calendar_details(&item.calendar.id).await;
     let names = CardNames::read(std::slice::from_ref(&open)).await;
+    // The plan's word from the store (nothing asked): Busy Times are offered where it may have busy slots.
+    let busy_may_be = open.kept_busy_slots_offered().await != Some(false);
     let clock = clock_of(inner, &zone);
     let held = inner.calendar_edits.held_bar(key, &item, &names);
     let scope = locked(&inner.calendar_edits.scopes).get(key).copied();
@@ -447,6 +451,14 @@ async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
         changed,
     };
     let mut shown = pane::pane(&making);
+    // The people of an event the person organises offer Busy Times, where the plan may have busy slots (the store's
+    // word: nothing asked here). Asked for only once the person goes to the people (`CalendarRequest::Busy`).
+    if item.occurrence.invited.is_none() && !item.occurrence.cancelled && busy_may_be {
+        let own = item.calendar.email.to_lowercase();
+        if let Some(people) = shown.groups.iter_mut().find(|group| group.group == "people").filter(|group| group.people.iter().any(|person| person.mark != "organiser" && person.email.to_lowercase() != own)) {
+            people.busy = Some(cera_wire::calendar::BusyOffer { heading: cera_calendar::busy::BUSY_TIMES.into(), asking: cera_calendar::busy::ASKING.into() });
+        }
+    }
     shown.booked = super::booking_sheet::booked_line(inner, &item.user_id, item.occurrence.booked.as_deref());
     CalendarAnswer::Pane { pane: shown }
 }

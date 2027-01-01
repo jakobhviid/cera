@@ -906,7 +906,7 @@ impl CalendarWindow {
     /// The sidebar as the person last left it (`windows.json`; shown until hidden); closed where it overlays.
     fn place_sidebar_as_kept(&self) {
         let inner = self.inner();
-        self.place_sidebar(!inner.split.is_collapsed() && crate::window_state::get().layout(cera_core::windows::Kind::Calendar).sidebar);
+        self.place_sidebar(!inner.split.is_collapsed() && crate::window_state::get().layout(cera_core::windows::Kind::Calendar).sidebar_or(true));
     }
 
     /// The window folded as a breakpoint says: narrow, folded, tight, crowded and the pane a sheet.

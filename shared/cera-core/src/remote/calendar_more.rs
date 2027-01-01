@@ -17,6 +17,7 @@ use crate::calendar_edits as edits;
 use crate::calendar_invitations as words;
 use crate::calendar_pane as pane;
 use crate::card_names::CardNames;
+use crate::core::OpenAccount;
 
 fn refused(words: impl Into<String>, retry: bool) -> CalendarAnswer {
     CalendarAnswer::Refused { words: words.into(), retry }
@@ -45,6 +46,8 @@ pub(super) async fn invitations(inner: &Arc<Inner>) -> CalendarAnswer {
     items.sort_by_key(|item| crate::calendar::found::first_day(&item.occurrence.occurrence.when, &zone));
     let today = Zoned::now().with_time_zone(zone.clone()).date();
     let mut rows = Vec::with_capacity(items.len());
+    // Every open account's calendars: what an invitation overlaps is read across them (D-0063), each from its store.
+    let accounts: Vec<Arc<OpenAccount>> = inner.calendars.listed().unwrap_or_default().into_iter().map(|account| account.open).collect();
     for item in &items {
         let Some(Found { open, .. }) = inner.calendars.found(&item.key(&zone)) else { continue };
         let names = CardNames::read(std::slice::from_ref(&open)).await;
@@ -54,8 +57,8 @@ pub(super) async fn invitations(inner: &Arc<Inner>) -> CalendarAnswer {
         });
         let copy = open.own_copy(&item.calendar, &item.occurrence.event_id).await.ok();
         let changed = copy.as_ref().and_then(|copy| copy.changed.as_ref()).and_then(|(was, now)| cera_calendar::invitee::changed_words(was, now, &zone, today, &clock, &inner.serving.names));
-        // What it overlaps among the person's own events, from the store (no request).
-        let overlaps = open.clashes_of(&item.occurrence).await.ok().and_then(|titles| words::overlaps_line(&titles));
+        // What it overlaps among the person's own events in every account, from the stores (no request).
+        let overlaps = OpenAccount::clashes_across(&accounts, &item.occurrence).await.ok().and_then(|titles| words::overlaps_line(&titles));
         rows.push(words::row(item, item.key(&zone), organiser.as_deref(), (changed, overlaps), &zone, &clock, &inner.serving.names));
     }
     CalendarAnswer::Invitations { invitations: Invitations { title: words::TITLE.into(), empty: words::NONE_WAITING.into(), rows } }
@@ -77,6 +80,48 @@ pub(super) async fn note(inner: &Arc<Inner>, key: &str, note: &str, answer: Opti
     let chosen = answer.and_then(pane::answer_of);
     let ready = cera_calendar::invitee::can_send_note(note, chosen.map(said), given.map(said), given_note.as_deref());
     CalendarAnswer::Note { state: NoteState { count: cera_calendar::invitee::note_count(note), ready } }
+}
+
+/// The busy times of the event `key`'s invitees for the Mac's popover (`CalendarRequest::Busy`): only for an event the
+/// person organises with people on it, only on a plan with busy slots (one read of the entitlements, none on a free
+/// plan), for the days of `view` holding `date` in Day and Week and else the event's own day, and for those people and
+/// days the core does not already keep (each person four requests, `OpenAccount::read_busy_times`). Asked only when the
+/// person goes to the event's people; the store rings change nothing here.
+pub(super) async fn busy(inner: &Arc<Inner>, key: &str, view: CalendarView, date: &str) -> CalendarAnswer {
+    use cera_calendar::view::View;
+    let none = || CalendarAnswer::Busy { people: Vec::new() };
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    let (open, item) = (&found.open, &found.item);
+    let occurrence = &item.occurrence;
+    if occurrence.invited.is_some() || occurrence.cancelled {
+        return none();
+    }
+    let own = item.calendar.email.to_lowercase();
+    let emails: Vec<String> = occurrence.attendees.iter().map(|attendee| attendee.person.email.clone()).filter(|email| email.to_lowercase() != own).collect();
+    if emails.is_empty() {
+        return none();
+    }
+    let Ok(anchor) = date.parse::<jiff::civil::Date>() else { return refused("That day does not read", false) };
+    let zone = zone_shown();
+    let period = inner.calendars.period_of(inner, view, anchor);
+    let days: Vec<jiff::civil::Date> = if matches!(period.view, View::Day | View::Week) {
+        (0..period.days).map(|index| period.day(index)).collect()
+    } else {
+        vec![crate::calendar::found::first_day(&occurrence.occurrence.when, &zone)]
+    };
+    let (Some(first), Some(last)) = (days.first(), days.last()) else { return none() };
+    let (Ok(from), Ok(to)) = (first.to_zoned(zone.clone()), last.tomorrow().and_then(|after| after.to_zoned(zone.clone()))) else { return none() };
+    let range = crate::calendar::BusyRange { from: from.timestamp().as_second(), to: to.timestamp().as_second(), zone: zone.iana_name().unwrap_or("UTC").to_owned() };
+    if !open.busy_slots_offered().await {
+        return none();
+    }
+    let read = open.read_busy_times(&emails, &range).await;
+    let clock = clock_of(inner, &zone);
+    let people = emails
+        .iter()
+        .map(|email| crate::calendar_busy::person(email, read.iter().find(|times| times.email.eq_ignore_ascii_case(email)), &days, &zone, &clock))
+        .collect();
+    CalendarAnswer::Busy { people }
 }
 
 /// The mail the event `key` names: its invitation's message (`show-invitation`), the message it was made from

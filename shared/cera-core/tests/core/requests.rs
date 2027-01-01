@@ -2152,11 +2152,14 @@ async fn what_an_invitation_overlaps_is_read_from_the_store_and_asks_nothing() {
     let to = today.tomorrow().expect("a day").to_zoned(zone).expect("the day after");
     let found = account.period(&calendars, &from, &to).await.expect("the day read");
     let occurrence = found.iter().find(|found| found.summary == "Lab review").expect("the event").clone();
+    let account = std::sync::Arc::new(account);
     let mut again = Again::new(&fake);
     again
         .flow("an invitation's overlaps read", 0, 0, || async {
-            // The event's own time holds only itself: nothing else overlaps it.
+            // The event's own time holds only itself: nothing else overlaps it, in its own account or across the
+            // open ones (D-0063).
             assert!(account.clashes_of(&occurrence).await.expect("the overlaps").is_empty());
+            assert!(cera_core::core::OpenAccount::clashes_across(&[std::sync::Arc::clone(&account)], &occurrence).await.expect("the overlaps").is_empty());
         })
         .await;
     again.checked();

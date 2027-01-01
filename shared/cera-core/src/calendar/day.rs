@@ -43,4 +43,20 @@ impl OpenAccount {
         let others = crate::invitation_card::others_of(day, Some(&occurrence.event_id));
         Ok(crate::invitation_card::overlapping((start.timestamp().as_second(), end.timestamp().as_second()), &others))
     }
+
+    /// The titles of the events in every one of `accounts` that overlap the timed `occurrence` of one of them, as
+    /// [`Self::clashes_of`] reads one account: a work invitation over a personal appointment says so. The same meeting
+    /// kept in two accounts (one UID) is named once, and the invitation's own copy in another account not at all.
+    /// Each account's store only; asks Proton nothing.
+    pub async fn clashes_across(accounts: &[std::sync::Arc<OpenAccount>], occurrence: &EventOccurrence) -> Result<Vec<String>, MailError> {
+        let cera_calendar::recurrence::When::Timed { start, end } = &occurrence.occurrence.when else { return Ok(Vec::new()) };
+        let mut days = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            if let Some(day) = account.kept_day(start, end).await? {
+                days.push(day);
+            }
+        }
+        let others = crate::invitation_card::others_across(days, occurrence);
+        Ok(crate::invitation_card::overlapping((start.timestamp().as_second(), end.timestamp().as_second()), &others))
+    }
 }

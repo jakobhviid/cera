@@ -345,6 +345,10 @@ pub struct PaneGroup {
     /// The people, a row each, the organiser first (`cera_calendar::pane::PersonRow`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<PanePerson>,
+    /// For `people` of an event the person organises, where the plan may have busy slots: the Busy Times the popover
+    /// offers once the person goes to the people (`CalendarRequest::Busy`). None on a free plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<BusyOffer>,
     /// A meeting's link, which Join opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
@@ -413,6 +417,27 @@ pub struct PaneAct {
     /// The Mac does it now; else its entry is dimmed until its package.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub served: bool,
+}
+
+/// The Busy Times line of an event's people: its heading, and what it says while Proton is asked
+/// (`cera_calendar::busy::BUSY_TIMES`, `ASKING`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusyOffer {
+    pub heading: String,
+    pub asking: String,
+}
+
+/// What is known of one invitee's busy times in the days asked for (`cera_core::calendar_busy`): their busy times in
+/// words, "Tue 09:00 to 10:30" or "Wed all day" (at most eight), "Free in the days shown", or "Availability unknown"
+/// where Proton cannot give them (an address outside Proton, or one who does not share them); none where they were not
+/// asked about; and `after_answer` the words their row adds after the answer ("Availability unknown"), else none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusyPerson {
+    pub email: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub after_answer: String,
 }
 
 /// Someone on an event, as their row says them: the name ("Jane Doe (you)"), the line under it ("Organiser",

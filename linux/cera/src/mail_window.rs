@@ -495,7 +495,7 @@ impl MailWindow {
     /// The places as the person last left them (`windows.json`; shown until hidden); closed where they overlay.
     fn place_sidebar_as_kept(&self) {
         let collapsed = self.overlay.borrow().as_ref().is_some_and(|overlay| overlay.is_collapsed());
-        self.place_sidebar(!collapsed && crate::window_state::get().layout(cera_core::windows::Kind::Mail).sidebar);
+        self.place_sidebar(!collapsed && crate::window_state::get().layout(cera_core::windows::Kind::Mail).sidebar_or(true));
     }
 
     fn fold(&self, folded: Folded) {
@@ -3211,7 +3211,7 @@ mod tests {
             // The person hides them: F9 is this action.
             gio::prelude::ActionGroupExt::activate_action(&window.window, "sidebar", None);
             assert!(!overlay.shows_sidebar());
-            assert!(!crate::window_state::get().layout(Kind::Mail).sidebar, "kept");
+            assert!(!crate::window_state::get().layout(Kind::Mail).sidebar_or(true), "kept");
             assert!(commands::definition("show-sidebar").is_some_and(|definition| (definition.applies)(&window.command_context(&[]))), "Go To offers Show Sidebar");
             // A split made anew, or the window made wide again: still hidden.
             let anew = adw::OverlaySplitView::builder().build();
@@ -3222,15 +3222,15 @@ mod tests {
             // Folded, the places go and nothing is kept; unfolded they are as the person left them.
             anew.set_collapsed(true);
             assert!(!anew.shows_sidebar());
-            assert!(!crate::window_state::get().layout(Kind::Mail).sidebar);
+            assert!(!crate::window_state::get().layout(Kind::Mail).sidebar_or(true));
             anew.set_collapsed(false);
             assert!(!anew.shows_sidebar());
             gio::prelude::ActionGroupExt::activate_action(&window.window, "sidebar", None);
-            assert!(anew.shows_sidebar() && crate::window_state::get().layout(Kind::Mail).sidebar, "shown again by the person");
+            assert!(anew.shows_sidebar() && crate::window_state::get().layout(Kind::Mail).sidebar_or(true), "shown again by the person");
             anew.set_collapsed(true);
             anew.set_collapsed(false);
             assert!(anew.shows_sidebar(), "a fold does not lose what the person chose");
-            assert!(crate::window_state::get().layout(Kind::Contacts).sidebar, "Contacts' layout is its own");
+            assert!(crate::window_state::get().layout(Kind::Contacts).sidebar_or(true), "Contacts' layout is its own");
         });
     }
 

@@ -166,9 +166,10 @@ fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk:
 /// says some do.
 fn overlap_caption(window: &CalendarWindow, item: &Item) -> gtk::Label {
     let label = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).css_classes(["caption", "warning"]).build();
-    let Some(open) = super::edit::account(window, &item.user_id) else { return label };
+    // Across every open account's calendars, the same meeting in two of them named once (D-0063), each from its store.
+    let opens: Vec<Arc<cera_core::core::OpenAccount>> = window.accounts().into_iter().map(|calendars| calendars.open).collect();
     let (occurrence, weak) = (item.occurrence.clone(), label.downgrade());
-    tasks::run(async move { open.clashes_of(&occurrence).await }, move |found| {
+    tasks::run(async move { cera_core::core::OpenAccount::clashes_across(&opens, &occurrence).await }, move |found| {
         let (Some(label), Ok(titles)) = (weak.upgrade(), found) else { return };
         if let Some(words) = cera_core::calendar_invitations::overlaps_line(&titles) {
             label.set_label(&words);

@@ -1075,6 +1075,7 @@ mod tests {
             whose: None,
             occurrence: EventOccurrence {
                 calendar_id: "work".into(),
+                uid: None,
                 event_id: id.into(),
                 summary: id.into(),
                 location: None,

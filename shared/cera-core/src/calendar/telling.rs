@@ -243,6 +243,7 @@ fn made(calendar_id: &str, event_id: &str, fields: &EventFields, occurrence: Occ
     let (location, description) = (words(&fields.location), words(&fields.description));
     EventOccurrence {
         calendar_id: calendar_id.to_owned(),
+        uid: None,
         event_id: event_id.to_owned(),
         summary: fields.title.trim().to_owned(),
         link: cera_calendar::links::meeting_link(fields.conference.as_ref().map(|conference| conference.url.as_str()), location.as_deref(), description.as_deref()),

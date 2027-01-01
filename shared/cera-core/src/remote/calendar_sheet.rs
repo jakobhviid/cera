@@ -289,7 +289,10 @@ async fn open_sheet(inner: &Arc<Inner>, sheet: &str, calendar: Option<&str>, tex
                 Err(problem) => return refused(words::settings_unread(&found.name, &problem.to_string())),
             };
             settings_user.clone_from(&account.user_id);
-            form.fill_settings(found, details);
+            // The plan's busy slots, read with the settings as the dialog opens, once (none on a free plan): `Show others
+            // when I'm busy` is offered only on a plan that has them.
+            let busy = details.is_some() && account.open.busy_slots_offered().await;
+            form.fill_settings(found, details, busy);
         }
         Kind::Import => {
             let several = listed.len() > 1;

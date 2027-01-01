@@ -52,6 +52,7 @@ fn event(id: &str, day: jiff::civil::Date, from: i8, to: i8) -> Item {
         whose: None,
         occurrence: cera_core::calendar::EventOccurrence {
             calendar_id: "c".into(),
+            uid: None,
             event_id: id.into(),
             summary: format!("Test {id}"),
             location: None,

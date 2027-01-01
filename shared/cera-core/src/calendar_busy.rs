@@ -1,0 +1,80 @@
+//! What the Mac's event popover says of the invitees' busy times (DESIGN.md, "Busy Times"): the words of each person's
+//! lines and of their row, made from what the core read (`OpenAccount::read_busy_times`). GNOME's window says the same
+//! in its pane's rows and the person's sub-page (`linux/cera/src/calendar/busy.rs`); the words, the order and the
+//! limits are `cera_calendar::busy`'s.
+
+use cera_calendar::busy::{self as words, Slot};
+use cera_wire::calendar::BusyPerson;
+use jiff::civil::{Date, Time};
+use jiff::tz::TimeZone;
+
+use crate::calendar::BusyTimes;
+
+/// The most lines of busy times a person's words hold.
+pub const MOST_LINES: usize = 8;
+
+/// One invitee's words, given what was read of them (none where they were not asked about: past the ten who are drawn,
+/// or a read that failed, which is asked again at the next need): their busy times in the `days` shown as
+/// "Tue 09:00 to 10:30" (`clock` says a time of the day), "Free in the days shown" where they have none, and "Availability
+/// unknown" where Proton cannot give their times, which their row says after their answer too.
+pub fn person(email: &str, read: Option<&BusyTimes>, days: &[Date], zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> BusyPerson {
+    let Some(read) = read else { return BusyPerson { email: email.to_owned(), ..BusyPerson::default() } };
+    if !read.accessible {
+        return BusyPerson { email: email.to_owned(), lines: vec![words::AVAILABILITY_UNKNOWN.to_owned()], after_answer: words::AVAILABILITY_UNKNOWN.to_owned() };
+    }
+    let lines = said(&read.slots, days, zone, clock);
+    BusyPerson { email: email.to_owned(), lines: if lines.is_empty() { vec![words::FREE_WHILE_SHOWN.to_owned()] } else { lines }, after_answer: String::new() }
+}
+
+fn said(slots: &[Slot], days: &[Date], zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Vec<String> {
+    words::said(
+        slots,
+        days,
+        zone,
+        MOST_LINES,
+        |day| day.strftime("%a").to_string(),
+        |minute| clock(Time::constant(i8::try_from((minute / 60) % 24).unwrap_or(0), i8::try_from(minute % 60).unwrap_or(0), 0, 0)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clock(time: Time) -> String {
+        format!("{:02}:{:02}", time.hour(), time.minute())
+    }
+
+    #[test]
+    fn a_persons_words_say_their_times_their_freedom_or_that_it_is_unknown() {
+        let zone = TimeZone::UTC;
+        let monday = jiff::civil::date(2027, 1, 4);
+        let days = [monday, monday.tomorrow().unwrap()];
+        let at = |day: Date, hour: i64| day.to_zoned(zone.clone()).unwrap().timestamp().as_second() + hour * 3600;
+        let busy = BusyTimes {
+            email: "Anna@example.com".into(),
+            accessible: true,
+            slots: vec![Slot { start: at(monday, 9), end: at(monday, 10) + 1800, all_day: false }, Slot { start: at(days[1], 0), end: at(days[1], 24), all_day: false }],
+        };
+        let said = person("Anna@example.com", Some(&busy), &days, &zone, &clock);
+        assert_eq!(said.lines, ["Mon 09:00 to 10:30", "Tue all day"]);
+        assert_eq!(said.after_answer, "");
+        let free = BusyTimes { slots: Vec::new(), ..busy.clone() };
+        assert_eq!(person("a", Some(&free), &days, &zone, &clock).lines, [words::FREE_WHILE_SHOWN]);
+        let closed = BusyTimes { accessible: false, slots: Vec::new(), ..busy };
+        let unknown = person("a", Some(&closed), &days, &zone, &clock);
+        assert_eq!((unknown.lines, unknown.after_answer), (vec![words::AVAILABILITY_UNKNOWN.to_owned()], words::AVAILABILITY_UNKNOWN.to_owned()));
+        assert_eq!(person("a", None, &days, &zone, &clock), BusyPerson { email: "a".into(), ..BusyPerson::default() }, "not asked about: nothing said");
+    }
+
+    #[test]
+    fn at_most_eight_lines_are_said() {
+        let zone = TimeZone::UTC;
+        let first = jiff::civil::date(2027, 1, 4);
+        let days: Vec<Date> = (0..7).map(|more| first.checked_add(jiff::ToSpan::days(more)).unwrap()).collect();
+        let at = |day: Date, hour: i64| day.to_zoned(zone.clone()).unwrap().timestamp().as_second() + hour * 3600;
+        let slots: Vec<Slot> = days.iter().flat_map(|day| [Slot { start: at(*day, 9), end: at(*day, 10), all_day: false }, Slot { start: at(*day, 13), end: at(*day, 14), all_day: false }]).collect();
+        let read = BusyTimes { email: "a".into(), accessible: true, slots };
+        assert_eq!(person("a", Some(&read), &days, &zone, &clock).lines.len(), MOST_LINES);
+    }
+}

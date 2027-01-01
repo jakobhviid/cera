@@ -308,6 +308,7 @@ mod tests {
             whose: None,
             occurrence: cera_core::calendar::EventOccurrence {
                 calendar_id: "c".into(),
+                uid: None,
                 event_id: "e".into(),
                 summary: "Lunch".into(),
                 location: None,

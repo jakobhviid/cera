@@ -619,6 +619,7 @@ mod tests {
         let end = start.checked_add(jiff::SignedDuration::from_hours(1)).expect("an end");
         EventOccurrence {
             calendar_id: "c".into(),
+            uid: None,
             event_id: "e".into(),
             summary: "Lunch".into(),
             location: None,

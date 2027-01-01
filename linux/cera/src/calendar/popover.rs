@@ -1550,6 +1550,7 @@ mod tests {
             whose: None,
             occurrence: cera_core::calendar::EventOccurrence {
                 calendar_id: "c".into(),
+                uid: None,
                 event_id: "e".into(),
                 summary: "Cera test: design review".into(),
                 location: Some("Room 4".into()),

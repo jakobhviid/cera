@@ -22,6 +22,14 @@ pub struct Account<'a> {
     pub copying: bool,
 }
 
+/// Whether the groups' sidebar shows at first, until the person shows or hides it (DESIGN.md, "The Contacts window",
+/// D-0076): with one account, or with accounts bound (one main, the others holding copies of it), the sidebar starts
+/// collapsed; with several unbound accounts it starts open. `follows` says, for each open account, whether it follows
+/// another.
+pub fn starts_open(follows: impl IntoIterator<Item = bool>) -> bool {
+    follows.into_iter().filter(|follows| !follows).count() > 1
+}
+
 /// One line of the sidebar, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
@@ -169,6 +177,16 @@ mod tests {
 
     fn group(id: &str, name: &str, members: usize) -> ContactGroupRow {
         ContactGroupRow { id: id.into(), name: name.into(), color: "#112233".into(), members }
+    }
+
+    #[test]
+    fn the_sidebar_starts_collapsed_with_one_account_or_bound_ones_and_open_with_several_unbound() {
+        assert!(!starts_open([]), "no account yet");
+        assert!(!starts_open([false]), "one account");
+        assert!(!starts_open([false, true]), "one main and a copy of it");
+        assert!(!starts_open([false, true, true]), "one main, two copies");
+        assert!(starts_open([false, false]), "two accounts of their own");
+        assert!(starts_open([false, false, true]), "two mains, a copy");
     }
 
     #[test]

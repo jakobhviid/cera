@@ -47,6 +47,10 @@ final class EventModel {
     var invitationsShown = false
     /// Reply with a Note's count and whether its Send may go, for the note typed now.
     private(set) var noteState: NoteState?
+    /// The invitees' busy times as the core last read them, by address in lower case, and whether Proton is being asked:
+    /// the popover's Busy Times, asked only once the person opens them (DESIGN.md, "Busy Times").
+    private(set) var busyPeople: [String: BusyPerson] = [:]
+    private(set) var busyAsking = false
     /// Repeat's Custom… page while the popover shows it in place of the event.
     var repeatPage: RepeatPage?
     /// The popover's time box opened into its rows (starts, ends, time zone, repeat, reminders).
@@ -123,6 +127,9 @@ final class EventModel {
             invitations = given
         case .note(let state):
             noteState = state
+        case .busy(let people):
+            busyPeople = Dictionary(people.map { ($0.email.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+            busyAsking = false
         case .show(let app, let route):
             // A message or a new one in Mail (Show Invitation, Show Message, Email Attendees…).
             if let kind = Kind(rawValue: app) { ClientModel.shared.show(kind, route: route) }
@@ -184,7 +191,7 @@ final class EventModel {
         // An event chosen: the empty time chosen before is no longer what the keys act on.
         slot = nil
         if let paneKey, paneKey != key { leave(); CardPopover.close() }
-        if paneKey != key { scopeChosen = nil; timeOpen = false; repeatPage = nil }
+        if paneKey != key { scopeChosen = nil; timeOpen = false; repeatPage = nil; busyPeople = [:]; busyAsking = false }
         paneKey = key
         CalendarModel.shared.opened = key
         if pane.map({ CalendarModel.shared.eventKey(key) != $0.key }) ?? false { pane = nil }
@@ -300,6 +307,14 @@ final class EventModel {
     }
 
     // MARK: The popover's other pages
+
+    /// The person opened the event's Busy Times (went to its people): the core reads the invitees' busy times for the days
+    /// the grid shows, asking Proton only for those it does not keep, and nothing on a plan without busy slots.
+    func wantBusy() {
+        guard let key = paneKey else { return }
+        busyAsking = true
+        ask(.busy(key: key, view: CalendarModel.shared.view, date: CalendarModel.shared.date))
+    }
 
     /// Reply with a Note's field typed: its count and whether Send may go with the answer chosen.
     func noteTyped(_ note: String, answer: String?) {

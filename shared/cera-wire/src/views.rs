@@ -700,6 +700,10 @@ pub struct SidebarRow {
     /// the `copies` line's, at Copy Contacts To.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<String>,
+    /// On the `all` row: whether the sidebar shows when the window opens, until the person shows or hides it
+    /// (`cera_core::contacts::sidebar::starts_open`: collapsed with one account or bound ones).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_at_first: Option<bool>,
 }
 
 impl Keyed for SidebarRow {

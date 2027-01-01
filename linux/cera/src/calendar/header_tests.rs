@@ -106,7 +106,7 @@ fn the_sidebar_stays_as_the_person_left_it() {
         let first = window("kept-first");
         assert!(first.inner().split.shows_sidebar(), "shown until hidden");
         first.inner().split.set_show_sidebar(false);
-        assert!(!crate::window_state::get().layout(Kind::Calendar).sidebar, "hidden by the person: kept");
+        assert!(!crate::window_state::get().layout(Kind::Calendar).sidebar_or(true), "hidden by the person: kept");
         first.window().destroy();
 
         let second = window("kept-second");
@@ -115,10 +115,10 @@ fn the_sidebar_stays_as_the_person_left_it() {
         second.inner().split.set_collapsed(false);
         assert!(!second.inner().split.shows_sidebar(), "folded and unfolded, still hidden");
         second.inner().split.set_show_sidebar(true);
-        assert!(crate::window_state::get().layout(Kind::Calendar).sidebar);
+        assert!(crate::window_state::get().layout(Kind::Calendar).sidebar_or(true));
         second.inner().split.set_collapsed(true);
-        assert!(crate::window_state::get().layout(Kind::Calendar).sidebar, "the fold's own closing keeps nothing");
-        assert!(crate::window_state::get().layout(Kind::Mail).sidebar, "Mail's is its own");
+        assert!(crate::window_state::get().layout(Kind::Calendar).sidebar_or(true), "the fold's own closing keeps nothing");
+        assert!(crate::window_state::get().layout(Kind::Mail).sidebar_or(true), "Mail's is its own");
         second.window().destroy();
     });
 }

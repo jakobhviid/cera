@@ -385,6 +385,7 @@ mod tests {
         let person = |email: &str| Person { name: None, email: email.to_owned() };
         EventOccurrence {
             calendar_id: "cal".into(),
+            uid: None,
             event_id: format!("ev-{title}"),
             summary: title.into(),
             location: None,

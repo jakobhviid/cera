@@ -26,6 +26,7 @@ pub mod booking_form;
 pub mod calendar;
 pub mod card_names;
 pub mod colours;
+pub mod calendar_busy;
 pub mod calendar_commands;
 pub mod calendar_sidebar;
 pub mod calendar_edits;

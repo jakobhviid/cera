@@ -367,8 +367,11 @@ private struct GroupLine: View {
         case ("people", _):
             if !group.text.isEmpty { Text(group.text).font(.callout) }
             ForEach(group.people, id: \.email) { person in
-                PersonLine(person: person, event: events.paneKey, remove: person.removable ? group.remove : nil) { events.edit(.removePerson(email: person.email)) }
+                PersonLine(person: person, event: events.paneKey, remove: person.removable ? group.remove : nil,
+                           busy: events.busyPeople[person.email.lowercased()]?.afterAnswer) { events.edit(.removePerson(email: person.email)) }
             }
+            // Where the plan may have busy slots: the invitees' busy times, asked for once opened.
+            if let busy = group.busy { BusyTimesList(events: events, offer: busy, people: group.people) }
             if !group.add.isEmpty {
                 AddField(prompt: group.add) { events.edit(.addPeople(text: $0)) }
                     // Contacts dropped here are invited as the addresses typed are (mac/Calendar/Event/EventDrops.swift).
@@ -419,6 +422,8 @@ private struct PersonLine: View {
     var event: String?
     /// The remove button's words, where this person can be removed.
     var remove: String?
+    /// What their busy times add after their answer ("Availability unknown"), once read.
+    var busy: String?
     var removed: () -> Void = {}
 
     var body: some View {
@@ -428,7 +433,8 @@ private struct PersonLine: View {
             PersonName(name: person.name, address: person.email, event: event) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(person.name).font(.callout)
-                    if !person.second.isEmpty { Text(person.second).font(.caption).foregroundStyle(.secondary) }
+                    let under = [person.second, busy ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !under.isEmpty { Text(under).font(.caption).foregroundStyle(.secondary) }
                 }
             }
             if let remove {
@@ -450,6 +456,41 @@ private struct PersonLine: View {
         case "not-going": "xmark.circle"
         default: "circle.dotted"
         }
+    }
+}
+
+/// The invitees' busy times (DESIGN.md, "Busy Times"): a line that opens to each invitee's busy times in words, where
+/// the plan has busy slots. Opening it is the person going to the event's people, when the core asks Proton (once for
+/// the people and days it does not keep); nothing is asked before, and the core says every word.
+private struct BusyTimesList: View {
+    var events: EventModel
+    let offer: BusyOffer
+    let people: [PanePerson]
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup(offer.heading, isExpanded: $open) {
+            if events.busyAsking && events.busyPeople.isEmpty {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(offer.asking).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(people.filter { $0.mark != "organiser" }, id: \.email) { person in
+                if let lines = events.busyPeople[person.email.lowercased()]?.lines, !lines.isEmpty {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(person.name).font(.caption)
+                        ForEach(lines, id: \.self) { line in
+                            Text(line).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .font(.callout)
+        .onChange(of: open) { _, now in if now { events.wantBusy() } }
     }
 }
 

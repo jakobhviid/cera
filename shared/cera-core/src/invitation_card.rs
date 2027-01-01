@@ -204,14 +204,41 @@ impl Other {
 /// The events of `day` (`OpenAccount::kept_day`) the strip draws: timed ones that are not `own` (the invitation's own
 /// event), not cancelled and not declined.
 pub fn others_of(day: Vec<(String, EventOccurrence)>, own: Option<&str>) -> Vec<Other> {
-    day.into_iter()
-        .filter(|(_, occurrence)| own != Some(occurrence.event_id.as_str()) && !occurrence.cancelled)
-        .filter(|(_, occurrence)| !occurrence.invited.as_ref().is_some_and(|invited| invited.answer == Some(Answer::No)))
-        .filter_map(|(colour, occurrence)| match &occurrence.occurrence.when {
-            Times::Timed { start, end } => Some(Other { colour, title: occurrence.summary.clone(), from: start.timestamp().as_second(), to: end.timestamp().as_second() }),
-            Times::AllDay { .. } => None,
-        })
-        .collect()
+    day.into_iter().filter(|(_, occurrence)| own != Some(occurrence.event_id.as_str())).filter_map(|(colour, occurrence)| other_of(colour, &occurrence)).collect()
+}
+
+/// One event as the strip draws it: timed, not cancelled and not declined.
+fn other_of(colour: String, occurrence: &EventOccurrence) -> Option<Other> {
+    if occurrence.cancelled || occurrence.invited.as_ref().is_some_and(|invited| invited.answer == Some(Answer::No)) {
+        return None;
+    }
+    match &occurrence.occurrence.when {
+        Times::Timed { start, end } => Some(Other { colour, title: occurrence.summary.clone(), from: start.timestamp().as_second(), to: end.timestamp().as_second() }),
+        Times::AllDay { .. } => None,
+    }
+}
+
+/// The events of several accounts' days (`OpenAccount::kept_day`, one account after another) that an invitation
+/// overlaps, each meeting once: as [`others_of`], but none that is the invitation's own meeting (its own event, or the
+/// copy of the same UID another account keeps), and the same meeting kept in two accounts (one UID, the same time)
+/// counted once, from the first account that has it (DESIGN.md, "Invitations", D-0063).
+pub fn others_across(days: Vec<Vec<(String, EventOccurrence)>>, own: &EventOccurrence) -> Vec<Other> {
+    let mut seen: std::collections::HashSet<(String, i64, i64)> = std::collections::HashSet::new();
+    let mut others = Vec::new();
+    for (colour, found) in days.into_iter().flatten() {
+        let itself = found.calendar_id == own.calendar_id && found.event_id == own.event_id;
+        if itself || (own.uid.is_some() && found.uid == own.uid) {
+            continue;
+        }
+        let Some(other) = other_of(colour, &found) else { continue };
+        if let Some(uid) = &found.uid
+            && !seen.insert((uid.clone(), other.from, other.to))
+        {
+            continue;
+        }
+        others.push(other);
+    }
+    others
 }
 
 /// The titles of the events that overlap `span`.
@@ -420,6 +447,56 @@ mod tests {
 
     fn other(colour: &str, title: &str, from: i64, to: i64) -> Other {
         Other { colour: colour.to_owned(), title: title.to_owned(), from, to }
+    }
+
+    fn event(calendar: &str, id: &str, uid: Option<&str>, title: &str, (from, to): (i64, i64)) -> (String, EventOccurrence) {
+        use cera_calendar::recurrence::{Moment, Occurrence};
+        let at = |seconds: i64| jiff::Timestamp::from_second(seconds).expect("a moment").to_zoned(TimeZone::UTC);
+        let occurrence = EventOccurrence {
+            calendar_id: calendar.into(),
+            uid: uid.map(Into::into),
+            event_id: id.into(),
+            summary: title.into(),
+            location: None,
+            description: None,
+            recurring: false,
+            changed_occurrence: false,
+            cancelled: false,
+            occurrence: Occurrence { moment: Moment::At(at(from).timestamp()), when: Times::Timed { start: at(from), end: at(to) } },
+            organizer: None,
+            attendees: Vec::new(),
+            invited: None,
+            link: None,
+            conference: false,
+            waiting: false,
+            sending: false,
+            created: 0,
+            refused: None,
+            booked: None,
+        };
+        ("#000000".into(), occurrence)
+    }
+
+    #[test]
+    fn an_invitations_overlaps_read_across_accounts_count_a_meeting_once() {
+        let own = event("work", "inv", Some("uid-inv"), "Invitation", (100, 200)).1;
+        // The work account holds the invitation and a standup; the personal account the same standup (one UID), a
+        // dentist's visit of its own, and a copy of the invitation itself (the same UID).
+        let work = vec![event("work", "inv", Some("uid-inv"), "Invitation", (100, 200)), event("work", "s1", Some("uid-standup"), "Standup", (150, 180))];
+        let home = vec![
+            event("home", "s2", Some("uid-standup"), "Standup", (150, 180)),
+            event("home", "d1", Some("uid-dentist"), "Dentist", (120, 140)),
+            event("home", "i2", Some("uid-inv"), "Invitation", (100, 200)),
+        ];
+        let others = others_across(vec![work, home], &own);
+        let titles = overlapping((100, 200), &others);
+        assert_eq!(titles, ["Standup", "Dentist"], "each meeting once, the invitation's own copies none");
+        // A series' other moments are other meetings, each counted.
+        let series = vec![event("home", "r1", Some("uid-series"), "Weekly", (110, 130)), event("home", "r1", Some("uid-series"), "Weekly", (150, 170))];
+        assert_eq!(overlapping((100, 200), &others_across(vec![series], &own)), ["Weekly", "Weekly"]);
+        // Two events with no UID are never taken for one meeting.
+        let bare = vec![event("home", "a", None, "Lunch", (110, 130)), event("work", "b", None, "Lunch", (110, 130))];
+        assert_eq!(overlapping((100, 200), &others_across(vec![bare], &own)).len(), 2);
     }
 
     #[test]

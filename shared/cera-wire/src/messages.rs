@@ -1754,6 +1754,11 @@ pub enum CalendarRequest {
     /// Reply with a Note's field on the invitation `key` as typed (`note`), the answer chosen (`answer`, none yet):
     /// its count and whether Send may go. Asks nothing.
     Note { key: String, note: String, answer: Option<String> },
+    /// The busy times of the invitees of the event `key` (one the person organises), for the days `view` holding `date`
+    /// shows in Day and Week, else the event's own day: asked of Proton only here, when the person goes to the event's
+    /// people, for the people and days the core does not keep (`cera_core::calendar_busy`); nothing on a plan without busy
+    /// slots.
+    Busy { key: String, view: crate::calendar::CalendarView, date: String },
     /// The mail about the event `key` (`show-invitation`, `show-message`, `email-attendees`): answered with where to
     /// show it (the Mail app's message, a composer to the attendees), found in the store; or why not.
     Mail { key: String, act: String },
@@ -1909,6 +1914,9 @@ pub enum CalendarAnswer {
     Invitations { invitations: crate::calendar::Invitations },
     /// Reply with a Note's field as typed.
     Note { state: crate::calendar::NoteState },
+    /// The invitees' busy times (`CalendarRequest::Busy`), each person in the event's order; none where the plan has no
+    /// busy slots or the event is not the person's to invite to.
+    Busy { people: Vec<crate::calendar::BusyPerson> },
     /// Show this in the app `app` (`mail`, `calendar`, `contacts`: the Mail app's message, a composer): the app in front
     /// opens it and yields its activation to it, as Go To's Show.
     Show { app: String, route: Route },

@@ -47,8 +47,13 @@ final class ContactsModel {
     /// The rows' context menu with several selected, and what the card's place says of them (the core's).
     private(set) var selectionMenu: [String] = []
     private(set) var selectedWords = ""
-    /// The window's sidebar is shown.
-    var sidebarShown = true
+    /// The window's sidebar is shown. It opens as the core says (`openAtFirst` of the All Contacts row: collapsed with
+    /// one account or bound ones, D-0076) until the person shows or hides it.
+    var sidebarShown = true {
+        didSet { if !placingSidebar { sidebarChosen = true } }
+    }
+    @ObservationIgnored private var sidebarChosen = false
+    @ObservationIgnored private var placingSidebar = false
     /// The contact's form, open as a sheet; and the group's.
     var editor: Editor?
     var groupEditor: GroupEditor?
@@ -435,6 +440,12 @@ final class ContactsModel {
         switch (kind, rows) {
         case (.sidebar, .contactsSidebar(let rows)):
             sidebar = rows
+            // The window's own first sight of the sidebar, until the person chooses (the core's rule, D-0076).
+            if !sidebarChosen, let open = rows.first(where: { $0.kind == "all" })?.openAtFirst, open != sidebarShown {
+                placingSidebar = true
+                sidebarShown = open
+                placingSidebar = false
+            }
             // The group chosen is gone (deleted elsewhere): All Contacts.
             if place != "all", !rows.contains(where: { $0.key == place }) { place = "all" }
         case (.list, .contacts(let rows)) where generation == listGeneration:

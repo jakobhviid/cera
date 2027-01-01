@@ -121,9 +121,10 @@ impl Column {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Layout {
-    /// The sidebar shows (until it is hidden).
-    #[serde(default = "shown")]
-    pub sidebar: bool,
+    /// What the person chose for the sidebar, shown or hidden; none until they do, when the window's own first
+    /// sight holds (shown, except Contacts' with one account or bound ones: [`crate::contacts::sidebar::starts_open`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<bool>,
     /// The list's width in logical pixels, as dragged; none until dragged.
     #[serde(default)]
     pub list_width: Option<u16>,
@@ -135,13 +136,17 @@ pub struct Layout {
     pub pane: Option<bool>,
 }
 
-const fn shown() -> bool {
-    true
+impl Layout {
+    /// Whether the sidebar shows: as the person chose, else `first` (what the window opens with).
+    #[must_use]
+    pub fn sidebar_or(self, first: bool) -> bool {
+        self.sidebar.unwrap_or(first)
+    }
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { sidebar: true, list_width: None, day_pane: None, pane: None }
+        Layout { sidebar: None, list_width: None, day_pane: None, pane: None }
     }
 }
 
@@ -401,7 +406,7 @@ impl Windows {
 
     /// The person showed or hid the sidebar of `kind`'s window.
     pub fn set_sidebar(&mut self, kind: Kind, shown: bool) {
-        self.layouts.entry(kind).or_default().sidebar = shown;
+        self.layouts.entry(kind).or_default().sidebar = Some(shown);
     }
 
     /// `kind`'s side pane outside Day as the person last left it: closed until shown (Mail's person pane, the Calendar's
@@ -611,7 +616,8 @@ mod tests {
         windows.set_pane(Kind::Mail, false, true);
         assert!(windows.pane_of(Kind::Mail) && !windows.pane_of(Kind::Calendar), "kept for Mail alone");
         windows.set_pane(Kind::Mail, false, false);
-        assert!(windows.layout(Kind::Contacts).sidebar, "shown until hidden");
+        assert!(windows.layout(Kind::Contacts).sidebar_or(true), "shown until hidden");
+        assert!(!windows.layout(Kind::Contacts).sidebar_or(false), "the window's own first sight until the person chooses");
         assert_eq!(windows.list_width(Kind::Mail), Some(380));
         assert_eq!(windows.list_width(Kind::Contacts), Some(320));
         assert_eq!(windows.list_width(Kind::Calendar), None);
@@ -625,15 +631,15 @@ mod tests {
         windows.set_list_width(Kind::Mail, 450);
         let read = Windows::from_json(&serde_json::to_vec(&windows).unwrap());
         assert_eq!(read, windows);
-        assert!(!read.layout(Kind::Contacts).sidebar, "hidden stays hidden");
-        assert!(read.layout(Kind::Mail).sidebar, "Mail's was never hidden");
+        assert!(!read.layout(Kind::Contacts).sidebar_or(true), "hidden stays hidden");
+        assert!(read.layout(Kind::Mail).sidebar_or(true), "Mail's was never hidden");
         assert_eq!(read.list_width(Kind::Mail), Some(450));
         let edited = br#"{"layouts":{"mail":{"listWidth":50000},"contacts":{"sidebar":false,"listWidth":3},"fax":{"sidebar":false},"calendar":"junk"}}"#;
         let read = Windows::from_json(edited);
         assert_eq!(read.list_width(Kind::Mail), Some(560));
         assert_eq!(read.list_width(Kind::Contacts), Some(260));
-        assert!(!read.layout(Kind::Contacts).sidebar);
-        assert!(read.layout(Kind::Calendar).sidebar, "a part that cannot be read is dropped");
+        assert!(!read.layout(Kind::Contacts).sidebar_or(true));
+        assert!(read.layout(Kind::Calendar).sidebar_or(true), "a part that cannot be read is dropped");
     }
 
     #[test]
