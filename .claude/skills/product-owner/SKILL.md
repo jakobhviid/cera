@@ -94,16 +94,37 @@ chat, with the table below, and attach them to the record they answer or make th
 
 ## Putting a question
 
-One record is `asked` at a time. Put it in your own chat, in this form, and end your turn:
+One record is `asked` at a time. Put it in your own chat in this layout (the maintainer, 2027-01-01, D-0079: "you
+actually use styling to make it clear what things are what and where it splits"), printed from the record with
+`tools/agents/decisions.sh receipt D-NNNN` and `decisions.sh ask D-NNNN` once they exist, and end your turn:
 
 ```
-D-0042, one question (2 more wait; nothing else is asked until this is answered)
-Should Month scroll continuously from one month to the next, instead of paging as it is built?
-A. Keep paging: nothing to build; today's week is always in view.
-B. Scroll continuously: one package (M); the weeks no longer share the window's height.
-I recommend A: paging is what keeps today's week in view (DESIGN.md, "The Calendar window").
-While this is open: package C7 and month.rs wait. Everything else goes on.
+---
+
+#### Recorded
+
+**D-0041** approved with your change: ... *This puts one package in the pool; nothing starts yet.*
+
+---
+
+### D-0042 · one question
+
+> **Should Month scroll continuously from one month to the next, instead of paging as it is built?**
+
+| | Option | Cost |
+|---|---|---|
+| **A** | Keep paging | nothing to build; today's week always in view |
+| **B** | Scroll continuously | one package (M); the weeks no longer share the window's height |
+
+**I recommend A:** paging is what keeps today's week in view (DESIGN.md, "The Calendar window").
+
+*While this is open: package C7 and month.rs wait. Everything else goes on. 2 more questions queued.*
+
+---
 ```
+
+The Recorded block comes only when something was settled; explanations and reasoning go between the blocks, above the
+question's rule.
 
 Set your workspace's title to `Cera [PO] asks D-0042`, and back to `Cera [PO]` when nothing is asked. When the
 maintainer asks where things stand, give the register's standard table (AGENTS.md, "Progress is reported in standard
