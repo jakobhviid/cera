@@ -703,7 +703,8 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   An empty, held or loading list is the shared states' view over the list (the system's empty view, its title and
   words the core's), never a row in it; a search with no results in one mailbox offers Search All Mailboxes there
   (`NoteLine::offers`, the act `search-all-mailboxes`). The rows' context menu leaves out what does not apply and
-  shows no keys (Apple's Context menus page), while the menu bar dims the same items. Delete Forever… asks first in
+  shows no keys (Apple's Context menus page), while the menu bar dims the same items; Reply, Reply All, Forward and
+  Forward as Attachment are in it for one row, as in the Message menu. Delete Forever… asks first in
   the core's words (`MenuItem::confirm`, "Delete Forever?"), from the context menu, the Message menu, the pane for
   several, a message's own menu, a viewer's menu and Go To, which hands it to the window to ask.
 

@@ -263,7 +263,8 @@ struct MailList: NSViewRepresentable {
                     if let last = menu.items.last, !last.isSeparatorItem { menu.addItem(.separator()) }
                     continue
                 }
-                guard item.served else { continue }
+                // Reply, Reply All, Forward and Forward as Attachment are the composers', served where one row is chosen.
+                guard item.served || Composers.shared.stands(item)?.enabled == true else { continue }
                 let entry = NSMenuItem(title: item.title, action: #selector(chosen(_:)), keyEquivalent: "")
                 entry.target = self
                 entry.representedObject = item.command
@@ -291,6 +292,7 @@ struct MailList: NSViewRepresentable {
 
         @objc private func chosen(_ sender: NSMenuItem) {
             guard let command = sender.representedObject as? String else { return }
+            if Composers.shared.choose(command) { return }
             mail.run(command, on: mail.selected)
         }
     }
