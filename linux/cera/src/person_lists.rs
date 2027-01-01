@@ -11,10 +11,14 @@ use cera_core::person_lists::{Lists, Route, Section};
 
 /// The open accounts whose stores the lists are read from, each with its label where several are open: the model's, so
 /// a Contacts window reads them with no Mail window open.
-fn accounts(model: &crate::model::Model) -> Vec<Labelled> {
-    let opened = model.open_accounts();
+pub fn accounts(model: &crate::model::Model) -> Vec<Labelled> {
+    labelled(&model.open_accounts())
+}
+
+/// `opened` labelled for the lists: each account's user ID, its label where several are open, its store.
+pub fn labelled(opened: &[(cera_core::core::Account, std::sync::Arc<cera_core::core::OpenAccount>)]) -> Vec<Labelled> {
     let several = opened.len() > 1;
-    opened.into_iter().map(|(account, open)| (account.user_id.clone(), several.then(|| crate::model::label(&account)), open)).collect()
+    opened.iter().map(|(account, open)| (account.user_id.clone(), several.then(|| crate::model::label(account)), std::sync::Arc::clone(open))).collect()
 }
 
 /// Reads both lists for the person whose addresses are `seeds` from every open account's store, then tells `then`.
@@ -26,6 +30,30 @@ pub fn read(seeds: Vec<String>, then: impl FnOnce(Lists) + 'static) {
             then,
         );
     });
+}
+
+/// Calls `changed` on the main thread a moment after the stores of `accounts` change in what the lists read (their mail
+/// and their events, `cera_core::person_lists::watch`), so a card or a pane shows mail that came and an event that
+/// arrived. The lists are read again from the stores then, never fetched. `changed` says whether it is still wanted
+/// (false once its window is gone); the handle stops the watching (abort it when the window stops following).
+pub fn follow(accounts: Vec<Labelled>, changed: impl Fn() -> bool + 'static) -> tokio::task::AbortHandle {
+    let (sender, receiver) = async_channel::unbounded::<()>();
+    let task = crate::tasks::runtime().spawn(async move {
+        let mut rings = cera_core::person_lists::watch(&accounts);
+        while rings.next().await {
+            if sender.send(()).await.is_err() {
+                break;
+            }
+        }
+    });
+    gtk::glib::spawn_future_local(async move {
+        while receiver.recv().await.is_ok() {
+            if !changed() {
+                break;
+            }
+        }
+    });
+    task.abort_handle()
 }
 
 /// Opens where a line says: Mail's window at the message, Calendar's at the event, as a notification's click opens them.

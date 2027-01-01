@@ -3025,6 +3025,8 @@ async fn a_cards_recent_mail_and_upcoming_events_ask_nothing() {
     let account = Arc::new(account);
     let accounts = [("u1".to_owned(), None, Arc::clone(&account))];
     let seeds = vec!["anna@acme.example".to_owned()];
+    // Watching the stores for a change asks Proton nothing either: it only hears the store.
+    let _watch = person_lists::watch(&accounts);
 
     let look = || async {
         let lists = person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::person_lists::clock).await;

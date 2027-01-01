@@ -24,6 +24,7 @@
 //! event's popover open).
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use cera_calendar::recurrence::When;
 pub use cera_wire::messages::Route;
@@ -370,6 +371,62 @@ pub async fn read(accounts: &[Labelled], seeds: &[String], now: &Zoned, clock: &
     mail.truncate(MAIL_SHOWN);
     events.truncate(EVENTS_SHOWN);
     Lists { mail, events }
+}
+
+/// Rings when the mail or the events the lists read change in any of the accounts' stores ([`watch`]): a message that
+/// came, moved, was read or was deleted, an event that arrived, changed or went. Dropping it stops the watching.
+pub struct Changed {
+    rings: tokio::sync::mpsc::UnboundedReceiver<()>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Changed {
+    /// Waits for the next change and for a burst of them to end (a poll writes several rows, a fill many); false
+    /// once every store has hung up, which ends the watch.
+    pub async fn next(&mut self) -> bool {
+        if self.rings.recv().await.is_none() {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        while self.rings.try_recv().is_ok() {}
+        true
+    }
+}
+
+impl Drop for Changed {
+    fn drop(&mut self) {
+        self.tasks.iter().for_each(tokio::task::JoinHandle::abort);
+    }
+}
+
+/// Watches the stores `accounts` keep their conversations, messages and events in, so a card or a pane showing the
+/// lists reads them again ([`read`]) when one changes, and only then. The store is what rings, Proton is never asked:
+/// a store change reads the store and never causes a fetch. Every account is watched on its own. Call it on the
+/// runtime the windows' tasks run on.
+pub fn watch(accounts: &[Labelled]) -> Changed {
+    let (sender, rings) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let mut tasks = Vec::new();
+    for (_, _, account) in accounts {
+        let (mail, events) = (Arc::clone(account), Arc::clone(account));
+        let (mail_sender, events_sender) = (sender.clone(), sender.clone());
+        tasks.push(tokio::spawn(async move {
+            let Ok(mut watch) = mail.watch_threads().await else { return };
+            while watch.next().await {
+                if mail_sender.send(()).is_err() {
+                    break;
+                }
+            }
+        }));
+        tasks.push(tokio::spawn(async move {
+            let Ok(watch) = events.watch_calendar_store().await else { return };
+            while watch.next().await.is_ok() {
+                if events_sender.send(()).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+    Changed { rings, tasks }
 }
 
 #[cfg(test)]

@@ -1052,6 +1052,18 @@ impl ContactsWindow {
             self.watch(open);
         }
         self.watch_line();
+        // The lists under the card follow the mail and the events in the stores too (never a fetch).
+        let weak = Rc::downgrade(&self.0);
+        let lists = crate::person_lists::follow(crate::person_lists::accounts(&model), move || {
+            let Some(inner) = weak.upgrade() else { return false };
+            let this = ContactsWindow(inner);
+            let selected = this.inner().selected.borrow().clone();
+            if let Some(entry) = selected.and_then(|key| this.entry(&key)) {
+                this.read_lists(&entry);
+            }
+            true
+        });
+        self.inner().watching.borrow_mut().push(lists);
         self.read();
     }
 

@@ -46,6 +46,8 @@ pub struct PersonPane {
     serial: Cell<u32>,
     /// The window, not the person, shows or hides it.
     placing: Cell<bool>,
+    /// The watch of the stores the two lists read: a change there reads them again (`crate::person_lists::follow`).
+    following: RefCell<Option<tokio::task::AbortHandle>>,
 }
 
 impl PersonPane {
@@ -67,7 +69,7 @@ impl PersonPane {
         toolbar.set_content(Some(&scrolled));
         toolbar.add_css_class("cera-pane");
         split.set_sidebar(Some(&toolbar));
-        let pane = Rc::new(Self { split, header, body, shown: RefCell::new(None), serial: Cell::new(0), placing: Cell::new(false) });
+        let pane = Rc::new(Self { split, header, body, shown: RefCell::new(None), serial: Cell::new(0), placing: Cell::new(false), following: RefCell::new(None) });
         pane.say_nothing();
         pane
     }
@@ -97,6 +99,10 @@ impl PersonPane {
         self.placing.set(true);
         self.split.set_show_sidebar(shown);
         self.placing.set(false);
+        // A hidden pane reads nothing: the watch of the stores starts again when it is shown (`refresh`).
+        if !shown && let Some(old) = self.following.take() {
+            old.abort();
+        }
     }
 
     /// Nothing is chosen: the pane says how to see someone here.
@@ -107,6 +113,9 @@ impl PersonPane {
     }
 
     fn say_nothing(&self) {
+        if let Some(old) = self.following.take() {
+            old.abort();
+        }
         while let Some(child) = self.body.first_child() {
             self.body.remove(&child);
         }
@@ -133,6 +142,16 @@ impl PersonPane {
             self.say_nothing();
             return;
         };
+        // The lists follow the stores while this person is shown: mail that came, an event that arrived.
+        let (weak, watched) = (Rc::downgrade(self), window.clone());
+        let watch = crate::person_lists::follow(crate::person_lists::labelled(&window.opened()), move || {
+            let Some(pane) = weak.upgrade() else { return false };
+            pane.relist(&watched);
+            true
+        });
+        if let Some(old) = self.following.replace(Some(watch)) {
+            old.abort();
+        }
         let (pane, window) = (Rc::clone(self), window.clone());
         let host = Host::Mail(Box::new(window.clone()));
         let again = whom.clone();
@@ -160,6 +179,28 @@ impl PersonPane {
                 shown.facts = Some(facts);
             }
             pane.draw(&window);
+        });
+    }
+
+    /// A store the lists read changed: they are read again and drawn only if they differ from what is shown.
+    fn relist(self: &Rc<Self>, window: &MailWindow) {
+        let Some((address, serial)) = self.shown.borrow().as_ref().map(|shown| (shown.whom.address.clone(), self.serial.get())) else { return };
+        let (pane, window) = (Rc::clone(self), window.clone());
+        let again = address.clone();
+        crate::person_lists::read(vec![address], move |lists| {
+            if pane.serial.get() != serial {
+                return;
+            }
+            let changed = match pane.shown.borrow_mut().as_mut() {
+                Some(shown) if shown.whom.address == again && shown.lists.as_ref() != Some(&lists) => {
+                    shown.lists = Some(lists);
+                    true
+                }
+                _ => false,
+            };
+            if changed {
+                pane.draw(&window);
+            }
         });
     }
 

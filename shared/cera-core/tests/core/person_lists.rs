@@ -177,3 +177,27 @@ async fn a_person_nothing_is_held_of_has_empty_lists() {
     let [mail, events] = lists.sections(false);
     assert_eq!((mail.lines.len(), events.lines.len()), (0, 0));
 }
+
+/// The lists are read again when the store changes: a watch rings when mail reaches the store, the read after it holds
+/// the mail, and a store that does not change does not ring. The watch asks Proton nothing of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_the_store_rings_the_watch_and_the_next_read_has_it() {
+    let fake = with_mail(vec![mail("m-1", "c-1", "ann@example.org", 1_700_000_100, "Budget")]).await;
+    let (_core, account) = fake.sign_in().await;
+    let account = Arc::new(account);
+    let accounts = [labelled("u1", None, &account)];
+    let mut watch = person_lists::watch(&accounts);
+    // Let the watch take its place in the store before the store changes.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(person_lists::read(&accounts, &ann(), &now(), &clock).await, Lists::default(), "nothing held yet");
+
+    account.inbox(1, WAIT).await.expect("the inbox, kept");
+    assert!(tokio::time::timeout(WAIT, watch.next()).await.expect("the store rang"), "a watch that is still open");
+    let lists = person_lists::read(&accounts, &ann(), &now(), &clock).await;
+    assert_eq!(subjects(&lists), ["Budget"]);
+
+    // Nothing changes: the watch stays quiet (a read is not a change).
+    while tokio::time::timeout(Duration::from_secs(2), watch.next()).await.is_ok() {}
+    person_lists::read(&accounts, &ann(), &now(), &clock).await;
+    assert!(tokio::time::timeout(Duration::from_secs(2), watch.next()).await.is_err(), "reading the lists does not ring the watch");
+}

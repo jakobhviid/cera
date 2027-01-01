@@ -1842,10 +1842,12 @@ soonest first, three of them. *Every account is a key:* each open account's stor
 merged by time (ties by the accounts' order); a line carries its account's user ID in its `Route` (`Route::Message`,
 `Route::Event`), which is where it opens, as a notification's click opens them. The words (the headings, the empty
 lists' lines, "Show All Mail", a line's who-and-when) are the core's too (`Lists::sections`). The Mac's card gets them
-as rows (`CardRow::route`, wire protocol 41; `remote::contacts::person_list_rows`), read again with the card and once
-a minute so mail that came shows; a message line there opens as a search's found message does (`Route::Found`, in Cera
+as rows (`CardRow::route`, wire protocol 41; `remote::contacts::person_list_rows`), read again with the card, when a store
+the lists read changes (`person_lists::watch`: each account's conversations and messages, and its calendar store; a
+change reads the store and never fetches, as the contacts store's ring does) and once a minute, since an event's time
+passes with no change; a message line there opens as a search's found message does (`Route::Found`, in Cera
 Mail's pane at it), since the Mac's Mail window takes a plain message route for the Inbox's messages only. GNOME's
-lists read the open accounts from the model, never the Mail window's, so a Contacts window fills with Mail closed. **Show All Mail** is the person's Show Mail, one server search on the click alone; a
+card and pane follow the same watch (`person_lists::follow`, the pane only while it is shown) and read the open accounts from the model, never the Mail window's, so a Contacts window fills with Mail closed. **Show All Mail** is the person's Show Mail, one server search on the click alone; a
 card's lists ask Proton nothing (`a_cards_recent_mail_and_upcoming_events_ask_nothing`, budget 0 and 0). Flatpak: none,
 it reads the store.
 

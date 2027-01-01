@@ -657,6 +657,8 @@ async fn keep_card(
     let mut id = first;
     let remote = account.contact_remote_id(id).await;
     let mut ring = account.watch_contacts().await.ok();
+    // The mail and the events the lists read: a change in any account's store reads them again (never a fetch).
+    let mut stores = crate::person_lists::watch(&lists_from);
     let mut fetched = false;
     let mut unreadable: Option<String> = None;
     let mut rested = Box::pin(tokio::time::sleep(crate::contacts::Reads::SETTLE));
@@ -677,7 +679,8 @@ async fn keep_card(
         };
         let stored = if gone { None } else { account.stored_contact(id).await.ok().flatten() };
         let extras = if gone || stored.is_none() { None } else { Some(account.card_extras(id).await) };
-        // The two lists, from the stores alone: read again with the card and once a minute, so mail that came shows.
+        // The two lists, from the stores alone: read again with the card, when a store they read changes, and once a minute
+        // (an event's time passes with no change).
         let lists = match &entry {
             Some(entry) if !gone => Some(crate::person_lists::read(&lists_from, &entry.emails, &jiff::Zoned::now(), &*clock).await),
             _ => None,
@@ -705,8 +708,14 @@ async fn keep_card(
                 None => std::future::pending::<()>().await,
             }
         };
+        let wait_stores = async {
+            if !stores.next().await {
+                std::future::pending::<()>().await;
+            }
+        };
         tokio::select! {
             () = wait_ring => { tokio::time::sleep(SETTLE).await; }
+            () = wait_stores => {}
             () = tokio::time::sleep(crate::calendar::found::AGAIN) => {}
             changed = listed.changed() => { if changed.is_err() { return; } }
             () = &mut rested, if missing && waiting_to_fetch => {

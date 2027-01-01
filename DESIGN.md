@@ -2683,7 +2683,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     window at that item (Mail at the message, Calendar at the event with its card open), as a notification's click
     does. A list the store holds nothing for is there with a dimmed line saying so ("No recent mail on this
     computer", "No upcoming events"), so nobody wonders where it would be; both sit between Encryption and
-    "Signed". On the Mac the same lines are the card's rows; the person pane's on the Mac is the conversation's
+    "Signed". The lists follow the stores: mail that comes, and an event that arrives, show within a moment with
+    the card or the pane open, read from the store and never fetched. On the Mac the same lines are the card's rows; the person pane's on the Mac is the conversation's
     inspector (ME), which reads the same lists. Built 2027-01-01 on GNOME's card and pane and the Mac's card;
     Show All Mail waits on the Mac for Mail's search. Flatpak impact: none.
   - "Signed" at the foot for a verified card; a failed signature is a line at the top in Proton's words, nothing
