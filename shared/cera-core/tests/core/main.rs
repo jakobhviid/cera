@@ -30,6 +30,7 @@ mod finding;
 mod forwarding;
 mod frame;
 mod guard;
+mod mac_rules;
 mod mac_settings;
 mod mail;
 mod managing;

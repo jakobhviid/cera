@@ -1421,15 +1421,15 @@ fn follow(host: &Host, setting: &ProtonSetting) {
 /// Forget What Go To Has Learned: asks, then empties what Go To and Move to… and Label As… learned on this computer;
 /// their lists show the first run's order again.
 fn forget_group(host: &Host) -> adw::PreferencesGroup {
-    let button = gtk::Button::builder().label("Forget…").valign(gtk::Align::Center).css_classes(["destructive-action"]).build();
+    let button = gtk::Button::builder().label(cera_core::goto::learned::FORGET_BUTTON).valign(gtk::Align::Center).css_classes(["destructive-action"]).build();
     let row = searchable(adw::ActionRow::new(), SettingId::ForgetGoTo);
     row.add_suffix(&button);
     row.set_activatable_widget(Some(&button));
     let window = host.clone();
     button.connect_clicked(move |button| {
         let dialog = adw::AlertDialog::new(
-            Some("Forget What Go To Has Learned?"),
-            Some("Go To, Move to… and Label As… list their rows as on the first run again. Nothing else is removed."),
+            Some(cera_core::goto::learned::FORGET_TITLE),
+            Some(cera_core::goto::learned::FORGET_WORDS),
         );
         dialog.add_responses(&[("cancel", "_Cancel"), ("forget", "_Forget")]);
         dialog.set_response_appearance("forget", adw::ResponseAppearance::Destructive);
@@ -1438,7 +1438,7 @@ fn forget_group(host: &Host) -> adw::PreferencesGroup {
         let window = window.clone();
         dialog.connect_response(Some("forget"), move |_, _| {
             window.forget_learned();
-            toast(&window, "Go To has forgotten what it learned");
+            toast(&window, cera_core::goto::learned::FORGET_DONE);
         });
         dialog.present(Some(button));
     });

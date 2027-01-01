@@ -53,6 +53,8 @@ fn from_table(table: Table, name: &str) -> Option<(String, Option<String>)> {
 /// field and, in Calendar and Contacts, message mode; Refresh (MR), the core's own command, asked of every open account
 /// once and served to all three apps alike.
 pub const SERVED: &[&str] = &[
+    // Settings… and the settings Go To finds (MG2): the act `settings` opens the Settings window at the row.
+    "preferences",
     "archive",
     "trash",
     "spam",

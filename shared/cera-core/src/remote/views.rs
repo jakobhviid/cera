@@ -643,6 +643,7 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
             feed(view, current, |rows| (!rows.is_empty()).then(|| rows.clone()), Rows::Settings, ViewChanges::Settings, out).await;
             drop(open);
         }
+        cera_wire::views::View::Rules { session, what, account, id } => super::rules::subscribe(inner, view, session, what, account, id, out).await,
         cera_wire::views::View::Preferences => {
             let open = inner.views.settings(&inner, false);
             let current = open.current.clone();

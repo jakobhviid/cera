@@ -85,6 +85,8 @@ struct Held {
     new_mail: Option<NewMailInput>,
     addresses: Vec<String>,
     plan: Option<crate::plan::Plan>,
+    /// The calendars it may write to, for Default Calendar.
+    calendars: Vec<(String, String)>,
 }
 
 /// What each account's Proton settings were when last read, for a read that is not due again.
@@ -151,7 +153,14 @@ impl Held {
             }
         };
         let addresses = open.address_signatures().await.map(|read| read.into_iter().map(|each| each.email).collect()).unwrap_or_default();
-        Held { new_mail, addresses, plan: open.plan().await.ok() }
+        // Default Calendar chooses among the calendars the person may write to: Proton is asked once in a few minutes
+        // for the list, for this window and the Calendar window alike, as GNOME's Preferences asks it.
+        let calendars = open
+            .calendars()
+            .await
+            .map(|calendars| calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name)).collect())
+            .unwrap_or_default();
+        Held { new_mail, addresses, plan: open.plan().await.ok(), calendars }
     }
 }
 
@@ -175,6 +184,7 @@ pub(super) fn rows(inner: &Inner, proton: bool, read: &Read) -> Vec<SettingsRow>
             new_mail: read.held.get(&served.account.user_id).and_then(|held| held.new_mail.clone()),
             addresses: read.held.get(&served.account.user_id).map(|held| held.addresses.clone()).unwrap_or_default(),
             plan: read.held.get(&served.account.user_id).and_then(|held| held.plan),
+            calendars: read.held.get(&served.account.user_id).map(|held| held.calendars.clone()).unwrap_or_default(),
         })
         .collect();
     let login = inner.serving.login.as_ref().map(|login| login.state());
@@ -259,6 +269,10 @@ pub(super) fn touched(inner: &Inner, proton: bool) {
 /// Does one change of the Settings window. The caller holds the one-command-at-a-time lock.
 pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
     let Change { setting, account, value } = change;
+    // A control of a Mail Rules form (`rules/<session>/<key>`, the slot's part in `account`).
+    if let Some((session, key)) = crate::rules::parse(&setting) {
+        return super::rules::change(inner, session, key, account.as_deref(), value).await;
+    }
     match setting.as_str() {
         names::ACCOUNT_NAME => return name(inner, account.as_deref(), &value),
         names::ACCOUNT_TINT => return tint(inner, account.as_deref(), &value),
@@ -274,6 +288,15 @@ pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
     };
     if id == SettingId::OpenAtLogin {
         return open_at_login(inner, &value);
+    }
+    if id == SettingId::ForgetGoTo {
+        return match crate::goto::learned::forget_everything(data(inner).as_deref()) {
+            Ok(()) => done(),
+            Err(error) => {
+                tracing::warn!(%error, "Cera could not forget what Go To learned");
+                refused("Cera could not forget what Go To learned.")
+            }
+        };
     }
     if id == SettingId::NewMailNotifies {
         return new_mail(inner, account.as_deref(), NewMailChange::Choice, &value).await;

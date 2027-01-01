@@ -86,6 +86,15 @@ impl Learned {
     }
 }
 
+/// The question Forget What Go To Has Learned asks first, and what is said once it is done (GNOME's dialog and the
+/// Mac's sheet read these).
+pub const FORGET_TITLE: &str = "Forget What Go To Has Learned?";
+pub const FORGET_WORDS: &str = "Go To, Move to… and Label As… list their rows as on the first run again. Nothing else is removed.";
+pub const FORGET_CONFIRM: &str = "Forget";
+pub const FORGET_CANCEL: &str = "Cancel";
+pub const FORGET_BUTTON: &str = "Forget…";
+pub const FORGET_DONE: &str = "Go To has forgotten what it learned";
+
 /// Forget What Go To Has Learned: both files of the data folder `data` forgotten, Go To's and the pickers', in every
 /// window that holds them.
 pub fn forget_everything(data: Option<&Path>) -> std::io::Result<()> {

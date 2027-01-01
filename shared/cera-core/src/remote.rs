@@ -44,6 +44,7 @@ pub mod notices;
 mod refresh;
 mod restart;
 mod search;
+mod rules;
 mod settings;
 pub mod spotlight;
 mod sign_in;
@@ -208,6 +209,8 @@ pub(crate) struct Inner {
     serving: Serving,
     accounts: watch::Sender<Arc<Vec<Served>>>,
     views: views::Views,
+    /// The Mail Rules forms open in the apps (`rules`).
+    rules: rules::Sessions,
     routes: Mutex<Routes>,
     next: AtomicU64,
     /// How many apps are connected, for the end once the last has quit.
@@ -284,6 +287,7 @@ impl Inner {
             serving,
             accounts: watch::channel(Arc::new(Vec::new())).0,
             views: views::Views::default(),
+            rules: rules::Sessions::default(),
             routes: Mutex::new(Routes { open: Vec::new(), waiting: Default::default() }),
             next: AtomicU64::new(1),
             connected: watch::channel(0).0,

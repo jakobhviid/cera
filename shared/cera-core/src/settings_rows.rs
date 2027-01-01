@@ -593,7 +593,6 @@ pub const ROWS: &[SettingRow] = &[
     SettingRow {
         meaning: "The order Go To and Move to… learned from what you picked, kept only on this computer",
         keywords: "history, ranking, learned",
-        platforms: LINUX,
         ..row(SettingId::ForgetGoTo, Page::Privacy, GO_TO, "Forget What Go To Has Learned", Owner::Cera)
     },
     SettingRow {

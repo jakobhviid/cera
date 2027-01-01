@@ -34,7 +34,7 @@ use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, 
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
 use cera_wire::reading::{BadgeShown, LockShown, ShieldGroup, ShieldRow, ShieldShown};
 use cera_wire::tree::Placement;
-use cera_wire::views::{BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
+use cera_wire::views::{MenuAct, BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -1632,6 +1632,21 @@ pub enum Control {
     Button { title: String, act: Option<String>, url: Option<String>, words: Option<String>, destructive: bool, asks: Option<Question> },
     Note { words: String },
     Pictures { options: Vec<ChoicePicture>, selected: String },
+    Area { value: String, placeholder: String, mono: bool },
+    Date { value: String },
+    Menu { title: String, items: Vec<MenuAct> },
+    Zone { zone: String, words: String, change: String },
+}
+
+#[uniffi::remote(Record)]
+pub struct MenuAct {
+    pub title: String,
+    pub setting: String,
+    pub act: Option<String>,
+    pub enabled: bool,
+    pub destructive: bool,
+    pub asks: Option<Question>,
+    pub separator: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -2034,6 +2049,8 @@ pub enum ViewKind {
     Preferences,
     /// What the app's frame says: "Updating…", the Dock's badge and date.
     Frame,
+    /// One of an account's Mail Rules forms (`cera_wire::views::View::Rules`).
+    Rules { session: u64, what: String, account: String, id: Option<String> },
     /// The Contacts window's sidebar.
     ContactsSidebar,
     /// The contacts of `place` (`all` or a group's key) that `find` finds.
@@ -2059,6 +2076,7 @@ impl From<ViewKind> for View {
             ViewKind::Settings => Self::Settings,
             ViewKind::Preferences => Self::Preferences,
             ViewKind::Frame => Self::Frame,
+            ViewKind::Rules { session, what, account, id } => Self::Rules { session, what, account, id },
             ViewKind::ContactsSidebar => Self::ContactsSidebar,
             ViewKind::Contacts { place, find, order, style } => Self::Contacts { place, find, order, style },
             ViewKind::Card { key } => Self::Card { key },

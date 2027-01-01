@@ -103,6 +103,7 @@ pub mod product;
 pub mod reading;
 pub mod recipients;
 pub mod refresh;
+pub mod rules;
 pub mod remote;
 pub mod running;
 pub mod sender_actions;

@@ -867,7 +867,11 @@ impl Session {
             Shared::App("calendar") => show(App::Calendar, Route::Present),
             Shared::App("contacts") => show(App::Contacts, Route::Present),
             Shared::App("preferences") => Picked::Done(Some(GoToThen::Act { act: "settings".to_owned(), value: String::new(), said: None })),
-            Shared::Setting => Picked::Done(Some(GoToThen::Act { act: "settings".to_owned(), value: row.id.clone(), said: None })),
+            Shared::Setting => Picked::Done(Some(GoToThen::Act {
+                act: "settings".to_owned(),
+                value: crate::settings_page::go_to_target(&row.id).unwrap_or_default(),
+                said: None,
+            })),
             Shared::App(_) | Shared::Search | Shared::Place(_) | Shared::Calendar | Shared::Not => Picked::Gone,
         }
     }

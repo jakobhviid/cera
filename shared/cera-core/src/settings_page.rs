@@ -28,6 +28,15 @@ pub const PROTON_NOTE: &str = "Your setting in Proton, the same on every device"
 /// Said in place of a Proton setting the account's settings have not given yet.
 pub const NOT_READ: &str = "Not read from Proton yet";
 
+/// An account's Mail Rules on its page (`rules`), each opening a form of its own: the form (`View::Rules`' `what`), the
+/// setting Go To finds it by, its title and what it says under it (GNOME's Preferences, Accounts, Mail Rules).
+pub const MAIL_RULES: [(&str, &str, &str, &str); 4] = [
+    ("auto-reply", "auto-reply", "Auto-Reply", "Answers mail while you are away"),
+    ("filters", "filters", "Filters", "Sort mail as it arrives"),
+    ("blocked", "blocked-senders", "Blocked Senders", "Addresses whose mail Proton deletes"),
+    ("signatures", "signatures", "Signatures", "Added to the end of a new message from each address"),
+];
+
 /// The account-level changes the Accounts page and the offer make, beside the catalog's settings.
 pub mod names {
     pub const ACCOUNT_NAME: &str = "account-name";
@@ -66,6 +75,9 @@ pub struct AccountInput {
     pub addresses: Vec<String>,
     /// Its plan and storage, from its store; none while signed out or not read.
     pub plan: Option<crate::plan::Plan>,
+    /// The calendars it may write to, by ID and name, where Default Calendar chooses among them (`OpenAccount::calendars`,
+    /// kept a few minutes: one request in that time for the Settings window and the Calendar window alike).
+    pub calendars: Vec<(String, String)>,
 }
 
 /// An account's New Mail notifications as its store keeps them, and the folders and labels they may follow
@@ -121,13 +133,23 @@ pub fn pages(platform: Platform) -> Vec<Page> {
 /// there.
 fn controlled(platform: Platform, id: SettingId) -> bool {
     use SettingId::*;
-    platform != Platform::Mac
-        || !matches!(
-            id,
-            // The secondary time zone and the default calendar (their pickers) and the blocked senders (a list with the
-            // Mail window's sender dialogs).
-            SecondaryZone | DefaultCalendar | BlockedSenders
-        )
+    // The blocked senders are a list with Unblock on each (`blocked_rows`), on the accounts' page and not in the catalog's
+    // pages.
+    platform != Platform::Mac || !matches!(id, BlockedSenders)
+}
+
+/// Where the Settings window goes for a Go To row `set:<key>` or `set:<key>:<user id>`: the page, the setting and the
+/// account it is for, as `page|setting|account` (the account empty where the setting is not an account's). The window
+/// shows that page and brings the row of that setting (and account) into view.
+pub fn go_to_target(row_id: &str) -> Option<String> {
+    let id = crate::settings_rows::of_row(row_id)?;
+    let account = crate::settings_rows::account_of_row(row_id).unwrap_or_default();
+    Some(format!("{}|{}|{}", SettingRow::of(id).page.key(), id.key(), account))
+}
+
+/// The zone this computer is in, as Proton keeps it; none where it has no name.
+pub fn system_zone() -> Option<String> {
+    jiff::tz::TimeZone::system().iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned())
 }
 
 /// A choice's key as the setting is kept, so a change names the value the way the file does.
@@ -234,7 +256,7 @@ fn week_start_of(key: &str) -> Option<jiff::civil::Weekday> {
 }
 
 /// A Proton setting's control for one account's settings; none where the setting is not one of Proton's.
-fn proton_control(id: SettingId, now: &ProtonSettings) -> Option<Control> {
+fn proton_control(id: SettingId, now: &ProtonSettings, account: &AccountInput) -> Option<Control> {
     use SettingId::*;
     let missing = |value: Option<bool>| match value {
         Some(on) => switch(on),
@@ -276,6 +298,18 @@ fn proton_control(id: SettingId, now: &ProtonSettings) -> Option<Control> {
             selected: week_start_key(now.week_start).to_owned(),
         },
         SecondaryZoneShown => missing(now.secondary_zone_shown),
+        SecondaryZone => {
+            // The zone kept at Proton, else the one this computer is in, as GNOME's row shows it.
+            let zone = now.secondary_zone.clone().or_else(system_zone).unwrap_or_else(|| "UTC".to_owned());
+            Control::Zone { words: crate::zone_picker::label(&zone, jiff::Timestamp::now()), zone, change: "Change…".to_owned() }
+        }
+        DefaultCalendar if account.calendars.is_empty() => Control::Note { words: NOT_READ.to_owned() },
+        DefaultCalendar => {
+            // Among the calendars the person may write to; where the account has chosen none, the one new events go to now.
+            let chosen = now.default_calendar.as_deref().filter(|id| account.calendars.iter().any(|(own, _)| own == id));
+            let selected = chosen.or_else(|| account.calendars.first().map(|(id, _)| id.as_str())).unwrap_or_default().to_owned();
+            Control::Choice { options: account.calendars.iter().map(|(key, title)| Choice { key: key.clone(), title: title.clone() }).collect(), selected }
+        }
         InvitationsAutomatically => missing(now.invitations_automatically),
         MeetLinksAutomatically => missing(now.meet_links_automatically),
         _ => return None,
@@ -334,6 +368,22 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
         DayEnds => hours(1, 24, now.day_ends, hour),
         AiAgents => switch(now.ai_agents),
         MeetInCera => switch(now.meet_in_cera),
+        ForgetGoTo => {
+            use crate::goto::learned as learned;
+            Control::Button {
+                title: learned::FORGET_BUTTON.to_owned(),
+                act: None,
+                url: None,
+                words: None,
+                destructive: true,
+                asks: Some(Question {
+                    title: learned::FORGET_TITLE.to_owned(),
+                    words: learned::FORGET_WORDS.to_owned(),
+                    confirm: learned::FORGET_CONFIRM.to_owned(),
+                    cancel: learned::FORGET_CANCEL.to_owned(),
+                }),
+            }
+        }
         RemindersNotify => switch(now.notify_reminders),
         InvitationsNotify => switch(now.notify_invitations),
         _ => return None,
@@ -346,7 +396,7 @@ fn proton_row(id: SettingId, accounts: &[&AccountInput]) -> Option<SettingsRow> 
     let mut slots = Vec::new();
     for account in accounts {
         let control = match &account.proton {
-            Some(now) => proton_control(id, now)?,
+            Some(now) => proton_control(id, now, account)?,
             None => Control::Note { words: NOT_READ.to_owned() },
         };
         slots.push(Slot { account: Some(account.key.clone()), label: several.then(|| account.label.clone()), control });
@@ -577,6 +627,17 @@ fn accounts_page(accounts: &[AccountInput]) -> Vec<SettingsRow> {
         if let Some(plan) = account.plan {
             rows.push(account_row(account, "plan", "Plan", "Kept in your Proton account", Control::Note { words: plan.plan_words().to_owned() }));
             rows.push(account_row(account, "storage", "Storage", "Kept in your Proton account", Control::Note { words: plan.storage_words() }));
+        }
+        for (what, setting, title, meaning) in MAIL_RULES {
+            let mut row = account_row(
+                account,
+                setting,
+                title,
+                meaning,
+                Control::Button { title: format!("{title}…"), act: Some(format!("open:rules:{what}")), url: None, words: None, destructive: false, asks: None },
+            );
+            row.proton = Some(PROTON_NOTE.to_owned());
+            rows.push(row);
         }
         for page in AccountPage::SECURITY {
             rows.push(account_row(
@@ -933,6 +994,8 @@ pub fn proton_setting(id: SettingId, value: &Value) -> Option<ProtonSetting> {
         WeekNumbers => ProtonSetting::WeekNumbers(on()?),
         WeekStart => ProtonSetting::WeekStart(week_start_of(chosen()?)),
         SecondaryZoneShown => ProtonSetting::SecondaryZoneShown(on()?),
+        SecondaryZone => ProtonSetting::SecondaryZone(cera_calendar::zones::proton_zone(chosen()?).to_owned()),
+        DefaultCalendar => ProtonSetting::DefaultCalendar(chosen()?.to_owned()),
         InvitationsAutomatically => ProtonSetting::InvitationsAutomatically(on()?),
         MeetLinksAutomatically => ProtonSetting::MeetLinksAutomatically(on()?),
         _ => return None,
@@ -987,6 +1050,7 @@ mod tests {
             new_mail: None,
             addresses: Vec::new(),
             plan: None,
+            calendars: Vec::new(),
         }
     }
 
@@ -1014,6 +1078,63 @@ mod tests {
         let alone = made(&Preferences::default(), &[account("u1", "Work", false)]);
         let heads: Vec<&str> = alone.iter().filter(|row| row.head).map(|row| row.title.as_str()).collect();
         assert!(!heads.contains(&"Sync"), "Sync tells accounts apart: with one account it has nothing, and is no tab");
+    }
+
+    #[test]
+    fn default_calendar_chooses_among_the_calendars_it_may_write_to_and_secondary_zone_is_a_picker() {
+        let mut work = account("u1", "Work", false);
+        work.calendars = vec![("c1".to_owned(), "Personal".to_owned()), ("c2".to_owned(), "Family".to_owned())];
+        let mut settings = settings();
+        settings.default_calendar = Some("c2".to_owned());
+        settings.secondary_zone = Some("America/New_York".to_owned());
+        work.proton = Some(settings);
+        let all = made(&Preferences::default(), &[work.clone()]);
+        let calendar = all.iter().find(|row| row.key == "set:default-calendar").expect("Default Calendar is on the Mac's Calendar page");
+        assert_eq!((calendar.page.as_str(), calendar.group.as_str()), ("calendar", "Calendars"));
+        let Control::Choice { options, selected } = &calendar.slots[0].control else { panic!("a choice") };
+        assert_eq!(options.iter().map(|each| each.title.as_str()).collect::<Vec<_>>(), ["Personal", "Family"]);
+        assert_eq!(selected, "c2");
+        // No calendar chosen at Proton, or one the person may no longer write to: the first, where new events go now.
+        work.proton.as_mut().expect("read").default_calendar = Some("gone".to_owned());
+        let all = made(&Preferences::default(), &[work.clone()]);
+        let Control::Choice { selected, .. } = &all.iter().find(|row| row.key == "set:default-calendar").expect("row").slots[0].control else {
+            panic!("a choice")
+        };
+        assert_eq!(selected, "c1");
+        // None listed (not read): the row says so, as any Proton setting not read yet.
+        work.calendars.clear();
+        let all = made(&Preferences::default(), &[work.clone()]);
+        assert_eq!(all.iter().find(|row| row.key == "set:default-calendar").expect("row").slots[0].control, Control::Note { words: NOT_READ.to_owned() });
+
+        let zone = all.iter().find(|row| row.key == "set:secondary-zone").expect("Secondary Time Zone is on the Mac's Calendar page");
+        let Control::Zone { zone, words, change } = &zone.slots[0].control else { panic!("a zone") };
+        assert_eq!((zone.as_str(), change.as_str()), ("America/New_York", "Change…"));
+        assert!(words.starts_with("New York · UTC-0"), "{words}");
+    }
+
+    #[test]
+    fn a_zone_or_a_calendar_chosen_is_written_to_proton_as_its_setting() {
+        assert_eq!(proton_setting(SettingId::DefaultCalendar, &Value::Choice("c2".to_owned())), Some(ProtonSetting::DefaultCalendar("c2".to_owned())));
+        // Proton keeps a zone under its own name: the web calendar's list has no "Etc/UTC".
+        assert_eq!(proton_setting(SettingId::SecondaryZone, &Value::Choice("Europe/Copenhagen".to_owned())), Some(ProtonSetting::SecondaryZone("Europe/Copenhagen".to_owned())));
+        assert_eq!(proton_setting(SettingId::SecondaryZone, &Value::Switch(true)), None);
+    }
+
+    #[test]
+    fn go_to_names_the_page_the_setting_and_the_account() {
+        assert_eq!(go_to_target("set:forget-go-to").as_deref(), Some("privacy|forget-go-to|"));
+        assert_eq!(go_to_target("set:default-calendar:u1").as_deref(), Some("calendar|default-calendar|u1"));
+        assert_eq!(go_to_target("cmd:archive"), None);
+    }
+
+    #[test]
+    fn forget_what_go_to_has_learned_asks_first_on_the_mac_too() {
+        let all = made(&Preferences::default(), &[account("u1", "Work", false)]);
+        let forget = all.iter().find(|row| row.key == "set:forget-go-to").expect("on the Mac's Privacy page");
+        assert_eq!((forget.page.as_str(), forget.group.as_str()), ("privacy", "Go To"));
+        let Control::Button { title, destructive, asks: Some(question), .. } = &forget.slots[0].control else { panic!("a button that asks") };
+        assert_eq!((title.as_str(), *destructive), ("Forget…", true));
+        assert_eq!((question.title.as_str(), question.confirm.as_str(), question.cancel.as_str()), ("Forget What Go To Has Learned?", "Forget", "Cancel"));
     }
 
     #[test]

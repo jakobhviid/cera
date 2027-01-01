@@ -18,6 +18,7 @@ use cera_core::core::OpenAccount;
 use cera_core::filters::sieve::{Actions, Comparator, Condition, Field, Operator, Simple};
 use cera_core::filters::{self, APPLY_WARNING, DEFAULT_FOLDERS, Filter, FilterRefusal, PLAN_LIMIT, SIEVE_TEMPLATE, Target};
 use cera_core::mail::MailError;
+use cera_core::rules::reply::{self, WEEKDAYS, html_as_text, repeat_meaning};
 use cera_core::settings::{AUTO_REPLY_PAID, AUTO_REPLY_PLANS, AutoReply, Repeat, Schedule};
 use cera_core::signatures::{plain_text, to_html};
 use gtk::{gio, glib};
@@ -142,28 +143,6 @@ fn strings(words: &[&str]) -> gtk::StringList {
 }
 
 // Auto-Reply.
-
-/// The days of the week as the form lists them, Monday first, with JavaScript's numbers (Sunday 0).
-const WEEKDAYS: [(u8, &str, &str); 7] = [
-    (1, "Monday", "Mon"),
-    (2, "Tuesday", "Tue"),
-    (3, "Wednesday", "Wed"),
-    (4, "Thursday", "Thu"),
-    (5, "Friday", "Fri"),
-    (6, "Saturday", "Sat"),
-    (0, "Sunday", "Sun"),
-];
-
-/// The web app's line under Duration for each kind (`getDurationDescription`).
-fn repeat_meaning(repeat: Repeat) -> &'static str {
-    match repeat {
-        Repeat::Fixed => "Auto-reply is active from the start time to the end time.",
-        Repeat::Daily => "Auto-reply is always active on the days of the week you select, between the selected hours.",
-        Repeat::Weekly => "Auto-reply is active each week between the selected start and end time.",
-        Repeat::Monthly => "Auto-reply is active each month between the selected start and end time.",
-        Repeat::Permanent => "Auto-reply is active until you turn it off.",
-    }
-}
 
 /// A time of day as two spin buttons, hours and minutes, each shown with two digits.
 struct TimeRow {
@@ -338,32 +317,10 @@ impl ReplyForm {
     }
 }
 
-/// A message with more than lines in it, shown as its text for reading.
-fn html_as_text(html: &str) -> String {
-    let mut out = String::new();
-    let mut inside = false;
-    for character in html.replace("<br>", "\n").replace("</div>", "\n").replace("</p>", "\n").chars() {
-        match character {
-            '<' => inside = true,
-            '>' => inside = false,
-            other if !inside => out.push(other),
-            _ => {}
-        }
-    }
-    out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").trim_end().to_owned()
-}
-
-/// The form for `reply` as it starts: Proton's when it is on or has a schedule to come, else the web app's new one
-/// (fixed, from now to a week on), keeping the message.
+/// The form for `kept` as it starts (`cera_core::rules::reply::form_reply`), this computer's zone for a new one.
 fn form_reply(kept: &AutoReply) -> AutoReply {
-    let now = jiff::Timestamp::now();
-    let ended = kept.repeat == Repeat::Fixed && kept.end_time <= now.as_second();
-    if (!kept.enabled && ended) || kept.zone.is_empty() {
-        let zone = jiff::tz::TimeZone::system().iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned()).unwrap_or_else(|| "UTC".to_owned());
-        AutoReply::new_default(Some(kept), &zone, now)
-    } else {
-        kept.clone()
-    }
+    let zone = jiff::tz::TimeZone::system().iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned()).unwrap_or_else(|| "UTC".to_owned());
+    reply::form_reply(kept, &zone, jiff::Timestamp::now())
 }
 
 fn auto_reply_page(rules: &Rules, row: &adw::ActionRow) {

@@ -30,6 +30,13 @@ pub enum View {
     /// Cera's own settings alone ([`SettingsRow`]), for what follows them outside the window (the style, a list's
     /// density): the file on this computer, nothing from Proton.
     Preferences,
+    /// One of an account's Mail Rules forms, as rows ([`SettingsRow`], answered as [`Rows::Settings`]): `what` is
+    /// `blocked` (Blocked Senders), `signatures`, `signature` (one address's, `id` its Proton ID), `auto-reply`,
+    /// `filters`, `filter` (`id` none for a new one) or `sieve` (`id` none for a new one); `account` Proton's user ID.
+    /// `session` is the app's own number for the form, which every change of its rows names (`rules/<session>/<key>`,
+    /// `cera_core::rules`); the core keeps the form's state until the view closes. Opening it reads the store and, for
+    /// the filters and the auto-reply, Proton once as GNOME's Preferences does.
+    Rules { session: u64, what: String, account: String, id: Option<String> },
     /// The Mail list of a sidebar row, `place` its key ([`PlaceRow::key`]): its messages or conversations as the
     /// store has them, in the place's kept filter and order, and the notes over them ([`MailRow`]). Opening it reads
     /// the store, and asks Proton only for the first page where the store lacks it, as GNOME's list does; more comes
@@ -556,6 +563,19 @@ pub enum Control {
     Note { words: String },
     /// A choice among pictures, each drawn as the app has it: the App Icon's grounds. `selected` is a [`ChoicePicture`]'s key.
     Pictures { options: Vec<ChoicePicture>, selected: String },
+    /// Several lines of text, as typed (a filter's Sieve script, an auto-reply's message, a signature): `mono` in a
+    /// monospaced face; `placeholder` shown while it is empty. A [`Value::Text`] of the whole text.
+    Area { value: String, placeholder: String, mono: bool },
+    /// A day, `value` as `YYYY-MM-DD`: a [`Value::Text`] of the day chosen.
+    Date { value: String },
+    /// A button that opens a menu of acts (a filter's Edit, Move Up, Delete…): each item presses the setting `setting`
+    /// of the item (a [`Value::Press`] of it), asking first where it has a question.
+    Menu { title: String, items: Vec<MenuAct> },
+    /// A time zone, chosen in Go To's zone picker (`cera_core::zone_picker`): `zone` as Proton keeps it (the picker's
+    /// `current`), `words` what the row shows for it ("New York (UTC-05:00)"), `change` the button's words. The picker's
+    /// purpose is `setting:` followed by the row's setting and, where it has one, `|` and the slot's account; what it
+    /// picks comes back as a `Value::Choice` of the zone.
+    Zone { zone: String, words: String, change: String },
 }
 
 /// One picture of a [`Control::Pictures`].
@@ -573,6 +593,21 @@ pub struct ChoicePicture {
 pub struct Choice {
     pub key: String,
     pub title: String,
+}
+
+/// One item of a [`Control::Menu`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuAct {
+    pub title: String,
+    /// The setting a press of this item changes.
+    pub setting: String,
+    /// What the window does itself instead of a press (`open:<what>:<id>`, another form).
+    pub act: Option<String>,
+    pub enabled: bool,
+    pub destructive: bool,
+    pub asks: Option<crate::messages::Question>,
+    /// A line after this one, between the groups of a menu.
+    pub separator: bool,
 }
 
 /// One line of the Contacts window's sidebar, in the order drawn (`cera_core::contacts::sidebar`).
