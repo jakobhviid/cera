@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Print the maintainer's progress tables without changing any files."""
+import json
 import os
 import re
 import subprocess
@@ -166,6 +167,42 @@ def worktrees():
     return found
 
 
+def titles():
+    """The Paseo workspaces' titles by their folder; none when Paseo is not asked (the tests) or does not answer."""
+    if os.environ.get("CERA_WATCH_NO_PASEO"):
+        return {}
+    try:
+        out = subprocess.run(["paseo", "workspace", "ls", "--json"], capture_output=True, text=True, timeout=20).stdout
+        return {w.get("cwd"): w.get("name", "") for w in json.loads(out) if w.get("cwd")}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+# Branches that are never a package's: the main line, the orchestrator's and the PO's own, the register.
+NOT_WORK = re.compile(r"^(develop|main|decisions|orchestrator/.*|po/.*)$")
+
+
+def other_work(trees, shown_ids, names):
+    """Worktrees at work on a branch no table row above names: a package planned outside the wave tables (Meet's MN4,
+    a spike), so the status shows everything that runs. Its ID is the first word of its workspace's task."""
+    rows = []
+    for path, branch in trees:
+        if not branch or NOT_WORK.match(branch) or os.path.realpath(path) == os.path.realpath(MAIN):
+            continue
+        if any(agent_for(i, [(path, branch)]) != "-" for i in shown_ids):
+            continue
+        title = names.get(path, "")
+        match = re.match(r"^\S+ \[([^\]]+)\] (.*)$", title)
+        role, task = (match.group(1), match.group(2)) if match else ("", "")
+        if role in ("spare", "PO"):
+            continue
+        state = "waiting to merge" if role == "merge" else "building"
+        package = task.split(" ", 1)[0] if task else branch
+        what = task.split(" ", 1)[1] if " " in task else (task or branch)
+        rows.append([package, what, state, os.path.basename(path.rstrip(os.sep)), branch])
+    return rows
+
+
 def agent_for(package_id, trees):
     pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(package_id) + r"(?![A-Za-z0-9])", re.I)
     for path, branch in trees:
@@ -184,7 +221,7 @@ def state_and_agent(package_id, row, trees):
     return ("building" if row["building"] or agent != "-" else "planned"), agent
 
 
-def wave_table(wave, rows, merged, trees, old=()):
+def wave_table(wave, rows, merged, trees, old=(), names=None):
     planned_rows = rows.get(wave, {})
     merged_here = {number: value for (w, number), value in merged.items() if w == wave}
     known = set(planned_rows) | set(merged_here)
@@ -233,6 +270,17 @@ def wave_table(wave, rows, merged, trees, old=()):
             lines.append(table_row([
                 row["id"], row["what"], "building", agent_for(row["id"], trees), row["model"] or "-",
             ]))
+    shown = ["W%dP%d" % (wave, n) for n in rows.get(wave, {})] + [row["id"] for row in old]
+    others = other_work(trees, shown, titles() if names is None else names)
+    if others:
+        lines += [
+            "",
+            "Also at work, planned outside the wave tables (%d):" % len(others),
+            "",
+            "| Package | What | State | Agent | Branch |",
+            "|---|---|---|---|---|",
+        ]
+        lines += [table_row(row) for row in others]
     return "\n".join(lines)
 
 

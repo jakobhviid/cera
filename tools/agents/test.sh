@@ -412,6 +412,14 @@ has "progress names the worktree's package building" "| W21P3 | 3 of 3 | Third p
 has "progress lists old names that run" "| FM1b | Old package | building | progress-old | Sonnet, high |"
 ok "progress old packages with a worktree" "$HERE/progress.sh" packages --roadmap "$T/progress-roadmap.md"
 has "progress old package building" "| FM1b | Old package | building | progress-old |"
+# A package planned outside the wave tables (Meet's MN4, say) shows too, by its branch when Paseo gives no title.
+git -C "$T/main" worktree add -q -b linux/mn9-meet-thing "$T/progress-mn9" develop
+ok "progress wave with work outside the tables" "$HERE/progress.sh" wave W21 --roadmap "$T/progress-roadmap.md"
+has "progress names work outside the tables" "Also at work, planned outside the wave tables ("
+has "progress shows its branch and state" "| linux/mn9-meet-thing | linux/mn9-meet-thing | building | progress-mn9 | linux/mn9-meet-thing |"
+hasnt "progress leaves a wave package out of that list" "| W21P3 | W21P3"
+hasnt "progress leaves the orchestrator's own branch out" "orchestrator/"
+git -C "$T/main" worktree remove --force "$T/progress-mn9"
 git -C "$T/main" worktree remove --force "$T/progress-w3"
 git -C "$T/main" worktree remove --force "$T/progress-old"
 ok "progress wave without old names running" "$HERE/progress.sh" wave W21 --roadmap "$T/progress-roadmap.md"
