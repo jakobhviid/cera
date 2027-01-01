@@ -524,6 +524,8 @@ fn mail_menus() -> Vec<MenuRow> {
         help(),
         conversation_toolbar(false),
         conversation_toolbar(true),
+        offered_toolbar(false),
+        offered_toolbar(true),
     ]
 }
 
@@ -541,6 +543,32 @@ fn conversation_toolbar(viewer: bool) -> MenuRow {
     }
     menu(if viewer { "viewer-toolbar" } else { "toolbar" }, "", items)
 }
+
+/// What Customize Toolbar… offers beyond the default (D-0067, docs/design/mac-revamp.md, "Cera Mail"), not a menu
+/// either: `toolbar-offered`, and `viewer-toolbar-offered` (a viewer has no list to step in). Each group is one
+/// toolbar item; a group of two commands is a verb and its opposite (Star and Unstar), the one that applies
+/// being drawn, as the menus leave out the other. The items are the core's commands, so each has its title and key.
+fn offered_toolbar(viewer: bool) -> MenuRow {
+    let mut items = Vec::new();
+    for (at, group) in OFFERED.iter().enumerate() {
+        if viewer && group.iter().any(|name| STEPS.contains(name)) {
+            continue;
+        }
+        if at > 0 && !items.is_empty() {
+            items.push(separator());
+        }
+        items.extend(group.iter().map(|name| command(Table::Mail, name)));
+    }
+    menu(if viewer { "viewer-toolbar-offered" } else { "toolbar-offered" }, "", items)
+}
+
+/// What the toolbar offers besides its default groups, each group one item: Star, Mark as Unread, Move to Spam, Print,
+/// and the steps to the previous and next message.
+const OFFERED: [&[&str]; 6] =
+    [&["star", "unstar"], &["mark-unread", "mark-read"], &["spam", "not-spam"], &["print"], &["previous-message"], &["next-message"]];
+
+/// The offered items that step in the list, which a viewer has none of.
+const STEPS: [&str; 2] = ["previous-message", "next-message"];
 
 /// The conversation toolbar's groups: the answers, the two ways of "done with this", and where it goes.
 const TOOLBAR: [&[&str]; 3] = [&["reply", "reply-all", "forward"], &["archive", "trash"], &["move-to", "label-as", "snooze"]];
@@ -841,5 +869,32 @@ mod tests {
         }
         let view = menus(App::Mail, &[]).into_iter().find(|row| row.key == "view").expect("View");
         assert!(view.items.iter().any(|item| item.command.as_deref() == Some("next-message")), "the steps on their keys in View");
+    }
+
+    #[test]
+    fn customize_toolbar_offers_star_unread_spam_print_and_the_steps_but_a_viewer_has_no_steps() {
+        let names = |key: &str| -> Vec<Vec<String>> {
+            let row = menus(App::Mail, &[]).into_iter().find(|row| row.key == key).expect("the offered row");
+            row.items
+                .split(|item| item.separator)
+                .map(|group| group.iter().filter_map(|item| item.command.clone()).collect())
+                .collect()
+        };
+        let offered = names("toolbar-offered");
+        assert_eq!(offered.len(), 6);
+        assert_eq!(offered[0], ["star", "unstar"]);
+        assert_eq!(offered[1], ["mark-unread", "mark-read"]);
+        assert_eq!(offered[2], ["spam", "not-spam"]);
+        assert_eq!(offered[3], ["print"]);
+        assert_eq!(offered[4], ["previous-message"]);
+        assert_eq!(offered[5], ["next-message"]);
+        let viewer = names("viewer-toolbar-offered");
+        assert_eq!(viewer.len(), 4, "a viewer has no list to step in");
+        // Nothing offered is in the default, and every offered command is a real one with a title.
+        let default = names("toolbar").concat();
+        for command in offered.concat() {
+            assert!(!default.contains(&command));
+            assert!(crate::commands::definition(&command).is_some(), "{command}");
+        }
     }
 }

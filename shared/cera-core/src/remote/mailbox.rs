@@ -688,7 +688,7 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool, favorite
 pub(super) fn selection_over(rows: &[FeedRow], here: Option<Kind>, context: &crate::commands::Context, viewer: bool) -> cera_wire::messages::Selection {
     use cera_wire::views::MenuItem;
     let window = mail_window::Window { viewer, ..mail_window::Window::default() };
-    let menu = if viewer { Vec::new() } else { mail_window::triage_menu(rows, here, context, false, true) };
+    let menu = if viewer { Vec::new() } else { mail_window::mac_row_menu(mail_window::triage_menu(rows, here, context, false, true)) };
     // A verb that turns is on by the way that applies, its other way left out while rows are selected.
     let mut on: Vec<String> = Vec::new();
     let mut hidden: Vec<String> = Vec::new();

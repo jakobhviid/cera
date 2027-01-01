@@ -219,6 +219,37 @@ pub fn triage_menu(rows: &[FeedRow], here: Option<Kind>, context: &Context, view
     parts
 }
 
+/// The Mac's row context menu in the frequent-first order (D-0067, 2027-01-01; docs/design/mac-revamp.md, "Cera Mail"):
+/// the answers, then "done with this" and Snooze, the marks, where it goes, the sender and the spam, the event, and
+/// Delete Forever… last. Apple's Context menus page asks for the frequent first; GNOME's menu keeps the message's one
+/// order ([`crate::one_list::MESSAGE_ACTIONS`]), so this is the Mac's alone. Open in New Window, which the person
+/// mostly does by double click, comes first, as it does in the one order.
+pub const MAC_ROW_MENU: &[&[&str]] = &[
+    &["open-in-window"],
+    &["reply", "reply-all", "forward", "forward-as-attachment"],
+    &["archive", "trash", "snooze", "unsnooze"],
+    &["mark-read", "mark-unread", "star", "unstar"],
+    &["move-to", "label-as"],
+    &["spam", "not-spam", "block-sender", "report-phishing", "unsubscribe"],
+    &["new-event-from-message"],
+    &["delete-forever"],
+];
+
+/// `parts` (the triage menu of a row's context, [`triage_menu`]) regrouped in [`MAC_ROW_MENU`]'s order: the entries that
+/// apply, in its sections; one the order does not name goes in a section of its own at the end.
+pub fn mac_row_menu(parts: Vec<Part>) -> Vec<Part> {
+    let entries: Vec<Entry> = parts.into_iter().filter_map(|part| if let Part::Section(entries) = part { Some(entries) } else { None }).flatten().collect();
+    let mut sections: Vec<Vec<Entry>> = vec![Vec::new(); MAC_ROW_MENU.len() + 1];
+    for entry in entries {
+        let at = MAC_ROW_MENU.iter().position(|group| group.contains(&entry.command)).unwrap_or(MAC_ROW_MENU.len());
+        sections[at].push(entry);
+    }
+    for (at, section) in sections.iter_mut().enumerate().take(MAC_ROW_MENU.len()) {
+        section.sort_by_key(|entry| MAC_ROW_MENU[at].iter().position(|name| *name == entry.command));
+    }
+    sections.into_iter().filter(|section| !section.is_empty()).map(Part::Section).collect()
+}
+
 /// What the list's header says of how much is in the place, under its title (DESIGN.md, "The list", Header): unread
 /// mail where the place counts it, the drafts and the scheduled messages, which count all; none when the count is
 /// nothing.
@@ -646,6 +677,32 @@ mod tests {
         let all: Vec<&str> = first.iter().filter_map(|part| if let Part::Section(entries) = part { Some(entries.iter().map(|entry| entry.command).collect::<Vec<_>>()) } else { None }).flatten().collect();
         assert_eq!(all.first(), Some(&"open-in-window"));
         assert_eq!(all.last(), Some(&"delete-forever"));
+    }
+
+    #[test]
+    fn the_macs_row_menu_puts_the_frequent_first_and_has_snooze() {
+        // A conversation in the Inbox, as Snooze is offered for those only.
+        let context = Context { selected: 1, threads: true, place: Some(Kind::Inbox), ..Context::default() };
+        let mut row = feed("a", false, false);
+        row.row.conversation = true;
+        let rows = [row];
+        let parts = mac_row_menu(triage_menu(&rows, Some(Kind::Inbox), &context, false, true));
+        let sections: Vec<Vec<&str>> = parts
+            .iter()
+            .filter_map(|part| if let Part::Section(entries) = part { Some(entries.iter().map(|entry| entry.command).collect()) } else { None })
+            .collect();
+        let flat: Vec<&str> = sections.concat();
+        let at = |name: &str| flat.iter().position(|candidate| *candidate == name).unwrap_or_else(|| panic!("{name} in {flat:?}"));
+        // Reply, Reply All, Forward, Forward as Attachment; Archive, Trash, Snooze; Mark as Unread, Star; Move To,
+        // Label As; Move to Spam, Block Sender, Report Phishing; New Event from Message.
+        let expected = ["reply", "reply-all", "forward", "forward-as-attachment", "archive", "trash", "snooze", "mark-unread", "star", "move-to", "label-as", "spam", "block-sender", "report-phishing", "new-event-from-message"];
+        let positions: Vec<usize> = expected.iter().map(|name| at(name)).collect();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{flat:?}");
+        assert!(sections.iter().all(|section| !section.is_empty()));
+        // No menu bar's tools in a row's menu, and none of the entries is lost by the regrouping.
+        let before = triage_menu(&rows, Some(Kind::Inbox), &context, false, true);
+        let count = |parts: &[Part]| parts.iter().map(|part| if let Part::Section(entries) = part { entries.len() } else { 0 }).sum::<usize>();
+        assert_eq!(count(&before), count(&parts));
     }
 
     #[test]

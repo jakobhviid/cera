@@ -10,9 +10,9 @@ import CeraClientBridge
 import SwiftUI
 
 /// The field, in the window's toolbar.
-struct SearchToolbarItem: ToolbarContent {
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .automatic) { SearchFieldView(model: FindModel.shared) }
+struct SearchToolbarItem: CustomizableToolbarContent {
+    var body: some CustomizableToolbarContent {
+        ToolbarItem(id: "cera.mail.search", placement: .automatic, showsByDefault: true) { SearchFieldView(model: FindModel.shared) }
     }
 }
 

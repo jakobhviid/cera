@@ -94,8 +94,11 @@ final class ClientModel {
     /// ⌘, opened it once and not again).
     func showSettings() {
         NSApp.activate()
+        // Asked from Go To over another app's window (Go To from anywhere), the activation may not be granted: the
+        // window is put in front of the other app's all the same, as a composer is (`Composers.comeForward`).
         if let shown = Self.settingsWindow, shown.isVisible {
             shown.makeKeyAndOrderFront(nil)
+            shown.orderFrontRegardless()
             return
         }
         openSettings?()
@@ -104,6 +107,7 @@ final class ClientModel {
                 NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
             }
             Self.settingsWindow?.makeKeyAndOrderFront(nil)
+            Self.settingsWindow?.orderFrontRegardless()
         }
     }
 

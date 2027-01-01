@@ -452,25 +452,21 @@ final class ConversationModel {
         ClientModel.shared.show(.calendar, route: .newEventFromMessage(account: card.account, id: card.id))
     }
 
-    /// Reply, Reply All or Forward of `card` in the conversation's reply (10C), or Forward as Attachment in a window of
-    /// its own (a new message with `card` attached); false for any other command, and for Reply All where no one else
-    /// is on it.
+    /// Reply, Reply All, Forward or Forward as Attachment of `card` in the conversation's reply (10C; D-0067: Forward as
+    /// Attachment opens as Forward does, in the conversation, or in a window where Reply in a New Window is on); false
+    /// for any other command, and for Reply All where no one else is on it.
     @discardableResult
     func answer(_ command: String, to card: MessageCard) -> Bool {
         guard Self.answers.contains(command), !card.draft, command != "reply-all" || card.replyAllOff == nil else {
             return false
         }
-        if command == Self.forwardAsAttachment {
-            Composers.shared.open(.reply(account: card.account, id: card.id, how: command))
-        } else {
-            Composers.shared.reply(command, account: card.account, id: card.id, in: self)
-        }
+        Composers.shared.reply(command, account: card.account, id: card.id, in: self)
         return true
     }
 
     /// The conversation's own answers, on its message with focus, else its newest (GNOME's header bar's Reply).
     static let answers = ["reply", "reply-all", "forward", forwardAsAttachment]
-    /// Forward as Attachment, which opens a new message in a window rather than the conversation's reply.
+    /// Forward as Attachment: a new message with the message attached, opened as Forward is.
     static let forwardAsAttachment = "forward-as-attachment"
 
     /// Whether the conversation's newest message takes `command` (one of [`answers`]).

@@ -279,9 +279,7 @@ final class Composers {
             return true
         }
         guard let answered = replying(command) else { return false }
-        if command == ConversationModel.forwardAsAttachment {
-            open(.reply(account: answered.account, id: answered.id, how: command))
-        } else if let shown = MailWindows.front?.conversation {
+        if let shown = MailWindows.front?.conversation {
             reply(command, account: answered.account, id: answered.id, in: shown)
         } else {
             open(.reply(account: answered.account, id: answered.id, how: command))

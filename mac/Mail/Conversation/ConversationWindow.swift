@@ -1,36 +1,62 @@
 // The conversation's toolbar, and a conversation in a window of its own (docs/design/mac.md, 3.1; Open in New Window,
 // Return or a double click on a row). The toolbar's groups and their order are the core's (`mac_menus`, its
 // `toolbar` row): Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze, each dimmed until its command
-// is served or as the list's selection says; the arrows step to the previous and the next message of the list (a
-// viewer's own row leaves them out). The answers open a composer on the conversation's newest message.
+// is served or as the list's selection says. The toolbar is customizable (View, Customize Toolbar…, D-0067): the three
+// groups are its default, and the core offers Star, Mark as Unread, Move to Spam, Print and the steps to the previous
+// and next message of the list (a viewer has no steps). The answers open a composer on the conversation's newest message.
 #if CERA_MAIL
 import CeraClientBridge
 import SwiftUI
 
-struct ConversationToolbar: ToolbarContent {
+struct ConversationToolbar: CustomizableToolbarContent {
     let model: ClientModel
     /// In a conversation's own window: its commands act on its row, not on the list's selection.
     var viewer: ConversationModel?
 
-    var body: some ToolbarContent {
-        // A viewer has no list to step in: the core's `viewer-toolbar` row leaves the stepping arrows out.
-        let items = model.menus[viewer == nil ? "toolbar" : "viewer-toolbar"]?.items ?? []
+    var body: some CustomizableToolbarContent {
+        // A viewer has no list to step in: the core's `viewer-toolbar` rows leave the stepping arrows out.
+        let row = viewer == nil ? "toolbar" : "viewer-toolbar"
+        let defaults = groups(model.menus[row]?.items ?? [])
+        // What Customize Toolbar… offers besides (D-0067), the core's too: each group one item, a group of two a verb
+        // and its opposite.
+        let offered = groups(model.menus[row + "-offered"]?.items ?? [])
         // At the toolbar's trailing end, beside the search field, as Mail has them (the primary action's place is the
         // leading edge on the Mac); each group a capsule of its own (HIG, Toolbars: three at most).
         ToolbarSpacer(.flexible)
-        ForEach(Array(groups(items).enumerated()), id: \.offset) { at, group in
-            if at > 0 { ToolbarSpacer(.fixed) }
-            ToolbarItemGroup(placement: .automatic) {
-                ForEach(group, id: \.title) { item in
-                    let stands = viewer.map { $0.standing(item) } ?? MenuServing.stands?(item)
-                    Button { choose(item) } label: {
-                        Label(item.title, systemImage: Self.symbol(item.command))
-                    }
-                    .help(item.title)
-                    .disabled(!(stands?.enabled ?? item.served))
-                }
+        ForEach(Array(defaults.enumerated()), id: \.offset) { at, group in
+            ToolbarItem(id: Self.identifier(group), placement: .automatic, showsByDefault: true) {
+                ToolbarCommand(group: group, viewer: viewer)
+            }
+            if at < defaults.count - 1 { ToolbarSpacer(.fixed) }
+        }
+        ForEach(Array(offered.enumerated()), id: \.offset) { _, group in
+            ToolbarItem(id: Self.identifier(group), placement: .automatic, showsByDefault: false) {
+                ToolbarCommand(group: group, viewer: viewer)
             }
         }
+    }
+
+    /// A group's item keeps the name of its first command, so a person's arrangement outlives a change of words.
+    fileprivate static func identifier(_ group: [MenuItem]) -> String { "cera.mail.\(group.first?.command ?? "item")" }
+}
+
+/// One toolbar item: the core's command, or of a verb and its opposite the one that applies, dimmed until the core has
+/// said or as the selection says.
+private struct ToolbarCommand: View {
+    let group: [MenuItem]
+    let viewer: ConversationModel?
+
+    var body: some View {
+        let standing: [(item: MenuItem, stands: (shown: Bool, enabled: Bool)?)] = group.map { item in
+            (item, viewer.map { $0.standing(item) } ?? MenuServing.stands?(item))
+        }
+        // The one that applies; the first, dimmed, where none is shown yet.
+        let chosen = standing.first { $0.stands?.shown != false } ?? standing[0]
+        Button { choose(chosen.item) } label: {
+            Label(chosen.item.title, systemImage: Self.symbol(chosen.item.command))
+        }
+        .help(chosen.item.title)
+        .disabled(!(chosen.stands?.enabled ?? chosen.item.served))
     }
 
     private func choose(_ item: MenuItem) {
@@ -41,6 +67,8 @@ struct ConversationToolbar: ToolbarContent {
         guard let command = item.command else { return }
         if ConversationModel.answers.contains(command) {
             if let target = viewer.replyTarget { viewer.answer(command, to: target) }
+        } else if ConversationCommands.choose(command) {
+            // The viewer's own: its tools (Print), or a command on its row.
         } else if item.served {
             viewer.run(command, onRow: viewer.key)
         }
@@ -57,6 +85,13 @@ struct ConversationToolbar: ToolbarContent {
         case "move-to": "folder"
         case "label-as": "tag"
         case "snooze": "clock"
+        case "star": "star"
+        case "unstar": "star.slash"
+        case "mark-unread": "envelope.badge"
+        case "mark-read": "envelope.open"
+        case "spam": "xmark.bin"
+        case "not-spam": "arrow.uturn.backward"
+        case "print": "printer"
         case "previous-message": "chevron.up"
         case "next-message": "chevron.down"
         default: "questionmark"
@@ -78,7 +113,7 @@ struct ConversationWindow: View {
         ConversationView(model: model)
             .frame(minWidth: 480, minHeight: 360)
             .navigationTitle(model.head?.title ?? "")
-            .toolbar { ConversationToolbar(model: ClientModel.shared, viewer: model) }
+            .toolbar(id: "cera.mail.viewer") { ConversationToolbar(model: ClientModel.shared, viewer: model) }
             .onAppear { model.start() }
             .onDisappear {
                 model.stop()
