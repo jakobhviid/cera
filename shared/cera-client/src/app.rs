@@ -726,6 +726,7 @@ pub struct PlaceRow {
     pub spoken: Option<String>,
     pub tip: Option<String>,
     pub favorite: Option<u8>,
+    pub open: Option<bool>,
     pub route: Option<Route>,
 }
 

@@ -1,6 +1,5 @@
 // What the person can do to Mail's sidebar rows (docs/design/mac.md, 3.1; DESIGN.md, "The sidebar", "Context menus"):
-// a row's menu (Mark All as Read, New Subfolder…, Rename…, Move to Folder…, Colour, Delete…, Empty…, Add to
-// Favorites), the dialogs a name and a parent folder are asked in, the question a destroying act asks first, and the
+// a row's menu (Mark All as Read, New Subfolder…, Rename…, Move to Folder…, Colour, Delete…, Empty…, Pin, Hide from Sidebar), the dialogs a name and a parent folder are asked in, the question a destroying act asks first, and the
 // line at the sidebar's foot that says what was done, with Undo. Every entry, word, order, check, question and result
 // is the core's (`cera_core::place_menus`, `remote::places`): this model asks, draws what the core answers and sends
 // the choice back; nothing in Swift decides.
@@ -365,6 +364,28 @@ struct PlaceMenuCatcher: NSViewRepresentable {
             guard let menu = build?() else { return false }
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height), in: self)
             return true
+        }
+    }
+}
+
+/// Whether a place is being dragged, for the sidebar to show Pinned as a target while none is pinned. SwiftUI says when
+/// a drag begins but not when it ends, so the drag is over once no mouse button is held.
+@MainActor
+@Observable
+final class PlaceDragging {
+    static let shared = PlaceDragging()
+    private(set) var active = false
+    private var watching: Task<Void, Never>?
+
+    func begin() {
+        active = true
+        watching?.cancel()
+        watching = Task { @MainActor in
+            // A moment for the drag to take hold, then until the button is let go.
+            try? await Task.sleep(for: .milliseconds(300))
+            while !Task.isCancelled, NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            guard !Task.isCancelled else { return }
+            active = false
         }
     }
 }

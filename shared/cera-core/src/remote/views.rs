@@ -440,6 +440,7 @@ pub(super) fn sidebar_rows(rows: Vec<PlaceRow>, favorites: &crate::favorites::Fa
             key: crate::favorites::MORE.to_owned(),
             kind: crate::favorites::MORE.to_owned(),
             name: crate::favorites::more_title(open).to_owned(),
+            open: Some(open),
             ..PlaceRow::default()
         });
         if open {
@@ -804,11 +805,11 @@ mod tests {
         assert!(kept.hide("all:sent"));
         let closed = sidebar_rows(place_rows(&[account("u1", "Work", 3)]), &kept, None);
         assert_eq!(kinds(&closed)[..3], ["inbox", "more", "favorites"]);
-        assert_eq!(closed[1].name, "More");
+        assert_eq!((closed[1].name.as_str(), closed[1].open), ("More", Some(false)));
         kept.set_more(true);
         let open = sidebar_rows(place_rows(&[account("u1", "Work", 3)]), &kept, None);
         assert_eq!(kinds(&open)[..4], ["inbox", "more", "sent", "favorites"]);
-        assert_eq!((open[1].name.as_str(), open[2].parent.as_deref()), ("Less", None), "flat, in place, at the top level");
+        assert_eq!((open[1].name.as_str(), open[1].open, open[2].parent.as_deref()), ("Less", Some(true), None), "flat, in place, at the top level");
 
         // Two accounts: a hidden place takes its account rows with it; an account's own Inbox pins under its name.
         let two = [account("u1", "Work", 3), account("u2", "Private", 4)];

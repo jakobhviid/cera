@@ -203,8 +203,9 @@ made; its layout on macOS 26 and 27 is the one the pages above describe (Toolbar
   **three groups**: Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze. The steps to the previous and
   next message leave the toolbar: they stay in the View menu on their keys, as Mail has them. Trailing: the search
   field in the system's capsule shape, then the person inspector's button.
-- **The sidebar in sections,** as Mail's: **Favorites**; **Mailboxes**, the merged places under a heading of their own
-  (the core's word); then each account a section **headed by its label** (text, collapsible, the account's problem
+- **The sidebar in sections,** as Mail's: the merged places with no heading (those the person hid folded under a **More**
+  row at their end, which reads **Less** while open, D-0071); **Pinned** after them while something is pinned (and as the
+  target of a drag of a place while none is); then each account a section **headed by its label** (text, collapsible, the account's problem
   beside it), its folders and labels under it, folders opening by their disclosure. A closed folder or section opens
   after a second of a drag held over it (spring-loading, the Drag and drop page). The icons keep the accent colour; a
   folder's or label's colour stays, being the person's.

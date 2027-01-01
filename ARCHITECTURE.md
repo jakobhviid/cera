@@ -4078,16 +4078,19 @@ and drag and drop between the apps and out to others.
   number. Mark All as Read is also pushed on the core's ⌘Z undos. A colour chosen on an account with folder colours
   off turns them on and answers an Undo that turns them off (`PlaceAct::FolderColoursOff`), as GNOME's toast does.
   Menu titles are spelled for the Mac (`place_menus::spelled`: "Color", "Favorites") where the core words them.
-  *Favorites* are a file of the person's on this computer (`favorites.json` in Cera's data folder, `cera_core::
-  favorites`: the places pinned, in order; no state of an account's, no Proton), served in `View::Places` as a
-  "favorites" section row and one `favorite:<key>` row per pinned place that still exists, each carrying its own
+  *Pinned and More* (D-0071, replacing Favorites on top) are a file of the person's on this computer (`favorites.json` in
+  Cera's data folder, `cera_core::favorites`: the folders, labels and an account's own places pinned, in order, and the
+  merged places hidden under More; whether More is open is the apps' view while they run, `PlaceAct::More`; no state of
+  an account's, no Proton). `View::Places` is in the sidebar's order: the merged places, a `more` row (`PlaceRow::open`,
+  its words More or Less) and the hidden places after it while open, a "favorites" heading row (drawn by an app only while
+  something is pinned, or while a place is dragged, its `tip` being the hint), one `favorite:<key>` row per pinned place that still exists, each carrying its own
   number (`PlaceRow::favorite`, 1 to 9) and the place it opens (`opens`); the first nine are on ⌘1 to ⌘9, the
-  commands `go-to-favorite-1` to `-9` (applying while that many are listed). GNOME (GF) is in the core's process and reads the same rule through `cera_core::favorites` (one shared `Favorites` per app, saved on each change, its watchers told), keying pins as the core does (`merged_key`, `account_key`, `place_key`); a Favorite row selects its place, so the list, shapes and search follow the place. A Favorite's row menu has Move Up and Move Down (`place_menus::Target::among`, `Favorites::step`): the core's menu maps them to `PlaceAct::FavoriteAt`, so the Mac has them with no wire or Swift change. Move to… lists the Favorites first (`pickers::favorites_first`). Pinning, reordering and moving read the store and ask Proton nothing (`requests.rs`, `gnomes_sidebar_favorites_again_ask_nothing`). The *Next event row* rides the same
+  commands `go-to-favorite-1` to `-9` (applying while that many are listed). GNOME (GF) is in the core's process and reads the same rule through `cera_core::favorites` (one shared `Favorites` per app, saved on each change, its watchers told), keying pins as the core does (`merged_key`, `account_key`, `place_key`); a Favorite row selects its place, so the list, shapes and search follow the place. A Favorite's row menu has Move Up and Move Down (`place_menus::Target::among`, `Favorites::step`): the core's menu maps them to `PlaceAct::FavoriteAt`, so the Mac has them with no wire or Swift change. Hide from Sidebar and Show in Sidebar are `PlaceAct::Hide` and `Show` (`Favorites::hide`), asking Proton nothing either; the command ids keep "favorite" (`go-to-favorite-1`, `move-to-favorite-1`), which keymaps hold, and are worded Go to Pinned and Move to Pinned. Move to… lists the Favorites first (`pickers::favorites_first`). Pinning, reordering and moving read the store and ask Proton nothing (`requests.rs`, `gnomes_sidebar_favorites_again_ask_nothing`). The *Next event row* rides the same
   view as its last row (`PlaceRow::route`, `detail`, `spoken`, `tip`), made from the menu bar item's store-only
   summary, so it changes when that does. An account's problem mark needs no message: the Mac reads `AccountRow`'s
   notice. Every read here is the store's and asks Proton nothing; each act asks what GNOME's choice asks, once
   (`guard.rs`, `the_mac_sidebars_rows_and_menus_ask_nothing_and_each_act_asks_once`). Flatpak impact: the favorites
-  file is in Cera's own data folder; none otherwise.
+  file (pinned and hidden) is in Cera's own data folder; none otherwise.
 - **The core's page** (`FromCore::Holding`): while the core is not open, every app is sent one page as it connects,
   in its window's place: a title where it has one, the words and the offers. A held start's ("Cera stopped three times
   in ten minutes and is holding back.", Try Again and Copy Troubleshooting Information) and the Keychain's trouble

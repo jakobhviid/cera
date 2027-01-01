@@ -4,8 +4,8 @@ The full key set for Cera's three windows on GNOME (also run on KDE Plasma) and 
 2026-12-26 and adopted by DESIGN.md ("Keyboard shortcuts"), which keeps the principles and points here. A key that
 changes changes here, with its reason; "unverified" keys are checked on the lab VMs before the menus are built. It follows the maintainer's rules: triage by keyboard first, no
 single-letter keys, ⌘K or Ctrl+K for Go To, ⇧⌘K or Ctrl+Shift+K for its message mode, ⇧⌘M or Ctrl+Shift+M for
-Move to…, Apple's apps on the Mac, GNOME's keys and apps on GNOME, the Mac's side when unsure. **Favorites stay**
-(maintainer, 2026-12-26): ⌘1 to ⌘9 and Ctrl+1 to Ctrl+9 go to the pinned places only, a view kept on this computer.
+Move to…, Apple's apps on the Mac, GNOME's keys and apps on GNOME, the Mac's side when unsure. **The pinned rows stay**
+(maintainer, 2026-12-26; worded Pinned since D-0071, 2027-01-01): ⌘1 to ⌘9 and Ctrl+1 to Ctrl+9 go to the pinned rows only, a view kept on this computer.
 
 Keys are written ⌘ ⇧ ⌥ ⌃ on the Mac and Ctrl, Shift, Alt on GNOME. Sources are at the end.
 
@@ -24,7 +24,7 @@ Keys are written ⌘ ⇧ ⌥ ⌃ on the Mac and Ctrl, Shift, Alt on GNOME. Sourc
 5. **Places in a window: Alt+1 to Alt+4 on GNOME, ⌃1 to ⌃4 on the Mac** (Vox Nubis): 1 the sidebar, 2 the list or
    grid, 3 the item (message, event, card), 4 the reply being written. **Stepping: Alt+arrows on GNOME** (GNOME's
    navigation keys), Vox Nubis's keys on the Mac.
-6. **Keys follow the window.** ⌘N is New Message, New Event or New Contact; ⌘1 is a Favorite in Mail and Day in
+6. **Keys follow the window.** ⌘N is New Message, New Event or New Contact; ⌘1 is a pinned row in Mail and Day in
    Calendar, as Apple's own apps split them.
 7. **Text first.** While a text view or field has the focus its editing keys win (⌘K adds a link, Ctrl+B is bold);
    Escape gives the focus back and the window's key works again.
@@ -126,8 +126,8 @@ means no key on purpose.
 | Empty Spam… | Ctrl+Alt+J | ⌥⌘J | Mail's Erase Junk; GNOME the Mac's; asks first (Empty Trash… has no key, its menu item only) | Mac verified; GNOME built (the menu on the VM, 2026-12-27) |
 | Move to Trash | Delete, BackSpace | ⌫, ⌘⌫ | Geary; Finder's ⌘⌫ | GNOME verified |
 | Delete Forever… | Shift+Delete | ⌥⌘⌫ | Geary; Finder's Delete Immediately; asks first | GNOME verified |
-| Favorite 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 | Mail's Go to Favorite Mailbox | Mac verified (test VM 2, 2026-12-31: ⌘1 and ⌘2 opened the first and second Favorite); GNOME verified (VM, 2027-01-01: Ctrl+1, Ctrl+2 and Ctrl+3) |
-| Move to Favorite 1 to 9 | none (Move to… lists them first) | ⌃⌘1 to ⌃⌘9 | Mail; on GNOME Ctrl+Shift+digit types a symbol on most layouts | the Mac (MB2): in the Message menu and Go To, built; the key pressed on a test VM: see the parity row; GNOME has no key: Go To's rows and Move to…, which lists the Favorites first |
+| Pinned 1 to 9 (Go to Pinned 1 to 9; command ids `go-to-favorite-N`) | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 | Mail's Go to Favorite Mailbox | Mac verified (test VM 2, 2026-12-31: ⌘1 and ⌘2 opened the first and second pinned row); GNOME verified (VM, 2027-01-01: Ctrl+1, Ctrl+2 and Ctrl+3) |
+| Move to Pinned 1 to 9 (command ids `move-to-favorite-N`) | none (Move to… lists them first) | ⌃⌘1 to ⌃⌘9 | Mail; on GNOME Ctrl+Shift+digit types a symbol on most layouts | the Mac (MB2): in the Message menu and Go To, built; the key pressed on a test VM: see the parity row; GNOME has no key: Go To's rows and Move to…, which lists the pinned rows first |
 | List filter on or off | Ctrl+L | ⌘L | Mail; GNOME the Mac's | GNOME verified (on the VM, 2026-12-26); the Mac (MB): Filter and Sort… in the View menu with the key, popping the header button's menu, seen on test VM 2 (2026-12-31), the key itself not pressed |
 | New Folder… (New Label… has no key) | Ctrl+Shift+N | none | the container rule; Mail's ⇧⌘N gets mail | GNOME built (Go To and the header's button on the VM, 2026-12-27); key unverified |
 | Drop on a place as a copy (onto a folder refused: "Proton keeps a message in one folder; use a label") | Ctrl held at the drop | ⌥ | Files and Mutter; Apple's HIG (`docs/design/drag-and-drop.md`, rule 2) | GNOME built (2026-12-28; tested in the core, not tried on the VM) |
@@ -366,7 +366,7 @@ Plasma's sources, and Apple's pages; links at the end.
 
 ## 5. Changes from DESIGN.md's current table
 
-1. **Favorites:** ⌘1 to ⌘9 and Ctrl+1 to Ctrl+9 are Favorites only (maintainer, 2026-12-26); no other variant.
+1. **Pinned rows:** ⌘1 to ⌘9 and Ctrl+1 to Ctrl+9 are the pinned rows only (maintainer, 2026-12-26; Favorites then, renamed Pinned with D-0071); no other variant.
 2. **Mac areas ⌃1 to ⌃4** instead of the system's Tab alone: Vox Nubis's keys, so the family agrees.
 3. **GNOME Forward Ctrl+L → Ctrl+Shift+F:** the Mac's ⇧⌘F; frees Ctrl+L for the list filter, as Mail's ⌘L.
 4. **GNOME search:** Find in Message Ctrl+Shift+F → Ctrl+F (Geary's, the Mac's ⌘F); Search Mail Ctrl+F →

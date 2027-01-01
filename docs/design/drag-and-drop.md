@@ -60,15 +60,15 @@ Facts and their sources are in section 12; anything not read there is marked unv
 
 | Drag | Does | Modifiers | Refused when, and why | Key or menu |
 |---|---|---|---|---|
-| Messages onto a folder (own account) | Moves | ⌥, Ctrl: refused ("Proton keeps a message in one folder; use a label") | Mixed accounts in the selection; Drafts, Sent, Scheduled, All Mail as targets | Move to… ⇧⌘M, Ctrl+Shift+M; Move to Favorite ⌃⌘1 to 9 |
+| Messages onto a folder (own account) | Moves | ⌥, Ctrl: refused ("Proton keeps a message in one folder; use a label") | Mixed accounts in the selection; Drafts, Sent, Scheduled, All Mail as targets | Move to… ⇧⌘M, Ctrl+Shift+M; Move to Pinned ⌃⌘1 to 9 |
 | Messages onto Inbox, Archive, Spam, Trash | Moves there (Archive, Move to Spam, Move to Trash) | none | As above | Archive ⌃⌘A, Ctrl+E; Spam ⇧⌘J, Ctrl+J; Trash ⌫, Delete |
 | Messages onto a label | Adds the label, keeps the others (Mimestream's rule) | ⌘, Shift while a label is shown: moves the label (removes the shown one) | Already labelled: no highlight | Label As… ⌃⌘L, Ctrl+B |
 | Messages onto Starred | Stars them (Proton's Starred is a label) | none | | Star ⇧⌘L, Ctrl+D |
 | Messages onto Snoozed | Refused: a snooze needs a time | | Always, "Use Snooze… (⌃⌘H, Ctrl+H)" | Snooze… |
 | Messages onto another account's folder or label | Refused now; a copy (import) once the SDK has Proton's import (question 1) | ⌘, Shift: refused (never a move) | "Proton can't move mail between accounts" | Copy to Account ▸ *new*, when import exists |
-| A place, folder or label into Favorites | Pins it at the insertion line | none | Already pinned: the line moves it | Add to Favorites (context menu, Go To) |
-| A Favorite within Favorites | Reorders | none | | Move Up, Move Down (context menu) |
-| A Favorite dragged out of the sidebar | Nothing: it slides back | | | Remove from Favorites |
+| A folder, label or an account's own place into Pinned | Pins it at the insertion line (Pinned shows for the drag, as the target, while none is pinned) | none | A merged place (always shown); already pinned: the line moves it | Pin (context menu, Go To) |
+| A pinned row within Pinned | Reorders | none | | Move Up, Move Down (context menu) |
+| A pinned row dragged out of the sidebar | Nothing: it slides back | | | Unpin |
 | A folder onto a folder | Nests it there, at Proton | none | Another account; onto itself or its child; deeper than Proton allows (unverified depth) | Move Folder to… *new* (the picker) |
 | A folder or label between rows | Reorders at Proton ("Saved in your Proton account") | none | Into the other kind's section | Move Up, Move Down |
 | A row onto Trash (folder, label) | Refused: deleting asks | | Always, "Use Delete…" | Delete… |
@@ -98,7 +98,7 @@ Facts and their sources are in section 12; anything not read there is marked unv
   between rows: the top or bottom quarter of a folder's row (half of a label's) puts it before or after, the middle
   nests it, an account's heading puts it at the top level, last; Proton's order is the web app's request
   (`PUT core/v4/labels/order`, the folders' parent with them), the SDK having none (ARCHITECTURE.md, "Using the
-  SDK"). Favorites are built on GNOME (GF: a place dragged up pins it at the line, a Favorite dragged within them reorders, local). Not yet: a message's head dragged onto a place, the drag image's "1
+  SDK"). Pinned is built on GNOME (GF, reshaped with D-0071: a folder, label or account's own place dragged into it pins it at the line, a pinned row dragged within them reorders, local; a drag held over More opens it). Not yet: a message's head dragged onto a place, the drag image's "1
   Conversation (4 Messages)" (the card says the subject and the count of rows).
 
 ## 3. The composer
@@ -413,7 +413,7 @@ VoiceOver vo14056); proton.me/support/attaching-multiple-documents-to-a-message;
 | Drag images with a count | Partly | Designed | on purpose: a `GtkDragIcon` card; the system's stack and badge |
 | Message onto another account: refused, a copy once import exists | Built | Designed | |
 | Cards and events onto another account: copied, never moved | Built | Designed | not yet: the Mac (M3). Built on GNOME 2026-12-28: events onto a calendar in the sidebar, cards onto an account's heading or group |
-| Folders nested and reordered by drag, Favorites by drag | Partly | Designed | Favorites by drag built on GNOME (GF) and the Mac (MB2) |
+| Folders nested and reordered by drag, Pinned by drag | Partly | Designed | Pinned by drag built on GNOME (GF) and the Mac (MB2) |
 | Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); built on GNOME with the token menu's Move to (2026-12-27) |
 | Message into a composer attached as `.eml`; event as details and `.ics` | Built | Designed | not yet: the Mac (M3) |
 | Calendar spring-loading over the views, ‹ ›, mini month, edges | Built | Designed | not yet: the Mac (M3) |

@@ -411,6 +411,10 @@ pub struct PlaceRow {
     /// The number of the key that goes to the row, 1 to 9 (a pinned row on ⌘1 to ⌘9, `cera_core::favorites`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favorite: Option<u8>,
+    /// On the More row: whether the places the person hid show now (it then reads Less); choosing it sends the opposite
+    /// (`PlaceAct::More`). None on every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
     /// Where the row goes where it opens another app's window instead of a list (the Next event row: the event in Cera
     /// Calendar).
     #[serde(default, skip_serializing_if = "Option::is_none")]

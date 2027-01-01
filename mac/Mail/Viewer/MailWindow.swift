@@ -117,53 +117,69 @@ struct MailWindow: View {
     }
 }
 
-/// The sidebar in Mail's sections (docs/design/mac-revamp.md, "Cera Mail"): Favorites; Mailboxes, the merged places
-/// under the core's heading; then each account a section headed by its label, its folders and labels under it, a folder
-/// opening by its disclosure. Every row, its count and its context menu are the core's; an account's problem beside its
+/// The sidebar in the order the core gives (DESIGN.md, "The sidebar"; docs/design/mac-revamp.md, "Cera Mail"): the merged
+/// places with no heading, the places the person hid folded under a More row at their end (it reads Less while open);
+/// Pinned, drawn while something is pinned and during a drag of a place; then each account a section headed by its
+/// label, its folders and labels under it, a folder opening by its disclosure. Every row, its count and its context menu are the core's; an account's problem beside its
 /// name; an account Proton signed out, with Sign In…; at its foot what the last act did, the window's one notice and the
 /// Next event row. A closed folder or section opens after a moment of Mail's rows held over it (spring-loading).
 private struct Sidebar: View {
     let mail: MailModel
     let accounts: [AccountRow]
     @State private var actions = PlaceActions.shared
+    @State private var dragging = PlaceDragging.shared
     /// Which sections and folders are open, by key: a section open until closed, a folder closed until opened.
     @State private var open: [String: Bool] = [:]
 
     var body: some View {
         // While results show, the highlight is the search's scope: none for All Mailboxes.
         List(selection: Binding<String?>(get: { mail.searching.map(\.highlight) ?? mail.place }, set: { choose($0) })) {
-            // Favorites, a section of its own that shows open.
-            if let heading = mail.places.first(where: { $0.kind == favorites }) {
-                let pinned = mail.places.filter { $0.parent == favorites }
-                Section {
-                    ForEach(Array(pinned.enumerated()), id: \.element.key) { at, row in
-                        PlaceLine(place: row, problem: nil, actions: actions)
-                            .tag(row.key)
-                            // A place dragged onto the upper half pins above it, onto the lower half below it; a
-                            // favorite dragged the same way is reordered: the core's one rule (`Favorites::place_at`),
-                            // local, asking Proton nothing.
-                            .modifier(FavoriteDrop(index: at) { key, index in
-                                actions.perform(.favoriteAt(at: UInt32(index)), on: key)
-                            })
-                    }
-                } header: {
-                    Text(heading.name)
-                        .help(heading.tip ?? "")
-                        // The heading is a place to drop on too: the first where none is pinned yet.
-                        .onDrop(of: [PlaceDrag.type], isTargeted: nil) { providers in
-                            pin(providers, at: 0)
-                            return true
-                        }
-                }
-            }
-            // The merged places, under the core's heading.
+            // The merged places, with no heading: the core's rows in its order, More folding the hidden ones.
             let tree = PlaceNode.tree(mail.places.filter(listed))
             let merged = tree.filter { $0.place.kind != "account" }
             if !merged.isEmpty {
                 Section {
-                    ForEach(merged) { node in PlaceTree(node: node, open: $open, actions: actions, spring: spring) }
-                } header: {
-                    if let heading = mail.places.first(where: { $0.kind == mailboxes }) { Text(heading.name) }
+                    ForEach(merged) { node in
+                        if node.place.kind == more {
+                            MoreLine(place: node.place, actions: actions)
+                        } else {
+                            PlaceTree(node: node, open: $open, actions: actions, spring: spring)
+                        }
+                    }
+                }
+            }
+            // Pinned, after them: drawn while something is pinned, and while a place is dragged, when it is also the
+            // target that pins the first (the core's heading carries its hint then).
+            if let heading = mail.places.first(where: { $0.kind == favorites }) {
+                let pinned = mail.places.filter { $0.parent == favorites }
+                if !pinned.isEmpty || dragging.active {
+                    Section {
+                        ForEach(Array(pinned.enumerated()), id: \.element.key) { at, row in
+                            PlaceLine(place: row, problem: nil, actions: actions)
+                                .tag(row.key)
+                                // A place dragged onto the upper half pins above it, onto the lower half below it; a
+                                // pinned row dragged the same way is reordered: the core's one rule
+                                // (`Favorites::place_at`), local, asking Proton nothing.
+                                .modifier(FavoriteDrop(index: at) { key, index in
+                                    actions.perform(.favoriteAt(at: UInt32(index)), on: key)
+                                })
+                        }
+                        if pinned.isEmpty, let hint = heading.tip {
+                            Text(hint)
+                                .foregroundStyle(.secondary)
+                                .onDrop(of: [PlaceDrag.type], isTargeted: nil) { providers in
+                                    pin(providers, at: 0)
+                                    return true
+                                }
+                        }
+                    } header: {
+                        Text(heading.name)
+                            // The heading is a place to drop on too: the first where none is pinned yet.
+                            .onDrop(of: [PlaceDrag.type], isTargeted: nil) { providers in
+                                pin(providers, at: 0)
+                                return true
+                            }
+                    }
                 }
             }
             // Each account's section: its label as the heading, its folders and labels under it.
@@ -217,17 +233,17 @@ private struct Sidebar: View {
         }
     }
 
-    /// A place dragged into Favorites at the line `index`: the core pins it there, or refuses with its words.
+    /// A place dragged into Pinned at the line `index`: the core pins it there, or refuses with its words.
     private func pin(_ providers: [NSItemProvider], at index: Int) {
         let actions = actions
         PlaceDrag.first(providers) { key in actions.perform(.favoriteAt(at: UInt32(index)), on: key) }
     }
 
-    /// The row chosen: its list, or the one a favorite opens; the headings are no place. While results show, a place
-    /// narrows the search to it, unless a token names the place (then it ends the search).
+    /// The row chosen: its list, or the one a pinned row opens; the headings and More are no place. While results show,
+    /// a place narrows the search to it, unless a token names the place (then it ends the search).
     private func choose(_ key: String?) {
         guard let key, let row = mail.places.first(where: { $0.key == key }),
-              row.kind != favorites, row.kind != mailboxes, row.kind != "account" else { return }
+              row.kind != favorites, row.kind != more, row.kind != "account" else { return }
         if mail.searching?.narrows == true {
             FindModel.shared.scope(place: row.opens ?? key, narrow: true)
             return
@@ -235,21 +251,38 @@ private struct Sidebar: View {
         mail.show(row.opens ?? key)
     }
 
-    /// The rows of the outline: all but the Next event row, which is the foot's, and the headings and Favorites, which
-    /// are sections of their own.
+    /// The rows of the outline: all but the Next event row, which is the foot's, and Pinned's heading and rows, which
+    /// are a section of their own.
     private func listed(_ row: PlaceRow) -> Bool {
-        row.kind != nextEvent && row.kind != favorites && row.kind != mailboxes && row.parent != favorites
+        row.kind != nextEvent && row.kind != favorites && row.parent != favorites
     }
 
     private var nextEvent: String { "next-event" }
     private var favorites: String { "favorites" }
-    private var mailboxes: String { "mailboxes" }
+    private var more: String { "more" }
 
     /// The notice of the account whose section `place` is, where it is a problem.
     private func problem(of place: PlaceRow) -> NoticeRow? {
         guard place.kind == "account", let account = place.account,
               case .open(let notice)? = accounts.first(where: { $0.key == account })?.standing else { return nil }
         return notice
+    }
+}
+
+/// The More row at the end of the merged places: a click opens the places the person hid where they are, and it then
+/// reads Less. Its words and whether it is open are the core's (`PlaceRow.name`, `.open`); a drag of Mail's rows held
+/// over it opens it after the system's spring-loading delay.
+private struct MoreLine: View {
+    let place: PlaceRow
+    let actions: PlaceActions
+
+    var body: some View {
+        Label(place.name, systemImage: "ellipsis.circle")
+            .contentShape(Rectangle())
+            .onTapGesture { actions.perform(.more(open: !(place.open ?? false)), on: place.key) }
+            .springLoaded { if place.open != true { actions.perform(.more(open: true), on: place.key) } }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -326,7 +359,7 @@ private struct PlaceLine: View {
     let actions: PlaceActions
     /// What Mail's rows held over it do after a moment: a closed folder opens.
     var spring: (() -> Void)? = nil
-    /// A place may be dragged up into Favorites, and a favorite within them.
+    /// A place may be dragged up into Pinned, and a pinned row within it.
     var draggable = true
 
     var body: some View {
@@ -367,7 +400,7 @@ private struct PlaceLine: View {
         case "all-mail": "envelope"
         case "label": "tag"
         case "account": "person.crop.circle"
-        case "favorites": "star.fill"
+        case "favorites": "pin"
         default: "folder"
         }
     }
@@ -375,8 +408,8 @@ private struct PlaceLine: View {
     private var colour: Color? { place.colour.flatMap(Color.init(hex:)) }
 }
 
-/// A favorite's row as a drop target: the line shows above or below it, and the drop says at which position of the
-/// favorites the place goes.
+/// A pinned row as a drop target: the line shows above or below it, and the drop says at which position of the pinned
+/// rows the place goes.
 private struct FavoriteDrop: ViewModifier {
     let index: Int
     let then: @MainActor (String, Int) -> Void
@@ -415,14 +448,21 @@ private struct FavoriteDrop: ViewModifier {
     }
 }
 
-/// Makes a place draggable: up into Favorites, or within them.
+/// Makes a place draggable: up into Pinned, or within it.
 private struct PlaceDragSource: ViewModifier {
     let key: String
     let on: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if on { content.onDrag { PlaceDrag.provider(key) } } else { content }
+        if on {
+            content.onDrag {
+                PlaceDragging.shared.begin()
+                return PlaceDrag.provider(key)
+            }
+        } else {
+            content
+        }
     }
 }
 
