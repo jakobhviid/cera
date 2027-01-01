@@ -415,7 +415,7 @@ follow the Calendar's. On the Mac, Custom… once the Mac has the dialog.
 
 **Native Meet** (maintainer, 2026-12-31: "Native meet is approved. Schedule it in."), built the way Cera holds
 Proton's SDK: ARCHITECTURE.md, "Proton Meet natively"; DESIGN.md, "Proton Meet in Cera"; the spikes
-`docs/design/meet-spike.md` and `docs/design/meet-native-spike.md`. MT1 (the opt-in and the one route for Meet links),
+`docs/design/meet-spike.md` and `docs/design/meet-native-spike.md` (MT-native). MT1 (the opt-in and the one route for Meet links),
 MN1 (Meet's core in Cera, and the live try), MN2 (the meeting in the core) and MN3 (the call engine) are merged.
 **The order** (maintainer, 2026-12-31: the native spike before any web window, so no work is built twice; packages for
 the first release keep their place ahead of all of it, and Meet takes only slots they leave free).
@@ -931,6 +931,9 @@ is the worked example). Left:
 Each passes alone and has failed in a gate while other agents built on the machine. A test that fails only under
 load measures by time: it is fixed by what it measures (a signal from the code that its work is done, a clock the
 test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31). A test fixed leaves this list.
+
+- `frame::each_apps_frame_says_what_is_its_own` (`tests/core/frame.rs:42`, 2027-01-01, a gate while other agents
+  built): an app's frame had "Updating…" on though it had asked nothing yet; it passed alone three times running.
 
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next

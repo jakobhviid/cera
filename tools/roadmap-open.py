@@ -41,7 +41,7 @@ OPEN = [
     r"\bpending\b",
     r"\blater\b",
     r"\bunsure\b",
-    r"\bopen question",
+    r"\bopen questions?\b",
     r"(?-i:\bOpen:)",
 ]
 OPEN_RE = re.compile("|".join(OPEN), re.I)
