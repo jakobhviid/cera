@@ -338,7 +338,7 @@ pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
         names::AGENT_SEES => return agent_sees(inner, account.as_deref(), &value),
         names::LOGIN_OFFER => return login_offer(inner, &value),
         names::SEARCH_PAUSE => return search_pause(inner, account.as_deref()).await,
-        other if other == settings_page::system_settings::NEW_PASSWORD || other.starts_with("system-book:") => {
+        other if other == settings_page::system_settings::NEW_PASSWORD || other.starts_with("system-book:") || other.starts_with("system-calendar") => {
             return system(inner, other, account.as_deref(), &value).await;
         }
         other if other.starts_with(names::NEW_MAIL_PLACE) => return new_mail(inner, account.as_deref(), NewMailChange::Place(other), &value).await,
@@ -424,6 +424,9 @@ fn follow(inner: &Inner, before: &Preferences, after: &Preferences) {
 async fn system(inner: &Inner, setting: &str, account: Option<&str>, value: &Value) -> Ran {
     use settings_page::system_settings as names;
     let Some(system) = inner.serving.system.clone() else { return refused("Cera keeps none of these here.") };
+    if setting.starts_with("system-calendar") {
+        return calendars(inner, &system, setting, account, value).await;
+    }
     if setting == names::BOOKS_ASK {
         let Some(contacts) = &system.contacts else { return refused("Cera reads no address books here.") };
         contacts.ask().await;
@@ -486,6 +489,117 @@ async fn system(inner: &Inner, setting: &str, account: Option<&str>, value: &Val
             _ => return done(),
         };
         return done_or(contacts.resolve(&open, book, uid, take).await);
+    }
+    refused(format!("Cera has no setting {setting}."))
+}
+
+/// A change of the system's calendars (`settings_page::calendar_settings`): the events mirror turned on or off for an
+/// account or one of its calendars, a question it holds answered; a calendar of the system's synced into a Proton
+/// calendar or no longer, its deletions allowed, a conflict's choice. Kept, then done in the background.
+async fn calendars(inner: &Inner, system: &super::system::System, setting: &str, account: Option<&str>, value: &Value) -> Ran {
+    use settings_page::calendar_settings as names;
+    let ok = |result: Result<(), String>| match result {
+        Ok(()) => {
+            touched(inner, false);
+            done()
+        }
+        Err(problem) => refused(format!("Could not change it: {problem}")),
+    };
+    if setting == names::ASK {
+        let Some(runner) = &system.calendars else { return refused("Cera reads no calendars here.") };
+        runner.ask().await;
+        touched(inner, false);
+        return done();
+    }
+    // A menu's item carries its account: `<account>|<calendar>|<Proton calendar>`.
+    let (key, rest) = match setting.strip_prefix(names::CHOOSE) {
+        Some(rest) => match rest.split_once('|') {
+            Some((key, rest)) => (Some(key), Some(rest)),
+            None => return refused("Cera has no such choice."),
+        },
+        None => (account, None),
+    };
+    let Some(key) = key else { return refused("That is for one account.") };
+    let open = match open(inner, key) {
+        Ok(open) => open,
+        Err(words) => return refused(words),
+    };
+    if let Some(mirrors) = &system.mirrors {
+        let look = |result: Result<(), crate::mail::MailError>| match result {
+            Ok(()) => {
+                mirrors.look(key);
+                touched(inner, false);
+                done()
+            }
+            Err(error) => refused(format!("Could not change it: {error}")),
+        };
+        if setting == names::MIRROR_ON {
+            // Turning it on asks the person for the calendars, the first time; copied only once they allow it and the
+            // Mac has calendars kept on it alone.
+            let store = mirrors.calendar().store();
+            if store.access().await == crate::system_contacts::Access::NotAsked {
+                store.ask().await;
+            }
+            if let Some(why) = mirrors.calendar().unavailable().await {
+                touched(inner, false);
+                return refused(why);
+            }
+            let mut result = Ok(());
+            for calendar in open.listed_calendars().await.ok().flatten().unwrap_or_default() {
+                result = result.and(open.choose_system_calendar(&calendar.id, true).await);
+            }
+            return look(result);
+        }
+        if setting == names::MIRROR_OFF {
+            let mut result = Ok(());
+            for calendar in open.system_calendars().await.unwrap_or_default() {
+                result = result.and(open.choose_system_calendar(&calendar, false).await);
+            }
+            return look(result);
+        }
+        if let Some(calendar) = setting.strip_prefix(names::MIRROR_CALENDAR) {
+            let Value::Switch(on) = value else { return refused("That is not a value this setting takes.") };
+            return look(open.choose_system_calendar(calendar, *on).await);
+        }
+        if let Some(copy) = setting.strip_prefix(names::MIRROR_REMOVE) {
+            return ok(mirrors.allow(key, copy));
+        }
+    }
+    let Some(runner) = system.calendars.clone() else { return refused("Cera reads no calendars here.") };
+    if let Some(rest) = rest {
+        let Some((source, calendar_id)) = rest.split_once('|') else { return refused("Cera has no such choice.") };
+        let name = match runner.sources().await {
+            Ok(sources) => sources.into_iter().find(|each| each.id == source).map(|each| each.name),
+            Err(why) => return refused(why),
+        };
+        let Some(name) = name else { return refused("That calendar is no longer on this computer.") };
+        // One account at a time: the account it went into before lets go of it first.
+        let others: Vec<Arc<OpenAccount>> =
+            inner.accounts.borrow().iter().filter(|each| each.account.user_id != key).filter_map(|each| each.open.clone()).collect();
+        for other in others {
+            if other.calendars_from_system().await.is_ok_and(|chosen| chosen.iter().any(|each| each.id == source))
+                && let Err(problem) = runner.choose(&other, source, &name, None).await
+            {
+                return refused(format!("Could not change it: {problem}"));
+            }
+        }
+        return ok(runner.choose(&open, source, &name, Some(calendar_id)).await);
+    }
+    if let Some(source) = setting.strip_prefix(names::STOP) {
+        return ok(runner.choose(&open, source, "", None).await);
+    }
+    if let Some(source) = setting.strip_prefix(names::DELETE) {
+        runner.allow_deletions(&open, source);
+        return done();
+    }
+    if let Some(rest) = setting.strip_prefix(names::RESOLVE) {
+        let Some((source, series)) = rest.split_once('|') else { return refused("Cera has no such choice.") };
+        let take = match value {
+            Value::Choice(key) if key == "system" => crate::calendar::from_system::Take::System,
+            Value::Choice(key) if key == "proton" => crate::calendar::from_system::Take::Proton,
+            _ => return done(),
+        };
+        return ok(runner.resolve(&open, source, series, take).await);
     }
     refused(format!("Cera has no setting {setting}."))
 }

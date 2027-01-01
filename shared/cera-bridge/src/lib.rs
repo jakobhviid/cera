@@ -445,6 +445,334 @@ impl cera_core::system_contacts::Books for Books {
     }
 }
 
+/// An event's or occurrence's own fields, as EventKit holds them (`cera_core::calendar::records::Fields`): times in
+/// seconds since 1970, an all-day event's from the Mac's midnight of its first day to the last second of its last.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EventFields {
+    pub title: String,
+    pub location: String,
+    pub notes: String,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    /// The zone a timed event is kept in (IANA); none for a floating time or an all-day event.
+    pub zone: Option<String>,
+    pub free: bool,
+    /// Reminders, seconds from the start (before it is negative).
+    pub alarms: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RuleFrequency {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+/// A day of the week in a rule: 1 Sunday to 7 Saturday (EKWeekday), in the week `week` (0 every week).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct RuleDay {
+    pub weekday: u8,
+    pub week: i32,
+}
+
+/// A repeating rule in `EKRecurrenceRule`'s terms.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EventRule {
+    pub frequency: RuleFrequency,
+    pub interval: u32,
+    pub count: Option<u32>,
+    /// The last moment an occurrence may start, seconds since 1970.
+    pub until: Option<i64>,
+    pub days_of_week: Vec<RuleDay>,
+    pub days_of_month: Vec<i32>,
+    pub months: Vec<i32>,
+    pub weeks_of_year: Vec<i32>,
+    pub days_of_year: Vec<i32>,
+    pub set_positions: Vec<i32>,
+    /// 1 Sunday to 7 Saturday; 0 where the rule does not say.
+    pub first_weekday: u8,
+}
+
+/// A new event to write: its fields and, for a series, its rule.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EventWrite {
+    pub fields: EventFields,
+    pub rule: Option<EventRule>,
+}
+
+/// A changed occurrence: the moment its series' rule gives it, and its fields now.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChangedOccurrence {
+    pub original: i64,
+    pub fields: EventFields,
+}
+
+/// A calendar of EventKit's.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EventCalendar {
+    pub id: String,
+    pub name: String,
+    /// Its source's title ("On My Mac", "iCloud").
+    pub place: String,
+}
+
+/// One occurrence EventKit lists in a span.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ListedOccurrence {
+    /// `calendarItemIdentifier`.
+    pub item: String,
+    /// `calendarItemExternalIdentifier`.
+    pub uid: String,
+    /// `occurrenceDate`, seconds since 1970.
+    pub occurrence: i64,
+    /// `isDetached`.
+    pub detached: bool,
+    /// `hasRecurrenceRules`.
+    pub repeats: bool,
+    pub fields: EventFields,
+}
+
+/// A repeating event's series as EventKit keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EventMaster {
+    pub item: String,
+    pub fields: EventFields,
+    pub rules: Vec<EventRule>,
+}
+
+/// Whether the person lets Cera use the Mac's calendars (`EKAuthorizationStatus`: full access counted as allowed,
+/// write-only as refused, since the mirror reads back what it wrote and the sync reads every calendar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CalendarAccess {
+    NotAsked,
+    Allowed,
+    Denied,
+}
+
+impl From<CalendarAccess> for cera_core::system_contacts::Access {
+    fn from(access: CalendarAccess) -> Self {
+        match access {
+            CalendarAccess::NotAsked => Self::NotAsked,
+            CalendarAccess::Allowed => Self::Allowed,
+            CalendarAccess::Denied => Self::Denied,
+        }
+    }
+}
+
+/// The Mac's calendars through EventKit (Swift's `SystemCalendars`), its plain operations only: which calendar the
+/// mirror writes into, what is written and read, and what Proton is asked are the core's
+/// (`cera_core::calendar::event_store`, `cera_core::system_calendars`, `cera_core::system_mirror`). Called on the
+/// bridge's threads, which may wait; asking the person's leave is in Cera Mail's name (docs/design/system-calendars.md,
+/// "On the Mac").
+#[uniffi::export(with_foreign)]
+pub trait SystemCalendars: Send + Sync {
+    /// Whether the person lets Cera use them, without asking.
+    fn access(&self) -> CalendarAccess;
+    /// Asks the person for full access (the system's question, the first time only) and says what they let.
+    fn ask(&self) -> CalendarAccess;
+    /// The Mac's zone (`TimeZone.current`), as IANA names it.
+    fn local_zone(&self) -> String;
+    /// Whether EventKit has a source of kind local ("On My Mac"), by its kind alone.
+    fn local_source(&self) -> bool;
+    /// Every calendar of events.
+    fn calendars(&self) -> Result<Vec<EventCalendar>, SystemError>;
+    /// Makes a calendar in the source of kind local and nowhere else (an error where there is none); gives its ID.
+    fn make_calendar(&self, name: String, red: f64, green: f64, blue: f64) -> Result<String, SystemError>;
+    /// Names and colours the calendar `id`; false where it is gone.
+    fn style_calendar(&self, id: String, name: String, red: f64, green: f64, blue: f64) -> Result<bool, SystemError>;
+    /// Takes the calendar `id` away with its events; gone already is no error.
+    fn remove_calendar(&self, id: String) -> Result<(), SystemError>;
+    /// Which of `items` the calendar `calendar` holds.
+    fn present(&self, calendar: String, items: Vec<String>) -> Result<Vec<String>, SystemError>;
+    /// Stages, uncommitted, `removes` taken away (each with all its occurrences) and `writes` saved as new events in
+    /// `calendar`; gives their IDs as far as EventKit knows them before the commit.
+    fn stage(&self, calendar: String, writes: Vec<EventWrite>, removes: Vec<String>) -> Result<Vec<String>, SystemError>;
+    /// Commits what is staged; gives the staged writes' IDs, in order.
+    fn commit(&self) -> Result<Vec<String>, SystemError>;
+    /// Forgets what is staged.
+    fn reset(&self);
+    /// In one commit: the occurrences of the series `item` at `exceptions` taken away, those of `changed` changed.
+    fn amend(&self, calendar: String, item: String, exceptions: Vec<i64>, changed: Vec<ChangedOccurrence>) -> Result<(), SystemError>;
+    /// The occurrences of the calendar's events from `from` to `to`.
+    fn occurrences(&self, calendar: String, from: i64, to: i64) -> Result<Vec<ListedOccurrence>, SystemError>;
+    /// The series of the repeating events `items`.
+    fn masters(&self, items: Vec<String>) -> Result<Vec<EventMaster>, SystemError>;
+}
+
+mod event_records {
+    use cera_core::calendar::records as core;
+
+    use super::{ChangedOccurrence, EventFields, EventMaster, EventRule, ListedOccurrence, RuleDay, RuleFrequency};
+
+    pub(super) fn fields_out(fields: core::Fields) -> EventFields {
+        let core::Fields { title, location, notes, start, end, all_day, zone, free, alarms } = fields;
+        EventFields { title, location, notes, start, end, all_day, zone, free, alarms }
+    }
+
+    pub(super) fn fields_in(fields: EventFields) -> core::Fields {
+        let EventFields { title, location, notes, start, end, all_day, zone, free, alarms } = fields;
+        core::Fields { title, location, notes, start, end, all_day, zone, free, alarms }
+    }
+
+    pub(super) fn rule_out(rule: core::Rule) -> EventRule {
+        EventRule {
+            frequency: match rule.frequency {
+                core::Frequency::Daily => RuleFrequency::Daily,
+                core::Frequency::Weekly => RuleFrequency::Weekly,
+                core::Frequency::Monthly => RuleFrequency::Monthly,
+                core::Frequency::Yearly => RuleFrequency::Yearly,
+            },
+            interval: rule.interval,
+            count: rule.count,
+            until: rule.until,
+            days_of_week: rule.days_of_week.into_iter().map(|day| RuleDay { weekday: day.weekday, week: day.week }).collect(),
+            days_of_month: rule.days_of_month,
+            months: rule.months,
+            weeks_of_year: rule.weeks_of_year,
+            days_of_year: rule.days_of_year,
+            set_positions: rule.set_positions,
+            first_weekday: rule.first_weekday,
+        }
+    }
+
+    pub(super) fn rule_in(rule: EventRule) -> core::Rule {
+        core::Rule {
+            frequency: match rule.frequency {
+                RuleFrequency::Daily => core::Frequency::Daily,
+                RuleFrequency::Weekly => core::Frequency::Weekly,
+                RuleFrequency::Monthly => core::Frequency::Monthly,
+                RuleFrequency::Yearly => core::Frequency::Yearly,
+            },
+            interval: rule.interval.max(1),
+            count: rule.count,
+            until: rule.until,
+            days_of_week: rule.days_of_week.into_iter().map(|day| core::WeekDay { weekday: day.weekday, week: day.week }).collect(),
+            days_of_month: rule.days_of_month,
+            months: rule.months,
+            weeks_of_year: rule.weeks_of_year,
+            days_of_year: rule.days_of_year,
+            set_positions: rule.set_positions,
+            first_weekday: rule.first_weekday,
+        }
+    }
+
+    pub(super) fn changed_out(occurrence: core::Occurrence) -> ChangedOccurrence {
+        ChangedOccurrence { original: occurrence.original, fields: fields_out(occurrence.fields) }
+    }
+
+    pub(super) fn listed_in(listed: ListedOccurrence) -> cera_core::calendar::event_store::Listed {
+        cera_core::calendar::event_store::Listed {
+            item: listed.item,
+            uid: listed.uid,
+            occurrence: listed.occurrence,
+            detached: listed.detached,
+            repeats: listed.repeats,
+            fields: fields_in(listed.fields),
+        }
+    }
+
+    pub(super) fn master_in(master: EventMaster) -> cera_core::calendar::event_store::Master {
+        cera_core::calendar::event_store::Master { item: master.item, fields: fields_in(master.fields), rules: master.rules.into_iter().map(rule_in).collect() }
+    }
+}
+
+/// The platform's calendars for the core.
+struct Events(Arc<dyn SystemCalendars>);
+
+impl Events {
+    /// Calls the platform on a thread that may wait.
+    async fn on<T: Send + 'static>(&self, call: impl FnOnce(&dyn SystemCalendars) -> Result<T, SystemError> + Send + 'static) -> Result<T, String> {
+        let platform = Arc::clone(&self.0);
+        tokio::task::spawn_blocking(move || call(platform.as_ref())).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())
+    }
+}
+
+#[async_trait::async_trait]
+impl cera_core::calendar::event_store::EventStore for Events {
+    async fn access(&self) -> cera_core::system_contacts::Access {
+        self.on(|platform| Ok(platform.access())).await.map_or(cera_core::system_contacts::Access::Denied, Into::into)
+    }
+
+    async fn ask(&self) -> cera_core::system_contacts::Access {
+        self.on(|platform| Ok(platform.ask())).await.map_or(cera_core::system_contacts::Access::Denied, Into::into)
+    }
+
+    async fn local_zone(&self) -> String {
+        self.on(|platform| Ok(platform.local_zone())).await.unwrap_or_default()
+    }
+
+    async fn local_source(&self) -> bool {
+        self.on(|platform| Ok(platform.local_source())).await.unwrap_or(false)
+    }
+
+    async fn calendars(&self) -> Result<Vec<cera_core::calendar::event_store::StoreCalendar>, String> {
+        let calendars = self.on(|platform| platform.calendars()).await?;
+        Ok(calendars.into_iter().map(|calendar| cera_core::calendar::event_store::StoreCalendar { id: calendar.id, name: calendar.name, place: calendar.place }).collect())
+    }
+
+    async fn make_calendar(&self, name: &str, color: cera_core::calendar::event_store::Rgb) -> Result<String, String> {
+        let name = name.to_owned();
+        self.on(move |platform| platform.make_calendar(name, color.0, color.1, color.2)).await
+    }
+
+    async fn style_calendar(&self, id: &str, name: &str, color: cera_core::calendar::event_store::Rgb) -> Result<bool, String> {
+        let (id, name) = (id.to_owned(), name.to_owned());
+        self.on(move |platform| platform.style_calendar(id, name, color.0, color.1, color.2)).await
+    }
+
+    async fn remove_calendar(&self, id: &str) -> Result<(), String> {
+        let id = id.to_owned();
+        self.on(move |platform| platform.remove_calendar(id)).await
+    }
+
+    async fn present(&self, calendar: &str, items: Vec<String>) -> Result<Vec<String>, String> {
+        let calendar = calendar.to_owned();
+        self.on(move |platform| platform.present(calendar, items)).await
+    }
+
+    async fn stage(
+        &self,
+        calendar: &str,
+        writes: Vec<(cera_core::calendar::records::Fields, Option<cera_core::calendar::records::Rule>)>,
+        removes: Vec<String>,
+    ) -> Result<Vec<String>, String> {
+        let calendar = calendar.to_owned();
+        let writes = writes.into_iter().map(|(fields, rule)| EventWrite { fields: event_records::fields_out(fields), rule: rule.map(event_records::rule_out) }).collect();
+        self.on(move |platform| platform.stage(calendar, writes, removes)).await
+    }
+
+    async fn commit(&self) -> Result<Vec<String>, String> {
+        self.on(|platform| platform.commit()).await
+    }
+
+    async fn reset(&self) {
+        let _ = self.on(|platform| {
+            platform.reset();
+            Ok(())
+        })
+        .await;
+    }
+
+    async fn amend(&self, calendar: &str, item: &str, exceptions: Vec<i64>, changed: Vec<cera_core::calendar::records::Occurrence>) -> Result<(), String> {
+        let (calendar, item) = (calendar.to_owned(), item.to_owned());
+        let changed = changed.into_iter().map(event_records::changed_out).collect();
+        self.on(move |platform| platform.amend(calendar, item, exceptions, changed)).await
+    }
+
+    async fn occurrences(&self, calendar: &str, from: i64, to: i64) -> Result<Vec<cera_core::calendar::event_store::Listed>, String> {
+        let calendar = calendar.to_owned();
+        let listed = self.on(move |platform| platform.occurrences(calendar, from, to)).await?;
+        Ok(listed.into_iter().map(event_records::listed_in).collect())
+    }
+
+    async fn masters(&self, items: Vec<String>) -> Result<Vec<cera_core::calendar::event_store::Master>, String> {
+        let masters = self.on(move |platform| platform.masters(items)).await?;
+        Ok(masters.into_iter().map(event_records::master_in).collect())
+    }
+}
+
 /// A peer's check, as the platform answers it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum PeerAnswer {
@@ -688,6 +1016,7 @@ impl CoreProcess {
         notifications: Arc<dyn Notifications>,
         spotlight: Arc<dyn Spotlight>,
         system_contacts: Arc<dyn SystemContacts>,
+        system_calendars: Arc<dyn SystemCalendars>,
         agent_command: Option<String>,
     ) -> Result<Arc<Self>, BridgeError> {
         let paths = Paths { data: PathBuf::from(&folders.data), cache: PathBuf::from(&folders.cache) };
@@ -709,7 +1038,12 @@ impl CoreProcess {
         let keyring: Arc<dyn Keyring> =
             Arc::new(Timed::new(Arc::new(KeychainKeyring(keychain)), cera_core::keyring::LIMITS));
         // The local DAV server and contacts from the system (cera_core::remote::system), once the accounts are open.
-        let system = cera_core::remote::system::System::new(&paths.data, Arc::clone(&keyring), Some(Arc::new(Books(system_contacts))));
+        let system = cera_core::remote::system::System::new(
+            &paths.data,
+            Arc::clone(&keyring),
+            Some(Arc::new(Books(system_contacts))),
+            Some(Arc::new(Events(system_calendars))),
+        );
         let settings = paths.data.join(cera_core::preferences::FILE);
         let (present, presenting) = mpsc::unbounded_channel();
         let (switches, switching) = mpsc::unbounded_channel();
@@ -1159,6 +1493,54 @@ mod tests {
 
     struct NoBooks;
 
+    struct NoCalendars;
+
+    impl SystemCalendars for NoCalendars {
+        fn access(&self) -> CalendarAccess {
+            CalendarAccess::NotAsked
+        }
+        fn ask(&self) -> CalendarAccess {
+            CalendarAccess::Denied
+        }
+        fn local_zone(&self) -> String {
+            "UTC".to_owned()
+        }
+        fn local_source(&self) -> bool {
+            false
+        }
+        fn calendars(&self) -> Result<Vec<EventCalendar>, SystemError> {
+            Ok(Vec::new())
+        }
+        fn make_calendar(&self, _name: String, _red: f64, _green: f64, _blue: f64) -> Result<String, SystemError> {
+            Err(SystemError::Refused { said: "none".to_owned() })
+        }
+        fn style_calendar(&self, _id: String, _name: String, _red: f64, _green: f64, _blue: f64) -> Result<bool, SystemError> {
+            Ok(false)
+        }
+        fn remove_calendar(&self, _id: String) -> Result<(), SystemError> {
+            Ok(())
+        }
+        fn present(&self, _calendar: String, _items: Vec<String>) -> Result<Vec<String>, SystemError> {
+            Ok(Vec::new())
+        }
+        fn stage(&self, _calendar: String, _writes: Vec<EventWrite>, _removes: Vec<String>) -> Result<Vec<String>, SystemError> {
+            Ok(Vec::new())
+        }
+        fn commit(&self) -> Result<Vec<String>, SystemError> {
+            Ok(Vec::new())
+        }
+        fn reset(&self) {}
+        fn amend(&self, _calendar: String, _item: String, _exceptions: Vec<i64>, _changed: Vec<ChangedOccurrence>) -> Result<(), SystemError> {
+            Ok(())
+        }
+        fn occurrences(&self, _calendar: String, _from: i64, _to: i64) -> Result<Vec<ListedOccurrence>, SystemError> {
+            Ok(Vec::new())
+        }
+        fn masters(&self, _items: Vec<String>) -> Result<Vec<EventMaster>, SystemError> {
+            Ok(Vec::new())
+        }
+    }
+
     impl SystemContacts for NoBooks {
         fn access(&self) -> ContactsAccess {
             ContactsAccess::NotAsked
@@ -1200,7 +1582,7 @@ mod tests {
         assert!(message.buttons.iter().find(|button| button.key == "reply").is_some_and(|reply| reply.opens), "Reply opens");
         assert_eq!(message.hidden_words, "New Mail");
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).expect("a core");
         let answers = r#"{"click":{"do":"event","account":"u1","calendar":"c","event":"e","start":5,"all_day":false},"join":{"do":"join","link":"https://meet.proton.me/x"}}"#;
         assert_eq!(core.answer(answers.into(), click_key()), Answering { open: Some(AppKind::Calendar), link: None });
         assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some("https://meet.proton.me/x".into()) });
@@ -1225,7 +1607,7 @@ mod tests {
     #[test]
     fn get_beta_versions_is_decided_once_by_the_feeds_first_reading() {
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).expect("a core");
         assert_eq!(core.get_beta_versions(), None, "undecided");
         assert!(core.update_channels().is_empty(), "the releases alone until then");
         let feed = vec![
@@ -1241,11 +1623,11 @@ mod tests {
     #[test]
     fn one_core_at_a_time() {
         let folder = tempfile::tempdir().expect("a folder");
-        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None).expect("the first");
-        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None);
+        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).expect("the first");
+        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None);
         assert_eq!(second.err(), Some(BridgeError::AnotherCore));
         drop(first);
-        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None).is_ok(), "taken again");
+        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).is_ok(), "taken again");
     }
 
     #[test]

@@ -192,3 +192,21 @@ anything of Proton's.
   name from the principal, refreshed every 15 minutes by the person's setting there. **Not yet seen:** Contacts' CardDAV
   account (the same client, so expected to behave alike), and an event changed from Calendar. Internet Accounts' own
   sheet in System Settings takes no synthetic click, so it was not driven; it is the same client behind it.
+
+### Measured with the build (MP2, 2027-01-01)
+
+On test VM 2, with the Dev build's core and lab account A, over EventKit through Cera's adapter:
+
+- **The identifiers hold.** The `calendarItemIdentifier`s the commit gave stayed each record's through the later
+  passes (changes and removals found their records by them), and no record was written twice. Whether one read before
+  the commit is always the one after it was not seen apart: a write cut short between the two is the fake store's
+  test alone.
+- **A series' record is its first occurrence.** `calendarItem(withIdentifier:)` gives the series with its rule and the
+  first occurrence's start, so expanding the rule from it gave exactly the occurrences Calendar lists; the one deleted in
+  Calendar ("Delete Only This Event") was the only one missing, and became the only `EXDATE` in Proton.
+- **The mirror's series is one repeating event** in Calendar (the lab account's weekly event on each Friday), its
+  calendar in the Proton calendar's name under On My Mac.
+- **Calendar's own Import** of an `.ics`, with New Calendar… chosen, makes a calendar in the local source: the easy way
+  to make a test calendar by hand.
+- **Not seen:** an all-day event or a floating time through EventKit (the fake store covers both), and "this and
+  following" changed in Calendar on a synced calendar.

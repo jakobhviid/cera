@@ -152,7 +152,17 @@ pub struct SystemPage {
     pub books: Option<BooksShown>,
     /// The open accounts a book may go into: user ID and label.
     pub accounts: Vec<(String, String)>,
+    /// Show Events in the System Calendar; none where the platform has no calendar store (`calendar_rows`).
+    pub mirror: Option<MirrorPage>,
+    /// The system's calendars with each one's Proton calendar and state, or why none can be read; none where the
+    /// platform reads no calendars.
+    pub calendars: Option<CalendarsShown>,
+    /// The open accounts' calendars a system calendar may sync into.
+    pub calendar_targets: Vec<CalendarTarget>,
 }
+
+mod calendar_rows;
+pub use calendar_rows::{CalendarRow, CalendarTarget, CalendarsShown, Into as CalendarInto, MirrorAccount, MirrorPage, calendar_settings};
 
 /// An account's Serve to Other Apps.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1209,6 +1219,14 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
                 rows.extend(inputs.system.map(book_rows).unwrap_or_default());
                 continue;
             }
+            if id == SettingId::SystemCalendar {
+                rows.extend(inputs.system.map(calendar_rows::mirror_rows).unwrap_or_default());
+                continue;
+            }
+            if id == SettingId::SystemCalendars {
+                rows.extend(inputs.system.map(calendar_rows::calendar_rows).unwrap_or_default());
+                continue;
+            }
             if id == SettingId::SaveContactsIn {
                 if let Some(control) = save_contacts_in_control(inputs) {
                     rows.push(row_of(id, alone(control)));
@@ -1693,6 +1711,7 @@ mod tests {
             url: None,
             books: None,
             accounts: vec![("u1".into(), "Work".into())],
+            ..SystemPage::default()
         };
         let off = with_system(&page);
         assert!(off.iter().any(|row| row.key == "page:sync"), "the page shows with one account");

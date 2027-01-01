@@ -501,9 +501,9 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::MeetLinksAutomatically, Page::Calendar, INVITATIONS, "Add Proton Meet Links Automatically", Owner::Proton)
     },
     SettingRow {
-        meaning: "Copies the events of the calendars you choose into this computer's calendar, for the top bar's clock and other apps",
-        keywords: "evolution, top bar clock, gnome calendar",
-        platforms: LINUX,
+        meaning: "Copies the events of the calendars you choose into this computer's calendar, for the desktop's clock and other apps",
+        keywords: "evolution, top bar clock, on my mac",
+        platforms: BOTH,
         ..row(SettingId::SystemCalendar, Page::Sync, SYSTEM_CALENDAR, "Show Events in the System Calendar", Owner::Cera)
     },
     SettingRow {
@@ -541,7 +541,7 @@ pub const ROWS: &[SettingRow] = &[
     SettingRow {
         meaning: "Copies the events of a calendar on this computer into a Proton calendar and keeps them in step",
         keywords: "caldav, google calendar, sync events",
-        platforms: LINUX,
+        platforms: BOTH,
         ..row(SettingId::SystemCalendars, Page::Sync, CALENDARS_FROM_THE_SYSTEM, "Sync Calendars from the System", Owner::Cera)
     },
     SettingRow {

@@ -482,12 +482,13 @@ and asks only when Cera Mail holds the calendars' and contacts' entitlements too
 "On the Mac"); Cera Mail's own code never reads them.
 - **In from the system** (contacts and calendars synced one way into Proton): EventKit and the Contacts framework,
   read only, over every account the Mac has, iCloud's among them (`contacts::sync`, `calendar::from_system`).
-- **Out to the system** (Proton's events shown in Calendar.app and the menu bar's clock): calendars Cera makes in the
+- **Out to the system** (Proton's events shown in Calendar.app and its widgets): calendars Cera makes in the
   Mac's local source ("On My Mac") through EventKit, and nowhere else. A calendar made in the default source may be
   iCloud's, which would copy decrypted events to Apple's servers (PRINCIPLES.md, 5), so the mirror takes the source of
   kind `local` itself and is not offered where the Mac has none. Measured: the local source is there with no iCloud
   account, and a calendar made in it is written and shown under On My Mac; **to prove** that it stays with iCloud's
-  calendars on, which the VMs cannot show.
+  calendars on, which the VMs cannot show. Built (MP2): the core's mirror over EventKit's records, Swift's adapter doing
+  EventKit's plain operations only (ARCHITECTURE.md, "The mirror on the Mac").
 - **For other apps** (ARCHITECTURE.md, "The local CalDAV and CardDAV server"): the core's server on loopback, added by
   the person as an account in System Settings, Internet Accounts, where the data stays on this Mac. It is also the way
   out for contacts, which the Contacts framework cannot keep in a store of Cera's own.

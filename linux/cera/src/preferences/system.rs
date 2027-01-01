@@ -41,9 +41,8 @@ use super::{Accounts, searchable};
 use crate::system_contacts::{self, State};
 use crate::{system_calendar, system_calendars, tasks};
 
-/// What turning the setting on says before it starts (DESIGN.md).
-pub const COPIES_OUT: &str = "This copies your decrypted events out of Cera’s encrypted store into the system’s calendar, \
-     where other apps on this computer can read them. Turn it off to remove the copies.";
+/// What turning the setting on says before it starts (DESIGN.md): the core's words, the Mac's too.
+pub use cera_core::system_calendars::COPIES_OUT;
 
 /// What the group says under its title.
 const ABOUT: &str = "The events of the calendars you choose, for the top bar’s clock, GNOME Calendar and other apps on \
@@ -517,11 +516,6 @@ fn deletions_row(rows: &Rc<BookRows>, open: &Arc<OpenAccount>, state: &State) ->
     row
 }
 
-/// What the group of Calendars from the System says under its title.
-const CALENDARS_ABOUT: &str = "Copies the events of a calendar on this computer (GNOME Calendar, Evolution, your online \
-     accounts) into a Proton calendar, and keeps them in step: an event changed or deleted there is changed or deleted in \
-     Proton. Events that are only in Proton are never touched.";
-
 /// A Proton calendar a system calendar may sync into: the account's place among the accounts, the calendar's ID, and
 /// its name as the choice says it.
 #[derive(Clone)]
@@ -536,7 +530,7 @@ struct Into {
 /// The group of Calendars from the System, for the Calendar page: filled once the system's calendars, each account's
 /// calendars and its choices are read (the system's registry and the stores, no request to Proton).
 pub fn calendars_group(accounts: &Accounts) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title(CALENDARS_FROM_THE_SYSTEM).description(CALENDARS_ABOUT).build();
+    let group = adw::PreferencesGroup::builder().title(CALENDARS_FROM_THE_SYSTEM).description(cera_core::system_calendars::about(cera_core::commands::Platform::Linux)).build();
     if accounts.is_empty() {
         group.set_visible(false);
         return group;
@@ -814,14 +808,9 @@ fn calendar_shown(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAccoun
     rows.added.replace(added);
 }
 
-/// The calendar's line: its run's progress, or what its last run said.
+/// The calendar's line: its run's progress, or what its last run said (the core's).
 fn calendar_line(state: &system_calendars::State, synced_before: bool) -> String {
-    match (state.running, &state.line) {
-        (Some((_, 0)), _) => "Syncing…".to_owned(),
-        (Some((done, total)), _) => format!("Syncing: {done} of {total} steps"),
-        (None, Some(line)) => line.clone(),
-        (None, None) => if synced_before { "Waiting for the next sync" } else { "Waiting for the first sync" }.to_owned(),
-    }
+    state.line(synced_before)
 }
 
 /// The deletions waiting for the person, with Delete….

@@ -12,13 +12,12 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use cera_core::calendar::from_system::{Conflict, SYNC_GAP, Synced, Take};
+use cera_core::calendar::from_system::{Conflict, SYNC_GAP, Take};
 use cera_core::core::OpenAccount;
 use cera_linux::eds_calendars::EdsCalendars;
 use gtk::gio;
@@ -33,32 +32,8 @@ pub const FIRST_AFTER: Duration = Duration::from_secs(55);
 /// The time between two runs.
 pub const EVERY: Duration = Duration::from_secs(15 * 60);
 
-/// What Preferences shows of one account's calendar.
-#[derive(Clone, Debug, Default)]
-pub struct State {
-    /// Requests done of those the run means to make, while it runs.
-    pub running: Option<(usize, usize)>,
-    /// The last run's line, and what it holds back.
-    pub line: Option<String>,
-    pub conflicts: Vec<Conflict>,
-    /// Events whose deletions wait for the person: the system's UIDs, names and how many deletions each.
-    pub held: Vec<(String, String, usize)>,
-    pub skipped: Vec<(String, String)>,
-    pub backup: Option<PathBuf>,
-}
-
-impl State {
-    fn from(synced: &Synced) -> Self {
-        Self {
-            running: None,
-            line: Some(synced.line()),
-            conflicts: synced.conflicts.clone(),
-            held: synced.held.clone(),
-            skipped: synced.skipped.clone(),
-            backup: synced.backup.clone(),
-        }
-    }
-}
+/// What Preferences shows of one account's calendar: the core's, with its words (`cera_core::system_calendars`).
+pub use cera_core::system_calendars::State;
 
 /// An account's calendar: its user ID and the system calendar's ID. Every account is a key.
 type Key = (String, String);
@@ -212,7 +187,7 @@ async fn sync_one(open: &Arc<OpenAccount>, source: &str) {
             {
                 allowed.remove(&key);
             }
-            set_state(&user_id, source, |state| *state = State::from(&synced));
+            set_state(&user_id, source, |state| *state = State::of(&synced));
         }
         Err(error) => {
             tracing::warn!(%error, "a system calendar could not be synced into Proton");

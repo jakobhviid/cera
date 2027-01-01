@@ -2211,13 +2211,12 @@ Cera's data stays in Cera's encrypted stores. Three ways out, each the person's 
 - **The system's calendar, opt-in.** A setting, off by default, that mirrors chosen calendars into
   the system's calendar store so the desktop shows them: Evolution Data Server on Linux (GNOME's top bar clock reads
   it; built, below), the clock's calendar on KDE Plasma (its events come through Akonadi, the PIM events plugin; not
-  built), and EventKit on the Mac (not built), only into calendars Cera makes in the Mac's local source, never one
+  built), and EventKit on the Mac (built, below), only into calendars Cera makes in the Mac's local source, never one
   that may be iCloud's, which would send the copies to Apple (docs/design/mac-process-model.md, 6). The setting says
   plainly that it copies decrypted events out of Cera's encrypted store.
 - **Syncing contacts and calendars with the system's own.** Contacts and calendars in from an address book or a
-  calendar that is the person's source of truth are built on GNOME ("Contacts in from the system" and "Calendars in
-  from the system", below); the rest is later: the same for the Mac's Contacts framework and EventKit (iCloud's) and
-  Akonadi, contacts and calendars out from Proton, and two-way once that is designed. Cera only carries content between stores that each keep it ("What Cera may keep itself").
+  calendar that is the person's source of truth are built on GNOME and the Mac ("Contacts in from the system" and
+  "Calendars in from the system", below); the rest is later: the same for Akonadi, contacts and calendars out from Proton, and two-way once that is designed. Cera only carries content between stores that each keep it ("What Cera may keep itself").
 
 The guards every sync has, against the ways a sync loses content on its own:
 
@@ -2246,7 +2245,7 @@ Prepared now so that later work needs no change of design:
   `org.gnome.evolution.dataserver.Sources5`; Akonadi's later), which the manifest asks for; import and export go
   through the file chooser portal and need nothing more.
 
-### The events mirror (built for GNOME)
+### The events mirror (built for GNOME and the Mac)
 
 `cera_core::calendar::mirror` is the mirror; `cera_linux::eds` its store on Linux; `linux/cera/src/system_calendar.rs`
 runs it; `preferences/system.rs` is the setting (DESIGN.md, "Events in the system calendar").
@@ -2295,6 +2294,47 @@ runs it; `preferences/system.rs` is the setting (DESIGN.md, "Events in the syste
   the mirror needs; accepted because the mirror is opt-in and the alternative (writing EDS's sources folder) needs the
   host's files. The calendar file sits in the sandbox's data folder, `~/.var/app/dev.hviid.Cera/data/cera`, at the same
   path for the host's EDS.
+
+**The mirror on the Mac** (MP2, 2027-01-01; DESIGN.md, "Events in the system calendar"). The same mirror, run in the core
+process (`cera_core::system_mirror::Mirrors`, one follow task per open account, started by `remote::system`), over
+`cera_core::calendar::event_store::RecordCalendar`, a `SystemCalendar` over a store of records: `EventStore`, which
+cera-bridge's `SystemCalendars` carries to Swift's EventKit adapter (`mac/Core/SystemCalendars/`). Swift does EventKit's
+plain operations only; the iCalendar text is read into records and written out of them in the core
+(`calendar::records`), which decides everything else.
+
+- **Only On My Mac** (PRINCIPLES.md, 5). A copy is a calendar Cera makes in EventKit's source of kind `local`, taken by
+  its kind alone, never by its title (which is "Default") nor the default calendar's source; Swift refuses to make one
+  anywhere else, and to write into a calendar no longer in that source. A Mac with no local source shows the rows off
+  and says why (`system_calendars::NO_LOCAL`: "This Mac has no calendars kept on it alone (On My Mac), so Cera copies no
+  events into it…"), and nothing is written. Full access
+  is asked for when the person turns a row on, never by reading the page. **Not proved:** that the local source stays
+  once iCloud's calendars are on (the test VMs have no iCloud); a Mac where it goes only loses the mirror.
+- **Cera's mark is a mapping file,** since EventKit's records carry no property of Cera's: `system-calendar/<key>.json`
+  in the core's data folder (the folder 0700, the file 0600) holds the copy's calendar ID and, per Proton event, the
+  record's ID (and a changed occurrence's time). IDs only, nothing of an event. `copies()` is the files; `clear` takes
+  the calendar away with its events, then the file.
+- **Whole or not at all.** A `put` stages its removals and new records uncommitted, writes the new records' IDs into
+  the mapping (`staged`) before EventKit's commit, and notes them after it; a write cut short is settled at the next
+  `put` by asking EventKit which of those IDs it holds, so no record is written twice
+  (`a_write_cut_short_is_never_written_twice`).
+- **A series is one record with its rule,** its exceptions taken out of it and its changed occurrences changed on it
+  once written (`amend`). So the store says `series_whole`, and the mirror gives it every part of a series any of whose
+  parts changed (`mirror::with_whole_series`). A rule EventKit cannot hold (by hour, minute or second) is written as its
+  first occurrence alone and said in the log.
+- **Times:** an all-day event from the Mac's midnight of its first day to the last second of its last, as EventKit
+  keeps it; a timed event in its zone; a floating time with no zone, read in the Mac's.
+- **Not read-only:** an app cannot make an EventKit calendar read-only, so Calendar lets the person change a copy, and
+  the next change in Cera writes over it, as the setting's words say.
+- **The guards are the mirror's:** going events read back from the copy into an iCalendar backup in
+  `system-calendar/backups` first, more than ten asking, a signed-out account's copies gone, and, at the first list of
+  accounts, the copies of an account Cera no longer knows taken away. Budget:
+  `guard::the_macs_system_calendar_asks_proton_nothing`, 0. Tested in `tests/core/mac_calendars.rs` over a fake store
+  that keeps records as EventKit does, and through the core process in `tests/core/mac_system.rs`.
+- **The Sync page's rows** are the core's (`settings_page::mirror_rows`): Show Events… asking first with the words that
+  copies leave Cera's encryption, then each calendar's switch, Stop Showing, and the removals held with Remove….
+- **Checked on test VM 2** with lab account A (2027-01-01): its calendar written under On My Mac, a weekly series one
+  repeating record, events synced into Proton from another calendar mirrored back within seconds and taken out again
+  when deleted there, and Stop Showing taking the calendar and the mapping away, with no request to Proton.
 
 **Contacts in from the system** (GNOME, 2026-12-28; DESIGN.md, "Contacts from the system"). One way, into one account
 per address book, the system's book the truth for what it holds. The platform reads; the core decides and asks:
@@ -2448,6 +2488,31 @@ value to a line as the web calendar does (`vcalParse.ts`), which mends 2C's file
 backends write "this and following" (Cera's split is tested on the fake only). **Flatpak impact:**
 `--talk-name=org.gnome.evolution.dataserver.Calendar8` beside the contacts' two names; the backups sit in the sandbox's
 data folder.
+
+**Calendars in from the system on the Mac** (MP2, 2027-01-01; DESIGN.md, "Calendars from the system"). The core process
+runs the same sync (`sync_calendar_from_system`), its runs and their state the core's (`cera_core::system_calendars::Runner`,
+with the words Settings says them in, which GNOME's Preferences reads too), over EventKit through
+`calendar::event_store::RecordCalendars`: Swift gives each calendar's occurrences and its series' records, and the core
+writes the iCalendar texts the sync reads (`records::texts_of`). A series is its record with its rules, UID
+`calendarItemExternalIdentifier`; a changed occurrence (`isDetached`) its own VEVENT with a `RECURRENCE-ID`; and since
+EventKit keeps no trace of a deleted occurrence, the core expands the rule (`cera_calendar::recurrence`) over the span
+it read, 2000-01-01 to ten years ahead, in spans of three years (EventKit lists four at most), and each occurrence the
+rule gives that is neither listed nor changed is an `EXDATE`; none within two days of the span's ends is counted, so a
+zone's shift never makes one. A series whose record cannot be read stops the calendar's read, so none of its
+occurrences is taken for deleted. The mirror's own calendars are never offered. The first run 55 seconds after the
+accounts open, then every 15 minutes and at once on a choice, not while the guard has stopped anything, the platform
+holds the background back, or before the person has allowed the calendars (Show Calendars…; write-only access counts
+as refused). The rows are the core's (`settings_page::calendar_rows`): each calendar offered with Sync Into (each
+account's Proton calendars, each asking first), its line, Stop Syncing, the deletions held with Delete…, each
+conflict's choice, the events not copied in full and the backup. What it costs Proton (`guard.rs`,
+`the_macs_calendars_from_the_system_keep_to_their_budget`): a weekly series with a moved occurrence and a single event
+3 (the calendar's keys, the series with the event, then the moved occurrence), as the web calendar's import; again
+nothing; an occurrence deleted in Calendar 1, backed up first. Tested in `tests/core/mac_calendars.rs`. Checked on test
+VM 2 with lab account A (2027-01-01): a calendar under On My Mac with an event and a weekly series made in Proton with
+one request (`PUT calendar/v1/{id}/events/sync`), the event renamed and an occurrence deleted in Calendar one more
+(the series with its new `EXDATE`, the backup written first), and the calendar emptied stopped with none; the
+requests a minute were those of the accounts' own loops meanwhile (8 or 9, 19 to 21 in a start's first). **Flatpak
+impact:** none; GNOME's Preferences now takes its words and its calendars' state from the core.
 
 ## The local CalDAV and CardDAV server
 

@@ -96,6 +96,13 @@ pub trait SystemCalendar: Send + Sync {
 
     /// The keys of every copy the system holds with Cera's mark, of every account.
     async fn copies(&self) -> Result<Vec<String>, SystemError>;
+
+    /// Whether a repeating event is put whole whenever any part of it is: its series and every changed occurrence the
+    /// store keeps, by UID. A store that writes a changed occurrence only through its series (EventKit) needs them
+    /// together; one that keeps each VEVENT by itself (EDS) does not.
+    fn series_whole(&self) -> bool {
+        false
+    }
 }
 
 /// A short tag of `text` that names nothing: the first 16 hex digits of its SHA-256.
@@ -245,6 +252,24 @@ fn plan(
     plan.put.sort();
     plan.gone.sort();
     plan
+}
+
+/// `put` with every other kept part of the repeating events it touches, by UID (`raws` each kept event's JSON), for a
+/// store that writes a series whole ([`SystemCalendar::series_whole`]).
+fn with_whole_series(mut put: Vec<String>, raws: &HashMap<String, String>) -> Vec<String> {
+    let uid_of = |id: &String| {
+        let raw = raws.get(id)?;
+        let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+        value["UID"].as_str().filter(|uid| !uid.is_empty()).map(str::to_owned)
+    };
+    let touched: HashSet<String> = put.iter().filter_map(uid_of).collect();
+    if touched.is_empty() {
+        return put;
+    }
+    let more: Vec<String> = raws.keys().filter(|id| !put.contains(id) && uid_of(id).is_some_and(|uid| touched.contains(&uid))).cloned().collect();
+    put.extend(more);
+    put.sort();
+    put
 }
 
 /// What may go from a copy at once, under the guards.
@@ -647,7 +672,10 @@ impl Mirror {
                 }
             }
         }
-        let Plan { put, gone } = plan(&kept, &times_only, &record, &held, whole, &covered);
+        let Plan { mut put, gone } = plan(&kept, &times_only, &record, &held, whole, &covered);
+        if self.system.series_whole() {
+            put = with_whole_series(put, &raws);
+        }
         let source_empty = kept.is_empty() && times_only.is_empty();
         let (gone, backed_up) = match guarded(gone, source_empty, &held) {
             Guarded::Go(gone) => (gone, false),
@@ -790,6 +818,21 @@ mod tests {
         record.get_mut("a").expect("recorded").shown = false;
         assert_eq!(plan(&kept, &HashSet::new(), &record, &HashSet::new(), true, &[]), Plan::default());
         assert_eq!(plan(&kept, &HashSet::new(), &record, &set(&["a"]), true, &[]).put, ["a"], "in the copy though declined");
+    }
+
+    #[test]
+    fn a_store_that_writes_a_series_whole_is_given_all_its_parts() {
+        let raws: HashMap<String, String> = [
+            ("series", r#"{"UID":"weekly"}"#),
+            ("moved", r#"{"UID":"weekly"}"#),
+            ("other", r#"{"UID":"once"}"#),
+        ]
+        .into_iter()
+        .map(|(id, raw)| (id.to_owned(), raw.to_owned()))
+        .collect();
+        assert_eq!(with_whole_series(vec!["moved".into()], &raws), ["moved", "series"], "the series with its occurrence");
+        assert_eq!(with_whole_series(vec!["other".into()], &raws), ["other"], "nothing else of another UID");
+        assert!(with_whole_series(vec![], &raws).is_empty());
     }
 
     #[test]

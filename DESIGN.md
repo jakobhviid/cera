@@ -3553,7 +3553,19 @@ buttons. A click opens the right window at the message, event or account.
   Calendar?", opens Preferences, where the group lists each question in words ("12 events left "Work" at once.
   Remove them from the system calendar too?") with Remove…, which saves those events in an `.ics` file in Cera's
   folder (`system-calendar/backups`) first; until then the copies stay. A computer without Evolution Data Server
-  shows the rows off and says so. **Not yet:** Plasma, the Mac.
+  shows the rows off and says so. **Built on the Mac (MP2, 2027-01-01):** Settings, Sync, the same group, its rows and
+  words the core's: its description ("The events of the calendars you choose, for Calendar, its widgets and other
+  apps on this Mac, in calendars of Cera's own under On My Mac. They are copies there: a change made to them in
+  another app is not taken back, and the next change in Cera writes over it."), then per account **Show Events…**,
+  which asks the words above (Show Events and Cancel), asks macOS for the calendars the first time (in Cera Mail's
+  name), and then chooses every calendar of the account, each a switch below to leave out, with **Stop Showing** to
+  remove them all. Each copy is a calendar of its own under On My Mac in Calendar, in its Proton name and colour,
+  never in iCloud or another account: a Mac with no On My Mac calendars shows the rows off and says why, and one that
+  refused the calendars says where to allow them. EventKit cannot make a calendar read-only, so Calendar lets a copy
+  be changed, and the next change in Cera writes over it (the description says so). The questions before many
+  removals are rows of the group with Remove…, as on GNOME. Seen on test VM 2 (2027-01-01): lab account A's calendar
+  under On My Mac in Calendar, its weekly series as one repeating event, gone again with Stop Showing. **Not yet:**
+  Plasma.
 - **Main Contacts Account, once Save Contacts In** (built on GNOME, 2026-12-30; shown only with two or more accounts;
   moved to Sync and renamed 2026-12-31, "Sync" below, Go To still finds it by its old name): Preferences, Sync, Between
   Your Accounts, one row with **The Account in Use** (the rule before: a new contact goes to the account the window is on)
@@ -3639,7 +3651,17 @@ buttons. A click opens the right window at the message, event or account.
   ("Cera is still syncing calendars from this computer into Proton. The rest is synced at the next start.", Quit and
   Cancel; with contacts syncing too, the contacts' words). **On GNOME:** Evolution Data Server's calendars (GNOME
   Calendar, Evolution, the online accounts' Google and CalDAV calendars), read only. **On KDE Plasma:** Akonadi, not
-  built. **On the Mac:** EventKit, not built. **Built on GNOME (2026-12-29), checked on the GNOME VM the same day** (a
+  built. **On the Mac:** EventKit (Calendar's On My Mac, iCloud's and the accounts' calendars, Cera's own copies left
+  out), read only, in Settings, Sync as on GNOME, the rows and words the core's: the Mac's calendars are asked for only
+  when the person presses **Show Calendars…** (or turns on Events in the System Calendar), and macOS asks in Cera
+  Mail's name; refused, the row says where to allow it. Each calendar is a row, "Off" with **Sync Into** listing each
+  account's Proton calendars (each asking the words above), and once chosen "Into Personal" with its line and **Stop
+  Syncing**. An occurrence deleted in Calendar leaves no trace in EventKit, so Cera finds it by the rule: an
+  occurrence the rule gives that Calendar no longer lists is one of Proton's exceptions. Built (MP2, 2027-01-01), seen
+  on test VM 2 the same day (a test calendar synced into lab account A: made, an event renamed and an occurrence
+  deleted, then emptied with nothing changed in Proton and the row saying so).
+  **Not yet on the Mac:** "Quit While Syncing Calendars?" (nor the contacts' on the Mac), since Quit Cera is the menu
+  bar item's and asks nothing yet. **Built on GNOME (2026-12-29), checked on the GNOME VM the same day** (a
   test calendar synced into a lab account: made with its reminder and moved occurrence, changed, an occurrence and an
   event deleted with their backup, six deletions held until Delete…, a change in Proton held as a conflict and Use This
   Computer's).

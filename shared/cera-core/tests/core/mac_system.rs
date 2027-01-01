@@ -72,7 +72,7 @@ async fn the_sync_page_serves_an_account_to_other_apps_and_offers_the_macs_addre
     let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port").local_addr().expect("its port").port();
     std::fs::write(fake.paths().data.join(cera_core::dav::local::PORT_FILE), free.to_string()).expect("kept");
     let books = Arc::new(FakeBooks { access: Mutex::new(Access::NotAsked), asked: Mutex::new(0) });
-    let system = System::new(&fake.paths().data, fake.keyring().clone(), Some(books.clone() as Arc<dyn Books>));
+    let system = System::new(&fake.paths().data, fake.keyring().clone(), Some(books.clone() as Arc<dyn Books>), None);
     let process = cera_core::remote::Process::start(Opening { system: Some(system), ..remote::opening(&fake) }).await.expect("starts");
     if let Some(core) = process.core() {
         fake.watch(core);
@@ -119,5 +119,78 @@ async fn the_sync_page_serves_an_account_to_other_apps_and_offers_the_macs_addre
     done(&mail, "serve-to-other-apps", Some(TEST_USER_ID), Value::Switch(false)).await;
     remote::until(&mut window, |rows| find(rows, &key).is_none()).await;
     assert!(tokio::net::TcpStream::connect(("127.0.0.1", free)).await.is_err(), "the port is let go");
+    process.quit();
+}
+
+/// The Mac's calendars on the Sync page (ROADMAP.md, MP2): Show Events in the System Calendar asks the Mac for its
+/// calendars only when the person turns it on, then copies every calendar into one of Cera's own under On My Mac and
+/// takes it away when turned off; Calendars from the System asks only by Show Calendars…, then offers each calendar of
+/// the Mac's (never Cera's own copies) with what choosing it does said first.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sync_page_shows_events_in_the_macs_calendar_and_offers_its_calendars_once_asked() {
+    use cera_core::calendar::event_store::{EventStore, Listed};
+    use cera_core::calendar::records::Fields;
+    use cera_wire::views::Control as C;
+
+    let fake = crate::calendar::calendar().await;
+    let (core, account, _) = crate::system_calendar::with_an_event(&fake).await;
+    let user = account.user_id.clone();
+    drop((account, core));
+    let store = Arc::new(crate::mac_calendars::FakeStore::default());
+    *store.access.lock().unwrap() = Access::NotAsked;
+    let single = Fields { title: "Dentist".into(), start: 1_800_000_000, end: 1_800_003_600, zone: Some("Europe/Berlin".into()), ..Fields::default() };
+    let listed = Listed { item: "ek-1".into(), uid: "dentist".into(), occurrence: single.start, detached: false, repeats: false, fields: single };
+    store.with_calendar("home", "Home", vec![listed], Vec::new());
+    let system = System::new(&fake.paths().data, fake.keyring().clone(), None, Some(store.clone() as Arc<dyn EventStore>));
+    let process = cera_core::remote::Process::start(Opening { system: Some(system), ..remote::opening(&fake) }).await.expect("starts");
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let mut window = mail.open(View::Settings).await.expect("open");
+
+    let row_key = format!("set:system-calendar:{user}");
+    let rows = remote::until(&mut window, |rows| find(rows, &row_key).is_some() && find(rows, "set:system-calendars").is_some()).await;
+    let shown = find(&rows, &row_key).expect("the account's row");
+    assert_eq!((shown.setting.as_str(), shown.meaning.as_str()), ("system-calendar:on", "Off"));
+    assert!(matches!(&shown.slots[0].control, C::Button { asks: Some(question), .. } if question.words == cera_core::system_calendars::COPIES_OUT));
+    assert_eq!(find(&rows, "set:system-calendars").expect("the group").setting, "system-calendars:ask");
+    assert_eq!(store.access().await, Access::NotAsked, "reading the page never asks the person");
+
+    // Turned on: asked, then every calendar of the account copied into one calendar of Cera's own.
+    done(&mail, "system-calendar:on", Some(&user), Value::Press).await;
+    let rows = remote::until(&mut window, |rows| find(rows, &row_key).is_some_and(|row| row.setting == "system-calendar:off")).await;
+    assert!(find(&rows, &format!("set:system-calendar:{user}:0")).is_some_and(|row| row.slots[0].control == C::Switch { on: true, words: None }));
+    let own = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some((id, _)) = store.calendars_now().into_iter().find(|(id, _)| id != "home")
+                && !store.records_in(&id).is_empty()
+            {
+                return id;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("copied in time");
+    assert_eq!(store.records_in(&own)[0].fields.title, "Lab review");
+
+    // Show Calendars…: the Mac's calendar is offered, Cera's own copy not, each Proton calendar with its question.
+    done(&mail, "system-calendars:ask", None, Value::Press).await;
+    let rows = remote::until(&mut window, |rows| find(rows, "set:system-calendars:0").is_some()).await;
+    assert!(find(&rows, "set:system-calendars:1").is_none(), "Cera's own copy is never offered");
+    let home = find(&rows, "set:system-calendars:0").expect("the Mac's calendar");
+    assert_eq!((home.title.as_str(), home.meaning.as_str()), ("Home", "On My Mac · Off"));
+    let C::Menu { items, .. } = &home.slots[0].control else { panic!("a menu: {:?}", home.slots) };
+    assert_eq!(items[0].setting, format!("system-calendars:choose:{user}|home|{}", crate::calendar::CALENDAR));
+    assert_eq!(items[0].asks.as_ref().map(|question| question.title.as_str()), Some("Sync “Home” into Proton?"));
+
+    // Turned off: Cera's calendar leaves the Mac, the person's stays.
+    done(&mail, "system-calendar:off", Some(&user), Value::Press).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while store.calendars_now().contains_key(&own) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("taken away in time");
+    assert!(store.calendars_now().contains_key("home"));
     process.quit();
 }
