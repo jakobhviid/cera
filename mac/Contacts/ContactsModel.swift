@@ -35,8 +35,18 @@ final class ContactsModel {
     }
     /// The keys of the contacts selected.
     var selection: Set<String> = [] {
-        didSet { if selection != oldValue { openCard() } }
+        didSet {
+            guard selection != oldValue else { return }
+            openCard()
+            askMenu()
+        }
     }
+    /// The words of the window's own controls, and the context menus' titles by command (the core's).
+    private(set) var words: ContactsWords?
+    private(set) var titles: [String: String] = [:]
+    /// The rows' context menu with several selected, and what the card's place says of them (the core's).
+    private(set) var selectionMenu: [String] = []
+    private(set) var selectedWords = ""
     /// The window's sidebar is shown.
     var sidebarShown = true
     /// The contact's form, open as a sheet; and the group's.
@@ -72,6 +82,13 @@ final class ContactsModel {
     private var cardKey: String?
     private var started = false
 
+    /// Puts the focus in the list column's search field (Find Contacts).
+    @ObservationIgnored var focusSearch: () -> Void = {}
+
+    /// A word of the window's own controls.
+    func word(_ path: KeyPath<ContactsWords, String>) -> String { words?[keyPath: path] ?? "" }
+    func formWord(_ path: KeyPath<ContactsFormWords, String>) -> String { words?.form[keyPath: path] ?? "" }
+
     /// What the person is shown of the contacts, for the window's own words.
     var selected: ContactRow? {
         guard selection.count == 1, let key = selection.first else { return nil }
@@ -101,6 +118,38 @@ final class ContactsModel {
         GoToModel.contactsFacts = { ContactsModel.shared.facts }
         sidebarView = ClientModel.shared.open(.contactsSidebar, listener: ContactsListener(kind: .sidebar, generation: 0))
         openList()
+        ask(.words) { [self] answer in
+            guard case .words(let words) = answer else { return }
+            self.words = words
+            titles = Dictionary(words.commands.compactMap { item in item.command.map { ($0, item.title) } }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    /// The rows' menu for several selected, asked as the selection changes (one row's is on the row).
+    private func askMenu() {
+        let keys = selectedKeys
+        guard keys.count > 1 else {
+            selectionMenu = []
+            selectedWords = ""
+            return
+        }
+        ask(.menu(keys: keys)) { [self] answer in
+            guard case .menu(let menu, let words) = answer, selectedKeys == keys else { return }
+            selectionMenu = menu
+            selectedWords = words
+        }
+    }
+
+    /// The menu of the row `key`: the selection's where the row is among several selected, else its own.
+    func menu(of row: ContactRow) -> [String] {
+        selection.count > 1 && selection.contains(row.key) ? selectionMenu : row.menu
+    }
+
+    /// A command of a row's menu: the row is chosen first where it is not among the selection (as a right click on
+    /// GNOME's row selects it), so the command acts on what its menu was made for.
+    func rowCommand(_ command: String, row: String) {
+        if !selection.contains(row) { selection = [row] }
+        _ = menuCommand(command)
     }
 
     func restart() {
@@ -151,6 +200,8 @@ final class ContactsModel {
         let id = UUID()
         let question: Question
         let yes: () -> Void
+        /// What its no does (most do nothing).
+        var no: () -> Void = {}
     }
 
     func ask(_ request: ContactsRequest, then handle: @escaping (ContactsAnswer) -> Void) {
@@ -239,6 +290,34 @@ final class ContactsModel {
     }
 
     func cancelEditing() { editor = nil }
+
+    /// "Only in Work"'s Bring In or Delete… of the contacts selected there: the core's question first for Delete….
+    func onlyIn(delete: Bool) {
+        let keys = selectedKeys
+        guard !keys.isEmpty else { return }
+        ask(.onlyIn(keys: keys, delete: delete, asked: false)) { [self] answer in
+            switch answer {
+            case .ask(let question):
+                asking = Asking(question: question) { [self] in
+                    ask(.onlyIn(keys: keys, delete: delete, asked: true)) { [self] done in answered(done) }
+                }
+            default: answered(answer)
+            }
+        }
+    }
+
+    /// Cera's contacts `carried` dropped on the sidebar's row `key` (an account's heading or a group): joined or copied,
+    /// as the core says.
+    func dropped(_ carried: [String], onto key: String, modifier: DragModifier) {
+        guard editor == nil else { return }
+        ask(.onto(carried: carried, onto: key, modifier: modifier)) { [self] answer in answered(answer) }
+    }
+
+    /// The sidebar's foot line while copies are on: Settings at Copy Contacts To, where the core says.
+    func openSettings(_ row: SidebarRow) {
+        guard let target = row.settings else { return }
+        ClientModel.shared.showSettings(at: target)
+    }
 
     func save() {
         guard var open = editor, !open.saving else { return }
@@ -377,8 +456,10 @@ final class ContactsModel {
         case "new-message-to": newMessageToSelected()
         case "new-event-with": newEventWithSelected()
         case "copy-address": copyAddress()
+        case "show-mail-with": say(word(\.showAllWaits))
         case "undo": undo()
         case "sidebar": sidebarShown.toggle()
+        case "find-contacts": focusSearch()
         case "sort-first-name": order = .firstName
         case "sort-surname": order = .surname
         case "names-first-last": style = .firstLast
@@ -414,7 +495,7 @@ final class ContactsModel {
         case "show-mail":
             // Show All Mail: the Mail window's search for the person, once Mail's search is built (the core offers the row
             // only where the Mac serves it).
-            ClientModel.shared.note("Show All Mail waits for Mail's search")
+            say(word(\.showAllWaits))
         case "try-again": tryAgain()
         case "join-group": if let group = row.group { setGroup(group, member: true) }
         case "leave-group": if let group = row.group { setGroup(group, member: false) }

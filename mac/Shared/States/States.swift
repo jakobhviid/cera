@@ -97,11 +97,22 @@ struct ListNotice: View {
     let kind: String?
     let words: String
     var offers: [Offer] = []
+    /// The window's own acts with the core's words (Contacts' "Only in Work": Bring In, Delete…), off while `actsOff`
+    /// (nothing chosen for them).
+    var acts: [(title: String, destructive: Bool, act: () -> Void)] = []
+    var actsOff = false
 
     init(kind: String?, words: String, offers: [Offer] = []) {
         self.kind = kind
         self.words = words
         self.offers = offers
+    }
+
+    init(kind: String?, words: String, acts: [(title: String, destructive: Bool, act: () -> Void)], actsOff: Bool = false) {
+        self.kind = kind
+        self.words = words
+        self.acts = acts
+        self.actsOff = actsOff
     }
 
     init(page: Page) {
@@ -115,9 +126,12 @@ struct ListNotice: View {
             ForEach(Array(offers.enumerated()), id: \.offset) { _, offer in
                 Button(offer.title) { ClientModel.shared.choose(offer) }.controlSize(.small)
             }
+            ForEach(Array(acts.enumerated()), id: \.offset) { _, act in
+                Button(act.title, role: act.destructive ? .destructive : nil, action: act.act).controlSize(.small).disabled(actsOff)
+            }
         }
         .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: acts.isEmpty ? .combine : .contain)
     }
 }
 #endif

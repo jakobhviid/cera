@@ -1,6 +1,7 @@
-// The card (docs/design/mac.md, 3.4): the picture, the name with its work line, the action buttons, then the fields in
-// the core's sections, the groups, the notes and "Signed", as Contacts.app's card reads. The rows, their sections and
-// every word are the core's (cera_core::contacts::page, View::Card); this file draws them.
+// The card (docs/design/mac-revamp.md, "Cera Contacts"): as Contacts.app's on macOS 27, the picture centred, the name
+// and its work line, round action buttons, then the fields in rounded boxes with the kind over the value, each section
+// a box under its heading, and Edit at the top trailing corner, which turns the card into its form in place. The rows,
+// their sections and every word are the core's (cera_core::contacts::page, ::window, View::Card); this draws them.
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
@@ -10,10 +11,12 @@ struct ContactCardView: View {
     let contacts: ContactsModel
 
     var body: some View {
-        if contacts.selection.count > 1 {
-            ContentUnavailableView("\(contacts.selection.count) Contacts Selected", systemImage: "person.2")
+        if contacts.editor != nil {
+            ContactFormView(contacts: contacts)
+        } else if contacts.selection.count > 1 {
+            EmptyState(title: contacts.selectedWords, symbol: "person.2")
         } else if contacts.selection.isEmpty {
-            ContentUnavailableView("No Contact Selected", systemImage: "person.crop.circle")
+            EmptyState(title: contacts.word(\.noContactSelected), symbol: "person.crop.circle")
         } else if let gone = contacts.card.first(where: { $0.kind == "gone" }) {
             ContentUnavailableView {
                 Label(gone.label, systemImage: "person.crop.circle.badge.xmark")
@@ -46,6 +49,12 @@ struct ContactCardView: View {
                 .padding(24)
                 .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
+            }
+            .overlay(alignment: .topTrailing) {
+                // Edit, at the card's top trailing corner as Contacts.app has it: the card becomes its form in place.
+                if contacts.card.contains(where: { $0.kind == "head" }) {
+                    Button(contacts.word(\.edit)) { contacts.editContact() }.padding(12)
+                }
             }
         }
     }
@@ -212,7 +221,7 @@ private struct CardNotice: View {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary).accessibilityHidden(true)
             Text(row.value).frame(maxWidth: .infinity, alignment: .leading)
             if row.acts.contains("try-again") {
-                Button("Try Again") { contacts.act("try-again", row) }.controlSize(.small)
+                Button(contacts.word(\.tryAgain)) { contacts.act("try-again", row) }.controlSize(.small)
             }
         }
         .padding(10)
@@ -250,21 +259,46 @@ private struct CardHead: View {
     }
 }
 
-/// The card's own actions: those the Mac does now, in the core's order and titles.
+/// The card's own actions, round buttons as Contacts.app's under the name: those the Mac does now, in the core's order,
+/// each named by the core's title (its tooltip, what VoiceOver says, and the word under it).
 private struct CardActions: View {
     let contacts: ContactsModel
     let rows: [CardRow]
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 18) {
             ForEach(rows, id: \.key) { row in
-                Button(row.label) { contacts.act(row.acts.first ?? "", row) }
-                    .disabled(row.dimmed)
+                let act = row.acts.first ?? ""
+                Button { contacts.act(act, row) } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: Self.symbol(act))
+                            .font(.system(size: 15, weight: .medium))
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(row.dimmed ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.tint.opacity(0.15))))
+                        Text(row.label).font(.caption2).lineLimit(1)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(row.dimmed ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
+                .disabled(row.dimmed)
+                .help(row.label)
+                .accessibilityLabel(row.label)
             }
         }
         .frame(maxWidth: .infinity)
     }
 
+    /// The system's symbol for a card act, as Contacts.app draws its buttons.
+    static func symbol(_ act: String) -> String {
+        switch act {
+        case "new-message": "envelope.fill"
+        case "show-mail": "tray.full.fill"
+        case "new-event-with": "calendar.badge.plus"
+        case "copy-address": "doc.on.doc.fill"
+        default: "circle"
+        }
+    }
 }
 
 private struct CardSection: View {
@@ -306,11 +340,12 @@ private struct CardLine: View {
                 }
             }
             Spacer()
-            ForEach(row.acts.filter { ["copy", "new-message", "open-link", "leave-group"].contains($0) }, id: \.self) { act in
+            ForEach(Array(row.acts.enumerated()).filter { ["copy", "new-message", "open-link", "leave-group"].contains($0.element) }, id: \.element) { at, act in
+                let help = at < row.helps.count ? row.helps[at] : ""
                 Button { contacts.act(act, row) } label: { Image(systemName: icon(act)) }
                     .buttonStyle(.borderless)
-                    .help(help(act))
-                    .accessibilityLabel(help(act))
+                    .help(help)
+                    .accessibilityLabel(help)
             }
         }
         .padding(10)
@@ -322,15 +357,6 @@ private struct CardLine: View {
         case "new-message": "square.and.pencil"
         case "leave-group": "minus.circle"
         default: "arrow.up.right.square"
-        }
-    }
-
-    private func help(_ act: String) -> String {
-        switch act {
-        case "copy": row.kind == "line" && row.section == "Email" ? "Copy Address" : "Copy"
-        case "new-message": "New Message"
-        case "leave-group": "Remove from Group"
-        default: "Open Website"
         }
     }
 }

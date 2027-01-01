@@ -1,5 +1,5 @@
-// The form that makes or changes a contact (docs/design/mac.md, 3.4): a sheet over the window, as Contacts.app's card
-// turns into its form. The fields, what they hold and every word said of them are the core's (cera_core::contacts::form,
+// The form that makes or changes a contact (docs/design/mac-revamp.md, "Cera Contacts"): the card turned into its form in
+// place, as Contacts.app's card turns into its form. The fields, what they hold and every word said of them are the core's (cera_core::contacts::form,
 // ContactsRequest::Form and ::Save): this file draws the fields and types into them, and the core reads them back,
 // trims them, drops the empty ones and says what is wrong.
 #if !CERA_CORE
@@ -27,17 +27,34 @@ struct Editor: Identifiable {
     var pastedText = ""
 }
 
-struct ContactFormSheet: View {
+/// The card turned into its form, in place (Contacts.app's Edit and New Contact): Cancel and a prominent Done over the
+/// fields, Escape cancels. Opened by Edit at the card's top trailing corner, by Edit Contact and by New Contact.
+struct ContactFormView: View {
     @Bindable var contacts: ContactsModel
     @State private var more = false
 
     var body: some View {
         if let editor = contacts.editor {
             VStack(spacing: 0) {
-                Text(editor.title).font(.headline).padding(.top, 16).padding(.bottom, 8)
+                HStack {
+                    Button(contacts.word(\.cancel), role: .cancel) { contacts.cancelEditing() }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Text(editor.title).font(.headline)
+                    Spacer()
+                    Button(contacts.word(\.done)) { contacts.save() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(editor.saving)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                if let problem = editor.problem {
+                    Text(problem).foregroundStyle(.red).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20).padding(.bottom, 4)
+                }
                 Form {
                     if editor.contact == nil, editor.accounts.count > 1 {
-                        Picker("Account", selection: $contacts.editorAccount) {
+                        Picker(contacts.formWord(\.account), selection: $contacts.editorAccount) {
                             ForEach(editor.accounts, id: \.userId) { Text($0.label).tag($0.userId) }
                         }
                     }
@@ -53,52 +70,42 @@ struct ContactFormSheet: View {
                     }
                     Section {
                         PhotoWell(contacts: contacts)
-                        TextField("Name", text: field(\.name))
-                        DisclosureGroup("Name Parts", isExpanded: $more) {
-                            TextField("Prefix", text: field(\.prefix))
-                            TextField("First", text: field(\.first))
-                            TextField("Middle", text: field(\.middle))
-                            TextField("Last", text: field(\.last))
-                            TextField("Suffix", text: field(\.suffix))
+                        TextField(contacts.formWord(\.name), text: field(\.name))
+                        DisclosureGroup(contacts.formWord(\.nameParts), isExpanded: $more) {
+                            TextField(contacts.formWord(\.prefix), text: field(\.prefix))
+                            TextField(contacts.formWord(\.first), text: field(\.first))
+                            TextField(contacts.formWord(\.middle), text: field(\.middle))
+                            TextField(contacts.formWord(\.last), text: field(\.last))
+                            TextField(contacts.formWord(\.suffix), text: field(\.suffix))
                         }
                     }
-                    Section("Email") { Lines(values: lines(\.emails), add: "Add Email") }
-                    Section("Phone") { Lines(values: lines(\.phones), add: "Add Phone") }
-                    Section("Address") { Addresses(addresses: addresses) }
-                    Section("Work") {
-                        TextField("Title", text: field(\.title))
-                        TextField("Role", text: field(\.role))
-                        TextField("Company", text: field(\.organization))
-                        TextField("Department", text: field(\.department))
+                    Section(contacts.formWord(\.email)) { Lines(values: lines(\.emails), add: contacts.formWord(\.addEmail), remove: contacts.formWord(\.remove)) }
+                    Section(contacts.formWord(\.phone)) { Lines(values: lines(\.phones), add: contacts.formWord(\.addPhone), remove: contacts.formWord(\.remove)) }
+                    Section(contacts.formWord(\.address)) { Addresses(contacts: contacts, addresses: addresses) }
+                    Section(contacts.formWord(\.work)) {
+                        TextField(contacts.formWord(\.jobTitle), text: field(\.title))
+                        TextField(contacts.formWord(\.role), text: field(\.role))
+                        TextField(contacts.formWord(\.company), text: field(\.organization))
+                        TextField(contacts.formWord(\.department), text: field(\.department))
                     }
-                    Section("Dates") {
-                        TextField("Birthday", text: field(\.birthday), prompt: Text("1815-12-10, or 12-10"))
-                        TextField("Anniversary", text: field(\.anniversary))
+                    Section(contacts.formWord(\.dates)) {
+                        TextField(contacts.formWord(\.birthday), text: field(\.birthday), prompt: Text(contacts.formWord(\.birthdayPrompt)))
+                        TextField(contacts.formWord(\.anniversary), text: field(\.anniversary))
                     }
-                    Section("Website") { Lines(values: lines(\.websites), add: "Add Website") }
-                    Section("Other") {
-                        Lines(values: lines(\.nicknames), add: "Add Nickname")
-                        TextField("Gender", text: field(\.gender))
-                        Lines(values: lines(\.languages), add: "Add Language")
-                        Lines(values: lines(\.timeZones), add: "Add Time Zone")
+                    Section(contacts.formWord(\.website)) { Lines(values: lines(\.websites), add: contacts.formWord(\.addWebsite), remove: contacts.formWord(\.remove)) }
+                    Section(contacts.formWord(\.other)) {
+                        Lines(values: lines(\.nicknames), add: contacts.formWord(\.addNickname), remove: contacts.formWord(\.remove))
+                        TextField(contacts.formWord(\.gender), text: field(\.gender))
+                        Lines(values: lines(\.languages), add: contacts.formWord(\.addLanguage), remove: contacts.formWord(\.remove))
+                        Lines(values: lines(\.timeZones), add: contacts.formWord(\.addTimeZone), remove: contacts.formWord(\.remove))
                     }
-                    Section("Notes") {
+                    Section(contacts.formWord(\.notes)) {
                         TextEditor(text: field(\.notes)).frame(minHeight: 70).font(.body)
                     }
                 }
                 .formStyle(.grouped)
-                if let problem = editor.problem {
-                    Text(problem).foregroundStyle(.red).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20).padding(.top, 4)
-                }
-                HStack {
-                    Spacer()
-                    Button("Cancel", role: .cancel) { contacts.cancelEditing() }.keyboardShortcut(.cancelAction)
-                    Button("Save") { contacts.save() }.keyboardShortcut(.defaultAction).disabled(editor.saving)
-                }
-                .padding(16)
             }
-            .frame(width: 520, height: 640)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             // A contact being edited holds a restart for an update until the form is closed (ToCore::Editing).
             .editingHoldsRestart()
         }
@@ -121,6 +128,7 @@ struct ContactFormSheet: View {
 private struct Lines: View {
     @Binding var values: [String]
     let add: String
+    let remove: String
 
     var body: some View {
         ForEach(values.indices, id: \.self) { at in
@@ -128,7 +136,8 @@ private struct Lines: View {
                 TextField("", text: Binding(get: { at < values.count ? values[at] : "" }, set: { if at < values.count { values[at] = $0 } }))
                 Button { values.remove(at: at) } label: { Image(systemName: "minus.circle") }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove")
+                    .help(remove)
+                    .accessibilityLabel(remove)
             }
         }
         Button(add) { values.append("") }.buttonStyle(.borderless)
@@ -136,24 +145,25 @@ private struct Lines: View {
 }
 
 private struct Addresses: View {
+    let contacts: ContactsModel
     @Binding var addresses: [AddressForm]
 
     var body: some View {
         ForEach(addresses.indices, id: \.self) { at in
             VStack(alignment: .leading) {
-                TextField("Street", text: part(at, \.street))
+                TextField(contacts.formWord(\.street), text: part(at, \.street))
                 HStack {
-                    TextField("Postal Code", text: part(at, \.postalCode))
-                    TextField("City", text: part(at, \.city))
+                    TextField(contacts.formWord(\.postalCode), text: part(at, \.postalCode))
+                    TextField(contacts.formWord(\.city), text: part(at, \.city))
                 }
                 HStack {
-                    TextField("Region", text: part(at, \.region))
-                    TextField("Country", text: part(at, \.country))
+                    TextField(contacts.formWord(\.region), text: part(at, \.region))
+                    TextField(contacts.formWord(\.country), text: part(at, \.country))
                 }
-                Button("Remove Address", role: .destructive) { addresses.remove(at: at) }.buttonStyle(.borderless)
+                Button(contacts.formWord(\.removeAddress), role: .destructive) { addresses.remove(at: at) }.buttonStyle(.borderless)
             }
         }
-        Button("Add Address") { addresses.append(AddressForm(street: "", postalCode: "", city: "", region: "", country: "")) }
+        Button(contacts.formWord(\.addAddress)) { addresses.append(AddressForm(street: "", postalCode: "", city: "", region: "", country: "")) }
             .buttonStyle(.borderless)
     }
 
@@ -170,9 +180,9 @@ private struct PhotoWell: View {
     var body: some View {
         HStack {
             picture.frame(width: 64, height: 64).clipShape(Circle()).accessibilityHidden(true)
-            Button("Choose Photo…") { choose() }
+            Button(contacts.formWord(\.choosePhoto)) { choose() }
             if contacts.editor?.typed.picture != nil {
-                Button("Remove Photo", role: .destructive) { contacts.editor?.typed.picture = nil }
+                Button(contacts.formWord(\.removePhoto), role: .destructive) { contacts.editor?.typed.picture = nil }
             }
         }
     }
@@ -245,7 +255,7 @@ struct GroupSheet: View {
         if let editor = contacts.groupEditor {
             VStack(alignment: .leading, spacing: 12) {
                 Text(editor.title).font(.headline)
-                TextField("Name", text: Binding(get: { contacts.groupEditor?.name ?? "" }, set: { contacts.groupEditor?.name = $0 }))
+                TextField(contacts.formWord(\.name), text: Binding(get: { contacts.groupEditor?.name ?? "" }, set: { contacts.groupEditor?.name = $0 }))
                     .onSubmit { contacts.saveGroup() }
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(26)), count: 10), spacing: 6) {
                     ForEach(editor.colours, id: \.hex) { colour in
@@ -263,8 +273,8 @@ struct GroupSheet: View {
                 if let problem = editor.problem { Text(problem).foregroundStyle(.red).font(.callout) }
                 HStack {
                     Spacer()
-                    Button("Cancel", role: .cancel) { contacts.groupEditor = nil }.keyboardShortcut(.cancelAction)
-                    Button("Save") { contacts.saveGroup() }.keyboardShortcut(.defaultAction)
+                    Button(contacts.word(\.cancel), role: .cancel) { contacts.groupEditor = nil }.keyboardShortcut(.cancelAction)
+                    Button(contacts.word(\.save)) { contacts.saveGroup() }.keyboardShortcut(.defaultAction)
                 }
             }
             .padding(20)

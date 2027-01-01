@@ -18,7 +18,7 @@ struct ImportSheetView: View {
                 }
                 .frame(maxHeight: 220)
                 if open.accounts.count > 1, !open.running {
-                    Picker("Account", selection: Binding(get: { contacts.importing?.account ?? "" },
+                    Picker(contacts.formWord(\.account), selection: Binding(get: { contacts.importing?.account ?? "" },
                                                          set: { contacts.importing?.account = $0 })) {
                         ForEach(open.accounts, id: \.userId) { Text($0.label).tag($0.userId) }
                     }
@@ -32,7 +32,7 @@ struct ImportSheetView: View {
                 HStack {
                     Spacer()
                     if open.running {
-                        Button(open.stopping ? "Stopping…" : "Stop") { contacts.stopImport() }
+                        Button(open.stopping ? contacts.word(\.stopping) : contacts.word(\.stop)) { contacts.stopImport() }
                             .disabled(open.stopping)
                     } else {
                         Button(open.question.cancel, role: .cancel) { contacts.cancelImport() }
@@ -64,17 +64,17 @@ struct DuplicatesSheetView: View {
                             if let whose = set.whose { Text(whose).font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
-                        Button("Merge") { contacts.merge([set.keys], fromSheet: true) }
+                        Button(contacts.word(\.merge)) { contacts.merge([set.keys], fromSheet: true) }
                     }
                     .accessibilityElement(children: .combine)
                 }
                 .frame(minHeight: 160)
                 HStack {
                     if open.sets.count > 1 {
-                        Button("Merge All") { contacts.merge(open.sets.map(\.keys), fromSheet: true) }
+                        Button(contacts.word(\.mergeAll)) { contacts.merge(open.sets.map(\.keys), fromSheet: true) }
                     }
                     Spacer()
-                    Button("Done") { contacts.duplicates = nil }.keyboardShortcut(.defaultAction)
+                    Button(contacts.word(\.done)) { contacts.duplicates = nil }.keyboardShortcut(.defaultAction)
                 }
             }
             .padding(20)
@@ -110,7 +110,7 @@ struct ShareSheetView: View {
                     Text(note.words).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Done") { contacts.sharing = nil }.keyboardShortcut(.defaultAction)
+                Button(contacts.word(\.done)) { contacts.sharing = nil }.keyboardShortcut(.defaultAction)
             }
             .padding(20)
             .frame(width: 340)
@@ -143,7 +143,7 @@ struct GroupChoiceSheetView: View {
                 .frame(minHeight: 140)
                 HStack {
                     Spacer()
-                    Button("Cancel", role: .cancel) { contacts.choosingGroup = nil }.keyboardShortcut(.cancelAction)
+                    Button(contacts.word(\.cancel), role: .cancel) { contacts.choosingGroup = nil }.keyboardShortcut(.cancelAction)
                 }
             }
             .padding(20)

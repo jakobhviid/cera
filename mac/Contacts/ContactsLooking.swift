@@ -15,7 +15,7 @@ extension Looking {
             guard said["shows"] == "accounts", case .connected? = model.connection else { return said }
             let contacts = ContactsModel.shared
             let listed = contacts.rows.filter { $0.kind == "contact" && seen.contains($0.account) }
-            var now = ["shows": "contacts", "place": contacts.place == "all" ? "All Contacts" : (contacts.sidebar.first { $0.key == contacts.place }?.name ?? "a group")]
+            var now = ["shows": "contacts", "place": contacts.sidebar.first { $0.key == contacts.place }?.name ?? contacts.place]
             now["contacts"] = String(listed.count)
             if !contacts.find.isEmpty { now["find"] = contacts.find }
             if let selected = contacts.selected, seen.contains(selected.account) { now["selected"] = selected.title }

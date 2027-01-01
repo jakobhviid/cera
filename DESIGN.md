@@ -228,7 +228,7 @@ contact list) are views over each account's state, never copies.
   The rule is the core's (`cera_core::contacts::area`), in its reads, so the Mac's apps follow it as they are; making
   and leaving a bond is the Sync page's ("Sync", built on GNOME 2026-12-31). Flatpak impact: none.
   **The Contacts window looks like one account while copies are on** (maintainer, 2027-01-01; built on GNOME as FP,
-  the Mac's FM2 to follow): one address book is edited, the main account's, so no row and no card names an account,
+  on the Mac as FM2, 2027-01-01): one address book is edited, the main account's, so no row and no card names an account,
   the sidebar has one Groups section, and New Contact, New Group… and an import make theirs in the main account
   without asking. A follower's own contacts (not brought in yet, or added in its web interface) are not mixed in: a
   sidebar row "Only in Work (3)" under All Contacts lists them, and goes once none is left. With that list shown a bar
@@ -241,8 +241,10 @@ contact list) are views over each account's state, never copies.
   Family and Home", then "Copied to Work, Family and 2 more"; "Copying to Work…" while the first copy goes), opens
   Preferences, Sync at Copy Contacts To. The rule is the core's (`contacts::book::merge` with `Source::follows`,
   `book::apart`, `contacts::sidebar::lines` with `Account::follows`, `own` and `copying`, `OpenAccount::in_area_of`),
-  and reads the stores alone; the Mac's Contacts app takes it as FM2 draws the rows (the core process passes no
-  `follows` yet, so the Mac's list is as it was). With three accounts, one of them following another, the two that
+  and reads the stores alone. On the Mac the core process reads the same (`remote::contacts`): the "Only in Work" row
+  is in the sidebar, its list has the notice first as a notice row with Bring In and Delete… (the core's question
+  first, `ContactsRequest::OnlyIn`, the same bond acts as the Sync page's), and the foot line opens Settings at Copy
+  Contacts To on the Sync page. With three accounts, one of them following another, the two that
   follow none are address books and keep their labels; a follower's groups of its own (the bond's copy-only groups are
   never listed) close the books' Groups section. Without copies several accounts keep their labels.
 
@@ -2928,15 +2930,30 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
 - **On GNOME:** `AdwOverlaySplitView` around `AdwNavigationSplitView`, groups overlaying at most 860sp, one pane at
   most 560sp; with one account and no groups, no sidebar (GNOME Contacts' two panes). Duplicates also as a "Possible
   Duplicates" row atop All Contacts (GNOME Contacts' link suggestions). Share as QR Code in the card's menu.
-- **On the Mac:** Contacts.app's three columns and Edit button at the card's foot; the action buttons as Contacts.app
-  draws them; the system's picture picker; Share as a QR code, as GNOME's.
-- **Built on the Mac (10F, 2026-12-30):** `NavigationSplitView` with the sidebar, the list under its letters and the
-  card; the search field and a plus (New Contact) in the toolbar. Every row and word is the core's views and answers
-  (ARCHITECTURE.md, "The Contacts app"). New Contact and Edit Contact open a **sheet** over the window (not the card in
-  place, as GNOME does): the photo, the name with its parts folded away, then one section for each of Email, Phone,
-  Address, Work, Dates, Website, Other and Notes, each list with its own Add row. Cancel is Escape, Save Return. Delete
-  asks first, naming the contact; Undo is the Edit menu's, ⌘Z, and asks again where another device changed what it
-  set. Saved, deleted and undone are said in a line at the window's foot for six seconds.
+- **On the Mac:** Contacts.app's three columns as macOS 27 draws them (docs/design/mac-revamp.md, "Cera Contacts");
+  the system's picture picker; Share as a QR code, as GNOME's.
+- **Built on the Mac (FM2, 2027-01-01), the revamp:** the window's title is the place shown (All Contacts, a group,
+  Only in Work), its name and not drawn in the toolbar. The list column has its own top: the system's search field
+  (Find Contacts, ⌘F, in View puts the focus there) and a round + menu with New Contact and New Group…. The card is
+  Contacts.app's: the picture centred, the name and its work line, round buttons for its acts (New Message, New Event
+  With…, Copy Address; each named by the core's title as its tooltip and for VoiceOver), then each section a rounded box
+  under its heading, a field's kind small over its value, a line's buttons named by the core (`CardRow::helps`: "Copy
+  Address" on an address). **Edit** sits at the card's top trailing corner; Edit, Edit Contact and New Contact turn the
+  card into its form **in place**, Cancel and a prominent Done over it (Escape cancels, Return is Done): the photo, the
+  name with its parts folded away, then one section for each of Email, Phone, Address, Work, Dates, Website, Other and
+  Notes, each list with its own Add row. A group's name and colour stay a sheet. The list rows' and group rows'
+  context menus are the core's (`contacts::window::row_menu`, `group_menu`, GNOME's window reads the same): the card's
+  acts for one contact (those needing an address left out where it has none; Show Mail where the Mac serves it), Add
+  to Group… and Merge… where they apply, Share as QR Code… and Export…, Delete… last, nothing dimmed and no key shown; a
+  right click on a row not selected chooses it first. Every word of the window is the core's (`ContactsRequest::Words`,
+  `contacts::window`). "No Contact Selected", the several selected ("3 Contacts Selected", the core's) and an empty list
+  are the shared empty state; the duplicates banner and "Only in Work"'s notice are notice rows. The areas are the
+  sidebar, the list and the card (Tab between them), and the window opens with the focus in the list. Cards dragged
+  onto a group of their account join it, onto another account's heading or group they are copied there, the words
+  while they hover and the outcome the core's (`drag::cards_onto`, `ContactsRequest::Onto`), Undo deleting the copies.
+  Delete asks first, naming the contact; Undo is the Edit menu's, ⌘Z, and asks again where another device changed what
+  it set. Saved, deleted and undone are said in a line at the window's foot for six seconds. An import's offer of the
+  rest again, answered Not Now, ends the import the core kept for it.
 - **Built on the Mac (10F2, 2026-12-30), the rest of the window:** the list's rows have an avatar (the contact's
   picture, else initials; pictures are asked for the first rows on screen, and Proton is asked nothing by drawing). A
   "Possible duplicates" row sits atop the list while the core finds some, opening the **Duplicates sheet** (one row a

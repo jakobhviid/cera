@@ -181,11 +181,15 @@ extension ContactsModel {
                 say(said)
                 if let told { notice = told }
                 if let offer {
-                    asking = Asking(question: offer) { [self] in
+                    // Its no (Not Now) ends the session the core kept for it, so nothing of the import is held until a
+                    // restart.
+                    asking = Asking(question: offer, yes: { [self] in
                         importing = ImportSheet(session: session, question: offer, accounts: [], account: account,
                                                 running: true)
                         stepImport(session, account: account)
-                    }
+                    }, no: { [self] in
+                        ask(.importCancel(session: session)) { _ in }
+                    })
                 }
             case .refused(let words, _):
                 importing = nil
@@ -370,7 +374,7 @@ extension ContactsModel {
 
     /// The first address on the card shown, for New Message to and Copy Address.
     var firstAddress: String {
-        card.first { $0.kind == "line" && $0.section == "Email" }?.value ?? ""
+        card.first { $0.kind == "line" && $0.acts.contains("new-message") }?.value ?? ""
     }
 
     /// New Message on the card: a composer in Cera Mail to `address` (the card's first), from the contact's account.

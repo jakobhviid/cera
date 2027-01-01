@@ -34,7 +34,7 @@ struct ContactsApp: App {
                 CoreMenu(model: model, key: "file")
                 CoreMenu(model: model, key: "card")
                 CommandGroup(replacing: .undoRedo) {
-                    Button("Undo") { ContactsModel.shared.undo() }
+                    Button(ContactsModel.shared.word(\.undo)) { ContactsModel.shared.undo() }
                         .keyboardShortcut("z")
                         .disabled(!ContactsModel.shared.canUndo)
                 }
