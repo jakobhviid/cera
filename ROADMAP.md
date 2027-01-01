@@ -45,6 +45,7 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
+- A search field in Settings' sidebar (D-0059, approved 2027-01-01): on the Mac and GNOME, filtering the pages and rows by the core's words (cera_core::settings_rows); Go To's settings rows stay (DESIGN.md, "Settings and Preferences"). On the Mac with the Settings revamp if it fits. Flatpak impact: none.
 - **From FM3 (the Mac's frame and Settings, merged 2027-01-01, wire protocol 52):** not reached: MR2's Dock tile seen
   drawing the date with the app not running once the Dock tile extension is allowed (Login Items & Extensions, on a
   test VM), else another route; Safari's page title handed over by Share (the subject is empty; the extension's
