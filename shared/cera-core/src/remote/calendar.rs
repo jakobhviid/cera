@@ -924,25 +924,49 @@ pub(super) async fn sidebar(inner: Arc<super::Inner>, view: ViewId, out: mpsc::S
     let booked = inner.calendars.bookings(&open);
     let (mut lists, mut invitations, mut pages) = (open.current.clone(), invited.current.clone(), booked.current.clone());
     let first = (Arc::clone(&lists.borrow_and_update()), Arc::clone(&invitations.borrow_and_update()), Arc::clone(&pages.borrow_and_update()));
-    let (both, current) = watch::channel(first);
+    // The reminders' row (D-0082), read at once and again as they ring.
+    let reminders = super::reminders::of(&inner);
+    let mut reminder_row = match &reminders {
+        Some(reminders) => Some(reminders.row().await),
+        None => None,
+    };
+    let (both, current) = watch::channel((first.0, first.1, first.2, reminder_row.clone()));
     let merging = tokio::spawn(async move {
+        let mut rings = reminders.as_ref().map(|reminders| reminders.rings());
         loop {
+            let rang = async {
+                match rings.as_mut() {
+                    Some(rings) => rings.changed().await.is_ok(),
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 changed = lists.changed() => if changed.is_err() { break },
                 changed = invitations.changed() => if changed.is_err() { break },
                 changed = pages.changed() => if changed.is_err() { break },
+                ok = rang => {
+                    if !ok {
+                        break;
+                    }
+                    if let Some(reminders) = &reminders {
+                        reminder_row = Some(reminders.row().await);
+                    }
+                }
             }
-            both.send_replace((Arc::clone(&lists.borrow_and_update()), Arc::clone(&invitations.borrow_and_update()), Arc::clone(&pages.borrow_and_update())));
+            both.send_replace((Arc::clone(&lists.borrow_and_update()), Arc::clone(&invitations.borrow_and_update()), Arc::clone(&pages.borrow_and_update()), reminder_row.clone()));
         }
     });
     feed(
         view,
         current,
-        |(lists, invited, booked)| {
+        |(lists, invited, booked, reminders)| {
             lists.accounts.as_ref().map(|_| {
                 let mut rows = window::sidebar_rows(&listed(lists), &|user, calendar| lists.shows(user, calendar));
                 if let Some(accounts) = &booked.accounts {
                     rows.extend(crate::booking_form::rows(accounts, lists.accounts().len() > 1));
+                }
+                if let Some(row) = reminders {
+                    rows.extend(window::reminder_rows(row));
                 }
                 if let Some(items) = &invited.items {
                     rows.push(invitations_row(items.len()));
@@ -1018,11 +1042,13 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
     // The settings are read as each set of rows is made, and the rows are made again as one changes (the zoom of the
     // hours, the day's hours, Show Declined Events).
     let (current, _following) = follow_settings(current, inner.revs.subscribe());
+    // This computer's reminders among the days laid out (D-0082), read from the platform's store, never Proton.
+    let (current, _reminding) = follow_reminders(current, super::reminders::of(&inner), (period.first, period.last()));
     let settings = data.clone();
     feed(
         view,
         current,
-        move |(reading, _)| {
+        move |((reading, _), reminders)| {
             let preferences = settings.as_deref().map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default();
             let show_declined = preferences.show_declined;
             let up_next = preferences.show_up_next;
@@ -1062,6 +1088,7 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
                     let mine: &[Item] = if reading.today.is_empty() { &items } else { &reading.today };
                     (window::up_next_candidates(mine, &zone), now.clone())
                 }),
+                reminders: reminders.as_ref().map(|shown| window::Reminding { shown: shown.to_vec(), now: now.clone() }),
             };
             Some(window::period_rows(&look, &items))
         },
@@ -1090,6 +1117,55 @@ fn follow_settings(
             let now = (Arc::clone(&reading.borrow_and_update()), revs.borrow_and_update().here);
             if sender.send(now).is_err() {
                 return;
+            }
+        }
+    });
+    (receiver, Following(task.abort_handle()))
+}
+
+/// A reading joined with this computer's reminders among `days` (D-0082), read from the platform's store (never
+/// Proton) at once and again as the reminders ring (a change made here or in Reminders, the setting turned): none while
+/// they are off or the platform keeps none.
+#[allow(clippy::type_complexity, reason = "a reading, its settings' revision and the reminders, as the rows are made from them")]
+fn follow_reminders(
+    mut reading: watch::Receiver<(Arc<Reading>, u64)>,
+    reminders: Option<Arc<crate::reminders::Reminders>>,
+    days: (Date, Date),
+) -> (watch::Receiver<((Arc<Reading>, u64), Option<Arc<Vec<crate::reminders::Shown>>>)>, Following) {
+    let (sender, receiver) = watch::channel((reading.borrow_and_update().clone(), None));
+    let task = tokio::spawn(async move {
+        let mut rings = reminders.as_ref().map(|reminders| reminders.rings());
+        let mut shown: Option<Arc<Vec<crate::reminders::Shown>>> = None;
+        let mut read = true;
+        loop {
+            if read {
+                shown = match &reminders {
+                    Some(reminders) if reminders.on() => Some(Arc::new(reminders.read(days.0, days.1, &zone()).await)),
+                    _ => None,
+                };
+                read = false;
+                if sender.send((reading.borrow_and_update().clone(), shown.clone())).is_err() {
+                    return;
+                }
+            }
+            let rang = async {
+                match rings.as_mut() {
+                    Some(rings) => rings.changed().await.is_ok(),
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                moved = reading.changed() => {
+                    if moved.is_err() || sender.send((reading.borrow_and_update().clone(), shown.clone())).is_err() {
+                        return;
+                    }
+                }
+                ok = rang => {
+                    if !ok {
+                        return;
+                    }
+                    read = true;
+                }
             }
         }
     });
@@ -1292,6 +1368,14 @@ pub(super) async fn command(inner: &Arc<super::Inner>, command: &Command) -> Out
         let sender = inner.calendars.shown(inner.serving.data.as_deref());
         sender.send_modify(|_| {});
         return Outcome::Done { changed: Vec::new() };
+    }
+    // The sidebar's Scheduled Reminders (D-0082): turned on (the system asked the first time) or off.
+    if matches!(command.name.as_str(), "calendar-show" | "calendar-hide") && command.rows.first().map(String::as_str) == Some(window::REMINDERS_ROW) {
+        let Some(reminders) = super::reminders::of(inner) else { return Outcome::Refused { words: "This computer keeps no reminders for Cera.".into() } };
+        return match reminders.turn(command.name == "calendar-show").await {
+            Ok(()) => Outcome::Done { changed: Vec::new() },
+            Err(words) => Outcome::Refused { words },
+        };
     }
     let open = inner.calendars.lists(inner);
     let mut current = open.current.clone();

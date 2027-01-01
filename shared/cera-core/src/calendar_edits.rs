@@ -418,6 +418,13 @@ impl<T> UndoStack<T> {
         self.push(entry);
     }
 
+    /// When the last change that can still be taken back was made: a window holding two stacks (its events' and the
+    /// reminders', `crate::reminders`) takes back whichever came last.
+    pub fn last_made(&mut self) -> Option<Instant> {
+        self.expire(Instant::now());
+        self.entries.back().map(|(_, made)| *made)
+    }
+
     /// The last change that can still be taken back.
     pub fn last(&mut self) -> Option<&T> {
         self.expire(Instant::now());

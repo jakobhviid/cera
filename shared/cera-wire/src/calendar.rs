@@ -20,8 +20,11 @@ pub enum CalendarView {
 
 /// One line of the Calendar window's sidebar, in the order drawn (`cera_core::calendar_sidebar`): an account's heading
 /// (with two accounts or more), a kind's heading (My Calendars, Shared with Me, Subscribed, Holidays) where it tells two
-/// groups apart, and each calendar with its check; last, once read, `invitations`, the toolbar's Invitations with how
-/// many wait (`count`), its words in `name` and `spoken`.
+/// groups apart, and each calendar with its check; then, where the computer keeps reminders (D-0082), the group for
+/// this computer: a `heading` (`heading:this-computer`, "On My Mac") and `reminders` (Scheduled Reminders, `calendar`
+/// `reminders`, its check `shown` while on, shown and hidden by `calendar-show` and `calendar-hide` as a calendar is),
+/// with a `note` (`note:reminders`) under it saying why where the system refuses them; last, once read,
+/// `invitations`, the toolbar's Invitations with how many wait (`count`), its words in `name` and `spoken`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarRow {
     /// `account:<user>`, `heading:<user>:<kind>`, `calendar:<user>/<calendar>`, `note:<user>`, `invitations`.
@@ -113,6 +116,12 @@ pub struct CalendarAct {
 ///   42 days (the day shown in Day ringed; no band and no dots, as Apple's),
 ///   `secondary` its weeks' numbers where they show, `steps` the month before's day and the month after's.
 /// - `month`: one of the Year's twelve months (`row` 0 to 11), `title` its name, `cells` its days with their heat.
+/// - `reminder`: one of this computer's reminders (D-0082), while the person has them on, in the areas an event's is
+///   (`grid` a pill at its time, laid out half an hour long among the events; `all-day` and `month` a day's reminder;
+///   `dot` a timed one in Month), keyed `r:<area>:<place>:<id>`: `title` the pill's (its priority's marks before it),
+///   `detail` and `start_words` its time, `colour` its list's, `soft` its tints, `states` `done` (dimmed, the ring
+///   filled), `overdue` (its time in red), `repeats`, `flagged`, `read-only`; `labels` the ring's words; `lines` its
+///   card's lines. The ring is [`crate::messages::ReminderAct::Ring`], a drag `CalendarRequest::Drag` of its key.
 /// - `up-next`: the sidebar's Up Next list (D-0072), present only while Show Up Next is on, the rows before `mini`'s
 ///   (the sidebar draws it above the mini month): `title` its
 ///   heading ("Up Next"), `detail` what it says while today holds nothing more ("Nothing more today"), `count` how many
@@ -203,6 +212,53 @@ pub struct PeriodRow {
     /// An Up Next event's Join, where its meeting has a link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub join: Option<PeriodJoin>,
+}
+
+/// A reminder's popover (DESIGN.md, "Reminders", D-0082; `cera_core::reminders::Pane`): every label, value and choice
+/// the core's. `key` is its period row's; `date` `YYYY-MM-DD`; `time` `HH:MM`, none for a day's reminder, with
+/// `time_words` as the person's clock says it; `lists`, `priorities` and `repeats` the choices (a rule of the store's
+/// own shown first as Custom); `show_in` "Show in Reminders" where the platform has the app; `read_only` where its list
+/// takes no changes. `labels`: Title, Date, Time, At a Time, List, Notes, URL, Priority, Flagged, Repeat, Delete, and
+/// the ring's words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReminderPane {
+    pub key: String,
+    pub title: String,
+    pub placeholder: String,
+    pub date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_words: Option<String>,
+    pub list: String,
+    pub lists: Vec<ReminderChoice>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    pub priority: String,
+    pub priorities: Vec<ReminderChoice>,
+    #[serde(default)]
+    pub flagged: bool,
+    pub repeat: String,
+    pub repeats: Vec<ReminderChoice>,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_in: Option<String>,
+    #[serde(default)]
+    pub read_only: bool,
+    pub labels: Vec<String>,
+    pub spoken: String,
+}
+
+/// One of a reminder popover's choices: its key, its words and, for a list, its colour.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReminderChoice {
+    pub key: String,
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
 }
 
 /// A meeting's Join on an Up Next row: its words by the service, the link it opens and whether it is the prominent

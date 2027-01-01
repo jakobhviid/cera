@@ -46,6 +46,7 @@ pub mod menu_panel;
 pub mod notices;
 mod open_again;
 mod refresh;
+mod reminders;
 mod restart;
 mod search;
 mod rules;

@@ -1835,6 +1835,56 @@ pub enum CalendarRequest {
     /// held: moved there within their account, copied with ⌥ or into another account, or refused
     /// (`cera_core::drag::event_onto`); answered as a change is (Done with its Undo) or with the reason.
     Onto { carried: Vec<String>, calendar: String, modifier: crate::drag::DragModifier },
+    /// An act on the reminder of the period row `key` (`r:…`, DESIGN.md, "Reminders", D-0082): its popover, the ring,
+    /// a field of the popover, Delete, or Show in Reminders. A drag of one is a [`CalendarRequest::Drag`] of its key, and
+    /// Undo the window's one Undo. Asks Proton nothing: a reminder is the computer's own.
+    Reminder { key: String, act: ReminderAct },
+    /// A new reminder titled `title` (none: untitled) at `at` (`YYYY-MM-DDTHH:MM`, or a day `YYYY-MM-DD` with no time;
+    /// none: the next hour), in the list `list` where chosen: New Reminder, and the new item's Event | Reminder switch.
+    /// Answered as a change is, with the reminder's row key once laid out.
+    NewReminder {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        list: Option<String>,
+    },
+}
+
+/// What is done to a reminder ([`CalendarRequest::Reminder`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "kebab-case")]
+pub enum ReminderAct {
+    /// Its popover (a double click, Return), answered with [`CalendarAnswer::Reminder`].
+    Pane,
+    /// The ring: completed at once with Undo, or its completion taken back; a repeating one moves on to its next date.
+    Ring,
+    /// A field of its popover changed, written at once with Undo; answered with the popover again.
+    Edit { edit: ReminderEdit },
+    /// Deleted, with Undo.
+    Delete,
+    /// Show in Reminders.
+    Show,
+}
+
+/// A field of a reminder's popover changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "edit", rename_all = "kebab-case")]
+pub enum ReminderEdit {
+    Title { text: String },
+    /// `YYYY-MM-DD`, its time kept.
+    Date { date: String },
+    /// `HH:MM`, or none for a day's reminder (At a Time off).
+    Time { time: Option<String> },
+    /// The list's key, one of the popover's `lists`.
+    List { list: String },
+    Notes { text: String },
+    Url { text: String },
+    /// One of the popover's `priorities`' keys.
+    Priority { priority: String },
+    Flagged { on: bool },
+    /// One of the popover's `repeats`' keys.
+    Repeat { repeat: String },
 }
 
 /// What changed in Share Calendar…'s sheet.
@@ -1914,6 +1964,15 @@ pub enum EventEdit {
 pub enum CalendarAnswer {
     /// An event's card or inspector.
     Pane { pane: crate::calendar::EventPane },
+    /// A reminder's popover ([`CalendarRequest::Reminder`]), with what the window says of a change just made (`said`,
+    /// and whether Undo has something to take back).
+    Reminder {
+        pane: crate::calendar::ReminderPane,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+        #[serde(default)]
+        undo: bool,
+    },
     /// The new event's card.
     NewCard { card: crate::calendar::NewCard },
     /// Done, or waiting to tell people: what the window says (with who is told and when), whether Undo has something to

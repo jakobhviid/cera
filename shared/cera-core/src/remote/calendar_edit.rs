@@ -243,6 +243,12 @@ impl Edits {
         locked(&self.undos).push(Undoable { open: Arc::clone(open), what, taking });
     }
 
+    /// When the last change Undo would take back was made, so the window's one Undo takes back whichever of the
+    /// events' and the reminders' came last (`super::reminders`).
+    pub(super) fn last_change(&self) -> Option<std::time::Instant> {
+        locked(&self.undos).last_made()
+    }
+
     pub(super) fn undoable(&self) -> bool {
         locked(&self.undos).holds_any()
     }
@@ -337,6 +343,10 @@ fn to_calendars(inner: &Inner, frame: &Frame) {
 }
 
 pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> CalendarAnswer {
+    // A reminder's (D-0082), and Undo where the reminders' change came last: the computer's own, nothing asked of Proton.
+    if let Some(answer) = Box::pin(super::reminders::run(inner, &request)).await {
+        return answer;
+    }
     // A period row's key or the occurrence's: what each card keeps is the occurrence's, whichever day shows it.
     if let CalendarRequest::Pane { key }
     | CalendarRequest::Edit { key, .. }
@@ -403,6 +413,8 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         | CalendarRequest::Job { .. }
         | CalendarRequest::JobFile { .. }
         | CalendarRequest::JobStop { .. } => CalendarAnswer::Nothing,
+        // Answered above, by `super::reminders`.
+        CalendarRequest::Reminder { .. } | CalendarRequest::NewReminder { .. } => CalendarAnswer::Nothing,
     }
 }
 

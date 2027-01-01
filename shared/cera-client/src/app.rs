@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{BusyBlock, BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodJoin, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
+use cera_wire::calendar::{BusyBlock, BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodJoin, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ReminderChoice, ReminderPane, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
 use cera_wire::composer::{
     ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FreeCell, FreeDay, FreeWeek, FlightOffer, MentionRow, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -31,7 +31,7 @@ use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, Meeting
 use cera_wire::drag::{DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, FilesOnto};
 use cera_wire::kept::KeptRequest;
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, ContactsFormWords, ContactsWords, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, ContactsFormWords, ContactsWords, CalendarFacts, CalendarAnswer, CalendarRequest, ReminderAct, ReminderEdit, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
 use cera_wire::reading::{BadgeShown, LockShown, ShieldGroup, ShieldRow, ShieldShown};
 use cera_wire::tree::Placement;
 use cera_wire::views::{MenuAct, BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsFound, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
@@ -472,6 +472,61 @@ pub enum CalendarRequest {
     FromMessage { account: String, message: u64 },
     Dropped { carried: Vec<String>, at: String },
     Onto { carried: Vec<String>, calendar: String, modifier: DragModifier },
+    Reminder { key: String, act: ReminderAct },
+    NewReminder { title: String, at: Option<String>, list: Option<String> },
+}
+
+#[uniffi::remote(Enum)]
+pub enum ReminderAct {
+    Pane,
+    Ring,
+    Edit { edit: ReminderEdit },
+    Delete,
+    Show,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ReminderEdit {
+    Title { text: String },
+    Date { date: String },
+    Time { time: Option<String> },
+    List { list: String },
+    Notes { text: String },
+    Url { text: String },
+    Priority { priority: String },
+    Flagged { on: bool },
+    Repeat { repeat: String },
+}
+
+#[uniffi::remote(Record)]
+pub struct ReminderPane {
+    pub key: String,
+    pub title: String,
+    pub placeholder: String,
+    pub date: String,
+    pub time: Option<String>,
+    pub time_words: Option<String>,
+    pub list: String,
+    pub lists: Vec<ReminderChoice>,
+    pub notes: String,
+    pub url: String,
+    pub priority: String,
+    pub priorities: Vec<ReminderChoice>,
+    pub flagged: bool,
+    pub repeat: String,
+    pub repeats: Vec<ReminderChoice>,
+    pub done: bool,
+    pub show_in: Option<String>,
+    pub read_only: bool,
+    pub labels: Vec<String>,
+    pub spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReminderChoice {
+    pub key: String,
+    pub words: String,
+    pub colour: Option<String>,
 }
 
 #[uniffi::remote(Enum)]
@@ -660,6 +715,7 @@ pub enum EventEdit {
 #[uniffi::remote(Enum)]
 pub enum CalendarAnswer {
     Pane { pane: EventPane },
+    Reminder { pane: ReminderPane, said: Option<String>, undo: bool },
     NewCard { card: NewCard },
     Done { said: String, undo: bool, key: Option<String>, seconds: u32 },
     Held { held: HeldBar },

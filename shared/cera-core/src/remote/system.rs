@@ -37,6 +37,8 @@ pub struct System {
     pub mirrors: Option<Arc<Mirrors>>,
     /// Calendars from the system, over the same store.
     pub calendars: Option<Arc<system_calendars::Runner>>,
+    /// This computer's reminders in the Calendar window (D-0082), where the platform keeps any.
+    pub reminders: Option<Arc<crate::reminders::Reminders>>,
 }
 
 impl System {
@@ -44,9 +46,22 @@ impl System {
     /// sync over `books` and the calendars' mirror and sync over `events`, where there are any. Nothing runs until
     /// [`System::follow`].
     pub fn new(data: &Path, keyring: Arc<dyn Keyring>, books: Option<Arc<dyn Books>>, events: Option<Arc<dyn EventStore>>) -> Arc<Self> {
+        Self::with_reminders(data, keyring, books, events, None)
+    }
+
+    /// The same, with the platform's store of reminders for the Calendar window (`crate::reminders`), its setting kept
+    /// in the process's settings file.
+    pub fn with_reminders(
+        data: &Path,
+        keyring: Arc<dyn Keyring>,
+        books: Option<Arc<dyn Books>>,
+        events: Option<Arc<dyn EventStore>>,
+        reminders: Option<Arc<dyn crate::reminders::Store>>,
+    ) -> Arc<Self> {
         let record = events.map(|events| RecordCalendar::new(data, events));
         let calendars = record.as_ref().map(|record| system_calendars::Runner::new(RecordCalendars::new(Arc::clone(record))));
-        Arc::new(Self { dav: LocalServer::new(data, keyring), contacts: books.map(Runner::new), mirrors: record.map(Mirrors::new), calendars })
+        let reminders = reminders.map(|store| crate::reminders::Reminders::new(store, Some(data.join(crate::preferences::FILE))));
+        Arc::new(Self { dav: LocalServer::new(data, keyring), contacts: books.map(Runner::new), mirrors: record.map(Mirrors::new), calendars, reminders })
     }
 
     /// Rings whenever what the Sync page shows of them may have changed.

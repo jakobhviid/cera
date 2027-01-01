@@ -111,6 +111,7 @@ pub mod recipients;
 pub mod refresh;
 pub mod rules;
 pub mod remote;
+pub mod reminders;
 pub mod running;
 pub mod sender_actions;
 pub mod zone_picker;

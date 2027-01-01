@@ -14,6 +14,8 @@ pub mod new_card;
 pub mod pane;
 pub mod quick;
 pub mod recurrence;
+pub mod reminder_text;
+pub mod reminders;
 pub mod rules;
 pub mod search;
 pub mod typed;

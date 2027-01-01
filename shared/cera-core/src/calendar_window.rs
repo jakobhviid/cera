@@ -272,6 +272,33 @@ pub fn sidebar_rows(accounts: &[Listed], shows: &dyn Fn(&str, &CalendarInfo) -> 
     rows
 }
 
+/// The key the sidebar's Scheduled Reminders is named by in `calendar-show` and `calendar-hide`.
+pub const REMINDERS_ROW: &str = "reminders";
+
+/// The sidebar's group for this computer (D-0082): its heading ("On My Mac"), Scheduled Reminders with its check, and,
+/// where the system refuses them, a note saying why.
+#[must_use]
+pub fn reminder_rows(row: &crate::reminders::Row) -> Vec<CalendarRow> {
+    let state = if row.on { "shown" } else { "hidden" };
+    let mut rows = vec![
+        CalendarRow { key: "heading:this-computer".into(), kind: "heading".into(), name: row.heading.into(), spoken: row.heading.into(), ..CalendarRow::default() },
+        CalendarRow {
+            key: format!("calendar:{REMINDERS_ROW}"),
+            kind: "reminders".into(),
+            name: row.name.into(),
+            calendar: Some(REMINDERS_ROW.into()),
+            colour: Some(crate::reminders::DEFAULT_COLOUR.into()),
+            shown: row.on,
+            spoken: format!("{}, {state}", row.name),
+            ..CalendarRow::default()
+        },
+    ];
+    if let Some(said) = &row.said {
+        rows.push(CalendarRow { key: format!("note:{REMINDERS_ROW}"), kind: "note".into(), name: said.clone(), spoken: said.clone(), ..CalendarRow::default() });
+    }
+    rows
+}
+
 fn kind_key(kind: CalendarKind) -> &'static str {
     match kind {
         CalendarKind::Mine => "mine",
@@ -372,6 +399,74 @@ pub struct Look<'a> {
     pub vivid: bool,
     /// Up Next's events, today's, and the moment they are said at, while Show Up Next is on (D-0072); none while off.
     pub up_next: Option<(Vec<crate::calendar_up_next::Candidate>, jiff::Zoned)>,
+    /// This computer's reminders among the days laid out, while the person has them on and the system allows them
+    /// (D-0082, `crate::reminders`); none otherwise.
+    pub reminders: Option<Reminding>,
+}
+
+/// The reminders a period shows (`crate::reminders::Reminders::read`) and the moment they are drawn at, which says
+/// which are overdue.
+#[derive(Clone, Debug)]
+pub struct Reminding {
+    pub shown: Vec<crate::reminders::Shown>,
+    pub now: jiff::Zoned,
+}
+
+/// A reminder's row in a period (D-0082): `kind` `reminder`, in the areas an event's is (`grid`, `all-day`, `month`,
+/// `dot`), keyed `r:<area>:<place>:<id>` as an event's is `e:…`, so a drag and a click name it as they name an event;
+/// `title` the pill's (its priority's marks before it), `detail` and `start_words` its time ("14.00", none for a day's),
+/// `colour` its list's, `states` `done`, `overdue`, `repeats`, `flagged` and `read-only`, `labels` the ring's words
+/// (what choosing it does), `lines` its card's lines (when, its list, its notes).
+fn reminder_row(shown: &crate::reminders::Shown, look: &Look<'_>, key: String, area: &str, now: &jiff::Zoned) -> PeriodRow {
+    use cera_calendar::reminders as rules;
+    let reminder = &shown.reminder;
+    let due = reminder.due.as_ref();
+    let twenty_four = twenty_four_hours(look.clock);
+    let time = due.and_then(|due| rules::time_words(due, look.zone, look.clock)).map(|words| padded(words, twenty_four));
+    let mut lines: Vec<String> = due.map(|due| rules::due_words(due, look.zone, look.clock)).into_iter().collect();
+    if !shown.list.is_empty() {
+        lines.push(shown.list.clone());
+    }
+    if !reminder.notes.trim().is_empty() {
+        lines.push(reminder.notes.trim().to_owned());
+    }
+    PeriodRow {
+        key,
+        kind: "reminder".into(),
+        title: rules::pill_title(reminder),
+        detail: time.clone(),
+        start_words: time,
+        spoken: rules::spoken(reminder, &shown.list, now, look.clock),
+        date: due.map(|due| iso(due.date(look.zone))),
+        colour: Some(shown.colour.clone()),
+        states: rules::states(reminder, shown.writable, now),
+        area: area.into(),
+        labels: vec![rules::ring_words(reminder.done).to_owned()],
+        lines,
+        soft: soft_tints(&shown.colour),
+        ..PeriodRow::default()
+    }
+}
+
+/// The reminder's ID a period row's key names (`r:grid:<day>:<id>`, `r:all-day:<day>:<id>`,
+/// `r:month:<week>:<day>:<id>`, `r:dot:<week>:<day>:<id>`); none for any other row.
+#[must_use]
+pub fn reminder_id(row: &str) -> Option<&str> {
+    let rest = row.strip_prefix("r:")?;
+    let skip = if rest.starts_with("month:") || rest.starts_with("dot:") { 3 } else { 2 };
+    rest.splitn(skip + 1, ':').nth(skip)
+}
+
+/// What the layout's `index` is among the events laid out: one of `items`, or after them one of the reminders.
+fn thing_row(look: &Look<'_>, items: &[Item], index: usize, area: &str, place: &str, past: bool) -> PeriodRow {
+    match items.get(index) {
+        Some(item) => event_row(item, look, format!("e:{area}:{place}:{}", item.key(look.zone)), area, past),
+        None => {
+            let reminding = look.reminders.as_ref().expect("a reminder's index where reminders are laid out");
+            let shown = &reminding.shown[index - items.len()];
+            reminder_row(shown, look, format!("r:{area}:{place}:{}", shown.reminder.id), area, &reminding.now)
+        }
+    }
 }
 
 fn iso(date: Date) -> String {
@@ -769,7 +864,15 @@ pub fn read_days(laid: Period, sideways: bool, week_start: jiff::civil::Weekday)
 #[must_use]
 pub fn period_rows(look: &Look<'_>, items: &[Item]) -> Vec<PeriodRow> {
     let period = look.period;
-    let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| view::event_of(&item.occurrence.occurrence.when, look.zone)).collect();
+    let mut events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| view::event_of(&item.occurrence.occurrence.when, look.zone)).collect();
+    // The reminders laid out after the events, among them (D-0082); the Year counts events only.
+    let year_events = events.len();
+    if let Some(reminding) = &look.reminders {
+        events.extend(reminding.shown.iter().map(|shown| match &shown.reminder.due {
+            Some(due) => view::event_of(&due.when(), look.zone),
+            None => view::event_of(&cera_calendar::reminders::Due::Day(look.period.first).when(), look.zone),
+        }));
+    }
     let mut rows = vec![head_row(look), PeriodRow { key: "words".into(), kind: "words".into(), labels: control_words(period.view), ..PeriodRow::default() }];
     if let Some(words) = &look.held {
         rows.push(PeriodRow { key: "note".into(), kind: "note".into(), title: words.clone(), spoken: words.clone(), ..PeriodRow::default() });
@@ -782,7 +885,7 @@ pub fn period_rows(look: &Look<'_>, items: &[Item]) -> Vec<PeriodRow> {
     match period.view {
         View::Day | View::Week => days_rows(look, items, &events, &mut rows),
         View::Month | View::Agenda => month_rows(look, items, &events, &mut rows),
-        View::Year => year_rows(look, &events, &mut rows),
+        View::Year => year_rows(look, &events[..year_events], &mut rows),
     }
     rows
 }
@@ -854,9 +957,8 @@ fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::E
     for strip in &laid.all_day.strips {
         match *strip {
             Strip::Bar { event, row, first, end } => {
-                let item = &items[event];
                 let past = view::has_ended(&events[event], look.now);
-                let mut bar = event_row(item, look, format!("e:all-day:{first}:{}", item.key(look.zone)), "all-day", past);
+                let mut bar = thing_row(look, items, event, "all-day", &first.to_string(), past);
                 bar.row = u32::try_from(row).unwrap_or(0);
                 bar.day = u32::try_from(first).unwrap_or(0);
                 bar.days = u32::try_from(end.saturating_sub(first)).unwrap_or(1);
@@ -880,9 +982,8 @@ fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::E
         }
     }
     for block in &laid.blocks {
-        let item = &items[block.event];
         let past = view::has_ended(&events[block.event], look.now);
-        let mut tile = event_row(item, look, format!("e:grid:{}:{}", block.day, item.key(look.zone)), "grid", past);
+        let mut tile = thing_row(look, items, block.event, "grid", &block.day.to_string(), past);
         tile.day = u32::try_from(block.day).unwrap_or(0);
         tile.start = minutes(block.start);
         tile.end = minutes(block.end);
@@ -972,9 +1073,8 @@ fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::
         for strip in &laid.bars.strips {
             match *strip {
                 Strip::Bar { event, row, first, end } => {
-                    let item = &items[event];
                     let past = view::has_ended(&events[event], look.now);
-                    let mut bar = event_row(item, look, format!("e:month:{week}:{first}:{}", item.key(look.zone)), "month", past);
+                    let mut bar = thing_row(look, items, event, "month", &format!("{week}:{first}"), past);
                     bar.row = week_row;
                     bar.line = u32::try_from(row).unwrap_or(0);
                     bar.day = u32::try_from(first).unwrap_or(0);
@@ -1003,9 +1103,8 @@ fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::
         }
         for (day, dots) in laid.days.iter().enumerate() {
             for (at, event) in dots.shown.iter().enumerate() {
-                let item = &items[*event];
                 let past = view::has_ended(&events[*event], look.now);
-                let mut dot = event_row(item, look, format!("e:dot:{week}:{day}:{}", item.key(look.zone)), "dot", past);
+                let mut dot = thing_row(look, items, *event, "dot", &format!("{week}:{day}"), past);
                 dot.row = week_row;
                 dot.day = u32::try_from(day).unwrap_or(0);
                 dot.days = 1;
@@ -1321,6 +1420,7 @@ mod tests {
             hours: 12,
             vivid: false,
             up_next: None,
+            reminders: None,
         }
     }
 
@@ -1663,6 +1763,43 @@ mod tests {
         let head = rows.iter().find(|row| row.kind == "up-next").expect("the head");
         assert_eq!((head.count, head.detail.as_deref()), (0, Some("Nothing more today")));
         assert!(rows.iter().all(|row| row.kind != "up-next-event"));
+    }
+
+    /// Reminders are laid out among the events while they are on (D-0082): a timed one a pill in the hours beside the
+    /// event at its time, a day's in the all-day row, each keyed `r:` with the reminder's ID, its list's colour, the
+    /// ring's words and its states; a done one says so, one past its time not done is overdue. Month shows them as dots
+    /// and bars as events; the Year counts events only.
+    #[test]
+    fn reminders_are_laid_out_among_the_events_while_on() {
+        use cera_calendar::reminders::{Due, Priority, Reminder};
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let wednesday = date(2026, 12, 30);
+        let items = [timed("Review", &zone, wednesday, (14, 0), (15, 0))];
+        let at = |hour: i8| wednesday.at(hour, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+        let shown = |reminder: Reminder| crate::reminders::Shown { reminder, list: "Home".into(), colour: "#ff9500".into(), writable: true };
+        let call = Reminder { id: "call".into(), list: "l".into(), title: "Call Anna".into(), due: Some(Due::Timed(at(14))), priority: Priority::High, ..Reminder::default() };
+        let bins = Reminder { id: "bins".into(), list: "l".into(), title: "Bins".into(), due: Some(Due::Day(wednesday)), done: true, ..Reminder::default() };
+        let now: jiff::Zoned = "2026-12-30T16:00:00[UTC]".parse().expect("a time");
+        let off = period_rows(&look(View::Week, wednesday, &zone, &names), &items);
+        assert!(off.iter().all(|row| row.kind != "reminder"), "none while off");
+        let on = Look { reminders: Some(Reminding { shown: vec![shown(call), shown(bins)], now: now.clone() }), ..look(View::Week, wednesday, &zone, &names) };
+        let rows = period_rows(&on, &items);
+        let pill = rows.iter().find(|row| row.kind == "reminder" && row.area == "grid").expect("the timed one in the hours");
+        assert_eq!((pill.title.as_str(), pill.start_words.as_deref(), pill.colour.as_deref()), ("!!! Call Anna", Some("14:00"), Some("#ff9500")));
+        assert_eq!(reminder_id(&pill.key), Some("call"));
+        assert_eq!(pill.labels, ["Mark as Completed"]);
+        assert!(pill.states.iter().any(|state| state == "overdue"), "past its time and not done");
+        let event = rows.iter().find(|row| row.kind == "event" && row.area == "grid").expect("the event");
+        assert_eq!((pill.start, event.start), (14 * 60, 14 * 60));
+        assert!(pill.width < 10_000 && event.width < 10_000 && pill.left != event.left, "side by side with the event at its time");
+        let bar = rows.iter().find(|row| row.kind == "reminder" && row.area == "all-day").expect("the day's one in the all-day row");
+        assert_eq!((reminder_id(&bar.key), bar.states.clone(), bar.labels.clone()), (Some("bins"), vec!["done".to_owned()], vec!["Mark as Not Completed".to_owned()]));
+        assert_eq!(item_key(&event.key), items[0].key(&zone), "the events' keys unchanged");
+        let month = Look { reminders: on.reminders.clone(), ..look(View::Month, wednesday, &zone, &names) };
+        let rows = period_rows(&month, &items);
+        assert!(rows.iter().any(|row| row.kind == "reminder" && row.area == "dot" && reminder_id(&row.key) == Some("call")));
+        assert!(rows.iter().any(|row| row.kind == "reminder" && row.area == "month" && reminder_id(&row.key) == Some("bins")));
     }
 
     /// A Maybe's tile says "?" before its time, as GNOME's tile does (`invitee::maybe_time`), and a Yes's does not.
