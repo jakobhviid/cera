@@ -712,8 +712,10 @@ mod tests {
     fn the_message_menu_is_in_the_one_order_of_a_messages_actions() {
         let message = menus(App::Mail, &[]).into_iter().find(|menu| menu.key == "message").expect("Message");
         let names: Vec<&str> = message.items.iter().filter_map(|item| item.command.as_deref()).collect();
-        let order: Vec<&str> = crate::one_list::MESSAGE_ACTIONS.iter().flat_map(|group| group.iter().copied()).collect();
-        assert_eq!(names, order);
+        let mut order: Vec<String> = crate::one_list::MESSAGE_ACTIONS.iter().flat_map(|group| group.iter().map(|name| (*name).to_owned())).collect();
+        // Then, apart, Move to Favorite 1 to 9 (their numbers are the Favorites', not a message's action).
+        order.extend((1..=crate::favorites::KEYED).map(crate::favorites::move_command));
+        assert_eq!(names, order.iter().map(String::as_str).collect::<Vec<_>>());
     }
 
     #[test]
