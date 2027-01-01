@@ -3421,6 +3421,28 @@ and drag and drop between the apps and out to others.
   and while Open at Login's offer is due (`login::offer_due`, with a login item to offer) it holds the offer as a row
   of its own (`open-at-login-offer`, the words `login`'s), which the app that has just signed an account in asks and
   answers.
+- **Settings, the rest of it** (MG2, wire protocol 40). The Mac's Settings window carries what GNOME's Preferences does,
+  every decision in the core. Secondary Time Zone is `Control::Zone` (the zone as Proton keeps it and its words
+  `zone_picker::label` says; the button opens Go To's zone picker, `GoTo::OpenZones`, whose act `zone` comes back with
+  the purpose `setting:<row's setting>|<account>` and is written as a choice), Default Calendar a choice among the
+  account's writable calendars (`AccountInput::calendars`, the calendar list one request kept a few minutes, as the
+  window's one calendar call already is), both written to Proton as any setting of its (`ProtonSetting`). Forget What
+  Go To Has Learned is a destructive button with its question (`goto::learned::FORGET_*`, which GNOME reads too), Go To's
+  Settings… and its setting rows open the window at the page and the row (`settings_page::go_to_target`, act
+  `settings`, `mac_menus::SERVED` holding `preferences`). An account's Mail Rules are four buttons on its page
+  (`settings_page::MAIL_RULES`), each opening a form over the window: **`View::Rules`** (`cera_core::rules`,
+  `remote::rules`), answered as `Rows::Settings` so the Mac draws the same rows it draws everywhere. The app picks the
+  form's `session` number; the core keeps its state (`rules::Form`: blocked senders, signatures, the auto-reply, the
+  filters' list, a filter's builder, the Sieve editor) until the view closes, and every control's change is a
+  `Change` named `rules/<session>/<key>` (a row with several slots, the auto-reply's hours and minutes or a value's
+  Remove, names its part in the slot's account). A button with the act `save` does the form's one thing and the
+  window closes the form where the core said done; an act `open:<what>[:<id>]` opens another form over this one; a
+  `Control::Menu` is a filter's Edit, Move Up, Move Down, Apply to Existing Mail… and Delete…, each item a press with
+  the question it asks first. What each form refuses (no name, no action, a Sieve script with problems by line, the
+  free plan's limits) is the core's words, the same as GNOME's, which now calls the same code for the auto-reply's
+  form (`rules::reply`: the weekday and repeat words, the HTML-to-text, the checks). Requests are GNOME's and no more: a
+  form reads the store, the auto-reply and the filters each ask Proton once and keep it (`the_mac_settings_window_and_the_mail_rules_forms_keep_to_gnomes_budgets`),
+  and a change is the one request GNOME's makes.
 - **A change** (`ToCore::Change`: a setting's name, an account where it is an account's, and a value: switch, choice,
   number, text or press) is answered `done` or `refused` in the core's words, with the setting as it was. Cera's own
   settings are saved at once and followed (`settings_page::follow`: Sender Avatars, Website Icons, Allow AI Agents,

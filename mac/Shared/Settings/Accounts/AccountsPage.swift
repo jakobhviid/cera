@@ -14,7 +14,7 @@ struct AccountsPage: View {
         Form {
             ForEach(page.groups, id: \.title) { group in
                 Section {
-                    ForEach(group.rows, id: \.key) { row in SettingRow(model: model, row: row) }
+                    ForEach(group.rows, id: \.key) { row in SettingRow(model: model, row: row).id(row.key) }
                 } header: {
                     HStack(spacing: 6) {
                         if let account = account(of: group.rows) {

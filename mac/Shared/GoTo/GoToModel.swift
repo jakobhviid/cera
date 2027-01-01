@@ -17,6 +17,8 @@ final class GoToModel {
 
     /// Whether the card shows.
     private(set) var shown = false
+    /// The card was opened by a Settings row, so the Settings window shows it (`goToCard(forSettings:)`).
+    private(set) var overSettings = false
     /// The level the card shows, as the core last listed it; none until its first rows.
     private(set) var head: GoToHead?
     /// Its rows, for `shownFor`.
@@ -83,6 +85,14 @@ final class GoToModel {
         }
     }
 
+    /// A Settings row's time zone (Secondary Time Zone): the zone picker over the Settings window, the zone chosen
+    /// written to the setting (`SettingsZone`). The Settings window is the one in front, so no app window is brought up.
+    func openZones(setting: String, account: String?, current: String?) {
+        guard prepare(text: "", presenting: false) else { return }
+        overSettings = true
+        card?.openZones(text: "", purpose: SettingsZone.purpose(setting: setting, account: account), current: current)
+    }
+
     /// The inspector's time zone: Go To's zone picker for the event's `purpose` (`start`, `end`), its `current` zone
     /// first; the zone picked comes back as the act `zone`.
     func openZones(purpose: String, current: String?) {
@@ -106,12 +116,13 @@ final class GoToModel {
     }
 
     /// The card shown empty over the key window, the focus kept to give back.
-    private func prepare(text: String) -> Bool {
+    private func prepare(text: String, presenting: Bool = true) -> Bool {
         guard let client = ClientModel.shared.client else { return false }
         if card == nil { card = client.goTo(listener: GoToReceiver()) }
-        ClientModel.shared.present()
+        if presenting { ClientModel.shared.present() }
         window = NSApp.keyWindow
         responder = NSApp.keyWindow?.firstResponder
+        overSettings = false
         head = nil
         rows = []
         self.text = text
@@ -260,6 +271,9 @@ final class GoToModel {
             if ClientModel.shared.windowCommand?(value) != true {
                 ClientModel.shared.note("Go To: a command this window does not do: \(value)")
             }
+        case "zone" where value.hasPrefix(SettingsZone.purposePrefix):
+            // The zone picked for a setting of the Settings window (Secondary Time Zone): written as its row says.
+            SettingsZone.picked(value)
         case "show-date", "search-events", "calendar-settings", "event", "zone":
             if Self.calendarAct?(act, value) != true {
                 ClientModel.shared.note("Go To: an act this window does not do: \(act)")
@@ -269,8 +283,7 @@ final class GoToModel {
             break
         case "settings":
             ClientModel.shared.note("Go To: settings \(value)")
-            NSApp.activate()
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            ClientModel.shared.showSettings(at: value)
         default:
             ClientModel.shared.note("an act of Go To's this build does not know: \(act)")
         }

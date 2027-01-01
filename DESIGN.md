@@ -3727,7 +3727,13 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Reminders and New Invitations, and New Mail per account waits), drawn from the core's rows (`View::Settings`: `cera_core::settings_page`), one window of each app
   over the same settings, applied at once with no Apply; a Proton setting says "Your setting in Proton, the same on
   every device" under its row and, with two accounts or more, has one control for each; Sign Out… asks with no default
-  button, Return never answers it.
+  button, Return never answers it. **Built (MG2, 2027-01-01):** Secondary Time Zone (a button that opens Go To's zone
+  picker over the window, Enter chooses), Default Calendar (a choice among the account's calendars), Forget What Go To
+  Has Learned (asks first, no default button), Go To's Settings… and its setting rows (the window opens at the page
+  and scrolls to the row), and on an account's page Auto-Reply…, Filters…, Blocked Senders… and Signatures…, each a
+  sheet over the window with Back and Done and the core's words for anything it refuses (no name, no action, a Sieve
+  script's problems by line); a filter is a row with its switch and a More menu (Edit, Move Up, Move Down, Apply to
+  Existing Mail… and Delete… asking first); Save closes the form where Proton took it.
 - **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
   when asked for again; Escape closes it. **It comes up over the window it was asked from, at that window's page,
   never raising another (maintainer, 2026-12-29):** from Calendar over Calendar at Calendar's page, from Mail over

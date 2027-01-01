@@ -55,6 +55,23 @@ final class ClientModel {
     /// Opens the Settings window: SwiftUI's `openSettings`, given by the first window. Called through `showSettings`.
     var openSettings: (() -> Void)?
 
+    /// The page the Settings window shows (its key, `general`, `mail`…; empty: the first), and the setting Go To named,
+    /// brought into view once: the core's `page|setting|account` (`cera_core::settings_page::go_to_target`).
+    var settingsPage = ""
+    var settingsTarget: SettingsTarget?
+    /// The Mail Rules form shown over the Settings window, where one is (mac/Shared/Settings/MailRules/).
+    var rulesTarget: RulesTarget?
+
+    /// Settings forward at the row Go To chose (`target`, as the core says it), or as it was where there is none.
+    func showSettings(at target: String) {
+        let parts = target.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 3, !parts[0].isEmpty {
+            settingsPage = parts[0]
+            settingsTarget = SettingsTarget(setting: parts[1], account: parts[2].isEmpty ? nil : parts[2])
+        }
+        showSettings()
+    }
+
     /// The Settings window forward, each time it is asked: an open one is brought forward as it is, a closed one opened
     /// by SwiftUI's action, and AppKit's own Settings action after it where SwiftUI's left none showing (Calendar's
     /// ⌘, opened it once and not again).
@@ -203,15 +220,35 @@ final class ClientModel {
     /// One setting changed, by the name the row carries; Proton's refusal or the core's said where it is refused, the
     /// setting as it was.
     func change(_ setting: String, account: String? = nil, to value: Value) {
-        guard let client else { return }
+        enqueue(setting, account: account, to: value)
+    }
+
+    /// The changes made, one after another in the order they were made (a text left, then Save pressed), so the core
+    /// has them in that order.
+    private var changing: Task<Bool, Never>?
+
+    @discardableResult
+    func enqueue(_ setting: String, account: String? = nil, to value: Value) -> Task<Bool, Never> {
+        let before = changing
+        let task = Task { @MainActor () -> Bool in
+            _ = await before?.value
+            return await ClientModel.shared.changed(setting, account: account, to: value)
+        }
+        changing = task
+        return task
+    }
+
+    /// [`change`], saying whether the core did it (the Mail Rules forms close after a Save it did).
+    @discardableResult
+    func changed(_ setting: String, account: String? = nil, to value: Value) async -> Bool {
+        guard let client else { return false }
         note("changed: \(setting)")
-        Task {
-            switch await client.change(change: SettingChange(setting: setting, account: account, value: value)) {
-            case .done: break
-            case .refused(let words), .lost(let words):
-                ClientModel.shared.note("\(setting): \(words)")
-                ClientModel.shared.say(words)
-            }
+        switch await client.change(change: SettingChange(setting: setting, account: account, value: value)) {
+        case .done: return true
+        case .refused(let words), .lost(let words):
+            note("\(setting): \(words)")
+            say(words)
+            return false
         }
     }
 
@@ -233,7 +270,13 @@ final class ClientModel {
                 NSPasteboard.general.setString(words, forType: .string)
             }
         case "open-login-items": SMAppService.openSystemSettingsLoginItems()
-        default: perform(act, account: slot.account)
+        default:
+            // A Mail Rules form the row opens (`open:rules:auto-reply`), over the Settings window.
+            if let account = slot.account, let form = RulesTarget.of(act: act, account: account) {
+                rulesTarget = form
+            } else {
+                perform(act, account: slot.account)
+            }
         }
     }
 
@@ -509,5 +552,11 @@ final class ClientHost: AppHost, ViewListener {
 /// `work` on the main actor, after what was sent there before it.
 func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
     DispatchQueue.main.async { MainActor.assumeIsolated(work) }
+}
+
+/// A setting Go To named, for the Settings window to bring into view (`ClientModel.settingsTarget`).
+struct SettingsTarget: Equatable {
+    let setting: String
+    let account: String?
 }
 #endif

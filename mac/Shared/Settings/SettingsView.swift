@@ -17,7 +17,7 @@ struct SettingsWindow: Scene {
 }
 
 struct SettingsView: View {
-    let model: ClientModel
+    @Bindable var model: ClientModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,20 +25,33 @@ struct SettingsView: View {
             if pages.isEmpty {
                 Waiting(words: "").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TabView {
+                TabView(selection: shown) {
                     ForEach(pages, id: \.head.key) { page in
                         PageForm(model: model, page: page)
                             .tabItem { Label(page.head.title, systemImage: symbol(of: page.head.page)) }
+                            .tag(page.head.page)
                     }
                 }
             }
         }
         .frame(width: 600, height: 520)
+        // Go To's card, for the pickers a row opens (Secondary Time Zone).
+        .goToCard(forSettings: true, covered: model.rulesTarget != nil)
+        // An account's Mail Rules form (Auto-Reply, Filters, Blocked Senders, Signatures), over the window.
+        .sheet(item: $model.rulesTarget) { target in RulesSheet(root: target) }
         .onAppear { model.settingsShown(true) }
         .onDisappear { model.settingsShown(false) }
     }
 
     private var pages: [SettingsPage] { SettingsPage.pages(of: model.settings) }
+
+    /// The page in front: the one Go To named, else the first.
+    private var shown: Binding<String> {
+        Binding(
+            get: { pages.contains { $0.head.page == model.settingsPage } ? model.settingsPage : (pages.first?.head.page ?? "") },
+            set: { model.settingsPage = $0 }
+        )
+    }
 
     /// A page's picture in its tab.
     private func symbol(of page: String) -> String {
@@ -79,8 +92,31 @@ struct SettingsPage {
         return pages
     }
 
+    /// The row of the setting Go To named (and the account it is for), where this page has one.
+    func row(for target: SettingsTarget) -> SettingsRow? {
+        rows.first { row in
+            row.setting == target.setting && (target.account == nil || row.slots.contains { $0.account == target.account })
+        } ?? rows.first { $0.setting == target.setting }
+    }
+
     /// The rows by their group, in the order the groups first appear.
-    var groups: [(title: String, rows: [SettingsRow])] {
+    var groups: [(title: String, rows: [SettingsRow])] { SettingsPage.groups(of: rows) }
+
+    /// The rows in runs of one group, in the order given: a form whose groups come and go (a filter's conditions, then
+    /// its actions, then its Save) keeps its order.
+    static func sections(of rows: [SettingsRow]) -> [(id: Int, title: String, rows: [SettingsRow])] {
+        var sections: [(id: Int, title: String, rows: [SettingsRow])] = []
+        for row in rows {
+            if let last = sections.last, last.title == row.group {
+                sections[sections.count - 1].rows.append(row)
+            } else {
+                sections.append((sections.count, row.group, [row]))
+            }
+        }
+        return sections
+    }
+
+    static func groups(of rows: [SettingsRow]) -> [(title: String, rows: [SettingsRow])] {
         var groups: [(title: String, rows: [SettingsRow])] = []
         for row in rows {
             if let at = groups.firstIndex(where: { $0.title == row.group }) {
@@ -97,18 +133,29 @@ private struct PageForm: View {
     let model: ClientModel
     let page: SettingsPage
 
-    var body: some View {
+    @ViewBuilder private var content: some View {
         if page.head.page == "accounts" {
             AccountsPage(model: model, page: page)
         } else {
             Form {
                 ForEach(page.groups, id: \.title) { group in
                     Section(group.title) {
-                        ForEach(group.rows, id: \.key) { row in SettingRow(model: model, row: row) }
+                        ForEach(group.rows, id: \.key) { row in SettingRow(model: model, row: row).id(row.key) }
                     }
                 }
             }
             .formStyle(.grouped)
+        }
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            content
+                .onChange(of: model.settingsTarget, initial: true) { _, target in
+                    guard let target, page.head.page == model.settingsPage else { return }
+                    if let row = page.row(for: target) { withAnimation { proxy.scrollTo(row.key, anchor: .top) } }
+                    model.settingsTarget = nil
+                }
         }
     }
 }
@@ -121,7 +168,13 @@ struct SettingRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if row.slots.count > 1 {
+            if row.slots.count == 2, case .switch = row.slots[0].control, case .menu = row.slots[1].control {
+                // A thing of a list: its switch and its menu on one line.
+                HStack {
+                    SlotControl(model: model, row: row, slot: row.slots[0], title: row.title)
+                    SlotControl(model: model, row: row, slot: row.slots[1], title: "")
+                }
+            } else if row.slots.count > 1 {
                 HStack {
                     Text(row.title)
                     if let mark = row.mark { SettingMark(words: mark) }
@@ -160,6 +213,7 @@ struct SettingMark: View {
 
 /// The control the core says, and nothing it does not.
 private struct SlotControl: View {
+    @Environment(\.rulesActions) private var rules
     let model: ClientModel
     let row: SettingsRow
     let slot: Slot
@@ -190,9 +244,11 @@ private struct SlotControl: View {
             }
         case .button(let label, let act, _, let words, let destructive, _):
             HStack {
+                // The row's own title where it says more than the button does (an address, Filters).
+                if !title.isEmpty, title != label, title + "…" != label { Text(title) }
                 if let words, act != "copy-command" { Text(words).foregroundStyle(.secondary) }
                 Spacer()
-                Button(label, role: destructive ? .destructive : nil) { model.press(row, slot) }
+                Button(label, role: destructive ? .destructive : nil) { pressed(act) }
             }
             if let words, act == "copy-command" {
                 Text(words).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
@@ -202,6 +258,38 @@ private struct SlotControl: View {
                 Text(title)
                 Spacer()
                 Text(words).foregroundStyle(.secondary)
+            }
+        case .zone(let zone, let words, let change):
+            HStack {
+                Text(title)
+                Spacer()
+                Text(words).foregroundStyle(.secondary)
+                Button(change) { GoToModel.shared.openZones(setting: row.setting, account: slot.account, current: zone) }
+            }
+        case .area(let value, let placeholder, let mono):
+            VStack(alignment: .leading, spacing: 4) {
+                if !title.isEmpty { Text(title) }
+                TextArea(value: value, placeholder: placeholder, mono: mono) {
+                    model.change(row.setting, account: slot.account, to: .text($0))
+                }
+            }
+        case .date(let value):
+            DatePicker(title, selection: Binding(
+                get: { DayText.date(value) ?? Date() },
+                set: { model.change(row.setting, account: slot.account, to: .text(DayText.text($0))) }
+            ), displayedComponents: .date)
+        case .menu(let menuTitle, let items):
+            HStack {
+                if !title.isEmpty { Text(title) }
+                Spacer()
+                Menu(menuTitle) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                        Button(item.title, role: item.destructive ? .destructive : nil) { pick(item) }
+                            .disabled(!item.enabled)
+                        if item.separator { Divider() }
+                    }
+                }
+                .fixedSize()
             }
         case .pictures(let options, let selected):
             VStack(alignment: .leading, spacing: 6) {
@@ -216,6 +304,78 @@ private struct SlotControl: View {
             }
         }
     }
+}
+
+extension SlotControl {
+    /// A button pressed: in a Mail Rules form Save and the rows that open another form are the form's, the rest the core's.
+    fileprivate func pressed(_ act: String?) {
+        if let rules, let act {
+            if act == "save" { rules.save(row.setting, slot.account); return }
+            if act.hasPrefix("open:") { rules.open(act); return }
+        }
+        model.press(row, slot)
+    }
+
+    /// An item of a menu chosen: asked about first where the core says so.
+    fileprivate func pick(_ item: MenuAct) {
+        if let asks = item.asks, !model.confirm(asks, noDefault: true) { return }
+        if let act = item.act, act.hasPrefix("open:"), let rules {
+            rules.open(act)
+        } else if !item.setting.isEmpty {
+            model.change(item.setting, account: nil, to: .press)
+        }
+    }
+}
+
+/// Several lines typed: kept when the field is left, as a name is.
+private struct TextArea: View {
+    let value: String
+    let placeholder: String
+    let mono: Bool
+    let commit: (String) -> Void
+    @State private var draft: String
+    @FocusState private var focused: Bool
+
+    init(value: String, placeholder: String, mono: Bool, commit: @escaping (String) -> Void) {
+        self.value = value
+        self.placeholder = placeholder
+        self.mono = mono
+        self.commit = commit
+        _draft = State(initialValue: value)
+    }
+
+    private func send() {
+        guard draft != value else { return }
+        commit(draft)
+    }
+
+    var body: some View {
+        TextEditor(text: $draft)
+            .font(mono ? .body.monospaced() : .body)
+            .focused($focused)
+            .frame(minHeight: 110)
+            .overlay(alignment: .topLeading) {
+                if draft.isEmpty {
+                    Text(placeholder).foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
+                }
+            }
+            .onChange(of: focused) { _, now in if !now { send() } }
+            .onDisappear { send() }
+            .onChange(of: value) { _, now in if !focused { draft = now } }
+    }
+}
+
+/// A day as the core says it (`YYYY-MM-DD`) and as a date the picker takes.
+private enum DayText {
+    private static let format: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd"
+        return format
+    }()
+
+    static func date(_ text: String) -> Date? { format.date(from: text) }
+    static func text(_ date: Date) -> String { format.string(from: date) }
 }
 
 /// One picture of a choice among pictures (App Icon's grounds): the app's own asset the core names, outlined in the

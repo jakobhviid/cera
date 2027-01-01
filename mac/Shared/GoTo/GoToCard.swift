@@ -13,9 +13,11 @@ import SwiftUI
 extension View {
     /// Go To's card over this window while it shows, and message mode's (Search Mail from Calendar and Contacts).
     /// `viewer`, a conversation's own window's row: Go To over it acts on that message, as over the list's selection.
-    func goToCard(viewer key: String? = nil) -> some View {
+    /// `forSettings`: the Settings window's, which shows the card a Settings row opened and no other; `covered`: a sheet
+    /// over it shows the card instead.
+    func goToCard(viewer key: String? = nil, forSettings: Bool = false, covered: Bool = false) -> some View {
         overlay {
-            GoToOverlay(model: GoToModel.shared)
+            GoToOverlay(model: GoToModel.shared, forSettings: forSettings, covered: covered)
             FindOverlay(model: FindModel.shared)
         }
         .background { if let key { ViewerKey(key: key) } }
@@ -24,9 +26,14 @@ extension View {
 
 private struct GoToOverlay: View {
     let model: GoToModel
+    /// The Settings window's overlay shows the card a Settings row opened and no other; the apps' windows the rest, so
+    /// a picker opened from Settings is not also drawn, and given the focus, in a window behind it.
+    let forSettings: Bool
+    /// A sheet over the window shows it instead (a Mail Rules form's zone picker).
+    let covered: Bool
 
     var body: some View {
-        if model.shown { GoToCardView(model: model) }
+        if model.shown, !covered, model.overSettings == forSettings { GoToCardView(model: model) }
     }
 }
 
