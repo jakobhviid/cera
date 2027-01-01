@@ -25,39 +25,11 @@ use crate::composer::{Block, Document, Inline};
 use crate::recipients::typing::Completion;
 use crate::recipients::{Address, Field, SuggestionKind};
 
-/// The sign that begins a mention.
-pub const SIGN: char = '@';
+// The text rules need no contact and no store, so the Mac's app reads them too (`cera_wire::mention`).
+pub use cera_wire::mention::{SIGN, Typing, shortened, space_follows, typing};
 
 /// At most this many rows show in the list.
 pub const ROWS: usize = 8;
-
-/// A mention's name is at most this many words while it is typed, and this many characters.
-const WORDS: usize = 4;
-const LONGEST: usize = 48;
-
-/// The mention being typed: where its "@" is in the text given to [`typing`] (a byte offset) and what follows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Typing {
-    pub at: usize,
-    pub query: String,
-}
-
-/// The mention being typed at the end of `before`, the caret's line up to the caret, if one is: an "@" at a word's
-/// start, a letter after it, and no more than a name after that. A platform asks only outside a link and a kept block,
-/// with nothing selected, and in a rich draft (a plain-text draft has no links, so no mentions: Outlook's way too).
-pub fn typing(before: &str) -> Option<Typing> {
-    let at = before.rfind(SIGN)?;
-    let opens = before[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || "([{\"'“‘«".contains(c));
-    let query = &before[at + SIGN.len_utf8()..];
-    let first = query.chars().next()?;
-    let words = query.split(' ').count();
-    let fits = first.is_alphabetic()
-        && query.chars().count() <= LONGEST
-        && words <= WORDS
-        && !query.contains("  ")
-        && !query.contains(['\n', '\t', SIGN, ',', ';', '<', '>']);
-    (opens && fits).then(|| Typing { at, query: query.to_owned() })
-}
 
 /// A row of the list: a person by one of their addresses, and the field they are in already, if any.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,23 +95,10 @@ pub fn written(choice: &Choice) -> (String, String) {
     (format!("{SIGN}{name}"), format!("mailto:{}", choice.email))
 }
 
-/// The address a run of text mentions: its words begin with "@" and it is linked to `mailto:` an address. None for
-/// every other run, a `mailto:` link written by hand too.
+/// The address a run of text mentions: its words begin with "@" and it is linked to `mailto:` an address (Proton's
+/// own test of one). None for every other run, a `mailto:` link written by hand too.
 pub fn mentioned<'a>(text: &str, link: Option<&'a str>) -> Option<&'a str> {
-    let address = link?.strip_prefix("mailto:")?;
-    let address = address.split('?').next().unwrap_or(address);
-    let named = text.trim_start().strip_prefix(SIGN)?;
-    (named.chars().next().is_some_and(|c| !c.is_whitespace()) && crate::recipients::address(address).is_some()).then_some(address)
-}
-
-/// What Backspace at the end of the mention `text` leaves of it: the text without its last word and the spaces before
-/// it, while it names two words or more ("@Anna Maria Berg" to "@Anna Maria"); none when one word is left, and the
-/// whole mention goes. A word is what spaces part (simple matching: "Anne-Marie" is one).
-pub fn shortened(text: &str) -> Option<&str> {
-    let text = text.trim_end();
-    let cut = text.rfind(char::is_whitespace)?;
-    let kept = text[..cut].trim_end();
-    (kept.len() > SIGN.len_utf8()).then_some(kept)
+    cera_wire::mention::mentioned_by(text, link, |address| crate::recipients::address(address).is_some())
 }
 
 /// The people the text of `document` mentions, in order, each address once, named as the mention says (without its
@@ -239,21 +198,6 @@ mod tests {
     }
 
     #[test]
-    fn an_at_sign_at_a_words_start_and_a_letter_begin_a_mention() {
-        assert_eq!(typing("Thanks @an"), Some(Typing { at: 7, query: "an".to_owned() }));
-        assert_eq!(typing("@Anna Be"), Some(Typing { at: 0, query: "Anna Be".to_owned() }), "a name runs over a space");
-        assert_eq!(typing("(@bo"), Some(Typing { at: 1, query: "bo".to_owned() }), "after an opening bracket");
-        assert_eq!(typing("Hej @Søren"), Some(Typing { at: 4, query: "Søren".to_owned() }));
-        assert_eq!(typing("anna@example"), None, "an address being typed is no mention");
-        assert_eq!(typing("Hi @"), None, "nothing after the sign yet");
-        assert_eq!(typing("Hi @ anna"), None, "a space after the sign writes the sign alone, as in Outlook");
-        assert_eq!(typing("at @5pm"), None, "a letter first");
-        assert_eq!(typing("@Anna  "), None, "two spaces end a name");
-        assert_eq!(typing("@Anna Maria de la Cruz"), None, "five words is no name being typed");
-        assert_eq!(typing("@Anna, and"), None, "a comma ends it");
-    }
-
-    #[test]
     fn the_rows_are_people_ranked_as_go_to_ranks_and_say_who_is_a_recipient_already() {
         let completion = Completion::new(vec![
             person("Anna Berg", "anna@example.com"),
@@ -287,15 +231,6 @@ mod tests {
         assert_eq!(mentioned("@Anna", Some("https://example.com")), None);
         assert_eq!(mentioned("@Anna", None), None);
         assert_eq!(mentioned("@ ", Some("mailto:anna@example.com")), None);
-    }
-
-    #[test]
-    fn backspace_takes_a_name_back_one_word_at_a_time() {
-        assert_eq!(shortened("@Anna Maria Berg"), Some("@Anna Maria"));
-        assert_eq!(shortened("@Anna Maria"), Some("@Anna"));
-        assert_eq!(shortened("@Anna"), None, "one word left: the whole mention goes");
-        assert_eq!(shortened("@Anne-Marie Holm"), Some("@Anne-Marie"), "a hyphen keeps a word whole");
-        assert_eq!(shortened("@Anna  Berg "), Some("@Anna"));
     }
 
     #[test]

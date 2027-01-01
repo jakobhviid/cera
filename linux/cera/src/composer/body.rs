@@ -1402,13 +1402,14 @@ impl Body {
         }
         buffer.apply_tag(&self.link_tag(&link), &start, &end);
         // A space after it (none before a space or a mark that ends a phrase), the caret after that space.
-        let next = buffer.iter_at_offset(at + length).char();
-        let punctuation = ",.;:!?)]}".contains(next) && next != '\0';
-        if next != ' ' && !punctuation {
+        let next = Some(buffer.iter_at_offset(at + length).char()).filter(|next| *next != '\0');
+        let spaced = cera_core::mentions::space_follows(next);
+        if spaced {
             let mut iter = buffer.iter_at_offset(at + length);
             buffer.insert(&mut iter, " ");
         }
-        let after = if punctuation { at + length } else { at + length + 1 };
+        // After the space, or before a space or a mark that ends a phrase, right after the name.
+        let after = if spaced || next == Some(' ') { at + length + 1 } else { at + length };
         buffer.place_cursor(&buffer.iter_at_offset(after));
         buffer.end_user_action();
         self.0.made_link.set(None);

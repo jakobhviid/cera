@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer,
-    FreeCell, FreeDay, FreeWeek, RecipientField, RecipientRow, RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
+    FreeCell, FreeDay, FreeWeek, MentionRow, RecipientField, RecipientRow, RecipientToken, SenderRow, TextLine, TextRun, TimePicking,
+    Written,
 };
 use cera_wire::frame::Frame;
 use cera_wire::hello::App;
@@ -239,6 +240,10 @@ struct Held {
     /// shown (one account with one address).
     senders: Vec<SenderRow>,
     completion: Arc<Completion>,
+    /// The people the text mentioned at the last change, and those a mention put in To (`cera_core::mentions`): not
+    /// kept with the draft, so a draft opened again keeps its recipients as they are.
+    mentioned: Vec<Address>,
+    added: crate::mentions::Added,
     /// The open accounts' cards' names, read once at the opening: a token is named by its card (the writing account's
     /// first), and Show Contact is in the menu of one that has a card.
     names: crate::card_names::CardNames,
@@ -352,7 +357,7 @@ impl Held {
             password_line: self.password.as_ref().map(|hint| window::password_row_words(hint.as_deref())),
             password_tip: window::password_tip(self.password.is_some()).to_owned(),
             password_about: window::PASSWORD_ABOUT.to_owned(),
-            files: self.files.iter().filter(|file| !file.inline).map(file_row).collect(),
+            files: self.files.iter().filter(|file| !file.inline).map(|file| file_row(file, &self.sender)).collect(),
             plain: self.plain,
             menu,
         }
@@ -469,7 +474,7 @@ fn token_row(wanted: &Wanted, tokens: &[Token], names: &crate::card_names::CardN
     }
 }
 
-fn file_row(file: &DraftFile) -> ComposerFile {
+fn file_row(file: &DraftFile, sender: &str) -> ComposerFile {
     let (_, look) = window::file_said(file);
     ComposerFile {
         id: file.id,
@@ -478,6 +483,8 @@ fn file_row(file: &DraftFile) -> ComposerFile {
         look: look.to_owned(),
         tip: Some(window::file_tip(file)),
         public_key: file.public_key,
+        title: window::file_title(file, sender),
+        spoken: window::file_spoken(file, sender),
     }
 }
 
@@ -645,6 +652,9 @@ pub(super) async fn run(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc
         R::Save { composer, .. }
         | R::Type { composer, .. }
         | R::Take { composer, .. }
+        | R::Mention { composer, .. }
+        | R::Mentions { composer, .. }
+        | R::Escape { composer, .. }
         | R::Finish { composer, .. }
         | R::Remove { composer, .. }
         | R::Move { composer, .. }
@@ -834,6 +844,8 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
         sender,
         senders,
         completion: Arc::new(Completion::new(suggestions)),
+        mentioned: crate::mentions::in_document(&fields.body),
+        added: crate::mentions::Added::default(),
         names,
         bookings,
         free_week: None,
@@ -928,6 +940,40 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
             let rows = choices(&held, field, left.as_deref().unwrap_or(&text));
             ComposerAnswer::Typed { text: left, rows }
         }
+        R::Mention { query, .. } => {
+            let held = session.held.lock().await;
+            let fields: Vec<(Field, Vec<String>)> = Field::ALL.iter().map(|&field| (field, held.addresses(field))).collect();
+            let rows = crate::mentions::choices(&held.completion, &query, &fields)
+                .into_iter()
+                .map(|choice| {
+                    let words = choice.words();
+                    let (text, link) = crate::mentions::written(&choice);
+                    let initials = Some(crate::initials::initials(&words.title)).filter(|initials| !initials.is_empty());
+                    MentionRow { title: words.title, detail: words.detail, kind: words.kind.to_owned(), note: words.note, initials, spoken: words.spoken, text, link }
+                })
+                .collect();
+            ComposerAnswer::Mentioning { rows }
+        }
+        R::Mentions { written, .. } => {
+            let mut held = session.held.lock().await;
+            held.take(&written);
+            follow_mentions(&mut held).await;
+            drop(held);
+            session.typed();
+            ComposerAnswer::Done
+        }
+        R::Escape { in_window, written, .. } => {
+            let mut held = session.held.lock().await;
+            held.take(&written);
+            let fields = held.fields();
+            let empty = held.nothing_written(&fields);
+            let how = match window::escape(in_window, held.began_here, empty) {
+                window::Escape::Close => "close",
+                window::Escape::CloseReply => "close-reply",
+                window::Escape::Leave => "leave",
+            };
+            ComposerAnswer::Escaped { how: how.to_owned() }
+        }
         R::Take { field, text, at, .. } => {
             let mut held = session.held.lock().await;
             let field = field_of(field);
@@ -990,6 +1036,7 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
                     Ok(body) => {
                         let untouched = held.nothing_written(&fields);
                         held.body = body;
+                        held.mentioned = crate::mentions::in_document(&held.body);
                         held.sender = email;
                         if untouched {
                             held.initial = Some(held.fields());
@@ -1023,6 +1070,7 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
                         held.open = open;
                         held.draft_id = None;
                         held.body = body;
+                        held.mentioned = crate::mentions::in_document(&held.body);
                         held.sender = email;
                         held.began_here = true;
                         held.initial = None;
@@ -1187,6 +1235,7 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
             match held.draft.set_plain(plain, &fields).await {
                 Ok(body) => {
                     held.body = body;
+                    held.mentioned = crate::mentions::in_document(&held.body);
                     held.plain = plain;
                     if untouched {
                         held.initial = Some(held.fields());
@@ -1348,6 +1397,29 @@ fn picking(purpose: Purpose, suggested: u64) -> ComposerAnswer {
     ComposerAnswer::Picking {
         picking: TimePicking { purpose: purpose.wire().into(), heading: purpose.heading().into(), accept: purpose.accept().into(), suggested },
     }
+}
+
+/// To follows the mentions of the text (`cera_core::mentions::Added`), as GNOME's composer does after each edit: a person
+/// newly mentioned who is no recipient goes in To; one no longer mentioned, whom a mention put there, leaves it.
+async fn follow_mentions(held: &mut Held) {
+    let now = crate::mentions::in_document(&held.body);
+    if held.mentioned == now {
+        return;
+    }
+    let before = std::mem::replace(&mut held.mentioned, now.clone());
+    let to = held.addresses(Field::To);
+    let recipients: Vec<String> = Field::ALL.iter().flat_map(|&field| held.addresses(field)).collect();
+    let change = held.added.follow(&before, &now, &to, &recipients);
+    if change.is_empty() {
+        return;
+    }
+    for person in change.add {
+        add(held, Field::To, Wanted::Person(person));
+    }
+    for email in change.remove {
+        held.wanted[slot(Field::To)].retain(|wanted| !matches!(wanted, Wanted::Person(person) if person.email.eq_ignore_ascii_case(&email)));
+    }
+    put_recipients(held, Field::To).await;
 }
 
 fn groups(held: &Held, field: Field) -> Vec<String> {

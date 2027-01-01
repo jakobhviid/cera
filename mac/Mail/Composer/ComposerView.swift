@@ -45,6 +45,8 @@ struct ComposerView: View {
             }
             .toolbar { Tools(model: model, state: state) }
             .composerSheets(model, state)
+            // Escape in a field or the subject closes the window too, as in the text (the core's rule).
+            .onExitCommand { model.escape() }
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -207,10 +209,18 @@ private struct Files: View {
                 ForEach(files, id: \.id) { file in
                     HStack(spacing: 4) {
                         Image(systemName: symbol(file)).foregroundStyle(colour(file)).accessibilityHidden(true)
-                        Text(file.name).lineLimit(1)
-                        Text(file.size).foregroundStyle(.secondary)
-                        if file.look == "failed" {
+                        Text(file.title).lineLimit(1)
+                        // The sender's own key is a few kilobytes: its size says nothing, and stays in the tooltip.
+                        if !file.publicKey { Text(file.size).foregroundStyle(.secondary) }
+                        switch file.look {
+                        case "waiting", "uploading":
+                            ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                                .accessibilityHidden(true)
+                        case "offline":
+                            Image(systemName: "wifi.slash").foregroundStyle(.secondary).accessibilityHidden(true)
+                        case "failed":
                             Button("Retry") { model.retry(file) }.buttonStyle(.link)
+                        default: EmptyView()
                         }
                         Button {
                             model.detach(file)
@@ -218,26 +228,25 @@ private struct Files: View {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(file.name)")
+                        .accessibilityLabel("Remove \(file.title)")
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(.quaternary))
                     .help(file.tip ?? file.name)
                     .accessibilityElement(children: .combine)
+                    .accessibilityLabel(file.spoken)
                 }
             }
             .padding(8)
         }
     }
 
+    /// The file's own picture (a key for the sender's public key, D-0032), a warning where it failed; where it stands
+    /// while it goes is said after its name.
     private func symbol(_ file: ComposerFile) -> String {
-        switch file.look {
-        case "waiting", "uploading": "arrow.up.circle"
-        case "offline": "wifi.slash"
-        case "failed": "exclamationmark.triangle.fill"
-        default: file.publicKey ? "key" : "doc"
-        }
+        if file.look == "failed" { return "exclamationmark.triangle.fill" }
+        return file.publicKey ? "key.fill" : "doc"
     }
 
     private func colour(_ file: ComposerFile) -> Color { file.look == "failed" ? .orange : .secondary }
@@ -725,7 +734,7 @@ struct InlineReply: View {
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
         .composerSheets(model, state)
-        .onExitCommand { model.leaveCard() }
+        .onExitCommand { model.escape() }
         .onChange(of: model.focusing, initial: true) { _, now in
             // A reply begun or asked for again takes the focus; a draft shown in the pane never does.
             guard now > 0 else { return }

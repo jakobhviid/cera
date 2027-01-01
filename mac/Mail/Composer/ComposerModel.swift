@@ -86,7 +86,27 @@ final class ComposerModel {
                 if case .links(let links) = await client.composer(request: .links(text: word)) { found(links) }
             }
         }
-        if host != .window { text.escaped = { [weak self] in self?.leaveCard() } }
+        // Escape, with nothing of the composer's own open: what it does is the core's (`window::escape`).
+        text.escaped = { [weak self] in self?.escape() }
+        text.linksChanged = { [weak self] in self?.followMentions() }
+        text.mention.rows = { [weak self] query, done in self?.mentionRows(query, done) }
+    }
+
+    /// The people an @mention offers for `query`, the core's rows from the store (nothing asked of Proton).
+    private func mentionRows(_ query: String, _ done: @escaping ([MentionRow]) -> Void) {
+        guard let client, let composer, !gone else { return }
+        Task {
+            if case .mentioning(let rows) = await client.composer(request: .mention(composer: composer, query: query)) {
+                done(rows)
+            }
+        }
+    }
+
+    /// The text's links changed: To follows the mentions among them, the core's rule (a person newly mentioned put in
+    /// To, one no longer mentioned whom a mention put there taken out).
+    private func followMentions() {
+        guard let composer, !gone else { return }
+        ask(.mentions(composer: composer, written: written()))
     }
 
     /// A picture of the text, from the core's copy of the draft (nothing asked of Proton): drawn when it arrives.
@@ -199,7 +219,31 @@ final class ComposerModel {
     func movedToWindow() {
         host = .window
         unfolded = true
-        text.escaped = nil
+    }
+
+    /// Escape, with nothing of the composer's own open (a list, a sheet): the core says what it does (D-0066,
+    /// `window::escape`). A window closes as its close button does, a new message with nothing written thrown away with
+    /// it; a reply in the conversation with nothing written closes and leaves no draft; one with something written is
+    /// left, its draft saved, the focus going to the conversation.
+    func escape() {
+        guard let composer, !gone else { return }
+        ask(.escape(composer: composer, inWindow: host == .window, written: written())) { [weak self] answer in
+            guard let self, case .escaped(let how) = answer, !self.gone else { return }
+            switch how {
+            case "close": (self.window ?? self.text.window)?.close()
+            case "close-reply": self.closeReply()
+            default: self.leaveCard()
+            }
+        }
+    }
+
+    /// A reply with nothing written, closed by Escape: the draft is thrown away (at Proton too where it was saved), and
+    /// the focus goes where leaving gives it.
+    private func closeReply() {
+        let window = text.window ?? self.window
+        ClientModel.shared.note("closed an empty inline reply with Escape")
+        closed(quiet: true)
+        Self.focusList(in: window)
     }
 
     /// Escape in the card: the draft saved and kept, the focus given back to the conversation below.
@@ -207,9 +251,13 @@ final class ComposerModel {
         guard host != .window, !gone else { return }
         saveNow()
         ClientModel.shared.note("left an inline reply with Escape")
-        guard let window = text.window ?? window else { return }
-        // The focus goes to the list beside the conversation: the keys of Mail's window act again.
-        if let list = Self.list(in: window.contentView), window.makeFirstResponder(list) { return }
+        Self.focusList(in: text.window ?? window)
+    }
+
+    /// The focus goes to the list beside the conversation: the keys of Mail's window act again.
+    private static func focusList(in window: NSWindow?) {
+        guard let window else { return }
+        if let list = list(in: window.contentView), window.makeFirstResponder(list) { return }
         window.makeFirstResponder(nil)
     }
 

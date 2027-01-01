@@ -1543,8 +1543,11 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   before, saved, the focus on the conversation. "Nothing added" is the core's `nothing_written` (nothing, or only
   what the message began with: the quote, the signature, Proton's footer, a forward's files, the sender's key), and
   what Escape does is the core's `window::escape`, so both platforms do the same. Built on GNOME (2027-01-01: the new
-  message window already closed and threw its draft away; the inline reply was left and kept, now closed); the Mac
-  follows from the core's rule with the Mac's composer work.
+  message window already closed and threw its draft away; the inline reply was left and kept, now closed) and on the
+  Mac (W21P2, 2027-01-01: the text view, the fields and the card all ask the core, `ComposerRequest::Escape`, and do
+  what it answers: the window closes as its close button does, the empty reply is closed through `Close` so the core
+  throws the draft away, a reply with something written is left with the focus on the list; a list of people under an
+  "@" or a token's list takes its own Escape first).
 - **An @mention adds the person to To** (the maintainer, 2027-01-01, D-0065: "i would like to be able to write
   @contactname and it then sets them in to, and autocompletes them. this is a fairly common feature. if the entire
   name is filled, backspace will remove an entire part of the name, so what is a word. (the lastname, then the middle
@@ -1592,10 +1595,15 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
     Outlook's and Gmail's mentions are the same kind of link, so a mention in a reply's own text reads as one.
   - **On GNOME** (built 2027-01-01): a popover under the "@" that takes no focus, the rows drawn as Go To's person rows
     (the picture, the name over their work and the address, the note and the kind), the link in the accent colour as
-    every link of the text. **On the Mac** (to draw with the Mac's composer work, from the core's rules): the list a
-    completion panel under the "@" as `NSTextView` shows its own, the same rows (the picture, the name, the work and
-    the address, the note, "Person"), Return or a click taking the highlighted row, Escape closing it; the mention a
-    link in the accent colour; Backspace as above, asked of the core's `shortened`.
+    every link of the text. **On the Mac** (built 2027-01-01, W21P2): a panel under the "@" that never takes the focus (a child window of the
+    composer's, so the text keeps the caret and the keys), not `NSTextView`'s own completion panel, which shows words
+    only; its rows the same as Go To's person rows (the picture's initials in a circle, the name over the address, the
+    note and "Person" dim at the end), the first highlighted, ↑ ↓ and ⇞ ⇟ moving, Return or a click taking the
+    highlighted row, Escape closing it with the "@" left as text; what Return takes is what is on the screen for the
+    text as it is (a list not yet caught up with the text is brought up first, rule 7); the mention a link in the
+    accent colour; Backspace as above, read from the core's `shortened` (`mentionKept`), with one step of Undo for a
+    mention written and for a word taken back. Mentions in a plain-text draft and a mention's card on hover (below)
+    come to the Mac after the core's plain-text half (D-0093).
   - **Hovering a mention** (the same decision: "Hovering it should also show the contact card if possible"), in a
     plain or a rich draft while the composer is open, shows the person popover after a short pause, taking no focus
     so the typing goes on: the contact's card for a contact of an open account, Add to Contacts… for an address that
@@ -1708,8 +1716,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   chip has; no tick when uploaded, since a file is done when its spinner goes, as in the common mail apps. No size
   either: a key is a few kilobytes, and its size stays in the tooltip (decided by the agent building it, for the
   maintainer to confirm). Only the sender's own key is drawn so; a key forwarded with a message is a file like any
-  other. Built on GNOME (2027-01-01; the words are the core's `window::file_title` and `file_spoken`, Adwaita's key);
-  the Mac follows with its composer work. Flatpak impact: none.
+  other. Built on GNOME (2027-01-01; the words are the core's `window::file_title` and `file_spoken`, Adwaita's key)
+  and on the Mac (W21P2, 2027-01-01: SF Symbols' filled key, the title and the spoken line from the core, the size
+  left out, a small spinner after the name while it goes as every file's chip has, and the file's name in the tooltip).
+  Flatpak impact: none.
 - **Plain Text and Rich Text, built on GNOME (2026-12-27):** a radio pair in the "…" menu, Rich Text and Plain Text
   (GNOME's radio items: the mark is the draft's format; a menu, not a list on Go To's engine), and Ctrl+Shift+T
   switches to the other. A new message begins as the account's Proton setting says (Format for New Messages, in

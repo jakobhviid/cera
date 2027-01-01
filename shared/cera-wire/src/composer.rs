@@ -183,9 +183,17 @@ pub struct ComposerFile {
     pub look: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tip: Option<String>,
-    /// The sender's public key: its × is Attach Public Key taken off.
+    /// The sender's public key: its × is Attach Public Key taken off. Drawn as a key, with no size, and called
+    /// [`ComposerFile::title`] (D-0032).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub public_key: bool,
+    /// What the chip is called: the file's name, and "Your public key" for the sender's own key
+    /// (`cera_core::composer::window::file_title`).
+    #[serde(default)]
+    pub title: String,
+    /// What a screen reader says of the chip (`cera_core::composer::window::file_spoken`).
+    #[serde(default)]
+    pub spoken: String,
 }
 
 /// A choice of a menu (Schedule Send's, Expiration's, the composer's own): its words, the act it does by name with its
@@ -259,6 +267,28 @@ pub struct RecipientRow {
     pub spoken: String,
 }
 
+/// A row of the list under an @mention's "@" (`cera_core::mentions`, Go To's rules): a person's row as every list of
+/// people draws it, and what Enter writes for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MentionRow {
+    /// The name (the address where there is none), the address under it, dim "Person" at its end, and a note where Enter
+    /// adds nobody ("In Cc").
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The person's initials, for the picture a person's row shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initials: Option<String>,
+    pub spoken: String,
+    /// What Enter writes over the "@" and what follows it ("@Anna Berg"), and the address it is linked to
+    /// ("mailto:anna@example.com").
+    pub text: String,
+    pub link: String,
+}
+
 /// A time dialog (Schedule Send's Custom…, Expiration's Custom…), every word and limit the core's.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimePicking {
@@ -311,6 +341,20 @@ pub enum ComposerRequest {
     Save { composer: ComposerId, written: Written },
     /// Text typed in a recipient field: tokens made of the addresses before a comma, and the list under it.
     Type { composer: ComposerId, field: RecipientField, text: String },
+    /// The people an @mention offers for `query`, what follows its "@" (`crate::mention::typing_units` found it):
+    /// answered [`ComposerAnswer::Mentioning`], from the store, nothing asked of Proton.
+    Mention { composer: ComposerId, query: String },
+    /// The text changed in a way that may have changed its mentions: To follows them (`cera_core::mentions::Added`), a
+    /// person newly mentioned put in To and one no longer mentioned, whom a mention put there, taken out. Asks Proton of
+    /// the new person what putting them in To asks, once.
+    Mentions { composer: ComposerId, written: Written },
+    /// Escape, with nothing of the composer's own open: what it does, by `cera_core::composer::window::escape`
+    /// (`in_window`: the composer is a window's and not a card's), answered [`ComposerAnswer::Escaped`].
+    Escape {
+        composer: ComposerId,
+        in_window: bool,
+        written: Written,
+    },
     /// Enter or a click on row `at` of the list shown for `text`.
     Take { composer: ComposerId, field: RecipientField, text: String, at: u32 },
     /// The field was left, or Return with no list: an address typed becomes a token.
@@ -415,6 +459,12 @@ pub enum ComposerAnswer {
         text: Option<String>,
         rows: Vec<RecipientRow>,
     },
+    /// The people an @mention offers, ranked by Go To's engine, at most eight.
+    Mentioning { rows: Vec<MentionRow> },
+    /// What Escape does: `close` (the composer closes as its close button does, a draft with nothing written thrown
+    /// away with it), `close-reply` (a reply with nothing written closes and leaves no draft) or `leave` (a reply with
+    /// something written stays, saved, and the focus goes to the conversation).
+    Escaped { how: String },
     /// The text as it now stands (From changed its signature, the format changed it).
     Body { lines: Vec<TextLine> },
     /// Asked first: answered by sending the request again with `anyway`, or by a third way where there is one: its

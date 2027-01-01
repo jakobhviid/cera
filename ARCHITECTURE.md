@@ -3818,6 +3818,21 @@ and drag and drop between the apps and out to others.
   GNOME's too. Whether a reply is inline is the core's `reply_in_window` setting, read from the app's preferences
   rows, and the newest end the `newest-first` setting's; one reply per conversation and the pane's rest of 350 ms
   before a draft opens are the app's, as GNOME's window has them.
+  **@mentions, Escape and the key chip on the Mac (W21P2, protocol 65)** reach the core's rules (`cera_core::mentions`,
+  `composer::window::escape` and `file_title`) and add no rule to Swift. What needs no contact and no store is plain
+  Rust both apps call, in `cera_wire::mention` (`typing`, `mentioned_by`, `shortened`, `space_follows`), which
+  `cera_core::mentions` re-exports so GNOME reads the same code: the Mac reads it through UniFFI
+  (`mentionTyping`, `mentionKept`, `mentionSpaceFollows`, in UTF-16 units as a text view counts), because a key press
+  (Backspace at a mention's end) cannot wait for a call to the core process. The people offered are `Mention { query }`,
+  answered `Mentioning { rows }` (each row the core's words, its initials and what Enter writes, the link included),
+  read from the store with nothing asked of Proton; To follows the mentions through `Mentions { written }`, sent when
+  the text's links change, which runs `mentions::Added::follow` on the session and puts the person in To as typing their
+  address there does (the one lookup of a recipient, counted in `tests/core/requests.rs`). Escape is `Escape {
+  in_window, written }`, answered `Escaped { how }` (`close`, `close-reply`, `leave`) from `window::escape`; the app
+  then closes the window, closes the reply through `Close` (the core throws an empty draft away, at Proton too when it
+  was saved), or leaves the card. A file's chip carries `title` and `spoken` (`file_title`, `file_spoken`), so the
+  sender's own key reads "Your public key" without the app knowing which file is the key. Tested over the wire:
+  `a_mention_and_escape_over_the_wire_are_the_cores`. Flatpak: no change.
 - **The Calendar app** (10D; wire protocol 15; `remote::calendar`, `cera_core::calendar_window`, `cera_wire::calendar`).
   Three views. `View::CalendarSidebar`: the calendars under their headings (`calendar_window::sidebar_rows`), each with
   its colour, whether it is shown, its mark (`calendar_mark`, the words GNOME's sidebar says), its spoken line and its

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use cera_wire::calendar::{BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
 use cera_wire::composer::{
-    ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FreeCell, FreeDay, FreeWeek, FlightOffer, RecipientField, RecipientRow,
+    ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FreeCell, FreeDay, FreeWeek, FlightOffer, MentionRow, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
@@ -1968,6 +1968,8 @@ pub struct ComposerFile {
     pub look: String,
     pub tip: Option<String>,
     pub public_key: bool,
+    pub title: String,
+    pub spoken: String,
 }
 
 #[uniffi::remote(Record)]
@@ -2015,6 +2017,18 @@ pub struct RecipientRow {
 }
 
 #[uniffi::remote(Record)]
+pub struct MentionRow {
+    pub title: String,
+    pub detail: Option<String>,
+    pub kind: String,
+    pub note: Option<String>,
+    pub initials: Option<String>,
+    pub spoken: String,
+    pub text: String,
+    pub link: String,
+}
+
+#[uniffi::remote(Record)]
 pub struct TimePicking {
     pub purpose: String,
     pub heading: String,
@@ -2027,6 +2041,9 @@ pub enum ComposerRequest {
     Open { how: ComposerOpening },
     Save { composer: u64, written: Written },
     Type { composer: u64, field: RecipientField, text: String },
+    Mention { composer: u64, query: String },
+    Mentions { composer: u64, written: Written },
+    Escape { composer: u64, in_window: bool, written: Written },
     Take { composer: u64, field: RecipientField, text: String, at: u32 },
     Finish { composer: u64, field: RecipientField, text: String },
     Remove { composer: u64, field: RecipientField, at: u32, edit: bool },
@@ -2088,6 +2105,8 @@ pub enum ComposerAnswer {
     Gone,
     Refused { words: String },
     Typed { text: Option<String>, rows: Vec<RecipientRow> },
+    Mentioning { rows: Vec<MentionRow> },
+    Escaped { how: String },
     Body { lines: Vec<TextLine> },
     Asked { question: Question, other: Option<String>, other_act: Option<String> },
     Picking { picking: TimePicking },
@@ -3064,6 +3083,33 @@ pub fn composer_quoted(quote: u8, more: bool) -> u8 {
 #[uniffi::export]
 pub fn composer_indented(depth: u8, deeper: bool, above: Option<u8>) -> Option<u8> {
     cera_wire::composer::indented(depth, deeper, above)
+}
+
+/// An @mention being typed at the end of `before`, the caret's line up to the caret (`cera_wire::mention`): where its
+/// "@" is in UTF-16 units, and what follows it. The core's rule, read by the app with no call to the core since a key
+/// press cannot wait for it.
+#[derive(uniffi::Record)]
+pub struct MentionTyping {
+    pub at: u32,
+    pub query: String,
+}
+
+#[uniffi::export]
+pub fn mention_typing(before: String) -> Option<MentionTyping> {
+    cera_wire::mention::typing_units(&before).map(|(at, query)| MentionTyping { at, query })
+}
+
+/// What Backspace at the end of the run `text` linked to `link` leaves of it, in UTF-16 units (none: the whole mention
+/// goes), or none where the run is no mention (`cera_wire::mention::kept_units`).
+#[uniffi::export]
+pub fn mention_kept(text: String, link: Option<String>) -> Option<u32> {
+    cera_wire::mention::kept_units(&text, link.as_deref())
+}
+
+/// Whether a space is written after a chosen mention, `next` the character after the caret (empty at the text's end).
+#[uniffi::export]
+pub fn mention_space_follows(next: String) -> bool {
+    cera_wire::mention::space_follows(next.chars().next())
 }
 
 #[uniffi::remote(Record)]

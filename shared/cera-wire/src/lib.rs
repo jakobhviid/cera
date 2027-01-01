@@ -28,6 +28,7 @@ pub mod intents;
 pub mod invitation;
 pub mod kept;
 pub mod meeting;
+pub mod mention;
 pub mod messages;
 pub mod people;
 pub mod picture_contrast;
@@ -41,4 +42,4 @@ pub mod zoom;
 
 /// The wire's own version, said at hello: raised with every change to a message after hello, so two builds that
 /// carry no build number (a build of one's own) and speak different messages refuse each other too.
-pub const PROTOCOL: u32 = 57;
+pub const PROTOCOL: u32 = 65;

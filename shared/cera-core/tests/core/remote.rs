@@ -1537,6 +1537,80 @@ async fn a_composer_over_the_wire_makes_tokens_and_closes_unwritten_with_nothing
     process.quit();
 }
 
+/// The Mac's composer reaches the core's @mention, Escape and key-chip rules over the wire (D-0065, D-0066, D-0032): the
+/// list's rows come from the store, a person mentioned in the text is put in To and taken out again when the mention
+/// goes (as GNOME's composer follows them), and Escape says what it does for a window and for a reply, by the core's
+/// own `window::escape`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mention_and_escape_over_the_wire_are_the_cores() {
+    use cera_client::ComposerHeard;
+    use cera_wire::composer::{ComposerAnswer, ComposerOpening, ComposerRequest, RecipientField, TextLine, TextRun, Written};
+
+    let (fake, _) = kept_inbox(&[]).await;
+    fake.proton.core_test_context().mock_get_keys_all(crate::mail::OUTSIDE, crate::mail::no_keys()).await;
+    let process = process(&fake).await;
+    let (mail, _events) = app(&process, App::Mail).await;
+    let ask = |request: ComposerRequest| {
+        let mail = &mail;
+        async move { tokio::time::timeout(WAIT, mail.composer(request, Vec::new())).await.expect("in time").expect("answered") }
+    };
+    let (opened, heard) = ask(ComposerRequest::Open { how: ComposerOpening::New { account: None, to: Vec::new(), subject: String::new() } }).await;
+    let ComposerAnswer::Opened { composer, .. } = opened else { panic!("not opened: {opened:?}") };
+    let mut heard = heard.expect("its events");
+
+    // The list for a name nobody in the store has: no rows, and nothing asked of Proton for it.
+    let (rows, _) = ask(ComposerRequest::Mention { composer, query: "nobody".into() }).await;
+    assert_eq!(rows, ComposerAnswer::Mentioning { rows: Vec::new() });
+
+    // Escape, with nothing written: a window closes; a reply the composer began here closes and leaves no draft.
+    let nothing = Written::default();
+    let (window, _) = ask(ComposerRequest::Escape { composer, in_window: true, written: nothing.clone() }).await;
+    assert_eq!(window, ComposerAnswer::Escaped { how: "close".into() });
+    let (card, _) = ask(ComposerRequest::Escape { composer, in_window: false, written: nothing.clone() }).await;
+    assert_eq!(card, ComposerAnswer::Escaped { how: "close-reply".into() });
+    // With something written, a card is left and a window still closes.
+    let written = |text: &str, link: Option<&str>| Written {
+        subject: String::new(),
+        lines: vec![TextLine { kind: "paragraph".into(), runs: vec![TextRun { text: text.into(), link: link.map(str::to_owned), ..TextRun::default() }], ..TextLine::default() }],
+    };
+    let (card, _) = ask(ComposerRequest::Escape { composer, in_window: false, written: written("Hello", None) }).await;
+    assert_eq!(card, ComposerAnswer::Escaped { how: "leave".into() });
+
+    // A mention in the text puts the person in To; its going takes them out again.
+    let to = |state: &cera_wire::composer::ComposerState| state.fields.iter().find(|field| field.field == RecipientField::To).map(|field| field.tokens.len()).unwrap_or(0);
+    let link = format!("mailto:{}", crate::mail::OUTSIDE);
+    let (done, _) = ask(ComposerRequest::Mentions { composer, written: written("@Someone", Some(&link)) }).await;
+    assert_eq!(done, ComposerAnswer::Done);
+    let state = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(ComposerHeard::State(state)) = heard.next().await
+                && to(&state) == 1
+            {
+                return state;
+            }
+        }
+    })
+    .await
+    .expect("the mentioned person in To");
+    assert_eq!(state.fields[0].tokens[0].email.as_deref(), Some(crate::mail::OUTSIDE));
+    let (done, _) = ask(ComposerRequest::Mentions { composer, written: written("Someone", None) }).await;
+    assert_eq!(done, ComposerAnswer::Done);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(ComposerHeard::State(state)) = heard.next().await
+                && to(&state) == 0
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the person out of To with the mention");
+    let (closed, _) = ask(ComposerRequest::Close { composer, written: Written::default(), quiet: false }).await;
+    assert_eq!(closed, ComposerAnswer::Gone);
+    process.quit();
+}
+
 /// The zoom of the hours (`calendar_zoom`, GNOME's own steps) over the wire: the head says how many hours Day and Week
 /// show and what each zoom item of the View menu says and whether it would do anything, a zoom command keeps the
 /// choice on this computer and the period says so at once, to every app, and Month has no hours to zoom. The Calendar's

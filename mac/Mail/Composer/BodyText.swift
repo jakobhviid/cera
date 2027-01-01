@@ -64,10 +64,17 @@ final class BodyText: NSTextView {
     var dropped: (@MainActor ([URL], Bool) -> Void)?
     /// Cera's items dropped (rows of Cera Mail's list, an event of Cera Calendar's): the drop point is the caret.
     var droppedItems: (@MainActor ([String]) -> Void)?
-    /// Escape, where the text is in a card (the inline reply leaves it); in a window it does what it does.
+    /// Escape, with nothing of the composer's own open (a list, a sheet): the model asks the core what it does.
     var escaped: (@MainActor () -> Void)?
     /// The text's height or its width changed: an inline card measures how tall to be.
     var resized: (@MainActor () -> Void)?
+    /// The links of the text changed (one made, taken off, or its words changed): the core follows the mentions among
+    /// them, putting a person newly mentioned in To (`ComposerRequest.mentions`).
+    var linksChanged: (@MainActor () -> Void)?
+    /// The list of people under an @mention's "@": the core's rows for what follows it.
+    private(set) lazy var mention = MentionController(text: self)
+    /// The links the text held at the last change, as words and address, to tell when they changed.
+    private var links: [String] = []
     /// The links in a word or a pasted text, from the core (`cera_core::linkify`, Proton's composer's rules): given the
     /// text and a way to hand the answer back.
     var findLinks: (@MainActor (String, @escaping @MainActor ([LinkFound]) -> Void) -> Void)?
@@ -100,6 +107,8 @@ final class BodyText: NSTextView {
         textContainerInset = NSSize(width: 12, height: 10)
         font = Self.font
         typingAttributes = Self.attributes(.paragraph)
+        // A mention is a link to the person, drawn in the accent colour as every link of the text.
+        linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
         setAccessibilityLabel("Message")
     }
 
@@ -117,7 +126,9 @@ final class BodyText: NSTextView {
             text.append(Self.attributed(line))
         }
         if lines.isEmpty { text.append(NSAttributedString(string: "", attributes: Self.attributes(.paragraph))) }
+        mention.hide()
         textStorage?.setAttributedString(text)
+        links = heldLinks()
         undoManager?.removeAllActions()
         typingAttributes = Self.attributes(.paragraph)
         setSelectedRange(NSRange(location: 0, length: 0))
@@ -461,6 +472,35 @@ final class BodyText: NSTextView {
         resized?()
         typed?()
         if hasItems { listsChanged?() }
+        let now = heldLinks()
+        if now != links {
+            links = now
+            linksChanged?()
+        }
+        mention.changed()
+    }
+
+    /// The links the text holds, each as its words and address (a kept block's never), in order.
+    private func heldLinks() -> [String] {
+        guard isRichText, let storage = textStorage else { return [] }
+        var held: [String] = []
+        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let value, storage.attribute(.ceraKept, at: range.location, effectiveRange: nil) == nil else { return }
+            held.append("\(value)\n\((storage.string as NSString).substring(with: range))")
+        }
+        return held
+    }
+
+    override func resignFirstResponder() -> Bool {
+        mention.hide()
+        return super.resignFirstResponder()
+    }
+
+    /// Backspace at the end of an @mention takes its last word (the core's rule, `mentionKept`); anywhere else it is the
+    /// text's own.
+    override func deleteBackward(_ sender: Any?) {
+        if mention.backspace() { return }
+        super.deleteBackward(sender)
     }
 
     private var hasItems: Bool {
@@ -478,6 +518,7 @@ final class BodyText: NSTextView {
     /// What is typed next has the shape of the line it is typed in, never a kept block's or a marker's.
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        mention.changed()
         var typing = typingAttributes
         if typing[.ceraKept] != nil || typing[.ceraMarker] != nil || typing[.ceraPicture] != nil {
             typing[.ceraKept] = nil
@@ -491,8 +532,10 @@ final class BodyText: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // A list of people under an @mention takes its keys first (↑ ↓ ⇞ ⇟, Return, Escape).
+        if mention.key(event) { return }
         switch (event.keyCode, flags) {
-        case (53, []) where escaped != nil: escaped?()  // Escape: an inline reply leaves its card
+        case (53, []) where escaped != nil && !hasMarkedText(): escaped?()  // Escape: the core says what it does
         case (36, .shift): insertLineBreak(nil)  // ⇧Return: a line break within the paragraph
         case (48, []) where currentShape.kind == "item": deeper(1)  // Tab in an item
         case (48, .shift) where currentShape.kind == "item": deeper(-1)
@@ -502,7 +545,13 @@ final class BodyText: NSTextView {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if let escaped { escaped() } else { super.cancelOperation(sender) }
+        if mention.isOpen {
+            mention.dismiss()
+        } else if let escaped {
+            escaped()
+        } else {
+            super.cancelOperation(sender)
+        }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
