@@ -1290,7 +1290,10 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   on for every account by default (maintainer, 2026-12-28), given once when the account opens, and the person may
   turn it off per account in Preferences; on, the account's fill downloads every message's body once, newest first,
   at the pace above, as Proton's web app does ("Using the SDK"), and new mail needs nothing more, since the SDK's prefetch of
-  each new message stores its body, which queues it for the index. The fill starts 30 seconds after the core opens,
+  each new message stores its body, which queues it for the index. That prefetch runs one job at a time (one worker,
+  a queue of ten), so a start after a day away asks for the new mail one after another, newest first: its
+  conversation and its body, two requests a mail, the bodies the index fetches once anyway (2027-01-01: kept as
+  Proton's apps do, with no cap: it adds no request and already keeps a pace of one). The fill starts 30 seconds after the core opens,
   and again when what held it back lifts (`linux/cera/src/content_search.rs`: the network back or not metered, Power
   Saver off); a Pause lasts until Resume or the next start. Off, the index is deleted. The search field asks its sources through
   **one search over them** (`cera_core::searching`, maintainer, 2026-12-28: "searching both is just an abstract above

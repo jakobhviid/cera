@@ -502,6 +502,8 @@ they cover are gone. Left:
   `cera-settle-late` names them: the SDK drafts' key lookups and saves; the core process's calendar reads for the
   Mac's apps (which keep `the_calendar_apps_changes_ask_what_gnomes_window_asks` unsteady, 1 of 9 under load); the
   calendar settings read; forgetting an account; a held start's first polls. Count each, then remove the wait.
+- **A body fetched once:** the start-after-a-day-away scenario (`requests.rs`) shows the content index asks nothing for
+  a body the SDK's prefetch of new mail stored (ARCHITECTURE.md, "Search Message Content"); with the next core package.
 - **Wasted requests in the SDK** (guarded in `cera-core`, "Guard every trap in Proton's SDK"): a draft's recipient
   key lookup asks `core/v4/keys/all` twice for each address; a conversation list's second page starts at its last
   conversation and asks that conversation's messages again (R8, pinned in `requests.rs` as "the threads listed", 4
@@ -2062,11 +2064,6 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
 - **The write tests matched to Proton's web app** (GT, 2027-01-01): the approved plan replaced the per-flow budget
   tests with properties; GT removed the read tests the properties cover and kept each write's test, held to what
   Proton's web app asks for it (`tests/core/guard.rs`). Keep them, or replace them too?
-- **The fetch ahead after a day away** (GT, 2027-01-01): on a start after a day away the SDK fetches each new unread
-  message's conversation and body ahead, two requests per new mail (30 for 15 on the fake). It counts as the allowed
-  fetch-ahead of the newest unread mail, but it is not held to "a few at a time". Cap it (the newest few, the rest when
-  opened or by the paced fill), or keep it as Proton's apps do?
-
 - **Faster builds and less disk, without sweeping** (a suggestion, 2027-01-01; not approved, no package; nothing in
   `tools/agents/` changes until it is). Measured that day: a busy worktree's `target/` (nano, 41 GB: 21 GB
   `debug/build`, 21 GB `debug/incremental`) held no stale builds; all of it was built within 40 minutes of one gate (16
