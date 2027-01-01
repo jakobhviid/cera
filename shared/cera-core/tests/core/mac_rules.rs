@@ -158,3 +158,23 @@ async fn a_form_the_core_does_not_have_and_a_change_of_a_form_not_open_are_said_
     let (_, outcome) = mail.change(change("rules/999/name", None, Value::Text("x".into()))).await.expect("answered");
     assert!(matches!(outcome, Outcome::Refused { .. }), "{outcome:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn default_calendar_chooses_among_the_calendars_the_store_has_and_asks_proton_nothing() {
+    let fake = FakeProton::new().await;
+    crate::guard::two_calendars_listed(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    account.calendars().await.expect("listed once, as the Calendar window does");
+    drop((account, core));
+    let process = remote::process(&fake).await;
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let lists = || async { fake.requests("GET", "/calendar/v1").await.iter().filter(|request| request.url.path() == "/api/calendar/v1").count() };
+    let before = lists().await;
+    let mut window = mail.open(View::Settings).await.expect("open");
+    let rows = remote::until(&mut window, |_| true).await;
+    match &row(&rows, "set:default-calendar").slots[0].control {
+        Control::Choice { options, .. } => assert_eq!(options.iter().map(|choice| choice.key.as_str()).collect::<Vec<_>>(), ["cal1", "cal2"]),
+        other => panic!("not a choice: {other:?}"),
+    }
+    assert_eq!(lists().await, before, "the list is read from the store, not asked of Proton");
+}

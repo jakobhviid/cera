@@ -153,11 +153,14 @@ impl Held {
             }
         };
         let addresses = open.address_signatures().await.map(|read| read.into_iter().map(|each| each.email).collect()).unwrap_or_default();
-        // Default Calendar chooses among the calendars the person may write to: Proton is asked once in a few minutes
-        // for the list, for this window and the Calendar window alike, as GNOME's Preferences asks it.
+        // Default Calendar chooses among the calendars the person may write to: the list as last listed, from memory
+        // or the store, and no request (a window reads the store only; the core's first look and the Calendar window
+        // list the calendars). None listed yet: the row says it is not read.
         let calendars = open
-            .calendars()
+            .listed_calendars()
             .await
+            .ok()
+            .flatten()
             .map(|calendars| calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name)).collect())
             .unwrap_or_default();
         Held { new_mail, addresses, plan: open.plan().await.ok(), calendars }
