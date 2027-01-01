@@ -357,3 +357,23 @@ mod tests {
         assert_eq!(lines(&read("Gym every Tuesday 18 remind me 10 min before", &[])), [When, Repeat, People, Reminders, Calendar, Meet, Place, Notes]);
     }
 }
+
+/// Whether the sentence's last word is settled: nothing typed, or a space or punctuation after it. The people it names
+/// are settled then (their busy times may be asked, DESIGN.md, "Busy Times"), never as a word is typed; the placeholder
+/// follows a time at once then, else after a pause.
+pub fn last_word_settled(text: &str) -> bool {
+    text.is_empty() || text.ends_with(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | ';' | '!' | '?'))
+}
+
+#[cfg(test)]
+mod settled_tests {
+    use super::last_word_settled;
+
+    #[test]
+    fn a_word_is_settled_by_what_follows_it() {
+        assert!(last_word_settled(""));
+        assert!(last_word_settled("Lunch with Anna "));
+        assert!(last_word_settled("Lunch with anna@example.com,"));
+        assert!(!last_word_settled("Lunch with Ann"));
+    }
+}

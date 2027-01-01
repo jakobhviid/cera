@@ -412,6 +412,11 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                     edit: if adds { "people".into() } else { String::new() },
                     add: if adds { ADD_INVITEES.into() } else { String::new() },
                     remove: if adds { REMOVE_PERSON.into() } else { String::new() },
+                    page: Some(cera_wire::calendar::PersonPageWords {
+                        in_event: words::IN_THIS_EVENT.into(),
+                        remove: words::REMOVE_FROM_EVENT.into(),
+                        optional: words::OPTIONAL.into(),
+                    }),
                     ..line(each, primary)
                 });
             }
@@ -531,7 +536,7 @@ fn people(making: &Making<'_>, removable: bool) -> Vec<PanePerson> {
                 (false, Some(PaneAnswer::NotGoing)) => "not-going",
                 (false, None) => "waiting",
             };
-            PanePerson { name, second, mark: mark.to_owned(), email: row.email.clone(), removable: removable && !row.organiser }
+            PanePerson { name, second, mark: mark.to_owned(), email: row.email.clone(), removable: removable && !row.organiser, answer: row.answer_words().to_owned(), optional: row.optional }
         })
         .collect()
 }

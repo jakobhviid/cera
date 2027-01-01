@@ -83,45 +83,57 @@ pub(super) async fn note(inner: &Arc<Inner>, key: &str, note: &str, answer: Opti
 }
 
 /// The busy times of the event `key`'s invitees for the Mac's popover (`CalendarRequest::Busy`): only for an event the
-/// person organises with people on it, only on a plan with busy slots (one read of the entitlements, none on a free
-/// plan), for the days of `view` holding `date` in Day and Week and else the event's own day, and for those people and
-/// days the core does not already keep (each person four requests, `OpenAccount::read_busy_times`). Asked only when the
-/// person goes to the event's people; the store rings change nothing here.
+/// person organises with people on it, and as [`busy_of`] gives them. Asked only when the person goes to the event's
+/// people; the store rings change nothing here.
 pub(super) async fn busy(inner: &Arc<Inner>, key: &str, view: CalendarView, date: &str) -> CalendarAnswer {
-    use cera_calendar::view::View;
-    let none = || CalendarAnswer::Busy { people: Vec::new() };
     let Some(found) = inner.calendars.found(key) else { return gone() };
     let (open, item) = (&found.open, &found.item);
     let occurrence = &item.occurrence;
     if occurrence.invited.is_some() || occurrence.cancelled {
-        return none();
+        return CalendarAnswer::Busy { people: Vec::new() };
     }
     let own = item.calendar.email.to_lowercase();
     let emails: Vec<String> = occurrence.attendees.iter().map(|attendee| attendee.person.email.clone()).filter(|email| email.to_lowercase() != own).collect();
+    let taken: Vec<String> = found.calendars.iter().map(|calendar| calendar.color.clone()).collect();
+    let zone = zone_shown();
+    let first = crate::calendar::found::first_day(&occurrence.occurrence.when, &zone);
+    busy_of(inner, open, &emails, &taken, (view, date, first)).await
+}
+
+/// The same for the people a new event's card names once they are settled (`CalendarRequest::BusyNew`): the event goes
+/// to the default calendar of `account`, as the card's does, and the days are those of `view` holding `date`.
+pub(super) async fn busy_new(inner: &Arc<Inner>, account: Option<&str>, people: &[String], view: CalendarView, date: &str) -> CalendarAnswer {
+    let Some((open, calendar, _)) = inner.calendars.new_event_calendar_in(account) else { return CalendarAnswer::Busy { people: Vec::new() } };
+    let own = calendar.email.to_lowercase();
+    let emails: Vec<String> = people.iter().filter(|email| email.to_lowercase() != own).cloned().collect();
+    let taken: Vec<String> = inner.calendars.listed().unwrap_or_default().iter().filter(|each| Arc::ptr_eq(&each.open, &open)).flat_map(|each| each.calendars.iter().map(|calendar| calendar.color.clone())).collect();
+    let Ok(first) = date.parse::<jiff::civil::Date>() else { return refused("That day does not read", false) };
+    busy_of(inner, &open, &emails, &taken, (view, date, first)).await
+}
+
+/// The busy times of `emails` in the days of `view` holding `date` in Day and Week, else on `first`: only on a plan with
+/// busy slots (one read of the entitlements, none on a free plan), for those people and days the core does not already
+/// keep (each person four requests, `OpenAccount::read_busy_times`); each person's words and colour
+/// (`calendar_busy::people`), `taken` the account's calendars' colours.
+async fn busy_of(inner: &Arc<Inner>, open: &OpenAccount, emails: &[String], taken: &[String], (view, date, first): (CalendarView, &str, jiff::civil::Date)) -> CalendarAnswer {
+    use cera_calendar::view::View;
+    let none = || CalendarAnswer::Busy { people: Vec::new() };
     if emails.is_empty() {
         return none();
     }
     let Ok(anchor) = date.parse::<jiff::civil::Date>() else { return refused("That day does not read", false) };
     let zone = zone_shown();
     let period = inner.calendars.period_of(inner, view, anchor);
-    let days: Vec<jiff::civil::Date> = if matches!(period.view, View::Day | View::Week) {
-        (0..period.days).map(|index| period.day(index)).collect()
-    } else {
-        vec![crate::calendar::found::first_day(&occurrence.occurrence.when, &zone)]
-    };
-    let (Some(first), Some(last)) = (days.first(), days.last()) else { return none() };
-    let (Ok(from), Ok(to)) = (first.to_zoned(zone.clone()), last.tomorrow().and_then(|after| after.to_zoned(zone.clone()))) else { return none() };
+    let days: Vec<jiff::civil::Date> = if matches!(period.view, View::Day | View::Week) { (0..period.days).map(|index| period.day(index)).collect() } else { vec![first] };
+    let (Some(start), Some(last)) = (days.first(), days.last()) else { return none() };
+    let (Ok(from), Ok(to)) = (start.to_zoned(zone.clone()), last.tomorrow().and_then(|after| after.to_zoned(zone.clone()))) else { return none() };
     let range = crate::calendar::BusyRange { from: from.timestamp().as_second(), to: to.timestamp().as_second(), zone: zone.iana_name().unwrap_or("UTC").to_owned() };
     if !open.busy_slots_offered().await {
         return none();
     }
-    let read = open.read_busy_times(&emails, &range).await;
+    let read = open.read_busy_times(emails, &range).await;
     let clock = clock_of(inner, &zone);
-    let people = emails
-        .iter()
-        .map(|email| crate::calendar_busy::person(email, read.iter().find(|times| times.email.eq_ignore_ascii_case(email)), &days, &zone, &clock))
-        .collect();
-    CalendarAnswer::Busy { people }
+    CalendarAnswer::Busy { people: crate::calendar_busy::people(emails, &read, taken, &days, &zone, &clock) }
 }
 
 /// The mail the event `key` names: its invitation's message (`show-invitation`), the message it was made from

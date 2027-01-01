@@ -17,6 +17,8 @@ struct EventCardView: View {
         Group {
             if let page = events.repeatPage {
                 RepeatPageView(page: page, events: events)
+            } else if let person = events.personPage, let pane = events.pane, let group = pane.groups.first(where: { $0.group == "people" }) {
+                PersonPageView(person: person, group: group, events: events)
             } else if let pane = events.pane {
                 EventBoxes(pane: pane, events: events)
             } else {
@@ -367,8 +369,8 @@ private struct GroupLine: View {
         case ("people", _):
             if !group.text.isEmpty { Text(group.text).font(.callout) }
             ForEach(group.people, id: \.email) { person in
-                PersonLine(person: person, event: events.paneKey, remove: person.removable ? group.remove : nil,
-                           busy: events.busyPeople[person.email.lowercased()]?.afterAnswer) { events.edit(.removePerson(email: person.email)) }
+                PersonLine(person: person, remove: person.removable ? group.remove : nil, busy: events.busyPeople[person.email.lowercased()],
+                           opens: { events.personPage = person }) { events.edit(.removePerson(email: person.email)) }
             }
             // Where the plan may have busy slots: the invitees' busy times, asked for once opened.
             if let busy = group.busy { BusyTimesList(events: events, offer: busy, people: group.people) }
@@ -415,30 +417,38 @@ enum EventTimes {
     static func text(_ date: Date, allDay: Bool) -> String { formatter(allDay).string(from: date) }
 }
 
-/// A person on the event: their name, their part, their answer's mark, and where the person may, Remove.
+/// A person on the event: their name, their part, their answer's mark, a dot in their colour where their busy times are
+/// drawn, and where the person may, Remove. Pressing the row opens their page in the popover (D-0077).
 private struct PersonLine: View {
     let person: PanePerson
-    /// The event they are on (its occurrence's key): their popover's account is its.
-    var event: String?
     /// The remove button's words, where this person can be removed.
     var remove: String?
-    /// What their busy times add after their answer ("Availability unknown"), once read.
-    var busy: String?
+    /// What their busy times say of them, once read: the dot's colour, and the words after their answer.
+    var busy: BusyPerson?
+    var opens: () -> Void = {}
     var removed: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: mark).foregroundStyle(.secondary).frame(width: 14)
-            // Their name opens their person popover (mac/Shared/Person/).
-            PersonName(name: person.name, address: person.email, event: event) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(person.name).font(.callout)
-                    let under = [person.second, busy ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !under.isEmpty { Text(under).font(.caption).foregroundStyle(.secondary) }
+            Button(action: opens) {
+                HStack(spacing: 6) {
+                    Image(systemName: mark).foregroundStyle(.secondary).frame(width: 14)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(person.name).font(.callout)
+                        let under = [person.second, busy?.afterAnswer ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !under.isEmpty { Text(under).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    Spacer(minLength: 4)
+                    if let colour = busy?.colour {
+                        Circle().fill(calendarColour(colour)).frame(width: 8, height: 8).accessibilityHidden(true)
+                    }
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).accessibilityHidden(true)
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
             if let remove {
-                Spacer(minLength: 4)
                 Button(action: removed) { Image(systemName: "minus.circle") }
                     .buttonStyle(.borderless)
                     .help(remove)
@@ -456,6 +466,78 @@ private struct PersonLine: View {
         case "not-going": "xmark.circle"
         default: "circle.dotted"
         }
+    }
+}
+
+/// A person's page in the event's popover (D-0077), in the event's place as Repeat's is: a back button, the person's card
+/// (the person popover's, from the core), then what they are in this event (their answer, Optional), their busy times in
+/// words where shown, the person popover's actions, and last Remove from Event for the organiser. Every word is the core's.
+private struct PersonPageView: View {
+    let person: PanePerson
+    let group: PaneGroup
+    let events: EventModel
+    @State private var anchor = UUID()
+
+    var body: some View {
+        let model = PersonModel.shared
+        VStack(alignment: .leading, spacing: 10) {
+            Button { events.personPage = nil } label: {
+                Label(group.heading, systemImage: "chevron.left")
+            }
+            .buttonStyle(.link)
+            .keyboardShortcut(.cancelAction)
+            if let card = model.head?.card {
+                PersonCardView(card: card)
+            } else {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+            }
+            if let words = group.page {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(words.inEvent).font(.headline).accessibilityAddTraits(.isHeader)
+                    Text(person.answer).font(.callout)
+                    if person.optional { Text(words.optional).font(.caption).foregroundStyle(.secondary) }
+                    if let busy = group.busy {
+                        Text(busy.heading).font(.subheadline).padding(.top, 4)
+                        if let lines = events.busyPeople[person.email.lowercased()]?.lines, !lines.isEmpty {
+                            ForEach(lines, id: \.self) { line in Text(line).font(.caption).foregroundStyle(.secondary) }
+                        } else if events.busyAsking {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text(busy.asking).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+                .accessibilityElement(children: .contain)
+            }
+            if !model.rows.isEmpty {
+                VStack(spacing: 2) {
+                    ForEach(Array(model.rows.enumerated()), id: \.offset) { index, row in
+                        GoToRowView(row: row, chosen: false, bare: true)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.enter(at: index) }
+                            .accessibilityAction { model.enter(at: index) }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+            }
+            if person.removable, let words = group.page {
+                Button(role: .destructive) {
+                    events.edit(.removePerson(email: person.email))
+                    events.personPage = nil
+                } label: { Text(words.remove).frame(maxWidth: .infinity) }
+                .buttonStyle(.bordered)
+            }
+        }
+        .onAppear {
+            // Their card and actions are asked once the page shows, and their busy times with them where the plan has them.
+            model.open(anchor, name: person.name, address: person.email, account: nil, event: events.paneKey)
+            if group.busy != nil, events.busyPeople.isEmpty { events.wantBusy() }
+        }
+        .onDisappear { model.dismissed(anchor) }
     }
 }
 

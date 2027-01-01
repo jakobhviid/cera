@@ -28,7 +28,7 @@ struct NewEventCard: View {
                     Text(card.title).font(.headline)
                 }
                 ForEach(Array(card.lines.enumerated()), id: \.offset) { _, line in
-                    NewLine(line: line)
+                    NewLine(line: line, busy: events.newBusy)
                 }
                 HStack {
                     Spacer()
@@ -49,6 +49,8 @@ struct NewEventCard: View {
 
 private struct NewLine: View {
     let line: PaneGroup
+    /// What the people's busy times say of each, once asked: their colour's dot and "Availability unknown" (D-0077).
+    var busy: [String: BusyPerson] = [:]
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -56,7 +58,14 @@ private struct NewLine: View {
             VStack(alignment: .leading, spacing: 1) {
                 if !line.text.isEmpty { Text(line.text).font(.callout) }
                 ForEach(line.people, id: \.email) { person in
-                    Text(person.second.isEmpty ? person.name : "\(person.name) · \(person.second)").font(.callout)
+                    let said = busy[person.email.lowercased()]
+                    let words = [person.name, person.second, said?.afterAnswer ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                    HStack(spacing: 6) {
+                        Text(words).font(.callout)
+                        if let colour = said?.colour {
+                            Circle().fill(calendarColour(colour)).frame(width: 8, height: 8).accessibilityHidden(true)
+                        }
+                    }
                 }
                 if let under = line.under, !under.isEmpty { Text(under).font(.caption).foregroundStyle(.secondary) }
             }

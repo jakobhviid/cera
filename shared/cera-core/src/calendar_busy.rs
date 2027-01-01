@@ -20,10 +20,25 @@ pub const MOST_LINES: usize = 8;
 pub fn person(email: &str, read: Option<&BusyTimes>, days: &[Date], zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> BusyPerson {
     let Some(read) = read else { return BusyPerson { email: email.to_owned(), ..BusyPerson::default() } };
     if !read.accessible {
-        return BusyPerson { email: email.to_owned(), lines: vec![words::AVAILABILITY_UNKNOWN.to_owned()], after_answer: words::AVAILABILITY_UNKNOWN.to_owned() };
+        return BusyPerson { email: email.to_owned(), lines: vec![words::AVAILABILITY_UNKNOWN.to_owned()], after_answer: words::AVAILABILITY_UNKNOWN.to_owned(), colour: None };
     }
     let lines = said(&read.slots, days, zone, clock);
-    BusyPerson { email: email.to_owned(), lines: if lines.is_empty() { vec![words::FREE_WHILE_SHOWN.to_owned()] } else { lines }, after_answer: String::new() }
+    BusyPerson { email: email.to_owned(), lines: if lines.is_empty() { vec![words::FREE_WHILE_SHOWN.to_owned()] } else { lines }, after_answer: String::new(), colour: None }
+}
+
+/// Everyone's words, in the event's order, each with their colour where their times are drawn: the first ten whose times
+/// Proton can give, each the first of Proton's calendar colours that none of the account's calendars (`taken`) and no one
+/// before them has (`cera_calendar::busy::colours`, the web calendar's rule). `read` is what the core gave for `emails`.
+pub fn people(emails: &[String], read: &[BusyTimes], taken: &[String], days: &[Date], zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Vec<BusyPerson> {
+    let found: Vec<Option<&BusyTimes>> = emails.iter().map(|email| read.iter().find(|times| times.email.eq_ignore_ascii_case(email))).collect();
+    let drawn = words::drawn(&found.iter().map(|times| times.is_some_and(|times| times.accessible)).collect::<Vec<_>>());
+    let colours = words::colours(emails.len(), &crate::calendar::CALENDAR_COLOURS, taken);
+    emails
+        .iter()
+        .zip(found)
+        .zip(drawn.into_iter().zip(colours))
+        .map(|((email, times), (drawn, colour))| BusyPerson { colour: drawn.then_some(colour).filter(|colour| !colour.is_empty()), ..person(email, times, days, zone, clock) })
+        .collect()
 }
 
 fn said(slots: &[Slot], days: &[Date], zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Vec<String> {
@@ -65,6 +80,21 @@ mod tests {
         let unknown = person("a", Some(&closed), &days, &zone, &clock);
         assert_eq!((unknown.lines, unknown.after_answer), (vec![words::AVAILABILITY_UNKNOWN.to_owned()], words::AVAILABILITY_UNKNOWN.to_owned()));
         assert_eq!(person("a", None, &days, &zone, &clock), BusyPerson { email: "a".into(), ..BusyPerson::default() }, "not asked about: nothing said");
+    }
+
+    #[test]
+    fn colours_go_to_those_drawn_each_the_first_none_has() {
+        let zone = TimeZone::UTC;
+        let days = [jiff::civil::date(2027, 1, 4)];
+        let times = |email: &str, accessible| BusyTimes { email: email.into(), accessible, slots: Vec::new() };
+        let emails: Vec<String> = ["a@x", "b@x", "c@x"].iter().map(|email| (*email).to_owned()).collect();
+        let read = [times("a@x", true), times("b@x", false), times("c@x", true)];
+        let taken = vec![crate::calendar::CALENDAR_COLOURS[0].to_owned()];
+        let said = people(&emails, &read, &taken, &days, &zone, &clock);
+        assert_eq!(said[0].colour.as_deref(), Some(crate::calendar::CALENDAR_COLOURS[1]), "the first the person's calendars have not");
+        assert_eq!(said[1].colour, None, "unknown: not drawn, said on their row");
+        assert_eq!(said[1].after_answer, words::AVAILABILITY_UNKNOWN);
+        assert_eq!(said[2].colour.as_deref(), Some(crate::calendar::CALENDAR_COLOURS[3]), "one colour to each, the unknown one's kept");
     }
 
     #[test]

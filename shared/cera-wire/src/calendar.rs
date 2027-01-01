@@ -349,6 +349,10 @@ pub struct PaneGroup {
     /// offers once the person goes to the people (`CalendarRequest::Busy`). None on a free plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy: Option<BusyOffer>,
+    /// For `people`: the words of a person's page in the popover (`cera_calendar::pane::IN_THIS_EVENT`), which pressing a
+    /// row opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PersonPageWords>,
     /// A meeting's link, which Join opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
@@ -427,6 +431,15 @@ pub struct BusyOffer {
     pub asking: String,
 }
 
+/// The words of a person's page in an event's popover: the heading over what they are in the event, and the button that
+/// takes them off the event (for the organiser).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonPageWords {
+    pub in_event: String,
+    pub remove: String,
+    pub optional: String,
+}
+
 /// What is known of one invitee's busy times in the days asked for (`cera_core::calendar_busy`): their busy times in
 /// words, "Tue 09:00 to 10:30" or "Wed all day" (at most eight), "Free in the days shown", or "Availability unknown"
 /// where Proton cannot give them (an address outside Proton, or one who does not share them); none where they were not
@@ -438,6 +451,10 @@ pub struct BusyPerson {
     pub lines: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub after_answer: String,
+    /// Their colour where their busy times are drawn (`#rrggbb`): the first of Proton's calendar colours that none of the
+    /// account's calendars and no one before them has, for the first ten whose times Proton can give.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
 }
 
 /// Someone on an event, as their row says them: the name ("Jane Doe (you)"), the line under it ("Organiser",
@@ -453,6 +470,12 @@ pub struct PanePerson {
     /// The organiser may take them off the event.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removable: bool,
+    /// Their answer alone, for their page ("Organiser", "Going", "Maybe", "Not going", "Not answered yet"), and whether
+    /// they are optional.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answer: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
 }
 
 /// The line at the foot of the card and the inspector while it keeps changes (`cera_calendar::pane::held_words`,
@@ -490,6 +513,10 @@ pub struct NewCard {
     /// Where nothing can be made from it, why (no calendar shown takes new events).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// The people the sentence names are settled (its last word followed by a space or punctuation) and there are some:
+    /// the app may ask for their busy times (`CalendarRequest::BusyNew`), never as a word is typed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub people_settled: bool,
     /// The sentence to put in the field, where the core began it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,

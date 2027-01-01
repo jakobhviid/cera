@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{BusyOffer, BusyPerson, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
+use cera_wire::calendar::{BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
 use cera_wire::composer::{
     ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FreeCell, FreeDay, FreeWeek, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -166,6 +166,7 @@ pub struct PaneGroup {
     pub choices: Vec<PaneAct>,
     pub people: Vec<PanePerson>,
     pub busy: Option<BusyOffer>,
+    pub page: Option<PersonPageWords>,
     pub link: Option<String>,
     pub join: String,
     pub mark: String,
@@ -346,6 +347,14 @@ pub struct BusyPerson {
     pub email: String,
     pub lines: Vec<String>,
     pub after_answer: String,
+    pub colour: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct PersonPageWords {
+    pub in_event: String,
+    pub remove: String,
+    pub optional: String,
 }
 
 #[uniffi::remote(Record)]
@@ -355,6 +364,8 @@ pub struct PanePerson {
     pub mark: String,
     pub email: String,
     pub removable: bool,
+    pub answer: String,
+    pub optional: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -375,6 +386,7 @@ pub struct NewCard {
     pub button_said: String,
     pub date: String,
     pub refused: Option<String>,
+    pub people_settled: bool,
     pub text: String,
     pub seed: Option<NewSeed>,
 }
@@ -427,6 +439,7 @@ pub enum CalendarRequest {
     Invitations,
     Note { key: String, note: String, answer: Option<String> },
     Busy { key: String, view: CalendarView, date: String },
+    BusyNew { account: Option<String>, people: Vec<String>, view: CalendarView, date: String },
     Mail { key: String, act: String },
     Repeat { key: String, chosen: Option<RepeatChosen> },
     Slot { view: CalendarView, date: String, chosen: Option<ChosenTime>, at: Option<String>, by: String },

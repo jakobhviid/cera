@@ -51,6 +51,12 @@ final class EventModel {
     /// the popover's Busy Times, asked only once the person opens them (DESIGN.md, "Busy Times").
     private(set) var busyPeople: [String: BusyPerson] = [:]
     private(set) var busyAsking = false
+    /// The same for the people the new event's card names once they are settled, and the people last asked about.
+    private(set) var newBusy: [String: BusyPerson] = [:]
+    private var newBusyAsked: [String] = []
+    /// A person's page while the popover shows it in place of the event (pressing their row; D-0077): who they are in this
+    /// event, their busy times, and the person popover's actions, all as the core says them.
+    var personPage: PanePerson?
     /// Repeat's Custom… page while the popover shows it in place of the event.
     var repeatPage: RepeatPage?
     /// The popover's time box opened into its rows (starts, ends, time zone, repeat, reminders).
@@ -105,6 +111,7 @@ final class EventModel {
             self.pane = pane
         case .newCard(let card):
             newCard = card
+            wantNewBusy(card)
         case .done(let words, let undo, _, _):
             canUndo = undo
             say(words, undo: undo)
@@ -128,8 +135,13 @@ final class EventModel {
         case .note(let state):
             noteState = state
         case .busy(let people):
-            busyPeople = Dictionary(people.map { ($0.email.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-            busyAsking = false
+            let byAddress = Dictionary(people.map { ($0.email.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+            if case .busyNew = request {
+                newBusy = byAddress
+            } else {
+                busyPeople = byAddress
+                busyAsking = false
+            }
         case .show(let app, let route):
             // A message or a new one in Mail (Show Invitation, Show Message, Email Attendees…).
             if let kind = Kind(rawValue: app) { ClientModel.shared.show(kind, route: route) }
@@ -191,7 +203,7 @@ final class EventModel {
         // An event chosen: the empty time chosen before is no longer what the keys act on.
         slot = nil
         if let paneKey, paneKey != key { leave(); CardPopover.close() }
-        if paneKey != key { scopeChosen = nil; timeOpen = false; repeatPage = nil; busyPeople = [:]; busyAsking = false }
+        if paneKey != key { scopeChosen = nil; timeOpen = false; repeatPage = nil; personPage = nil; busyPeople = [:]; busyAsking = false }
         paneKey = key
         CalendarModel.shared.opened = key
         if pane.map({ CalendarModel.shared.eventKey(key) != $0.key }) ?? false { pane = nil }
@@ -222,6 +234,7 @@ final class EventModel {
     func leave(_ which: String? = nil) {
         guard let key = paneKey, which == nil || which == key else { return }
         repeatPage = nil
+        personPage = nil
         ask(.leave(key: key, scope: scopeChosen)) { [weak self] _ in
             if self?.paneKey == key { self?.refreshPane() }
         }
@@ -314,6 +327,19 @@ final class EventModel {
         guard let key = paneKey else { return }
         busyAsking = true
         ask(.busy(key: key, view: CalendarModel.shared.view, date: CalendarModel.shared.date))
+    }
+
+    /// The new event's card names people that are settled (the core says so): their busy times are asked for once for
+    /// those people, never as a word is typed, and nothing when the plan has none.
+    private func wantNewBusy(_ card: NewCard) {
+        let emails = (card.lines.first { $0.group == "people" }?.people ?? []).map(\.email)
+        guard card.peopleSettled, !emails.isEmpty else {
+            if !card.peopleSettled && emails.isEmpty { newBusy = [:]; newBusyAsked = [] }
+            return
+        }
+        guard emails != newBusyAsked else { return }
+        newBusyAsked = emails
+        ask(.busyNew(account: card.seed?.account, people: emails, view: CalendarModel.shared.view, date: CalendarModel.shared.date))
     }
 
     /// Reply with a Note's field typed: its count and whether Send may go with the answer chosen.
@@ -520,7 +546,7 @@ final class EventModel {
         newTimes = times ?? Times(allDay: false, start: "", end: "")
         newSeed = nil
         newText = ""
-        newCard = nil
+        newCard = nil; newBusy = [:]; newBusyAsked = []
         // From the toolbar's New Event where no time was chosen; else the grid shows the card over the time.
         newShown = times == nil
         readNew()
@@ -550,7 +576,9 @@ final class EventModel {
         let request = CalendarRequest.make(
             text: newText, allDay: newTimes.allDay, start: newTimes.start, end: newTimes.end, seed: newSeed)
         newShown = false
-        newCard = nil
+        newCard = nil; newBusy = [:]; newBusyAsked = []
+        newBusy = [:]
+        newBusyAsked = []
         NewEventPopover.close()
         ask(request)
     }

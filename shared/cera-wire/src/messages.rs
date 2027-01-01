@@ -1759,6 +1759,10 @@ pub enum CalendarRequest {
     /// people, for the people and days the core does not keep (`cera_core::calendar_busy`); nothing on a plan without busy
     /// slots.
     Busy { key: String, view: crate::calendar::CalendarView, date: String },
+    /// The same for the people a new event's card names once they are settled (`NewCard::people_settled`), the event
+    /// going to the default calendar of `account` (the card's seed) or of the first account; the days `view` holding
+    /// `date` shows where Day or Week, else the day `date`.
+    BusyNew { account: Option<String>, people: Vec<String>, view: crate::calendar::CalendarView, date: String },
     /// The mail about the event `key` (`show-invitation`, `show-message`, `email-attendees`): answered with where to
     /// show it (the Mail app's message, a composer to the attendees), found in the store; or why not.
     Mail { key: String, act: String },

@@ -379,6 +379,7 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::Paste { view, date, slot } => Box::pin(paste(inner, view, &date, slot.as_deref())).await,
         CalendarRequest::Invitations => Box::pin(super::calendar_more::invitations(inner)).await,
         CalendarRequest::Note { key, note, answer } => Box::pin(super::calendar_more::note(inner, &key, &note, answer.as_deref())).await,
+        CalendarRequest::BusyNew { account, people, view, date } => Box::pin(super::calendar_more::busy_new(inner, account.as_deref(), &people, view, &date)).await,
         CalendarRequest::Busy { key, view, date } => Box::pin(super::calendar_more::busy(inner, &key, view, &date)).await,
         CalendarRequest::Mail { key, act } => Box::pin(super::calendar_more::mail(inner, &key, &act)).await,
         CalendarRequest::Repeat { key, chosen } => Box::pin(super::calendar_more::repeat(inner, &key, chosen)).await,
@@ -1162,7 +1163,7 @@ pub(super) async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str,
                 text: if people.is_empty() { cera_calendar::new_card::ADD_PEOPLE.to_owned() } else { String::new() },
                 people: people.iter().map(|person| {
                     let (name, second) = person.words();
-                    cera_wire::calendar::PanePerson { name, second, mark: "waiting".into(), email: person.email.clone(), removable: false }
+                    cera_wire::calendar::PanePerson { name, second, mark: "waiting".into(), email: person.email.clone(), removable: false, ..cera_wire::calendar::PanePerson::default() }
                 }).collect(),
                 ..PaneGroup::default()
             },
@@ -1199,6 +1200,7 @@ pub(super) async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str,
         button_said: cera_calendar::new_card::add_said(changed, &people, meet),
         date: first.to_string(),
         refused: None,
+        people_settled: !people.is_empty() && cera_calendar::new_card::last_word_settled(text),
         text: String::new(),
         seed: seed.cloned(),
     };

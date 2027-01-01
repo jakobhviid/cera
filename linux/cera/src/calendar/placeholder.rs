@@ -259,7 +259,7 @@ fn chosen_of(base: &Times) -> Chosen {
 
 /// Whether the sentence's last word is settled: nothing typed, or a space or punctuation after it.
 fn settled(text: &str) -> bool {
-    text.is_empty() || text.ends_with(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | ';' | '!' | '?'))
+    new_card::last_word_settled(text)
 }
 
 /// A line's "from your words ×": the reading's words were read, and pressing it takes the reading back.
