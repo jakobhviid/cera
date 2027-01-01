@@ -1755,6 +1755,10 @@ Fantastical brings natural-language entry; Notion Calendar the second time zone 
 dragging mail in.
 
 **Layout:** sidebar and grid.
+- **Up Next, planned** (the maintainer, 2027-01-01, D-0072): a list in the Calendar's sidebar of today's events still to
+  come, each with Join where its meeting has a link; off by default, turned on from the View menu (Show Up Next) and in
+  Settings, on GNOME and the Mac; the same list (`cera_calendar` and the core's one rule) serves the Mac's menu bar
+  redesign (D-0064), to make joining easy.
 - **Sidebar:** a mini month (dots on days with events; **the period shown marked** (built on GNOME 2026-12-30, the
   calendar review's finding 9): Week's days a band of the accent's tint across the week, rounded at its ends, Day's day
   ringed, nothing in Month, Year and Agenda, whose period is the month or year itself; today the accent's filled
@@ -2918,6 +2922,10 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     the card or the pane open, read from the store and never fetched. On the Mac the same lines are the card's rows; the person pane's on the Mac is the conversation's
     inspector (ME), which reads the same lists. Built 2027-01-01 on GNOME's card and pane and the Mac's card;
     Show All Mail on the Mac since FM2, Cera Mail's search for the person's first address. Flatpak impact: none.
+  - **The card uses its width, planned** (the maintainer, 2027-01-01, D-0072): two columns when the window is wide, the
+    person's fields on the left and their history on the right (Recent Mail, Upcoming Events and what follows), one
+    column when narrow; part of the designer's pass below. A contact's row in the list names its account with a short
+    dim label at the row's end, as Mail's rows do, where accounts are several and not bound, never a third line.
   - **A person's history, planned** (the maintainer, 2027-01-01, D-0041 and D-0062): everything the card shows is
     derived from Proton's data alone, nothing kept on one machine, so every computer shows the same; Cera is not a
     relationship manager ("It must be derivable from the data we have"). No settings of its own; it asks Proton
