@@ -9,21 +9,23 @@ use adw::prelude::*;
 use cera_core::one_list::people::Labelled;
 use cera_core::person_lists::{Lists, Route, Section};
 
-/// The open accounts whose stores the lists are read from, each with its label where several are open.
-pub fn accounts() -> Vec<Labelled> {
-    let Some(mail) = crate::application::mail() else { return Vec::new() };
-    let opened = mail.opened();
+/// The open accounts whose stores the lists are read from, each with its label where several are open: the model's, so
+/// a Contacts window reads them with no Mail window open.
+fn accounts(model: &crate::model::Model) -> Vec<Labelled> {
+    let opened = model.open_accounts();
     let several = opened.len() > 1;
     opened.into_iter().map(|(account, open)| (account.user_id.clone(), several.then(|| crate::model::label(&account)), open)).collect()
 }
 
 /// Reads both lists for the person whose addresses are `seeds` from every open account's store, then tells `then`.
 pub fn read(seeds: Vec<String>, then: impl FnOnce(Lists) + 'static) {
-    let accounts = accounts();
-    crate::tasks::run(
-        async move { cera_core::person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::clock::clock_of_zoned).await },
-        then,
-    );
+    crate::application::with_model(move |model| {
+        let accounts = accounts(&model);
+        crate::tasks::run(
+            async move { cera_core::person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::clock::clock_of_zoned).await },
+            then,
+        );
+    });
 }
 
 /// Opens where a line says: Mail's window at the message, Calendar's at the event, as a notification's click opens them.
