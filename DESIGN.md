@@ -3398,7 +3398,7 @@ buttons. A click opens the right window at the message, event or account.
 
 | Kind | Says | Buttons |
 |---|---|---|
-| New mail | Sender; subject; the account label first with two or more. For an invitation's, an update's, a cancellation's or an answer's mail: "Anna invited you to “Design review”" and the time (below) | Archive, Mark as Read, Reply (opens a composer) |
+| New mail | Sender; subject; the account label first with two or more. For an invitation's, an update's, a cancellation's or an answer's mail: "Anna invited you to “Design review”" and the time (below) | Mark as Read, Archive, Trash, in that order, and no setting for them (the maintainer, 2027-01-01, D-0046: "three buttons, mark as read, archive, trash. that is the simple solution (in that order). then no setting is needed"); Reply is not offered, a click opens the message to read first |
 | Reminder | Event; "In 10 minutes · Room 4" | Join (with a link), Snooze (5 minutes) |
 | Invitation | "Anna invited you to Design review"; the time | Accept, Maybe, Decline |
 | An answer to one's event | "Anna accepted Design review" | none; quiet |
