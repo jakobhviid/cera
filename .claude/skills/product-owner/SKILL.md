@@ -105,7 +105,9 @@ I recommend A: paging is what keeps today's week in view (DESIGN.md, "The Calend
 While this is open: package C7 and month.rs wait. Everything else goes on.
 ```
 
-Set your workspace's title to `Cera [PO] asks D-0042`, and back to `Cera [PO]` when nothing is asked. List the whole
+Set your workspace's title to `Cera [PO] asks D-0042`, and back to `Cera [PO]` when nothing is asked. When the
+maintainer asks where things stand, give the register's standard table (AGENTS.md, "Progress is reported in standard
+tables", D-0078), the script's, not one written by hand. List the whole
 queue only when the maintainer asks for it. No links to Proton's website as a stand-in for an answer.
 
 ## Reading an answer

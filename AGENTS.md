@@ -82,6 +82,14 @@ lab).
   writes state only: what runs, what waits on what, what was about to be done. Never a rule: for rules write "run
   `tools/agents/watch.sh rules`" and nothing else. For decisions, approvals, holds and grants write "see the register
   (`tools/agents/decisions.sh open`)" and nothing else: a summary is never evidence of one.
+- **Waves and packages are named for progress** (the maintainer, 2027-01-01, D-0078): waves are W1, W2 and on,
+  counting on from the waves already run, never from 1; a package's ID is its wave and place, `W12P3`, fixed for its
+  life, with "3 of 5" shown beside it in ROADMAP.md, agent titles and status, never inside the ID; a split package
+  takes the next number. Packages planned before this keep their names until they merge.
+- **Progress is reported in standard tables** (the same decision: "make sure that the orchestrator and you can give me
+  standardized tables of progress"): the orchestrator's of the wave and its packages (ID, "k of m", what it is, state,
+  agent, merged), the PO's of the register (record, what it asks, state, applied), the same columns every time, made by
+  a script from ROADMAP.md and the register rather than written by hand.
 
 ## The docs
 
