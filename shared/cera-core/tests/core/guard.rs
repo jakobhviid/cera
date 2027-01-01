@@ -3002,6 +3002,44 @@ async fn a_person_card_and_a_signature_ask_nothing() {
     within("a person's card and signature", &PERSON_CARD, looked - before, again);
 }
 
+/// A card's Recent Mail and Upcoming Events, and the person pane's: read from the stores alone.
+const PERSON_LISTS: Budget = Budget { first: 0, again: 0 };
+
+/// A contact's card and the person pane list the mail held with the person and the events held with them
+/// (`cera_core::person_lists`): every account's mail from its store and its calendars as they were last read, so showing
+/// a card, and showing it again, asks Proton nothing (a store change never causes a fetch either: the lists are read
+/// when a card is shown, never fetched for).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cards_recent_mail_and_upcoming_events_ask_nothing() {
+    use cera_core::person_lists;
+    let fake = crate::person_lists::with_mail(vec![
+        crate::person_lists::mail("m-1", "c-1", "anna@acme.example", 1_700_000_100, "Budget"),
+        crate::person_lists::mail("m-2", "c-2", "anna@acme.example", 1_700_000_200, "Lunch"),
+    ])
+    .await;
+    two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let zone = jiff::tz::TimeZone::system();
+    account.inbox(2, WAIT).await.expect("the inbox, held");
+    the_windows_first_look(&account, &zone).await;
+    let account = Arc::new(account);
+    let accounts = [("u1".to_owned(), None, Arc::clone(&account))];
+    let seeds = vec!["anna@acme.example".to_owned()];
+
+    let look = || async {
+        let lists = person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::person_lists::clock).await;
+        assert_eq!(lists.mail.len(), 2, "the two conversations held with her");
+    };
+    let before = settled_count(&fake).await;
+    look().await;
+    let looked = settled_count(&fake).await;
+    for _ in 0..3 {
+        look().await;
+    }
+    let again = settled_count(&fake).await - looked;
+    within("a card's lists", &PERSON_LISTS, looked - before, again);
+}
+
 const SAVE_CONTACTS_IN: Budget = Budget { first: 0, again: 0 };
 
 /// Save Contacts In (`cera_core::save_in`) changes only the order the stores are read in: with an account chosen the

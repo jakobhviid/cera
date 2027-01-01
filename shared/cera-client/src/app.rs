@@ -823,6 +823,7 @@ pub struct CardRow {
     pub dimmed: bool,
     pub address: Option<String>,
     pub on: Option<bool>,
+    pub route: Option<Route>,
 }
 
 #[uniffi::remote(Enum)]

@@ -609,7 +609,8 @@ pub struct CardRow {
     /// `notice`, `head`, `actions`, `line:<section>:<n>`, `groups`, `notes`, `signed`, `gone`.
     pub key: String,
     /// The same, its kind: `notice`, `head`, `action`, `line`, `group`, `add-group`, `group-note`, `notes`, `signed`,
-    /// `gone`; the Encryption section's `encryption`, `key`, `switch`, `scheme` and `import-key`.
+    /// `gone`; the Encryption section's `encryption`, `key`, `switch`, `scheme` and `import-key`; the lists' `recent-mail`,
+    /// `upcoming-event`, `list-empty` (the words a list says when it has none) and `list-act` (Show All Mail).
     pub kind: String,
     /// The section's heading ("Email", "Work", "Groups"), for a line, a group and what follows it.
     pub section: String,
@@ -638,6 +639,11 @@ pub struct CardRow {
     pub address: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
+    /// A Recent Mail or Upcoming Events line's place to open (`Route::Message`, `Route::Event`): the app carries it to
+    /// the window that shows it (`cera_core::person_lists`). On a `recent-mail` or `upcoming-event` row; `on` says
+    /// whether the mail is unread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<crate::messages::Route>,
 }
 
 impl Keyed for CardRow {

@@ -1,0 +1,179 @@
+//! Recent Mail and Upcoming Events (`cera_core::person_lists`) against a fake Proton: which mail a person's lists hold
+//! (the newest conversations with any of their addresses, in every account, never a draft, Trash or Spam), and that
+//! reading them asks Proton nothing.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use cera_core::person_lists::{self, Lists};
+use cera_wire::messages::Route;
+use jiff::Zoned;
+use mail_api::services::proton::common::ConversationId;
+use mail_api::services::proton::response_data::{MessageCount, MessageFlags, MessageMetadata, MessageRecipient};
+use mail_common::datatypes::SystemLabelId as _;
+use mail_common::test_utils::init::Params;
+use mail_common::test_utils::message_body::message_body_test_params;
+use mail_core_api::services::proton::LabelId;
+
+use crate::common::FakeProton;
+use crate::senders::{checked, inbox_message};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A message in conversation `conversation` from `from`, at `time`, with the subject `subject`.
+pub(crate) fn mail(id: &str, conversation: &str, from: &str, time: u64, subject: &str) -> MessageMetadata {
+    let mut message = inbox_message(id, from, time, checked());
+    message.conversation_id = ConversationId::from(conversation.to_owned());
+    message.subject = subject.to_owned();
+    message
+}
+
+/// A message the account wrote to `to`.
+pub(crate) fn wrote(id: &str, conversation: &str, to: &[&str], time: u64, subject: &str) -> MessageMetadata {
+    let mut message = mail(id, conversation, "me@example.com", time, subject);
+    message.flags = MessageFlags::SENT;
+    message.label_ids = vec![LabelId::inbox(), LabelId::all_sent()];
+    message.to_list = to.iter().map(|address| MessageRecipient { address: (*address).into(), ..MessageRecipient::default() }).collect();
+    message
+}
+
+/// A fake Proton whose inbox answers `messages` (all kept in the store by the list's first read).
+pub(crate) async fn with_mail(mut messages: Vec<MessageMetadata>) -> FakeProton {
+    // Proton answers newest first, and the SDK pages by the oldest it has seen.
+    messages.sort_by_key(|message| std::cmp::Reverse(message.time));
+    let in_inbox = messages.len() as u64;
+    let params = Params {
+        message_count: vec![MessageCount { label_id: LabelId::inbox(), total: in_inbox, unread: 0 }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(messages).await;
+    fake
+}
+
+pub(crate) fn now() -> Zoned {
+    Zoned::now()
+}
+
+pub(crate) fn clock(at: &Zoned) -> String {
+    at.strftime("%H:%M").to_string()
+}
+
+fn ann() -> Vec<String> {
+    vec!["ann@example.org".to_owned()]
+}
+
+fn subjects(lists: &Lists) -> Vec<&str> {
+    lists.mail.iter().map(|line| line.title.as_str()).collect()
+}
+
+/// Labels the account for the lists the way a window does.
+pub(crate) fn labelled(user: &str, label: Option<&str>, account: &Arc<cera_core::core::OpenAccount>) -> (String, Option<String>, Arc<cera_core::core::OpenAccount>) {
+    (user.to_owned(), label.map(str::to_owned), Arc::clone(account))
+}
+
+/// The three newest conversations with the person, each once at its newest message: mail from them and mail the
+/// account wrote to them; not a conversation with someone else, and not mail in Trash or Spam.
+#[tokio::test(flavor = "multi_thread")]
+async fn recent_mail_is_the_three_newest_conversations_with_the_person() {
+    let mut trashed = mail("m-trash", "c-trash", "ann@example.org", 1_700_000_900, "In the bin");
+    // The fake answers every message as the inbox's list; the labels are what the store keeps of each.
+    trashed.label_ids = vec![LabelId::inbox(), LabelId::trash(), LabelId::all_mail()];
+    let mut junk = mail("m-spam", "c-spam", "ann@example.org", 1_700_000_800, "Win a prize");
+    junk.label_ids = vec![LabelId::inbox(), LabelId::spam(), LabelId::all_mail()];
+    let fake = with_mail(vec![
+        mail("m-old", "c-old", "ann@example.org", 1_700_000_050, "The oldest"),
+        mail("m-a1", "c-a", "ann@example.org", 1_700_000_100, "Budget"),
+        mail("m-a2", "c-a", "Ann@Example.org", 1_700_000_200, "Re: Budget"),
+        mail("m-b", "c-b", "bob@example.org", 1_700_000_250, "Not with Ann"),
+        mail("m-c", "c-c", "ann.work@example.org", 1_700_000_300, "From her other address"),
+        wrote("m-d", "c-d", &["ann@example.org", "bob@example.org"], 1_700_000_400, "Lunch?"),
+        wrote("m-e", "c-e", &["bob@example.org"], 1_700_000_450, "Only Bob"),
+        trashed,
+        junk,
+    ])
+    .await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(9, WAIT).await.expect("the inbox, kept");
+    let account = Arc::new(account);
+    let accounts = [labelled("u1", None, &account)];
+
+    let one_address = person_lists::read(&accounts, &ann(), &now(), &clock).await;
+    assert_eq!(subjects(&one_address), ["Lunch?", "Re: Budget", "The oldest"], "her other address is not hers unless a card says so; a conversation once, at its newest");
+
+    let both = vec!["ann@example.org".to_owned(), "ann.work@example.org".to_owned()];
+    let lists = person_lists::read(&accounts, &both, &now(), &clock).await;
+    assert_eq!(subjects(&lists), ["Lunch?", "From her other address", "Re: Budget"], "newest first, three of them");
+    assert_eq!(lists.mail[0].route, Route::Message { account: "u1".into(), id: rows.iter().find(|row| row.subject == "Lunch?").expect("the message").id });
+    assert!(lists.mail[0].detail.starts_with("You \u{b7} "), "the account wrote it: {}", lists.mail[0].detail);
+    assert!(lists.mail[1].detail.starts_with("ann.work@example.org \u{b7} "), "a sender with no name shows the address: {}", lists.mail[1].detail);
+}
+
+/// Two accounts: each is read on its own and the lists are merged by time; a line names its account.
+#[tokio::test(flavor = "multi_thread")]
+async fn both_accounts_are_read_and_merged_by_time() {
+    let work = with_mail(vec![mail("w-1", "cw-1", "ann@example.org", 1_700_000_100, "Work, older"), mail("w-2", "cw-2", "ann@example.org", 1_700_000_300, "Work, newest")]).await;
+    let home = with_mail(vec![mail("h-1", "ch-1", "ann@example.org", 1_700_000_200, "Home, middle")]).await;
+    let (_core_w, w) = work.sign_in().await;
+    let (_core_h, h) = home.sign_in().await;
+    w.inbox(2, WAIT).await.expect("work's inbox");
+    h.inbox(1, WAIT).await.expect("home's inbox");
+    let (w, h) = (Arc::new(w), Arc::new(h));
+    let accounts = [labelled("work", Some("Work"), &w), labelled("home", Some("Home"), &h)];
+
+    let lists = person_lists::read(&accounts, &ann(), &now(), &clock).await;
+    assert_eq!(subjects(&lists), ["Work, newest", "Home, middle", "Work, older"]);
+    let owners: Vec<&str> = lists
+        .mail
+        .iter()
+        .map(|line| match &line.route {
+            Route::Message { account, .. } => account.as_str(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(owners, ["work", "home", "work"]);
+}
+
+/// A person who is a contact has every address of the card: the seed, and the other addresses of a card that holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contacts_other_addresses_are_the_persons_too() {
+    use serde_json::{Value, json};
+    let mut params = Params {
+        message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 1, unread: 0 }],
+        ..message_body_test_params()
+    };
+    let contact = json!([{ "ID": "c-0", "Name": "Ann Berg", "UID": "u-0", "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] }]);
+    let email = |n: u32, address: &str| {
+        json!({ "ID": format!("e-{n}"), "ContactID": "c-0", "Email": address, "CanonicalEmail": address, "Name": "Ann Berg", "Type": [],
+            "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": n })
+    };
+    let emails = Value::Array(vec![email(1, "ann@example.org"), email(2, "ann.work@example.org")]);
+    params.contacts = serde_json::from_value(contact).expect("contacts");
+    params.emails = serde_json::from_value(emails).expect("emails");
+    let fake = FakeProton::with(params).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![mail("m-c", "c-c", "ann.work@example.org", 1_700_000_300, "From her work address")]).await;
+    let (_core, account) = fake.sign_in().await;
+    account.inbox(50, WAIT).await.expect("the inbox, kept");
+    let account = Arc::new(account);
+    let accounts = [labelled("u1", None, &account)];
+
+    let addresses = person_lists::addresses_of(&accounts, &["Ann@Example.org".to_owned()]).await;
+    assert_eq!(addresses, ["ann@example.org", "ann.work@example.org"], "the seed, then the card's others, each once, in lowercase");
+    let lists = person_lists::read(&accounts, &["ann@example.org".to_owned()], &now(), &clock).await;
+    assert_eq!(subjects(&lists), ["From her work address"], "mail from her other address is hers, since her card says so");
+    let stranger = person_lists::addresses_of(&accounts, &["bob@example.org".to_owned()]).await;
+    assert_eq!(stranger, ["bob@example.org"], "no card, no more addresses");
+}
+
+/// Nothing held, nothing shown: the lists are empty, not an error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_nothing_is_held_of_has_empty_lists() {
+    let fake = with_mail(vec![mail("m-b", "c-b", "bob@example.org", 1_700_000_250, "Not with Ann")]).await;
+    let (_core, account) = fake.sign_in().await;
+    account.inbox(50, WAIT).await.expect("the inbox, kept");
+    let account = Arc::new(account);
+    let lists = person_lists::read(&[labelled("u1", None, &account)], &ann(), &now(), &clock).await;
+    assert_eq!(lists, Lists::default());
+    let [mail, events] = lists.sections(false);
+    assert_eq!((mail.lines.len(), events.lines.len()), (0, 0));
+}

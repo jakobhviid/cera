@@ -34,6 +34,7 @@ mod mail;
 mod managing;
 mod mcp;
 mod meet;
+mod person_lists;
 mod pickers;
 mod process;
 mod recipients;

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use cera_wire::frame::Frame;
-use cera_wire::messages::ViewId;
+use cera_wire::messages::{Route, ViewId};
 use cera_wire::views::{CardRow, ContactRow, ListOrder, NameStyle, Rows, SidebarRow, ViewChanges};
 use tokio::sync::{mpsc, watch};
 
@@ -358,6 +358,8 @@ struct CardState {
     extras: Option<Extras>,
     /// The card could not be read, in words (the store's, or Proton's).
     unreadable: Option<String>,
+    /// Recent Mail and Upcoming Events with the contact, from the stores (`person_lists`).
+    lists: Option<crate::person_lists::Lists>,
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -471,10 +473,50 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
         if let Some(encryption) = &extras.encryption {
             rows.extend(encryption_rows(&encryption.addresses));
         }
+        if let Some(lists) = &state.lists {
+            rows.extend(person_list_rows(lists));
+        }
         if extras.encryption.as_ref().is_some_and(|encryption| encryption.signed) {
             let mut row = card_row("signed", "signed");
             row.value = "Signed".into();
             row.detail = Some("This contact's details were signed with your key and have not been changed since.".into());
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+/// The card's Recent Mail and Upcoming Events: for each list its lines (each opening where its `route` says), or the words
+/// the list says when the stores hold nothing; Show All Mail last under the mail where the Mac serves it. Every word and
+/// every choice is the core's (`person_lists`), as GNOME's card and person pane read them.
+fn person_list_rows(lists: &crate::person_lists::Lists) -> Vec<CardRow> {
+    let show_all = crate::mac_menus::CARD_ACTS.contains(&"show-mail");
+    let mut rows = Vec::new();
+    for (at, section) in lists.sections(show_all).into_iter().enumerate() {
+        let kind = if at == 0 { "recent-mail" } else { "upcoming-event" };
+        let prefix = if at == 0 { "recent" } else { "upcoming" };
+        for (n, line) in section.lines.iter().enumerate() {
+            let mut row = card_row(&format!("{prefix}:{n}"), kind);
+            row.section = section.title.into();
+            row.label = line.title.clone();
+            row.value = line.title.clone();
+            row.detail = Some(line.detail.clone());
+            row.on = Some(line.unread);
+            row.route = Some(line.route.clone());
+            row.acts.push("open-route".into());
+            rows.push(row);
+        }
+        if section.lines.is_empty() {
+            let mut row = card_row(&format!("empty:{}", section.title), "list-empty");
+            row.section = section.title.into();
+            row.value = section.empty.into();
+            rows.push(row);
+        }
+        if let Some(title) = section.show_all {
+            let mut row = card_row("all-mail", "list-act");
+            row.section = section.title.into();
+            row.label = title.into();
+            row.acts.push("show-mail".into());
             rows.push(row);
         }
     }
@@ -576,7 +618,16 @@ pub(super) async fn card(inner: Arc<super::Inner>, view: ViewId, key: String, ou
     let data = inner.views.contacts(&inner.accounts);
     let mut listed = data.current.clone();
     let (sender, current) = watch::channel(CardState::default());
-    let keeper = keep_card(account, id, key.clone(), &mut listed, sender);
+    // Every open account's store is read for the lists: the person's mail and events may be in any of them.
+    let lists_from: Vec<crate::one_list::people::Labelled> = {
+        let accounts = inner.accounts.borrow();
+        let several = accounts.iter().filter(|served| served.open.is_some()).count() > 1;
+        accounts
+            .iter()
+            .filter_map(|served| served.open.clone().map(|open| (served.account.user_id.clone(), several.then(|| served.label.clone()), open)))
+            .collect()
+    };
+    let keeper = keep_card(account, id, key.clone(), &mut listed, sender, lists_from, Arc::clone(&inner.serving.clock));
     let sending = feed(view, current, |state: &CardState| (state.entry.is_some() || state.gone).then(|| card_rows(state)), Rows::Card, ViewChanges::Card, out);
     tokio::select! {
         () = keeper => {}
@@ -585,7 +636,15 @@ pub(super) async fn card(inner: Arc<super::Inner>, view: ViewId, key: String, ou
     drop(data);
 }
 
-async fn keep_card(account: Arc<OpenAccount>, first: u64, key: String, listed: &mut watch::Receiver<Arc<Data>>, sender: watch::Sender<CardState>) {
+async fn keep_card(
+    account: Arc<OpenAccount>,
+    first: u64,
+    key: String,
+    listed: &mut watch::Receiver<Arc<Data>>,
+    sender: watch::Sender<CardState>,
+    lists_from: Vec<crate::one_list::people::Labelled>,
+    clock: super::Clock,
+) {
     let mut id = first;
     let remote = account.contact_remote_id(id).await;
     let mut ring = account.watch_contacts().await.ok();
@@ -609,7 +668,12 @@ async fn keep_card(account: Arc<OpenAccount>, first: u64, key: String, listed: &
         };
         let stored = if gone { None } else { account.stored_contact(id).await.ok().flatten() };
         let extras = if gone || stored.is_none() { None } else { Some(account.card_extras(id).await) };
-        let state = CardState { gone, entry, read: stored.clone(), extras, unreadable: unreadable.clone() };
+        // The two lists, from the stores alone: read again with the card and once a minute, so mail that came shows.
+        let lists = match &entry {
+            Some(entry) if !gone => Some(crate::person_lists::read(&lists_from, &entry.emails, &jiff::Zoned::now(), &*clock).await),
+            _ => None,
+        };
+        let state = CardState { gone, entry, read: stored.clone(), extras, unreadable: unreadable.clone(), lists };
         sender.send_if_modified(|kept| {
             let moved = *kept != state;
             if moved {
@@ -634,6 +698,7 @@ async fn keep_card(account: Arc<OpenAccount>, first: u64, key: String, listed: &
         };
         tokio::select! {
             () = wait_ring => { tokio::time::sleep(SETTLE).await; }
+            () = tokio::time::sleep(crate::calendar::found::AGAIN) => {}
             changed = listed.changed() => { if changed.is_err() { return; } }
             () = &mut rested, if missing && waiting_to_fetch => {
                 waiting_to_fetch = false;
@@ -770,6 +835,37 @@ mod tests {
         assert_eq!(rows[0].value, "Anna Berg");
         assert_eq!(rows[0].initials.as_deref(), Some("AB"));
         assert_eq!(rows[4].acts, ["copy", "new-message"]);
+    }
+
+    /// Recent Mail and Upcoming Events as rows: each line opens where the core says, an empty list says so, and Show All Mail is
+    /// offered only where the Mac serves Show Mail.
+    #[test]
+    fn the_lists_are_rows_that_open_where_the_core_says() {
+        use crate::person_lists::{Line, Lists, NO_EVENTS};
+        let mail = Line {
+            title: "Budget".into(),
+            detail: "Anna \u{b7} Yesterday".into(),
+            spoken: "Unread, Budget, Anna, Yesterday".into(),
+            unread: true,
+            route: Route::Message { account: "u".into(), id: 7 },
+            order: (1, 0),
+        };
+        let rows = person_list_rows(&Lists { mail: vec![mail], events: vec![] });
+        let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+        let shows_all = crate::mac_menus::CARD_ACTS.contains(&"show-mail");
+        let mut expected = vec!["recent:0"];
+        if shows_all {
+            expected.push("all-mail");
+        }
+        expected.push("empty:Upcoming Events");
+        assert_eq!(keys, expected);
+        assert_eq!((rows[0].section.as_str(), rows[0].kind.as_str()), ("Recent Mail", "recent-mail"));
+        assert_eq!((rows[0].value.as_str(), rows[0].detail.as_deref(), rows[0].on), ("Budget", Some("Anna \u{b7} Yesterday"), Some(true)));
+        assert_eq!(rows[0].route, Some(Route::Message { account: "u".into(), id: 7 }));
+        assert_eq!(rows[0].acts, ["open-route"]);
+        let empty = rows.last().expect("a row");
+        assert_eq!((empty.kind.as_str(), empty.value.as_str(), empty.route.clone()), ("list-empty", NO_EVENTS, None));
+        assert_eq!(rows.iter().any(|row| row.kind == "list-act"), shows_all);
     }
 
     #[test]
