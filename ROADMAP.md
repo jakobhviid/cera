@@ -2102,74 +2102,14 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
 
 ## To decide with the maintainer
 
-- **Faster builds and less disk, without sweeping** (a suggestion, 2027-01-01; not approved, no package; nothing in
-  `tools/agents/` changes until it is). Measured that day: a busy worktree's `target/` (nano, 41 GB: 21 GB
-  `debug/build`, 21 GB `debug/incremental`) held no stale builds; all of it was built within 40 minutes of one gate (16
-  units of `cera-core`, 5 of `openssl-sys`, all in use), because the gate's six commands each resolve a different set
-  of packages, features and profiles. A time-based sweep (`cargo sweep`) would free almost nothing and delete what the
-  next gate rebuilds. The real waste: `worktree.sh take` and `release` both delete `target/`, so every task starts
-  from a clean build (about 7 minutes and 15 GB, plus the gate's variants). Build output was about 280 GB of /var's
-  784 GB used (147 GB free). The shape: each worktree's `target/` is a warm cache, live units are never deleted, and
-  every cargo run in a worktree uses the same settings so units are reused, not duplicated. Steps, in order, each
-  measured:
-  1. Spare worktrees keep their builds: `take` and `release` stop deleting `target/`, so a new branch from develop
-     rebuilds only what changed. The disk rule in `release`: below 100 GB free, delete the oldest spare's
-     `target/debug/incremental` first (half the size, cheap to make again; dependency builds stay), and only then
-     that spare's whole `target/`.
-  2. One build environment for all: `gate.sh:52`, AGENTS.md's line for agents and `ci/release.sh:61` each set the
-     linker and CC variables differently; one variable apart, they invalidate each other's units (OpenSSL's build
-     script reruns on a CC change). First test whether it happens (a gate, then an agent's `cargo test`: does it
-     recompile?), then put the settings in one place all three read.
-  3. The gate's GTK step runs `cargo test -p cera --bin cera`, which selects one package and resolves shared
-     dependencies' features differently, building some twice; `cargo test --workspace --bin cera` runs the same tests
-     on the workspace's units. One line.
-  4. mold only if measured: time relinking the test binaries after a small change; if linking is a real share of the
-     gate, install mold in `cera`, `cera-2` and `cera-3` and add it to step 2's settings. Flatpak impact: the Flatpak
-     builds in its own container with the default linker; verify before adopting.
-  Left out on purpose: one target folder shared by the worktrees (agents would wait on each other's build locks),
-  sccache (measured and not taken: about a minute saved), cargo-hakari (unifies features but adds a generated crate to
-  keep), time-based sweeping. Steps 1 and 3 only prevent rebuilds; step 2 costs one rebuild per worktree when it
-  lands. What is measured goes into the `orchestrate` skill's "The machine".
+The open questions are records in the decision register, not lines here: `tools/agents/decisions.sh open` lists
+them with what each blocks, and `tools/agents/decisions.sh show D-NNNN` reads one, with the maintainer's words
+(docs/design/po-and-orchestrator.md). A new question is raised there (`decisions.sh new`), never added to this
+file. What a record settles is written where the design lives, and here in the feature's section while work on it
+is left, with the record's ID.
 
-- **Rust on the build Mac** (7A, 2026-12-30): rustup's stable there is 1.99.1 against the toolbox's 1.100.1, and
-  clippy 1.99 flags `async_trait`'s code, so `mac/build-rust.sh clippy` uses Homebrew's newer Rust. Update rustup on
-  the Mac (`rustup update stable`), or keep it so.
-- **The Mac's Apps view shows Cera Mail alone** (7B, 2026-12-30, mac-process-model.md decision 2): its search,
-  Spotlight and the Dock find all three apps, but the Apps view's grid shows only Cera Mail, since Calendar and
-  Contacts are nested in its bundle. Keep the nesting, or install three bundles side by side.
-- **A preview line in Relaxed rows (DESIGN.md, "The list").** Proton's list carries no snippet (bodies are
-  end-to-end encrypted), and only a message whose body the store already holds could show one, so a preview would be on
-  some rows and not others, or would fetch bodies for it, which the request rule forbids. Left out; to decide whether
-  to show one where the store holds the body.
+Kept below until each is planned into its own section (their work is written nowhere else in this file):
 
-- **Caching (docs/design/caching.md), two answers.** (1) The contacts' fill uses Proton's export
-  (`contacts/v4/contacts/export`, fifty cards a request), which the web app calls only when the person exports:
-  fifty times fewer requests than opening each card, so chosen over one request per contact (built; to confirm).
-  (2) Step 3 widens the calendar's start-up fill from the mini month's six weeks to fifteen months (32 requests a
-  calendar at most, once): "the weeks around today" read widely (built, as a smaller step than "Searching every
-  week of the calendar" below; to confirm).
-
-- **Searching every week of the calendar.** Calendar search reads the weeks already looked at, because Proton cannot
-  search events on its server (they are sealed; DESIGN.md, "The Calendar window", Search). The web calendar answers by
-  downloading and indexing every event once on the computer. Cera could offer that as a deliberate "Search Every Week"
-  that says how many events it will load (one request for the count, then about one per hundred events, never
-  automatic), after which a search finds events in weeks nobody has opened. Not built: it asks Proton more than the
-  person's own looking would, so it needs the maintainer's word.
-- Whether Cera locks itself (drops keys) when the screen locks.
-- **The Mac plan (M3):** `docs/design/mac-process-model.md`, written 2026-12-29 on the maintainer's decision of three
-  apps and reviewed the same day: one core process (an app with no Dock icon, started through Launch Services) owning
-  every session, store and request, three apps as its clients each with its own Dock icon. Its fourteen decisions were
-  settled by the maintainer on 2026-12-29 (its section 10); what is left to decide is taste inside a window, the four
-  questions in `docs/design/mac.md`, section 7.
-- The app ID: `dev.hviid.Cera`, with the windows as actions.
-- The design (begun 2026-12-26): a Mac and a GNOME designer write `docs/design/mac.md` and `docs/design/gnome.md`
-  apart, a third reconciles them into DESIGN.md and `docs/parity.md`, and the questions of taste come to the
-  maintainer. Direction: on the Mac, Apple's Calendar and Contacts mirrored, Mail modern and open; GNOME native, the
-  Mac's way where GNOME has none; every feature on both. Reconciled the same day (DESIGN.md, docs/parity.md).
-  Settled by the maintainer then: no single-letter keys; Go To is Vox Nubis's palette with commands on the selection,
-  Move to… a searchable picker on ⇧⌘M and Ctrl+Shift+M, and triage by keyboard a first aim. Then the rest: Writing
-  Tools in the Mac composer, Spotlight opt-in, Smart Mailboxes not planned (allowed by the rules, far down the maintainer's list), an
-  event's line naming its message, quick entry in English and Danish first, the Mac's Dock icon staying, "Groups".
 - **Calendars filled whole, what is left** (built 2026-12-28; ARCHITECTURE.md, "Filled whole"): checked on the GNOME VM
   with the lab accounts only at their small size (the IDs listed once a calendar and nothing asked on a restart; an
   event made elsewhere seven months back found by the search after the calendar's timer brought it in; the foot's note), so
@@ -2183,20 +2123,3 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
   it needs a patch (a receipt flag carried on the draft into its save, read back from the message's flags as a draft
   opens; about three SDK files and the save's queued form). The maintainer's choice (2026-12-28): Cera carries the
   patch, offered to Proton later, built in wave 4 or 5 beside other composer work.
-- The sender's public key shown as a chip like any file (decided by the agent building it, 2026-12-27): it is a file
-  the recipient gets, it counts towards Proton's limits and Send waits for its upload, so it is shown, its × the same
-  as taking the menu's check off. Proton's web app attaches it at the send and shows nothing. To confirm, or hide it.
-- Whether to ask Proton why the SDK labels and moves conversations one per request (ARCHITECTURE.md, "Using the
-  SDK", open): twenty conversations moved are twenty requests.
-- Whether and how to tell Proton about Cera, before 0.1.0 goes out as stable or Cera is announced anywhere, whichever
-  comes first (recommended: tell them, now that each build names its own version to their API).
-
-- **The rules for calendars synced in from the system** (`docs/design/system-calendars.md`, twelve rules for recurring
-  events): the orchestrator's choice of 2026-12-29, to confirm.
-- **AI agents and screenshots:** the MCP server's screenshot tool works only while every open account is visible to
-  agents (the building agent's addition, 2026-12-28): to confirm.
-- **The tray:** New Contact kept in the menu (the orchestrator, 2026-12-29: a removal needs the maintainer); message
-  rows end with the account's full address when accounts have no names, which widens the menu (kept so two accounts
-  never look the same). To confirm both.
-- **The 1.1.0 release page** says `brew install --cask jakobhviid/tap/cera@beta` for stable and shows the notice twice
-  (`ci/release.sh` is fixed from 1.2.0 on): whether to edit the published page.
