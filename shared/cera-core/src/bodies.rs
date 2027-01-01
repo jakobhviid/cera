@@ -534,7 +534,9 @@ impl OpenAccount {
             highlight_query: None,
         };
         let tether = context.user_stash().connection();
-        let output = body.transformed(from.as_clear_text_str(), options, context, &tether).await;
+        // The tracker pass is Cera's to run, one at a time per message (`privacy`).
+        let mut output = body.transformed_without_tracker_pass(from.as_clear_text_str(), options, &tether).await;
+        self.check_trackers(id, output.remote_urls.clone(), std::mem::take(&mut output.utm_stripped));
         let notices: Vec<Notice> = output.body_banners.into_iter().map(Notice::from).collect();
         let flagged = notices
             .iter()

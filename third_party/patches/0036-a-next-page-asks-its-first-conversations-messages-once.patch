@@ -1,0 +1,52 @@
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs
+index 647d88a6..524eef86 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs
+@@ -248,6 +248,7 @@ impl RemoteConversationScrollerSource {
+                 sort: order_field.as_api_sort(),
+                 ..Default::default()
+             },
++            None,
+         )
+         .await?;
+ 
+@@ -343,6 +344,7 @@ impl RemoteConversationScrollerSource {
+                 sort: order_field.as_api_sort(),
+                 ..Default::default()
+             },
++            None,
+         )
+         .await?;
+ 
+@@ -449,6 +451,8 @@ impl RemoteConversationScrollerSource {
+                 sort: order_field.as_api_sort(),
+                 ..Default::default()
+             },
++            // Its first conversation is the one it starts at, taken off below (Cera, patch 0036).
++            Some(&last_element_id),
+         )
+         .await?;
+ 
+@@ -742,9 +746,14 @@ fn log_response(response: &GetConversationsResponse) {
+     );
+ }
+ 
++/// `kept`: a conversation the page starts at, whose messages the list holds already (Cera, patch 0036): a next page
++/// starts at the last conversation of the page before it, and Proton gives that one again, so its messages were asked a
++/// second time, one request more for every next page of a list of conversations (Proton's web app asks a page's
++/// conversations alone).
+ async fn fetch_conversations_and_messages(
+     session: &Session,
+     options: GetConversationsOptions,
++    kept: Option<&ConversationId>,
+ ) -> Result<(GetConversationsResponse, Vec<ApiMessageMetadata>), ApiServiceError> {
+     const MESSAGE_PAGE_SIZE: u64 = 100;
+ 
+@@ -754,6 +763,7 @@ async fn fetch_conversations_and_messages(
+         .conversations
+         .iter()
+         .map(|c| c.id.clone())
++        .filter(|id| Some(id) != kept)
+         .collect::<Vec<_>>();
+ 
+     if conversation_ids.is_empty() {

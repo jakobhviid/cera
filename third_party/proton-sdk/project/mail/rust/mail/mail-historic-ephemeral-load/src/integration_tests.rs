@@ -86,6 +86,7 @@ async fn persist_ephemeral_page_writes_blobs_and_checkpoint_atomically() {
         prepared,
         EphemeralPageCheckpointWrite::from_indexed_page(Some((1_700_000_100, anchor_id.clone()))),
         Vec::new(),
+        &[],
         None,
     )
     .await
@@ -130,6 +131,7 @@ async fn persist_ephemeral_page_unchanged_leaves_prior_checkpoint() {
         prepared,
         EphemeralPageCheckpointWrite::Unchanged,
         Vec::new(),
+        &[],
         None,
     )
     .await

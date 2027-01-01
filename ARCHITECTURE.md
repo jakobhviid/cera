@@ -361,6 +361,12 @@ stops it.
 | The SDK reads its session key from the key chain on every use: each token it reads (`AuthStore::encryption_key`), each store it opens, a draft's password. Through the platform's keyring that was a bus connection per request, and a keyring locked or hung while Cera runs stopped the request with it | `ForSdk` holds the key in memory once loaded or stored (the process holds it for SQLCipher either way), so only the start reads it from the keyring (tested: `the_sdks_key_is_read_from_the_keyring_once`) |
 | Catching up on events, the SDK asks again after each page what only the last page's answer keeps: both label counters (`messages/count`, `conversations/count`) after every page that names a message or a conversation, and `core/v4/settings` after every page that names the settings. A start after a day away asked each counter fifteen times in nine seconds (Mac test VM, 2026-12-31) | Patch 0033: a page marks them due, and the end of the poll asks each once (`EventLoopService::on_poll_end`, `LabelCountersDue`, `UserSettingsDue`), still due for the next poll if Proton could not be asked. Proton's web app takes the counts from each event; v6 events carry none. Tested: `requests::a_start_after_a_day_away_asks_what_the_pages_supersede_once` (90 requests, 122 without it) |
 | The SDK gives no sign that its background work is over: a poll, a prefetch, a list's next page and an account's feature flags are asked after the call that caused them returns, so a count of requests taken after a quiet moment is wrong under load | Patch 0031 (each request heard ending) and patch 0032 (the background work counted, and the event loops' clock held in a test): `cera_core::settle` ("Counting requests"). Tested by every count in `tests/core/requests.rs`, the same at one thread or fourteen beside other builds |
+| Opening a body spawns the SDK's tracker pass, which checks its links through the image proxy, once for each opening: a body opened twice at once (the reading pane and a window, a prefetch beside a click) checked them twice | Patch 0035 gives the body transformed without its pass; `OpenAccount::check_trackers` (`cera_core::privacy`) runs one pass for each message at a time, and an opening while one runs asks nothing. Tested: `requests::a_body_opened_twice_at_once_asks_about_its_pictures_once` (2, then 0; 4 without it) |
+| Proton answers a page of conversations after an anchor with the anchor first, and the SDK's next page asked that conversation's messages again, which the page before had fetched | Patch 0036: the next page leaves the conversation it starts at out of its messages' request. Tested: `requests::pictures_and_conversations_again_ask_nothing`, "the threads listed" (3, then 2) |
+| The content index's fill asked Proton's batch for every body in its page, those the store held too (the prefetch of new mail, a message opened), so a start after a day away fetched each new body twice | Patch 0037: the fill queues a stored body for the search worker, which reads it from the store. Tested: `requests::a_start_after_a_day_away_asks_what_the_pages_supersede_once` (the fill: All Mail's page, no batch) |
+| An account Proton signed out, forgotten after the SDK had closed it, told of a change to the accounts open, which woke the global feature flags for a round that asked Proton | Patch 0034: removing an account already gone changes nothing. Tested: `requests::an_account_proton_signed_out_is_forgotten_asking_nothing` (0, then 0) |
+| *Open:* after Proton ends a session (a 401), the SDK's network monitor takes the failure for being offline and tests the network with a session of its own and a ping, 2 requests the person's use does not make | Seen in `requests::an_account_proton_signed_out_is_forgotten_asking_nothing`, which waits for them by their requests; not counted by the core |
+| A test whose core context cannot be made panicked with "failed to create core context" and no cause | Patch 0038 prints each cause in the error's chain (tests only) |
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
 | A message sender's `is_proton` (the API's `Sender.IsProton`, undocumented in the SDK) reads like "a Proton address" but marks Proton's own official mail; a recipient's `is_proton` and a contact address's are the Proton-address ones | The person card takes a Proton address from `ContactEmail::is_proton` or the `INTERNAL` flag of an authenticated message (`OpenAccount::person_card`; tested in `a_person_card_and_a_signature_ask_nothing`); the sender's flag is used only for the pictures' verified mark |
 | `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
@@ -641,9 +647,8 @@ their own shape (a long list's pages, a long conversation's bodies, a search typ
 address books or two accounts opened at once, a restart keeping what was fetched); pacing over time (each calendar's
 change log at most every five minutes with no window, twice a minute with one; a DAV client's looping writes; the
 content-search fill at about one request per ten messages; a paragraph typed saving the draft a few times); and an
-account offline asking nothing and asking once when back. Those counts settle as the properties do and then wait for
-a quiet moment as well, for work the core does not count yet (a draft's key lookups, Cera's own tasks), so a count is
-never lower than what the quiet moment alone saw.
+account offline asking nothing and asking once when back. Those counts settle as the properties do, exactly; the
+drafts' alone then wait for a quiet moment as well ("Counting requests").
 
 Flatpak impact: none (in-process counts, no permission).
 
@@ -667,7 +672,11 @@ a core closed has nothing left to wait for and an account offline does not hold 
 it is back. A store change is no cause (a store change never causes a fetch, "Using the SDK"), so work the store's
 watchers start is not counted. The event loops' timer is the one thing that causes requests by itself: the fake
 Proton holds it in every core a test opens on it (`Core::hold_clock`, patch 0032), so each loop polls when its account
-opens and then only at `Core::tick`. Cera's own fills and loops are awaited by the test that starts them. The
+opens and then only at `Core::tick`. Cera's own work that asks is counted in the same `BackgroundWork` (its `busy`
+count, `cera_core::settle::{Due, Dues}`): the core process's calendar reads for the Mac's apps, from a range asked or
+the kept list ringing until the read has asked, and each relist from the ring that causes it; a message's tracker
+pass (`cera_core::privacy`) until it has asked. A ring nobody listens for holds nothing. Cera's fills are awaited by
+the test that starts them. The
 measurement hides nothing: a loop of the SDK's background work shows as a count, or as a core that never settles,
 which `settled` says with what was still going on. One thing it cannot see: a request cancelled on its way (a list
 closed while its next page is asked) has ended for the core but may still reach Proton, so a test settles before it
@@ -676,15 +685,16 @@ closes what it opened.
 On it, `tests/core/requests.rs` holds properties, each count exact (`FakeProton::settled_exactly`):
 - **Each flow, first and again:** each window and flow made twice asks exactly what it names the first time (what the
   store lacks, each once) and nothing the second time, or exactly its named exception, each the person's own use as
-  Proton's apps make it: a list reopened asks the pages on either side of its top and its count, or its
-  conversations' messages (3, the SDK's mail scroller), and a search reopened asks its page and the page after a full
-  one (2, as the web app). Mail (the account, the inbox, a message in each background, its files, headers and
+  Proton's apps make it: a list reopened asks the pages on either side of its top and its count (3, the SDK's mail
+  scroller), a list of conversations the pages on either side of its top (2), and a search reopened asks its page and
+  the page after a full one (2, as the web app). Mail (the account, the inbox, a message in each background, its files, headers and
   original), a body's pictures, conversations, a search, the Calendar window (its first look, a year, Preferences'
   settings, the booking pages, a popover) and the Contacts window (its look, the address book, the cards filled and
   each opened) are counted so.
 - **Idle is quiet:** a running core with nothing happening asks only the event loops' polls, three a tick.
 - **Whole scenarios, exact:** the first start (26), a start after a day away (90 for fifteen pages of mail and five of
-  settings, where asking each page's counters and settings again made 122), the calendar's fill at two calendars (78,
+  settings, where asking each page's counters and settings again made 122, and then the content index's fill, 1: All
+  Mail's page, no body, each stored by the prefetch), the calendar's fill at two calendars (78,
   and nothing again or on a later start but the list, the settings and each change log) and a move of 240 messages (2).
 - **The guard is never tripped:** the fake Proton fails any test that trips it.
 
@@ -693,11 +703,11 @@ not nothing, signed in with `sign_in_counted`; a flow with no window's test yet 
 scenario of its own. A write's count goes in `tests/core/guard.rs` ("The request guard", In the tests).
 
 The other counts on the fake Proton (`FakeProton::settled_count`, `tests/core/guard.rs` and the rest) settle the same
-way and then wait for a quiet moment as well, for work the core does not count yet: the SDK's drafts (a recipient's key
-lookups, a draft's save), and Cera's own tasks (the core process's calendar reads for the Mac's apps: a calendar's
-change log and a range of events, the calendar settings; an account forgotten). A request that comes after the core said its work was done is printed
-(`cera-settle-late`, with the test's name), which shows what is left to count before the quiet moment can go: on
-2027-01-01, 11 of the suite's 649 tests saw one.
+way, exactly, with no quiet moment. The drafts' tests alone wait for one after (`FakeProton::settled_after_a_quiet_moment`),
+for the SDK's drafts, which the core does not count yet: a recipient's key lookups and a draft's save. With
+`CERA_SETTLE_LATE` set, `settled_count` waits a quiet moment too and prints any request that came after the core said
+its work was done (`cera-settle-late`, with the test's name), the same count returned; on 2027-01-01 none did outside
+the drafts' tests. A test never measures by time (maintainer, 2026-12-31).
 
 Flatpak impact: none (test support and in-process counts).
 
@@ -1296,8 +1306,10 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   at the pace above, as Proton's web app does ("Using the SDK"), and new mail needs nothing more, since the SDK's prefetch of
   each new message stores its body, which queues it for the index. That prefetch runs one job at a time (one worker,
   a queue of ten), so a start after a day away asks for the new mail one after another, newest first: its
-  conversation and its body, two requests a mail, the bodies the index fetches once anyway (maintainer, 2027-01-01:
-  kept as Proton's apps do, with no cap: it adds no request and already keeps a pace of one). The fill starts 30 seconds after the core opens,
+  conversation and its body, two requests a mail, the bodies the index needs anyway (maintainer, 2027-01-01:
+  kept as Proton's apps do, with no cap: it adds no request and already keeps a pace of one). The fill asks Proton
+  for no body the store already holds: it queues the message for the search worker, which reads the body from the
+  store, and counts it as indexed (patch 0037; where the SDK asked again for every body the prefetch had stored). The fill starts 30 seconds after the core opens,
   and again when what held it back lifts (`linux/cera/src/content_search.rs`: the network back or not metered, Power
   Saver off); a Pause lasts until Resume or the next start. Off, the index is deleted. The search field asks its sources through
   **one search over them** (`cera_core::searching`, maintainer, 2026-12-28: "searching both is just an abstract above
@@ -3950,8 +3962,8 @@ and drag and drop between the apps and out to others.
   answered `DropThen::Done { said }` with Proton's later refusal as `FromCore::Failed`; hovering asks nothing
   (`requests::a_row_dropped_on_a_folder_asks_a_moves_one_request_and_hovering_asks_nothing`). An event on a calendar's row
   (`DropOnto::Calendar`, asked `CalendarRequest::Onto`) is `drag::event_onto`'s move, copy or copy across accounts, made
-  as the card's Calendar line and Duplicate make them (a copy is 6 requests: the write and the calendar read again; Add People
-  held for the Undo Send delay, then 10: the address, the time zone, the keys, the invitation, the write and the read again;
+  as the card's Calendar line and Duplicate make them (a copy is 1 request, the write, whose answer the store keeps; Add People
+  held for the Undo Send delay, then 5: the address, the time zone, the keys, the invitation and the write;
   `requests::an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_card_asks`). Contacts on Add People (`DropOnto::AddPeople`) answer
   `DropThen::People { text }`, which the app sends as typed addresses (`EventEdit::AddPeople`), refused for an event only
   the organiser changes or a contact already invited. Over the grid, contacts answer `DragAnswer::Ghost` with the

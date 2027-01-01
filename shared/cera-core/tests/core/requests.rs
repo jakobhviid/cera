@@ -197,7 +197,7 @@ async fn a_start_after_a_day_away_asks_what_the_pages_supersede_once() {
     let (core, _account) = fake.sign_in_counted().await;
     let before = fake.count().await;
     a_day_away(&fake).await;
-    let (_core, _account) = fake.restart_counted(core).await;
+    let (core, account) = fake.restart_counted(core).await;
     let start = fake.requests_after(before).await;
     assert_eq!(start.len(), DAY_START, "{start:#?}");
     for (tail, times) in [
@@ -211,6 +211,77 @@ async fn a_start_after_a_day_away_asks_what_the_pages_supersede_once() {
     ] {
         assert_eq!(asked(&start, tail), times, "{tail}: {start:#?}");
     }
+
+    // A body fetched once: the content index's fill, started after it, walks All Mail's page of the day's mail and asks
+    // no body of it, the SDK's prefetch having stored each: the fill queues a stored body for the index to read from
+    // the store (Cera's patch 0037; ARCHITECTURE.md, "Search Message Content").
+    let all_mail = day_in_all_mail(&fake).await;
+    core.content_pace().set_gap(std::time::Duration::ZERO);
+    let before = fake.settled_exactly().await;
+    account.start_content_search().await.expect("started");
+    crate::content_search::until_done(&account, WAIT).await;
+    let filled = fake.settled_exactly().await;
+    let fill = fake.requests_after(before).await;
+    assert_eq!(filled - before, DAY_FILL, "{fill:#?}");
+    assert_eq!(asked(&fill, "/mail/v4/messages"), DAY_FILL, "All Mail's pages alone: {fill:#?}");
+    assert_eq!(all_mail.batches.load(std::sync::atomic::Ordering::SeqCst), 0, "no body asked again: {fill:#?}");
+}
+
+/// What the content index's fill asks after a start after a day away: All Mail's page of the day's fifteen messages,
+/// shorter than the sixty it asks for, which ends the walk. No body: each is in the store (Cera's patch 0037).
+const DAY_FILL: usize = 1;
+
+/// All Mail on the fake after [`a_day_away`]: the day's mail, newest first, paged by anchor as Proton's is, and the
+/// batch of bodies the fill would ask for, counted and answered with none.
+async fn day_in_all_mail(fake: &FakeProton) -> std::sync::Arc<DayAllMail> {
+    use mail_common::datatypes::SystemLabelId as _;
+    use mail_core_api::services::proton::LabelId;
+    let body = crate::bodies::message_with("<p>A day's mail.</p>");
+    let mut messages: Vec<_> = (0..DAY_MAIL_PAGES)
+        .map(|page| {
+            let time = 1_800_000_000 + page as u64 * 60;
+            let conversation = api_conversation(&format!("conversation-day-{page:02}"), 1, time);
+            let mut metadata = message_in(&body, &format!("day-{page:02}"), &conversation, time, true).metadata;
+            metadata.label_ids = vec![LabelId::inbox(), LabelId::all_mail(), LabelId::almost_all_mail()];
+            metadata
+        })
+        .collect();
+    messages.reverse();
+    let all_mail = std::sync::Arc::new(DayAllMail { messages, batches: std::sync::atomic::AtomicUsize::new(0) });
+    let paging = std::sync::Arc::clone(&all_mail);
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| {
+            request.url.query_pairs().any(|(name, value)| name == "LabelID[0]" && value == LabelId::all_mail().to_string())
+        })
+        .respond_with(move |request: &wiremock::Request| {
+            let query = |name: &str| request.url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
+            let size = query("PageSize").and_then(|size| size.parse::<usize>().ok()).unwrap_or(50);
+            let from = query("AnchorID")
+                .and_then(|anchor| paging.messages.iter().position(|message| message.id.as_str() == anchor))
+                .unwrap_or(0);
+            let page: Vec<_> = paging.messages.iter().skip(from).take(size).cloned().collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Messages": page, "Total": paging.messages.len(), "Stale": 0 }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let batching = std::sync::Arc::clone(&all_mail);
+    Mock::given(method("POST"))
+        .and(path("/api/mail/v4/messages/batch"))
+        .respond_with(move |_: &wiremock::Request| {
+            batching.batches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Messages": [] }))
+        })
+        .mount(fake.server())
+        .await;
+    all_mail
+}
+
+/// The day's mail in All Mail, and how many batches of bodies were asked of it.
+struct DayAllMail {
+    messages: Vec<mail_api::services::proton::response_data::MessageMetadata>,
+    batches: std::sync::atomic::AtomicUsize,
 }
 
 /// Each flow a window or the core offers, made once and then again with nothing changed: the first time asks Proton
@@ -260,10 +331,13 @@ impl<'a> Again<'a> {
 }
 
 /// A list reopened asks again what is around where it stands, as Proton's apps do with the same SDK (its mail
-/// scroller): the page after its top and the page before it (mail newer than its top), and then the place's count for
-/// a list of messages, or the messages of the page's conversations, in one request, for a list of conversations
-/// (`fetch_conversations_and_messages`).
+/// scroller): the page after its top and the page before it (mail newer than its top), and then the place's count.
 const LIST_REOPENED: usize = 3;
+
+/// A list of conversations reopened asks the page after its top and the page before it, and no count (the SDK's
+/// scroller shows none for conversations). The page after starts at its top, which Proton gives again, and asks the
+/// messages of the rest alone (patch 0036): here none, so nothing more.
+const THREADS_REOPENED: usize = 2;
 
 /// Both counters answered however often they are asked: the SDK's own mocks of them expect one request, and a list
 /// reopened asks its place's count again.
@@ -395,8 +469,9 @@ async fn pictures_and_conversations_again_ask_nothing() {
     let mut again = Again::new(&fake);
     again
         // The first page and its conversations' messages in one request; then the page after it, which starts at (and
-        // holds again) its last conversation, whose messages the SDK asks again (its mail scroller).
-        .flow("the threads listed", 4, LIST_REOPENED, || async {
+        // holds again) its last conversation, whose messages the list has: nothing more asked (patch 0036, where the
+        // SDK asked them again).
+        .flow("the threads listed", 3, THREADS_REOPENED, || async {
             let mut view = crate::views::inbox_view(&account).await;
             crate::views::settled(&mut view, 1).await;
             view
@@ -1050,15 +1125,12 @@ async fn an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_
     use cera_wire::messages::{CalendarAnswer, CalendarRequest, EventEdit};
     use cera_wire::views::{Rows, View};
     let fake = crate::remote::kept_calendars().await;
-    // The other calendar of the account, answering as the first does: its key, and the one sync a copy makes there.
+    // The other calendar of the account, answering as the first does: its key, and the sync a copy makes there, each
+    // answered as Proton answers it.
     let mut bootstrap = serde_json::to_value(crate::calendar::bootstrap()).expect("JSON");
     bootstrap["Code"] = json!(1000);
     Mock::given(method("GET")).and(path("/api/calendar/v1/cal2/bootstrap")).respond_with(ResponseTemplate::new(200).set_body_json(bootstrap)).mount(fake.server()).await;
-    Mock::given(method("PUT"))
-        .and(path("/api/calendar/v1/cal2/events/sync"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev2" } } }] })))
-        .mount(fake.server())
-        .await;
+    crate::remote::answers_sync_as_proton(&fake, "cal2", serde_json::Value::Null).await;
     crate::calendar::latest(&fake, "cal2").await;
     // An invited address is asked of Proton as canonical, as the calendar tests' fake answers it.
     Mock::given(method("GET"))
@@ -1108,23 +1180,18 @@ async fn an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_
     assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words.starts_with("Copy ")), "{over:?}");
     assert_eq!(fake.settled_exactly().await - before, 0, "hovering asks nothing: {:#?}", fake.requests_after(before).await);
 
-    // The copy with ⌥: the event made in the other calendar, and that calendar read again as after any write.
-    let reads = async |calendar: &str| fake.requests("GET", &format!("/calendar/v1/{calendar}/events")).await.len();
-    let (cal2_read, cal1_read) = (reads("cal2").await, reads("cal1").await);
+    // The copy with ⌥: the event made in the other calendar, kept as Proton's answer gives it.
     let copied = app.calendar(CalendarRequest::Onto { carried: carried.clone(), calendar: other.clone(), modifier: DragModifier::Copy }).await.expect("answer");
     assert!(matches!(&copied, CalendarAnswer::Done { undo: true, .. }), "{copied:?}");
-    fake.waits_for_count("cal2's events read again", cal2_read + EVENT_KINDS, |request| request.url.path().ends_with("/calendar/v1/cal2/events")).await;
     let after = fake.settled_exactly().await;
     let asked = fake.requests_after(before).await;
     assert_eq!(asked.len(), after - before, "{asked:#?}");
     assert_eq!(asked.len(), EVENT_COPIED_TO_A_CALENDAR_REQUESTS, "{asked:#?}");
-    for (tail, times) in [("PUT /api/calendar/v1/cal2/events/sync", 1), ("GET /api/calendar/v1/cal2/modelevents/latest", 1), ("GET /api/calendar/v1/cal2/events", EVENT_KINDS)] {
-        assert_eq!(asked_of(&asked, tail), times, "{tail}: {asked:#?}");
-    }
+    assert_eq!(asked_of(&asked, "PUT /api/calendar/v1/cal2/events/sync"), 1, "{asked:#?}");
 
     // Contacts dropped on Add People: the people of the event changed at once on the card, the change held for the
     // account's Undo Send delay (nothing asked while it waits, and Undo asks nothing), then the address looked up, the
-    // invitation mailed and the event written, and its calendar read again.
+    // invitation mailed and the event written, kept as Proton's answer gives it.
     let writes = fake.requests("PUT", "/calendar/v1/cal1/events/sync").await.len();
     let before = fake.settled_exactly().await;
     let added = app.calendar(CalendarRequest::Edit { key: key.clone(), edit: EventEdit::AddPeople { text: "anna@example.com".into() }, scope: None }).await.expect("answer");
@@ -1132,7 +1199,6 @@ async fn an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_
     assert!(said.contains("anna@example.com") && seconds >= 5, "{said}, {seconds} s");
     assert_eq!(fake.settled_exactly().await - before, 0, "held, nothing asked: {:#?}", fake.requests_after(before).await);
     fake.waits_for_count("the held change's write", writes + 1, |request| request.url.path().ends_with("/calendar/v1/cal1/events/sync")).await;
-    fake.waits_for_count("cal1's events read again", cal1_read + EVENT_KINDS, |request| request.url.path().ends_with("/calendar/v1/cal1/events")).await;
     let after = fake.settled_exactly().await;
     let asked = fake.requests_after(before).await;
     assert_eq!(asked.len(), after - before, "{asked:#?}");
@@ -1143,8 +1209,6 @@ async fn an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_
         ("GET /api/core/v4/keys/all", 1),
         ("POST /api/mail/v4/messages/send/direct", 1),
         ("PUT /api/calendar/v1/cal1/events/sync", 1),
-        ("GET /api/calendar/v1/cal1/modelevents/latest", 1),
-        ("GET /api/calendar/v1/cal1/events", EVENT_KINDS),
     ] {
         assert_eq!(asked_of(&asked, tail), times, "{tail}: {asked:#?}");
     }
@@ -1156,20 +1220,15 @@ fn asked_of(requests: &[String], tail: &str) -> usize {
     requests.iter().filter(|request| request.split('?').next().is_some_and(|at| at == tail)).count()
 }
 
-/// The reads of a calendar's events a write makes again: one for each kind of event (Proton's four types), after the
-/// calendar's `modelevents/latest`.
-const EVENT_KINDS: usize = 4;
-
 /// Requests for [`an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_card_asks`]: an event copied to
-/// another calendar of its account, one `PUT calendar/v1/{calendar}/events/sync`, then that calendar read again
-/// (`modelevents/latest` and [`EVENT_KINDS`] reads of its events).
-const EVENT_COPIED_TO_A_CALENDAR_REQUESTS: usize = 1 + 1 + EVENT_KINDS;
+/// another calendar of its account, one `PUT calendar/v1/{calendar}/events/sync`, whose answer the store keeps: nothing
+/// read again.
+const EVENT_COPIED_TO_A_CALENDAR_REQUESTS: usize = 1;
 
 /// Requests for the same test's Add People once its hold is over: the address made canonical, the time zone's rules, the
-/// address's keys, the invitation mailed (`POST mail/v4/messages/send/direct`), the event written
-/// (`PUT calendar/v1/{calendar}/events/sync`), and its calendar read again (`modelevents/latest` and [`EVENT_KINDS`] reads
-/// of its events).
-const PEOPLE_ADDED_REQUESTS: usize = 4 + 1 + 1 + EVENT_KINDS;
+/// address's keys, the invitation mailed (`POST mail/v4/messages/send/direct`) and the event written
+/// (`PUT calendar/v1/{calendar}/events/sync`), whose answer the store keeps.
+const PEOPLE_ADDED_REQUESTS: usize = 4 + 1;
 
 /// The Mac's frame, the rest (MR2): a window put back where it was kept, Go To from
 /// anywhere (the key's row, its press and its list with nothing in view), and what another app shares opened as a message
@@ -1223,4 +1282,84 @@ async fn the_frames_rest_asks_nothing() {
     }
     drop(inbox);
     process.quit();
+}
+
+/// A request the SDK makes by work Cera does not count, as Proton has had it so far: [`Self::one_more`] waits for the
+/// next, by the request itself, never by a quiet moment.
+struct Marked {
+    what: &'static str,
+    method: &'static str,
+    tail: &'static str,
+    had: usize,
+}
+
+impl Marked {
+    async fn now(fake: &FakeProton, what: &'static str, method: &'static str, tail: &'static str) -> Self {
+        Self { what, method, tail, had: fake.requests(method, tail).await.len() }
+    }
+
+    async fn one_more(self, fake: &FakeProton) {
+        let Self { what, method, tail, had } = self;
+        fake.waits_for_count(what, had + 1, move |request| request.method.as_str() == method && request.url.path().ends_with(tail)).await;
+    }
+}
+
+/// An account Proton signed out, forgotten (`Core::forget_account`): its record, its files and its caches go, and
+/// Proton is asked nothing, the first time or again: the session is Proton's to have ended, and the SDK's map of open
+/// accounts, which lost the account with its session, tells no change (patch 0034), where it woke the feature flags to
+/// ask the flags of no account a second time. The sign-out's own trailing work is the SDK's, which it does not count:
+/// the network's check after the refused refresh (a session of no account and its ping) and the flags of no account,
+/// each waited for by its request before the count.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_proton_signed_out_is_forgotten_asking_nothing() {
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in_counted().await;
+    let user_id = account.user_id.clone();
+    let mut signed_out = core.signed_out();
+    let refused = |status: u16, code: u32| ResponseTemplate::new(status).set_body_json(json!({ "Code": code }));
+    Mock::given(method("GET")).and(path("/api/core/v6/events/0")).respond_with(refused(401, 401)).with_priority(1).mount(fake.server()).await;
+    Mock::given(method("POST")).and(path("/api/auth/v4/refresh")).respond_with(refused(422, 10013)).with_priority(1).mount(fake.server()).await;
+    let checked = Marked::now(&fake, "the network's check after the sign-out", "GET", "/core/v4/tests/ping").await;
+    let flags = Marked::now(&fake, "the flags of no account after the sign-out", "GET", "/feature/v2/frontend").await;
+    let _ = account.catch_up(WAIT).await;
+    tokio::time::timeout(WAIT, signed_out.next()).await.expect("told in time");
+    checked.one_more(&fake).await;
+    flags.one_more(&fake).await;
+    drop(account);
+    let before = fake.settled_exactly().await;
+    core.forget_account(&user_id).await.expect("forgotten");
+    let forgotten = fake.settled_exactly().await;
+    assert_eq!(forgotten - before, 0, "{:#?}", fake.requests_after(before).await);
+    let _ = core.forget_account(&user_id).await;
+    let again = fake.settled_exactly().await;
+    assert_eq!(again - forgotten, 0, "{:#?}", fake.requests_after(forgotten).await);
+    assert!(fake.requests("DELETE", "/auth/v4").await.is_empty(), "no session was ended: Proton had ended it");
+}
+
+/// A body with two pictures on the web opened twice at once (its light and dark bodies, a conversation shown in two
+/// windows), Block Email Trackers on: the tracker pass asks Proton's image proxy about each picture once (`DryRun=1`),
+/// two requests, and again nothing, the message checked. The SDK started a pass for each opening, and the second asked
+/// about every picture again before the first had written the message checked (ARCHITECTURE.md, "Using the SDK").
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_opened_twice_at_once_asks_about_its_pictures_once() {
+    use cera_core::bodies::Showing;
+    let pictures = ["https://pictures.example.com/a.png", "https://pictures.example.com/b.png"];
+    let message = crate::bodies::message_with(&format!("<p>Look:</p><img src=\"{}\"><img src=\"{}\">", pictures[0], pictures[1]));
+    // Proton's flag for the proxy being on is 2.
+    let fake = crate::bodies::inbox_holding(&message, |settings| settings.image_proxy = 2).await;
+    for picture in pictures {
+        fake.proton.mock_proxy_img_dry_run(picture).await;
+    }
+    let (_core, account) = fake.sign_in_counted().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    let mut again = Again::new(&fake);
+    again
+        // One pass: each picture asked about once.
+        .flow("a body opened twice at once", pictures.len(), 0, || async {
+            let (light, dark) = tokio::join!(account.open(id, Showing::default()), account.open(id, Showing::default()));
+            light.expect("opened");
+            dark.expect("opened");
+        })
+        .await;
+    again.checked();
 }

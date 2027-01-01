@@ -117,6 +117,8 @@ pub struct OpenAccount {
     file_locks: crate::files::FileLocks,
     /// The bodies' pictures from the web, kept for the run (`bodies`).
     kept_pictures: crate::bodies::KeptPictures,
+    /// The tracker passes running, one a message (`privacy`).
+    tracker_passes: std::sync::Arc<crate::privacy::Passes>,
     /// What each message opened was read as for the calendar (an invitation, an answer, nothing), kept for the run
     /// and read afresh when a conversation is opened (`invitations`).
     read_for_calendar: crate::invitations::Kept,
@@ -130,6 +132,17 @@ pub struct OpenAccount {
 impl OpenAccount {
     pub(crate) fn context(&self) -> &Arc<MailUserContext> {
         &self.context
+    }
+
+    /// A piece of Cera's own work for this account begun, counted until the [`crate::settle::Busy`] is dropped
+    /// (`cera_core::settle`).
+    pub(crate) fn busy(&self) -> crate::settle::Busy {
+        self.background_work().busy()
+    }
+
+    /// The count of the core's background work, the SDK's and Cera's own (`cera_core::settle`).
+    pub(crate) fn background_work(&self) -> &mail_core_common::background_work::BackgroundWork {
+        self.context.core_context().background_work()
     }
 
     /// The account's session at Proton, for `cera-dev`'s commands on the lab's accounts alone (a calendar's removal
@@ -150,6 +163,10 @@ impl OpenAccount {
 
     pub(crate) fn kept_pictures(&self) -> &crate::bodies::KeptPictures {
         &self.kept_pictures
+    }
+
+    pub(crate) fn tracker_passes(&self) -> &std::sync::Arc<crate::privacy::Passes> {
+        &self.tracker_passes
     }
 
     pub(crate) fn messages_read_for_calendar(&self) -> &crate::invitations::Kept {
@@ -631,6 +648,7 @@ impl Core {
             refreshing: Default::default(),
             file_locks: Default::default(),
             kept_pictures: Default::default(),
+            tracker_passes: Default::default(),
             read_for_calendar: Default::default(),
             work: Default::default(),
             area: Default::default(),

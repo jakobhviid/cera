@@ -237,7 +237,9 @@ impl TestContext {
             FeatureFlagsBackgroundTask::Disabled,
         )
         .await
-        .expect("failed to create core context");
+        // (Cera, patch 0038.) The error and every cause under it: a context that fails under load (a thread, a file or
+        // the memory lock refused) said only its outer error.
+        .unwrap_or_else(|error| panic!("failed to create core context: {}", causes(&error)));
 
         let (core_account, core_session) = Self::new_account_impl(
             &context,
@@ -374,4 +376,16 @@ impl Env for MockApiEnv {
     fn servers(&self, _: &AppVersion) -> Vec<Server> {
         vec![Server::new(self.host.clone(), self.path.clone())]
     }
+}
+
+/// An error and each cause under it, the outermost first, then its debug form (Cera, patch 0038).
+fn causes(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut said = error.to_string();
+    let mut cause = error.source();
+    while let Some(under) = cause {
+        said.push_str(": ");
+        said.push_str(&under.to_string());
+        cause = under.source();
+    }
+    format!("{said} ({error:?})")
 }

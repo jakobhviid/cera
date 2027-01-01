@@ -156,6 +156,9 @@ pub(super) struct Calendars {
     /// Rung once a page was made, changed or deleted: the sidebar reads the pages again (kept by the core, so nothing
     /// is asked of Proton).
     changed: Arc<tokio::sync::Notify>,
+    /// The periods read again as the lists change, each counted from the lists' change until its read is done
+    /// (`cera_core::settle`).
+    relisted: crate::settle::Dues,
 }
 
 /// The invitations waiting for the person's answer, from every account, as last read: none until first read.
@@ -192,11 +195,22 @@ impl Calendars {
         let accounts = inner.accounts.subscribe();
         let shown = self.shown(inner.serving.data.as_deref()).subscribe();
         let weak = Arc::downgrade(inner);
-        shared(&self.lists, Arc::new(Lists::default()), move |sender| tokio::spawn(keep_lists(weak, accounts, shown, sender)))
+        let work = inner.background_work();
+        shared(&self.lists, Arc::new(Lists::default()), move |sender| {
+            // The first listing is due from the moment a window asks for it (`cera_core::settle`).
+            let first = work.as_ref().map(mail_core_common::background_work::BackgroundWork::busy);
+            tokio::spawn(keep_lists(weak, accounts, shown, sender, work, first))
+        })
     }
 
     /// The reading of `days`, shared by every view of them, and a view's hold on it ([`Viewing`]).
-    fn reading(&self, lists: &Arc<Shared<Arc<Lists>>>, days: (Date, Date), updating: &Arc<super::frame::Updating>) -> (Arc<Shared<Arc<Reading>>>, Viewing) {
+    fn reading(
+        &self,
+        lists: &Arc<Shared<Arc<Lists>>>,
+        days: (Date, Date),
+        updating: &Arc<super::frame::Updating>,
+        work: Option<mail_core_common::background_work::BackgroundWork>,
+    ) -> (Arc<Shared<Arc<Reading>>>, Viewing) {
         let mut readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
         readings.retain(|_, (reading, _)| reading.strong_count() > 0);
         // Every step is a step, onto days still read or not: a run of steps through readings kept a moment, and the
@@ -212,7 +226,10 @@ impl Calendars {
         let viewing = Viewing::new(Arc::clone(&viewers));
         let watched = Arc::clone(&viewers);
         let updating = Arc::clone(updating);
-        let open = shared(&kept, first, move |sender| tokio::spawn(keep_reading(lists_now, days, settle, watched, updating, sender)));
+        // The first read is due from the moment a view asks for the days; a change of the lists after it, from the change
+        // (`cera_core::settle`).
+        let counted = Counted { first: work.as_ref().map(mail_core_common::background_work::BackgroundWork::busy), relisted: self.relisted.listen(), work };
+        let open = shared(&kept, first, move |sender| tokio::spawn(keep_reading(lists_now, days, settle, watched, updating, counted, sender)));
         readings.insert(days, (Arc::downgrade(&open), viewers));
         (open, viewing)
     }
@@ -379,11 +396,18 @@ async fn keep_lists(
     mut accounts: watch::Receiver<Arc<Vec<Served>>>,
     mut shown: watch::Receiver<Shown>,
     sender: watch::Sender<Arc<Lists>>,
+    work: Option<mail_core_common::background_work::BackgroundWork>,
+    first: Option<crate::settle::Busy>,
 ) {
     let mut listed: Vec<Account> = Vec::new();
-    let mut gone: Vec<watch::Receiver<u64>> = Vec::new();
+    let mut gone: Vec<(watch::Receiver<u64>, Arc<crate::settle::Due>)> = Vec::new();
     let mut relist = true;
+    // What is due until this round's lists are sent: the first listing, or what a calendar's ring made due.
+    let mut due = first;
     loop {
+        // A round's reads and the lists it sends are one piece of work, however it came (`cera_core::settle`).
+        let _round = work.as_ref().map(mail_core_common::background_work::BackgroundWork::busy);
+        drop(due.take());
         if relist {
             let served = Arc::clone(&accounts.borrow_and_update());
             listed.clear();
@@ -393,7 +417,7 @@ async fn keep_lists(
                 let calendars = account.calendars().await.map_err(|error| error.to_string());
                 let settings = account.calendar_settings().await.ok();
                 let week_start = account.week_start().await;
-                gone.push(account.watch_calendar_list());
+                gone.push(account.watch_calendar_list_counted());
                 listed.push(Account { user_id: served.account.user_id.clone(), label: served.label.clone(), open: Arc::clone(account), calendars, settings, week_start });
             }
         }
@@ -412,16 +436,22 @@ async fn keep_lists(
         }
         let everywhere = everywhere(&inner);
         let focus = inner.upgrade().and_then(|strong| strong.calendars.focus.lock().unwrap_or_else(PoisonError::into_inner).clone());
+        // The periods read again for the lists are due before they can hear of them.
+        if let (Some(strong), Some(work)) = (inner.upgrade(), work.as_ref()) {
+            strong.calendars.relisted.ring(work);
+        }
         sender.send_replace(Arc::new(Lists { accounts: Some(accounts_now), shown: shown.borrow_and_update().clone(), everywhere, focus }));
+        drop(_round);
         let gone_at_proton = async {
             if gone.is_empty() {
-                return std::future::pending::<()>().await;
+                return std::future::pending::<Arc<crate::settle::Due>>().await;
             }
-            let waits = gone.iter_mut().map(|watch| Box::pin(async move { watch.changed().await.is_ok() }));
-            let (alive, _, _) = futures::future::select_all(waits).await;
+            let waits = gone.iter_mut().map(|(watch, due)| Box::pin(async move { (watch.changed().await.is_ok(), Arc::clone(due)) }));
+            let ((alive, rung), _, _) = futures::future::select_all(waits).await;
             if !alive {
-                std::future::pending::<()>().await;
+                return std::future::pending::<Arc<crate::settle::Due>>().await;
             }
+            rung
         };
         tokio::select! {
             changed = accounts.changed() => {
@@ -430,7 +460,11 @@ async fn keep_lists(
                 }
                 relist = true;
             }
-            () = gone_at_proton => relist = true,
+            rung = gone_at_proton => {
+                // What the ring made due is held until this round's lists are sent.
+                due = rung.take();
+                relist = true;
+            }
             changed = shown.changed() => {
                 if changed.is_err() {
                     return;
@@ -635,20 +669,33 @@ impl Drop for Viewing {
     }
 }
 
+/// How a period's reads are counted as the core's work (`cera_core::settle`): the first from the moment a view asked
+/// for the days, each after a change of the lists from the change.
+struct Counted {
+    first: Option<crate::settle::Busy>,
+    relisted: Arc<crate::settle::Due>,
+    work: Option<mail_core_common::background_work::BackgroundWork>,
+}
+
 async fn keep_reading(
     mut lists: watch::Receiver<Arc<Lists>>,
     days: (Date, Date),
     settle: Duration,
     viewers: Arc<Viewers>,
     updating: Arc<super::frame::Updating>,
+    counted: Counted,
     sender: watch::Sender<Arc<Reading>>,
 ) {
+    let Counted { first, relisted, work } = counted;
+    let mut due = first;
     // The accounts listed first: their calendars are what is read.
     while lists.borrow_and_update().accounts.is_none() {
         if lists.changed().await.is_err() {
             return;
         }
     }
+    // A change of the lists before this first read is read with it.
+    drop(relisted.take());
     if !settle.is_zero() {
         tokio::time::sleep(settle).await;
     }
@@ -662,6 +709,9 @@ async fn keep_reading(
     let mut store_only = false;
     loop {
         if read_now {
+            // The read is one piece of work from here to its reading sent, whatever made it due (`cera_core::settle`).
+            let _reading = work.as_ref().map(mail_core_common::background_work::BackgroundWork::busy);
+            drop(due.take());
             let now = Arc::clone(&lists.borrow_and_update());
             // The stores of the accounts listed rung, each watched once.
             rewatch(&now, &rang, &mut watched, &mut watching);
@@ -701,6 +751,7 @@ async fn keep_reading(
                 if changed.is_err() {
                     break;
                 }
+                due = relisted.take();
                 read_now = true;
             }
             Some(()) = rings.recv() => {
@@ -929,7 +980,7 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
     let week_start = current.borrow().week_start();
     let (period, mini_period) = periods(asked.view, date, mini, week_start, i64::from(preferences.days_per_week));
     let days = (period.first.min(mini_period.first), period.last().max(mini_period.last()));
-    let (reading, viewing) = inner.calendars.reading(&lists, days, &inner.updating);
+    let (reading, viewing) = inner.calendars.reading(&lists, days, &inner.updating, inner.background_work());
     let current = reading.current.clone();
     let kept = Linger(Some((reading, lists)));
     let clock = inner.serving.clock.clone();

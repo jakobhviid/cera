@@ -487,32 +487,9 @@ impl DecryptedMessageBody {
         ctx: &MailUserContext,
         tether: &Tether,
     ) -> BodyOutput {
-        let resolved = opts.resolve(tether).await;
-
-        let mut banners = if let Some(id) = self.metadata.local_message_id
-            && let Ok(Some(message)) = Message::load(id, tether).await
-        {
-            let can_unsubscribe = self.metadata.parsed_headers.can_unsubscribe();
-            message.get_banners_inner(tether, can_unsubscribe).await
-        } else {
-            vec![]
-        };
-
-        if self.failed_to_decrypt() {
-            banners.push(MessageBanner::UnableToDecrypt);
-        }
-
-        let mut output = transform_message_with_banners(
-            sender,
-            // At this point in time we do not have a list of trusted senders.
-            // We also do not store that in the database as there is no syncing with the server.
-            &[],
-            &self.body,
-            resolved,
-            self.mime_type,
-            banners,
-            opts.highlight_query.as_deref(),
-        );
+        let mut output = self
+            .transformed_without_tracker_pass(sender, opts, tether)
+            .await;
 
         if let Some(message_id) = self.metadata.local_message_id {
             let urls_clone = output.remote_urls.clone();
@@ -530,6 +507,44 @@ impl DecryptedMessageBody {
         }
 
         output
+    }
+
+    /// As [`Self::transformed`], without the tracker pass it starts: the caller runs it
+    /// ([`TrackerService::update`] with the output's `remote_urls` and `utm_stripped`), so
+    /// that two openings of one message at once run one pass, not two, and the caller can
+    /// tell when it is done (Cera, patch 0035).
+    pub async fn transformed_without_tracker_pass(
+        &self,
+        sender: &str,
+        opts: TransformOpts,
+        tether: &Tether,
+    ) -> BodyOutput {
+        let resolved = opts.resolve(tether).await;
+
+        let mut banners = if let Some(id) = self.metadata.local_message_id
+            && let Ok(Some(message)) = Message::load(id, tether).await
+        {
+            let can_unsubscribe = self.metadata.parsed_headers.can_unsubscribe();
+            message.get_banners_inner(tether, can_unsubscribe).await
+        } else {
+            vec![]
+        };
+
+        if self.failed_to_decrypt() {
+            banners.push(MessageBanner::UnableToDecrypt);
+        }
+
+        transform_message_with_banners(
+            sender,
+            // At this point in time we do not have a list of trusted senders.
+            // We also do not store that in the database as there is no syncing with the server.
+            &[],
+            &self.body,
+            resolved,
+            self.mime_type,
+            banners,
+            opts.highlight_query.as_deref(),
+        )
     }
 
     /// Checks if this mail contains an invitation and, if so, returns its

@@ -151,6 +151,8 @@ pub(crate) struct KeptList {
     held_back: std::sync::Mutex<Option<HeldBack>>,
     /// Rung when the list of calendars is to be read again: Proton said a calendar is gone.
     changed: std::sync::OnceLock<tokio::sync::watch::Sender<u64>>,
+    /// The listeners that count the list read again from a ring of `changed` (the core process's, `remote::calendar`).
+    dues: crate::settle::Dues,
 }
 
 tokio::task_local! {
@@ -587,10 +589,17 @@ impl OpenAccount {
         self.calendar_list().changed.get_or_init(|| tokio::sync::watch::channel(0).0).subscribe()
     }
 
+    /// As [`Self::watch_calendar_list`], for a listener that lists the calendars again at each ring: what a ring makes
+    /// due is counted until it takes it (`cera_core::settle`, [`crate::settle::Due`]).
+    pub(crate) fn watch_calendar_list_counted(&self) -> (tokio::sync::watch::Receiver<u64>, Arc<crate::settle::Due>) {
+        (self.watch_calendar_list(), self.calendar_list().dues.listen())
+    }
+
     /// Rings the list's watch, so the windows list the calendars again (from what is kept, or from Proton where the
     /// kept list was forgotten): after the person made, changed or joined one through the core process.
     pub fn calendars_changed(&self) {
         if let Some(changed) = self.calendar_list().changed.get() {
+            self.calendar_list().dues.ring(self.background_work());
             changed.send_modify(|count| *count += 1);
         }
     }
@@ -1050,9 +1059,7 @@ impl OpenAccount {
                     tracing::info!(calendar = calendar_id, "a calendar Proton no longer has is forgotten");
                     store::forget_calendar(&mut tether, calendar_id).await?;
                     self.forget_calendars().await;
-                    if let Some(changed) = self.calendar_list().changed.get() {
-                        changed.send_modify(|count| *count += 1);
-                    }
+                    self.calendars_changed();
                     return Err(error);
                 }
                 Err(error) => return Err(error),

@@ -353,6 +353,12 @@ impl Inner {
         self.core.get().and_then(Weak::upgrade)
     }
 
+    /// The count of the core's background work, for the process's own reads to be counted in (`cera_core::settle`):
+    /// none while no core is open.
+    fn background_work(&self) -> Option<mail_core_common::background_work::BackgroundWork> {
+        self.core().map(|core| core.mail().core_context().background_work().clone())
+    }
+
     fn signing(&self) -> std::sync::MutexGuard<'_, Option<sign_in::Waiting>> {
         self.signing.lock().unwrap_or_else(PoisonError::into_inner)
     }

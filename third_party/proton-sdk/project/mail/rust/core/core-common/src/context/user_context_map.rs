@@ -25,8 +25,11 @@ impl ActiveUserContextMap {
     // IMPORTANT: Every mutable method should either publish or create a new event
 
     pub fn remove(&mut self, user_id: &UserId, event_service: &ContextEventService) {
-        self.map.remove(user_id);
-        event_service.publish(OnUserContextMapChanged);
+        // (Cera, patch 0034.) A user the map no longer holds changes nothing: forgetting an account Proton signed out,
+        // whose context went with its session, woke the feature flags to ask the flags of no account again.
+        if self.map.remove(user_id).is_some() {
+            event_service.publish(OnUserContextMapChanged);
+        }
     }
 
     pub fn insert(

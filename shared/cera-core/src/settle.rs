@@ -47,6 +47,53 @@ fn open(opened: &Mutex<Vec<Weak<MailUserContext>>>) -> Vec<Arc<MailUserContext>>
     opened.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().filter_map(Weak::upgrade).collect()
 }
 
+/// A piece of Cera's own work that asks Proton after the call or the window that caused it has moved on (the core
+/// process's reads for the Mac's apps): counted with the SDK's background work from the moment it is due until it has
+/// asked, so [`settled`] waits for it as for the SDK's own. Taken where the work becomes due, before whatever made it
+/// due lets go of its own count; never for a wait on a timer, which is a cause of its own.
+pub(crate) use mail_core_common::background_work::Busy;
+
+/// Work a ring causes in one listener (the calendars listed again in the core process, a period read again after
+/// them): due from the ring until the listener has done it ([`Due::take`]). Held by the listener alone, so a listener
+/// gone takes its due with it, and a ring nobody counted on (a window of GNOME's, a test's watch) holds nothing.
+#[derive(Default)]
+pub(crate) struct Due(Mutex<Option<Busy>>);
+
+impl Due {
+    /// What the last ring made due, for the listener to hold while it does it. Nothing when nothing was rung.
+    pub(crate) fn take(&self) -> Option<Busy> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    }
+
+    fn set(&self, busy: Busy) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(busy);
+    }
+}
+
+/// The listeners of one ring that count what it causes ([`Due`]).
+#[derive(Default)]
+pub(crate) struct Dues(Mutex<Vec<Weak<Due>>>);
+
+impl Dues {
+    /// A listener's due, for as long as it is held.
+    pub(crate) fn listen(&self) -> Arc<Due> {
+        let due = Arc::new(Due::default());
+        let mut listeners = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        listeners.retain(|listener| listener.strong_count() > 0);
+        listeners.push(Arc::downgrade(&due));
+        due
+    }
+
+    /// Makes the ring's work due in every listener: called before the ring itself, so no listener wakes to it first.
+    pub(crate) fn ring(&self, work: &mail_core_common::background_work::BackgroundWork) {
+        let mut listeners = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        listeners.retain(|listener| listener.strong_count() > 0);
+        for listener in listeners.iter().filter_map(Weak::upgrade) {
+            listener.set(work.busy());
+        }
+    }
+}
+
 /// What tells that a core's work is done ([`Core::settling`]): its request guard, its SDK context and the accounts
 /// opened on it, held weakly. Kept apart from the core, so a test's fake can wait on every core it opened, the core
 /// process's too. A core closed has no more work to wait for: what its closing cut short is never waited on (the SDK's

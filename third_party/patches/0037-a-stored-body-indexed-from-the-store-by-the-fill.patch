@@ -1,0 +1,229 @@
+diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs
+index 5b101ff7..25dd42ef 100644
+--- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs
++++ b/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs
+@@ -139,9 +139,34 @@ pub async fn ephemeral_index_batch_skipping(
+             }
+             let skipped_before = total_skipped_missing_body;
+ 
+-            sync_missing_addresses_for_messages(user_ctx, session, subchunk).await?;
++            // A body the store already holds (the prefetch of new mail, a message opened) is indexed from the store by
++            // the search worker, queued with this sub-chunk's progress, and not fetched again (Cera's patch 0037).
++            let stored = stored_bodies(user_ctx.user_stash(), subchunk).await?;
++            for meta_msg in subchunk.iter().filter(|m| stored.contains_key(m.id.as_str())) {
++                advance_oldest(&mut batch_oldest_indexed, meta_msg.time, meta_msg.id.clone());
++            }
++            let stored_ids: Vec<u64> = stored.values().copied().collect();
++            let to_fetch: Vec<ApiMessageMetadata> =
++                subchunk.iter().filter(|m| !stored.contains_key(m.id.as_str())).cloned().collect();
++            if to_fetch.is_empty() {
++                let progress =
++                    IndexingBatchProgressWrite::from_batch_totals(subchunk.len(), stored_ids.len(), 0, mailbox_messages_total);
++                persist_batch_progress_only(
++                    user_ctx.user_stash(),
++                    search_service,
++                    &stored_ids,
++                    EphemeralPageCheckpointWrite::from_indexed_page(batch_oldest_indexed.clone()),
++                    progress,
++                )
++                .await?;
++                done.add(subchunk);
++                total_indexed += stored_ids.len();
++                continue;
++            }
+ 
+-            let message_ids: Vec<_> = subchunk.iter().map(|m| m.id.clone()).collect();
++            sync_missing_addresses_for_messages(user_ctx, session, &to_fetch).await?;
++
++            let message_ids: Vec<_> = to_fetch.iter().map(|m| m.id.clone()).collect();
+             if !HistoricPace::allows(pace, &cancel).await {
+                 return Err(EphemeralHistoricLoadError::Cancelled);
+             }
+@@ -166,7 +191,7 @@ pub async fn ephemeral_index_batch_skipping(
+             let mut subchunk_docs: Vec<(MessageId, String, MessageMetadata)> =
+                 Vec::with_capacity(subchunk.len());
+ 
+-            for meta_msg in subchunk {
++            for meta_msg in &to_fetch {
+                 if cancel.is_cancelled() {
+                     return Err(EphemeralHistoricLoadError::Cancelled);
+                 }
+@@ -261,15 +286,28 @@ pub async fn ephemeral_index_batch_skipping(
+ 
+             let skipped_here = total_skipped_missing_body - skipped_before;
+             if subchunk_docs.is_empty() {
+-                let progress = IndexingBatchProgressWrite::from_batch_totals(subchunk.len(), 0, skipped_here, mailbox_messages_total);
+-                persist_batch_progress_only(user_ctx.user_stash(), progress).await?;
++                let progress = IndexingBatchProgressWrite::from_batch_totals(
++                    subchunk.len(),
++                    stored_ids.len(),
++                    skipped_here,
++                    mailbox_messages_total,
++                );
++                persist_batch_progress_only(
++                    user_ctx.user_stash(),
++                    search_service,
++                    &stored_ids,
++                    EphemeralPageCheckpointWrite::from_indexed_page(batch_oldest_indexed.clone()),
++                    progress,
++                )
++                .await?;
+                 done.add(subchunk);
++                total_indexed += stored_ids.len();
+                 continue;
+             }
+ 
+             let indexed_ids: HashSet<MessageId> =
+                 subchunk_docs.iter().map(|(id, _, _)| id.clone()).collect();
+-            let indexed_api_messages: Vec<ApiMessageMetadata> = subchunk
++            let indexed_api_messages: Vec<ApiMessageMetadata> = to_fetch
+                 .iter()
+                 .filter(|m| indexed_ids.contains(&m.id))
+                 .cloned()
+@@ -299,7 +337,7 @@ pub async fn ephemeral_index_batch_skipping(
+                 .map_err(EphemeralHistoricLoadError::from_search_prepare)?;
+             let prepare_elapsed = index_start.elapsed();
+ 
+-            let indexed_this_subchunk = refs.len();
++            let indexed_this_subchunk = refs.len() + stored_ids.len();
+             let persist_start = Instant::now();
+             let progress = IndexingBatchProgressWrite::from_batch_totals(
+                 subchunk.len(),
+@@ -314,6 +352,7 @@ pub async fn ephemeral_index_batch_skipping(
+                 prepared,
+                 EphemeralPageCheckpointWrite::from_indexed_page(batch_oldest_indexed.clone()),
+                 metadata_to_save,
++                &stored_ids,
+                 Some(progress),
+             )
+             .await?;
+@@ -386,14 +425,28 @@ async fn prepare_indexed_messages_metadata(
+     Ok(metadata)
+ }
+ 
+-/// Persist cumulative batch progress in its own transaction (no indexed page).
++/// Persist cumulative batch progress in its own transaction (no indexed page), with the index intents of the
++/// sub-chunk's stored bodies and, when one of them moved it, the checkpoint (Cera's patch 0037).
+ async fn persist_batch_progress_only(
+     mail_stash: &Stash<UserDb>,
++    search_service: &mail_search::MailSearchService,
++    stored: &[u64],
++    checkpoint: EphemeralPageCheckpointWrite,
+     progress: IndexingBatchProgressWrite,
+ ) -> Result<(), EphemeralHistoricLoadError> {
+     mail_stash
+         .connection()
+         .write_tx::<_, (), EphemeralHistoricLoadError>(async |tx| {
++            if !stored.is_empty() {
++                search_service
++                    .queue_index_batch(stored, tx)
++                    .await
++                    .map_err(EphemeralHistoricLoadError::page_persist)?;
++                checkpoint
++                    .persist_in_write_tx(tx)
++                    .await
++                    .map_err(EphemeralHistoricLoadError::from_indexing_state)?;
++            }
+             progress
+                 .persist_in_write_tx(tx)
+                 .await
+@@ -402,6 +455,34 @@ async fn persist_batch_progress_only(
+         .await
+ }
+ 
++/// The messages of `messages` whose readable body the store holds, by remote ID, with their local IDs: what
++/// `RawMessageBody::store` queues for the index (Cera's patch 0037).
++async fn stored_bodies(
++    mail_stash: &Stash<UserDb>,
++    messages: &[ApiMessageMetadata],
++) -> Result<HashMap<String, u64>, EphemeralHistoricLoadError> {
++    if messages.is_empty() {
++        return Ok(HashMap::new());
++    }
++    let ids: Vec<String> = messages.iter().map(|message| message.id.to_string()).collect();
++    let stored = mail_stash
++        .connection()
++        .sync_query(move |conn| {
++            let placeholders = vec!["?"; ids.len()].join(",");
++            let mut statement = conn.prepare(&format!(
++                "SELECT m.remote_id, m.local_id FROM messages m
++                 JOIN raw_message_body b ON b.message_id = m.local_id
++                 WHERE b.decryption_error IS NULL AND length(b.body) > 0 AND m.remote_id IN ({placeholders})"
++            ))?;
++            let rows = statement.query_map(mail_stash::rusqlite::params_from_iter(&ids), |row| {
++                Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
++            })?;
++            Ok(rows.collect::<Result<HashMap<_, _>, _>>()?)
++        })
++        .await?;
++    Ok(stored)
++}
++
+ /// Advance the All Mail checkpoint (and optional batch progress) with no blobs: each sub-chunk now persists its own,
+ /// so only the tests use it.
+ #[cfg(test)]
+@@ -464,6 +545,7 @@ pub(crate) async fn persist_ephemeral_page(
+     prepared: PreparedIndexCommit,
+     checkpoint: EphemeralPageCheckpointWrite,
+     metadata: Vec<ApiMessageMetadata>,
++    stored: &[u64],
+     batch_progress: Option<IndexingBatchProgressWrite>,
+ ) -> Result<usize, EphemeralHistoricLoadError> {
+     let cleanup_needed = prepared.cleanup_needed;
+@@ -475,6 +557,10 @@ pub(crate) async fn persist_ephemeral_page(
+             save_blobs_in_write_tx(tx, save_operations)
+                 .await
+                 .map_err(EphemeralHistoricLoadError::page_persist)?;
++            search_service
++                .queue_index_batch(stored, tx)
++                .await
++                .map_err(EphemeralHistoricLoadError::page_persist)?;
+             checkpoint
+                 .persist_in_write_tx(tx)
+                 .await
+@@ -566,7 +652,12 @@ fn push_doc(
+             .join(","),
+     };
+ 
+-    let t = message.time;
++    advance_oldest(oldest_saved, message.time, remote_id.clone());
++    page_docs.push((remote_id, body, metadata));
++}
++
++/// Moves the batch's oldest indexed message to `(t, remote_id)` when that one is older.
++fn advance_oldest(oldest_saved: &mut Option<(u64, MessageId)>, t: u64, remote_id: MessageId) {
+     let replace = match oldest_saved {
+         None => true,
+         Some((ot, _)) if t < *ot => true,
+@@ -574,10 +665,8 @@ fn push_doc(
+         _ => false,
+     };
+     if replace {
+-        *oldest_saved = Some((t, remote_id.clone()));
++        *oldest_saved = Some((t, remote_id));
+     }
+-
+-    page_docs.push((remote_id, body, metadata));
+ }
+ 
+ /// A body of the batch's answer (an OpenPGP message in base64, binary) armored as the SDK reads and stores a body
+diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/integration_tests.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/integration_tests.rs
+index f44328d3..ffbf7709 100644
+--- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/integration_tests.rs
++++ b/project/mail/rust/mail/mail-historic-ephemeral-load/src/integration_tests.rs
+@@ -86,6 +86,7 @@ async fn persist_ephemeral_page_writes_blobs_and_checkpoint_atomically() {
+         prepared,
+         EphemeralPageCheckpointWrite::from_indexed_page(Some((1_700_000_100, anchor_id.clone()))),
+         Vec::new(),
++        &[],
+         None,
+     )
+     .await
+@@ -130,6 +131,7 @@ async fn persist_ephemeral_page_unchanged_leaves_prior_checkpoint() {
+         prepared,
+         EphemeralPageCheckpointWrite::Unchanged,
+         Vec::new(),
++        &[],
+         None,
+     )
+     .await

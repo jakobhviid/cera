@@ -1,0 +1,78 @@
+diff --git a/project/mail/rust/mail/mail-common/src/mailbox/decrypted_message.rs b/project/mail/rust/mail/mail-common/src/mailbox/decrypted_message.rs
+index 3a04c1bb..91f130ff 100644
+--- a/project/mail/rust/mail/mail-common/src/mailbox/decrypted_message.rs
++++ b/project/mail/rust/mail/mail-common/src/mailbox/decrypted_message.rs
+@@ -486,6 +486,38 @@ impl DecryptedMessageBody {
+         opts: TransformOpts,
+         ctx: &MailUserContext,
+         tether: &Tether,
++    ) -> BodyOutput {
++        let mut output = self
++            .transformed_without_tracker_pass(sender, opts, tether)
++            .await;
++
++        if let Some(message_id) = self.metadata.local_message_id {
++            let urls_clone = output.remote_urls.clone();
++            // We are not using that field outside of this function
++            let utm_stripped = std::mem::take(&mut output.utm_stripped);
++            ctx.spawn_ex(move |ctx_clone| async move {
++                let tracker_service = ctx_clone.get_service::<TrackerService>();
++                if let Err(e) = tracker_service
++                    .update(message_id, urls_clone, utm_stripped)
++                    .await
++                {
++                    tracing::error!("Could not update tracker information: {e}");
++                }
++            });
++        }
++
++        output
++    }
++
++    /// As [`Self::transformed`], without the tracker pass it starts: the caller runs it
++    /// ([`TrackerService::update`] with the output's `remote_urls` and `utm_stripped`), so
++    /// that two openings of one message at once run one pass, not two, and the caller can
++    /// tell when it is done (Cera, patch 0035).
++    pub async fn transformed_without_tracker_pass(
++        &self,
++        sender: &str,
++        opts: TransformOpts,
++        tether: &Tether,
+     ) -> BodyOutput {
+         let resolved = opts.resolve(tether).await;
+ 
+@@ -502,7 +534,7 @@ impl DecryptedMessageBody {
+             banners.push(MessageBanner::UnableToDecrypt);
+         }
+ 
+-        let mut output = transform_message_with_banners(
++        transform_message_with_banners(
+             sender,
+             // At this point in time we do not have a list of trusted senders.
+             // We also do not store that in the database as there is no syncing with the server.
+@@ -512,24 +544,7 @@ impl DecryptedMessageBody {
+             self.mime_type,
+             banners,
+             opts.highlight_query.as_deref(),
+-        );
+-
+-        if let Some(message_id) = self.metadata.local_message_id {
+-            let urls_clone = output.remote_urls.clone();
+-            // We are not using that field outside of this function
+-            let utm_stripped = std::mem::take(&mut output.utm_stripped);
+-            ctx.spawn_ex(move |ctx_clone| async move {
+-                let tracker_service = ctx_clone.get_service::<TrackerService>();
+-                if let Err(e) = tracker_service
+-                    .update(message_id, urls_clone, utm_stripped)
+-                    .await
+-                {
+-                    tracing::error!("Could not update tracker information: {e}");
+-                }
+-            });
+-        }
+-
+-        output
++        )
+     }
+ 
+     /// Checks if this mail contains an invitation and, if so, returns its

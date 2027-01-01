@@ -395,22 +395,37 @@ impl FakeProton {
 
     /// How many requests Proton has had once the work of every core opened on it is done ([`Self::watch`]): nothing on
     /// its way, nothing due, no action queued (`cera_core::settle`), with the event loops' clock held, so no poll comes
-    /// by the machine's pace. Exact at any load for the work the core counts. Then it waits for a quiet moment too, as
-    /// the counts before it did, for the work the core does not count yet (Cera's own tasks, the SDK's drafts): a count
-    /// is never lower than the quiet moment alone gave (ARCHITECTURE.md, "Counting requests").
+    /// by the machine's pace. Exact at any load: no quiet moment is waited for (ARCHITECTURE.md, "Counting requests").
+    ///
+    /// `CERA_SETTLE_LATE=1` looks for work the core does not count: after the count, it waits for a quiet moment and
+    /// prints what came after it (`cera-settle-late`, with the test's name). The count returned is the same.
     pub async fn settled_count(&self) -> usize {
-        let started = tokio::time::Instant::now();
         let settled = self.settled_exactly().await;
+        if std::env::var_os("CERA_SETTLE_LATE").is_some() {
+            let quiet = self.after_a_quiet_moment(settled).await;
+            if quiet > settled {
+                let test = std::thread::current().name().unwrap_or("?").to_owned();
+                eprintln!("cera-settle-late {test}: {:?}", self.requests_after(settled).await);
+            }
+        }
+        settled
+    }
+
+    /// As [`Self::settled_count`], then a quiet moment as well: only for the SDK drafts' key lookups and saves, which the
+    /// core does not count yet (ROADMAP.md, "Request tests: what is left"). A count is never lower than the quiet moment
+    /// gave. Every other count is exact and takes none.
+    pub async fn settled_after_a_quiet_moment(&self) -> usize {
+        let settled = self.settled_exactly().await;
+        self.after_a_quiet_moment(settled).await
+    }
+
+    async fn after_a_quiet_moment(&self, settled: usize) -> usize {
+        let started = tokio::time::Instant::now();
         let mut count = settled;
         loop {
             tokio::time::sleep(Duration::from_millis(400)).await;
             let now = self.settled_exactly().await;
             if now == count || started.elapsed() > Duration::from_secs(20) {
-                if now > settled {
-                    // Work the core does not count yet: said, so it can be counted and the quiet moment go.
-                    let test = std::thread::current().name().unwrap_or("?").to_owned();
-                    eprintln!("cera-settle-late {test}: {:?}", self.requests_after(settled).await);
-                }
                 return now;
             }
             count = now;

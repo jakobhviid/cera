@@ -1605,10 +1605,52 @@ pub(crate) async fn kept_calendars_holding(event: cera_core::calendar::EventFiel
         .with_priority(1)
         .mount(fake.server())
         .await;
+    // Proton's answer to a change from here on, as Proton gives it (`answers_sync_as_proton`).
+    answers_sync_as_proton(&fake, CALENDAR, created["Events"][0]["Event"]["SharedKeyPacket"].clone()).await;
     fake.settled_count().await;
     drop(account);
     drop(core);
     fake
+}
+
+/// Answers each change to `calendar`'s events as Proton does: each event made or changed as Proton now keeps it, so the
+/// store keeps it at once (an item with no event, a deletion, answered with its code alone). The fake's usual answer
+/// names the event alone, which makes the calendar's ranges fetched again at the next read (`keep_answers`), a read no
+/// count of a change is about. `key_packet` stands for an event's key packet where a change carries none.
+pub(crate) async fn answers_sync_as_proton(fake: &FakeProton, calendar: &str, key_packet: serde_json::Value) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let made = std::sync::atomic::AtomicUsize::new(0);
+    let id = calendar.to_owned();
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{calendar}/events/sync")))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: serde_json::Value = request.body_json().expect("JSON");
+            let responses: Vec<serde_json::Value> = body["Events"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    let Some(event) = item.get("Event").filter(|event| event.get("SharedEventContent").is_some()) else {
+                        return serde_json::json!({ "Index": index, "Response": { "Code": 1000 } });
+                    };
+                    let packet = event.get("SharedKeyPacket").filter(|packet| !packet.is_null()).unwrap_or(&key_packet);
+                    let mut kept = crate::calendar::kept_event(event, packet);
+                    kept["CalendarID"] = serde_json::json!(id);
+                    kept["ID"] = match item["ID"].as_str() {
+                        Some(id) => serde_json::json!(id),
+                        None => serde_json::json!(format!("made-{}", made.fetch_add(1, std::sync::atomic::Ordering::SeqCst))),
+                    };
+                    serde_json::json!({ "Index": index, "Response": { "Code": 1000, "Event": kept } })
+                })
+                .collect();
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1001, "Responses": responses }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
 }
 
 /// The Calendar app's views over the wire: the sidebar's calendars under the account, the week holding the event laid

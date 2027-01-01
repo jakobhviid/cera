@@ -142,6 +142,20 @@ paths = [
     "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs",
     "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs",
     "project/core/rust/core-event-loop/src/v6/poller.rs",
+    "project/mail/rust/core/core-common/src/context/user_context_map.rs",
+    "project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/privacy.rs"
+source = "sdk"
+how = "follows"
+# One tracker pass for each message however often it is opened at once (patch 0035): the body transformed without
+# its pass, and the tracker service's update, which checks the links through the image proxy. A pass spawned again
+# upstream, or the pass's inputs changed, runs it twice or loses what it found.
+paths = [
+    "project/mail/rust/mail/mail-common/src/mailbox/decrypted_message.rs",
+    "project/mail/rust/mail/mail-common/src/tracker_service.rs",
 ]
 
 [[uses]]

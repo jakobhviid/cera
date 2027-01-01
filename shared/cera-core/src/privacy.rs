@@ -2,13 +2,17 @@
 //! as the shield in a message's head shows them (DESIGN.md, "The conversation": the shield; Proton's web app's
 //! `PrivacyDropdown`).
 //!
-//! Nothing here asks Proton. The SDK's tracker service writes both to the store as a body opens
-//! (`DecryptedMessageBody::transformed`): the links it cleaned at once, and, while Block Email Trackers is on, which of
-//! the body's pictures are trackers, asked of Proton's image proxy once in three days per message. Cera reads what is
-//! stored, and watches the store for the rest to arrive.
+//! Reading asks Proton nothing. The SDK's tracker service writes both to the store as a body opens
+//! ([`OpenAccount::check_trackers`], the pass Cera runs for `bodies::open`): the links it cleaned at once, and, while
+//! Block Email Trackers is on, which of the body's pictures are trackers, asked of Proton's image proxy once in three
+//! days per message. Cera reads what is stored, and watches the store for the rest to arrive.
+
+use std::collections::{BTreeSet, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use mail_common::TrackerService;
 use mail_common::datatypes::{LocalMessageId, PrivacyInfo, PrivacyInfoStatus};
+use mail_html_transformer::utm::StrippedUTM;
 
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
@@ -162,7 +166,54 @@ impl PrivacyChanged {
     }
 }
 
+/// The tracker passes running, by message.
+#[derive(Default)]
+pub(crate) struct Passes(Mutex<HashSet<u64>>);
+
+impl Passes {
+    /// Whether a pass for message `id` may start: none runs for it.
+    fn start(&self, id: u64) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id)
+    }
+
+    fn end(&self, id: u64) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+    }
+}
+
+/// A pass's place among those running, given up however the pass ends.
+struct Running(Arc<Passes>, u64);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.end(self.1);
+    }
+}
+
 impl OpenAccount {
+    /// The SDK's tracker pass for message `id`, whose body just opened with the pictures at `urls` and the links
+    /// `cleaned` of tracking: the links written to the store, and, once in three days, each picture asked of Proton's
+    /// image proxy whether it is a tracker (`DryRun=1`). One pass at a time per message: an opening while one runs (the
+    /// light and dark bodies, a conversation shown twice at once) starts none, since the pass running writes what a
+    /// second would find; the SDK started one each time, asking about every picture again before the first had
+    /// written it checked (ARCHITECTURE.md, "Using the SDK"). Counted as the core's work until it has written
+    /// (`cera_core::settle`).
+    pub(crate) fn check_trackers(&self, id: u64, urls: HashSet<String>, cleaned: BTreeSet<StrippedUTM>) {
+        if !self.tracker_passes().start(id) {
+            return;
+        }
+        let running = Running(Arc::clone(self.tracker_passes()), id);
+        let busy = self.busy();
+        drop(self.context().spawn_ex(move |context| async move {
+            let _running = running;
+            let _busy = busy;
+            let service = context.get_service::<TrackerService>();
+            if let Err(error) = service.update(LocalMessageId::from(id), urls, cleaned).await {
+                tracing::error!(message = id, %error, "the tracker pass could not write what it found");
+            }
+        }));
+    }
+
     /// What the protection did to message `id`, from the store (no request).
     pub async fn privacy(&self, id: u64) -> Result<Privacy, MailError> {
         let service = self.context().get_service::<TrackerService>();
