@@ -198,6 +198,8 @@ maintainer says; each with where it is and how it shows):
 - a plain-text message's footer in Proton's desktop words, 'Sent with Proton Mail secure email.' with its link written out, in place of the SDK's 'Sent from Proton Mail.' (cera_core's footer, both platforms; who gets it stays Proton's; the maintainer, 2027-01-01, D-0092). Flatpak impact: none.
 - @mentions in a plain-text draft as clean names (Enter writes 'Anna Berg' with no '@' or link, the person added to To; the run known while the composer is open, for To's removal and Backspace), and hovering a mention in a plain or rich draft showing the person popover with the card, taking no focus (cera_core::mentions, GNOME now, the Mac with its composer; the maintainer, 2027-01-01, D-0093). Flatpak impact: none.
 - GNOME's event pane shows its 'Up next today' only while the sidebar's Up Next is off, so one Up Next shows at a time (cera_core's pane rows; the maintainer, 2027-01-01, D-0098). Flatpak impact: none. (With W21P4.)
+- a calendar hidden on this computer stays out of Up Next, GNOME's tray, the Mac's menu bar panel and Go To's next event (the core's one list; reminders and busy times unchanged; the maintainer, 2027-01-01, D-0099). Flatpak impact: none.
+- on the Mac VM with a Danish input source, see what System Settings and Safari use for Back and whether ⌘< switches windows (the key left of Z on an ISO keyboard); Settings' Back then uses Apple's own key there (cera_wire::keys::settings_back, docs/shortcuts.md section 7); and widen every_mac_key_is_reached_on_a_danish_mac_keyboard to every key the Mac binds in Swift outside the tables (the maintainer, 2027-01-01, D-0100). Flatpak impact: none.
 
 ### The found work's next waves (planned 2027-01-01)
 
