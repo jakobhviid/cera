@@ -132,11 +132,12 @@ impl<'store> Ranker<'store> {
     /// What shows before anything is typed: up to `limit` of `places`, those used most recently first, then the rest
     /// in the order given (a first run's: the unread, then the latest activity). Destructive entries never show here.
     pub fn initial(&self, places: &[Candidate], limit: usize) -> Vec<Hit> {
-        let mut shown: Vec<(&Candidate, Option<SystemTime>, usize)> = places
+        type Shown<'a> = (&'a Candidate, Option<(SystemTime, u64)>, usize);
+        let mut shown: Vec<Shown> = places
             .iter()
             .enumerate()
             .filter(|(_, candidate)| !candidate.entry.destructive)
-            .map(|(index, candidate)| (candidate, self.store.last_used(candidate.id()), index))
+            .map(|(index, candidate)| (candidate, self.store.last_used_at(candidate.id()), index))
             .collect();
         shown.sort_by(|left, right| match (left.1, right.1) {
             (Some(left_time), Some(right_time)) => right_time.cmp(&left_time).then(left.2.cmp(&right.2)),

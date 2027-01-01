@@ -33,6 +33,10 @@ struct Use {
     score: f64,
     /// Seconds since the epoch.
     last: u64,
+    /// Which use this was among all the store's, counted up with each: it tells apart two entries used in the same
+    /// second, so the later use is always the more recent. Files from before it read 0 for every entry.
+    #[serde(default)]
+    seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -76,6 +80,11 @@ impl Store {
         self.entries.get(id).map(|used| UNIX_EPOCH + Duration::from_secs(used.last))
     }
 
+    /// When `id` was last used and which use it was (see `Use::seq`): what orders two entries used in the same second.
+    pub fn last_used_at(&self, id: &str) -> Option<(SystemTime, u64)> {
+        self.entries.get(id).map(|used| (UNIX_EPOCH + Duration::from_secs(used.last), used.seq))
+    }
+
     /// The entry learned for a folded text: picked for it at least [`LEARNED_AFTER`] times, and more than any other.
     pub fn learned(&self, text: &str) -> Option<&str> {
         let picks = self.queries.get(&key(text))?;
@@ -89,7 +98,7 @@ impl Store {
     /// The entries used, most recent first.
     pub fn recent(&self) -> Vec<&str> {
         let mut used: Vec<(&String, &Use)> = self.entries.iter().collect();
-        used.sort_by(|left, right| right.1.last.cmp(&left.1.last).then(left.0.cmp(right.0)));
+        used.sort_by(|left, right| (right.1.last, right.1.seq).cmp(&(left.1.last, left.1.seq)).then(left.0.cmp(right.0)));
         used.into_iter().map(|(id, _)| id.as_str()).collect()
     }
 
@@ -97,7 +106,8 @@ impl Store {
     pub fn used(&mut self, id: &str, now: SystemTime) {
         let now = seconds(now);
         let score = self.entries.get(id).map_or(0.0, |used| decayed(*used, now)) + 1.0;
-        self.entries.insert(id.to_string(), Use { score, last: now });
+        let seq = self.entries.values().map(|used| used.seq).max().map_or(1, |latest| latest + 1);
+        self.entries.insert(id.to_string(), Use { score, last: now, seq });
         self.trim();
     }
 
@@ -286,6 +296,20 @@ mod tests {
 
     fn at(days: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(1_800_000_000 + days * 24 * 60 * 60)
+    }
+
+    #[test]
+    fn two_entries_used_in_one_second_keep_the_order_they_were_used_in() {
+        let mut store = Store::new();
+        let now = UNIX_EPOCH + Duration::from_secs(1_000);
+        for id in ["b", "a", "c"] {
+            store.used(id, now);
+        }
+        assert_eq!(store.recent(), ["c", "a", "b"], "the latest use first, not the name");
+        store.used("b", now);
+        assert_eq!(store.recent(), ["b", "c", "a"]);
+        let again = Store::from_json(&store.to_json()).expect("read back");
+        assert_eq!(again.recent(), ["b", "c", "a"], "kept in the file");
     }
 
     #[test]

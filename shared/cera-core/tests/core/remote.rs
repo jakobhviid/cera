@@ -927,7 +927,8 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     // What one app learns the others have: the core keeps it once.
     let (calendar, _) = app(&process, App::Calendar).await;
     let opened = go(&calendar, GoTo::Open { here: "calendar".into(), text: String::new() }).await;
-    assert_eq!(listed(&opened).0[..2], ["A", "Go to Contacts"], "used most, in another app");
+    // Go to Contacts was used after A's actions, so it heads the list: the one most lately used first, however close in time.
+    assert_eq!(listed(&opened).0[..2], ["Go to Contacts", "A"], "used most lately, in another app");
     let place = go(&calendar, GoTo::Enter { text: "inbox".into(), shown_for: String::new(), at: 0 }).await;
     assert_eq!(place, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Mail, route: Route::ShowPlace { key: "all:inbox".into() } }) });
 
