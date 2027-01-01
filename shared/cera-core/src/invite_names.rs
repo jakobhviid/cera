@@ -22,7 +22,7 @@ use jiff::{SignedDuration, Timestamp, Zoned};
 use crate::calendar::{CalendarKind, EventOccurrence};
 use crate::card_names::CardNames;
 use crate::core::OpenAccount;
-use crate::invitations::Person;
+use crate::invitations::{Answer, Person};
 use crate::mail::{MailError, canonical};
 
 /// What a calendar mail of Proton's is.
@@ -150,6 +150,10 @@ pub struct InviteName {
     pub all_day: bool,
     pub calendar_id: String,
     pub event_id: String,
+    /// For an answer: what the one who answered said, as the person's own copy of the event holds it now (the mail's
+    /// subject is Proton's and does not say); none while the store holds no answer of theirs yet, and then the words
+    /// say only that they answered.
+    pub answer: Option<Answer>,
 }
 
 /// The title as a notification or a row says it: never empty.
@@ -188,7 +192,12 @@ impl InviteName {
             Kind::Invitation => "Invitation",
             Kind::Update => "Updated",
             Kind::Cancellation => "Cancelled",
-            Kind::Answer => "Answer",
+            Kind::Answer => match self.answer {
+                Some(Answer::Yes) => "Accepted",
+                Some(Answer::Maybe) => "Maybe",
+                Some(Answer::No) => "Declined",
+                None => "Answer",
+            },
         };
         format!("{label} · {} · {}", self.when(now, clock), title_of(&self.title))
     }
@@ -210,7 +219,12 @@ impl InviteName {
             (Kind::Update, None) => format!("“{title}” was changed"),
             (Kind::Cancellation, Some(who)) => format!("{who} cancelled “{title}”"),
             (Kind::Cancellation, None) => format!("“{title}” was cancelled"),
-            (Kind::Answer, Some(who)) => format!("{who} answered “{title}”"),
+            (Kind::Answer, Some(who)) => match self.answer {
+                Some(Answer::Yes) => format!("{who} accepted “{title}”"),
+                Some(Answer::Maybe) => format!("{who} answered Maybe to “{title}”"),
+                Some(Answer::No) => format!("{who} declined “{title}”"),
+                None => format!("{who} answered “{title}”"),
+            },
             (Kind::Answer, None) => format!("An answer to “{title}”"),
         }
     }
@@ -255,15 +269,14 @@ fn named(subject: &Subject, event: &EventOccurrence, from: &[impl AsRef<str>], z
         When::Timed { start, .. } => (start.with_time_zone(zone.clone()), false),
         When::AllDay { first, .. } => (first.to_zoned(zone.clone()).ok()?, true),
     };
-    let who = match subject.kind {
-        Kind::Answer => event
-            .attendees
-            .iter()
-            .find(|attendee| from.iter().any(|address| canonical(address.as_ref()) == canonical(&attendee.person.email)))
-            .map(|attendee| attendee.person.clone()),
-        _ => event.organizer.clone(),
+    let (who, answer) = match subject.kind {
+        Kind::Answer => {
+            let attendee = event.attendees.iter().find(|attendee| from.iter().any(|address| canonical(address.as_ref()) == canonical(&attendee.person.email)));
+            (attendee.map(|attendee| attendee.person.clone()), attendee.and_then(|attendee| attendee.answer))
+        }
+        _ => (event.organizer.clone(), None),
     };
-    Some(InviteName { kind: subject.kind, title: event.summary.clone(), who, start, all_day, calendar_id: event.calendar_id.clone(), event_id: event.event_id.clone() })
+    Some(InviteName { kind: subject.kind, title: event.summary.clone(), who, start, all_day, calendar_id: event.calendar_id.clone(), event_id: event.event_id.clone(), answer })
 }
 
 /// How far either side of the time its subject gives an event is looked for: a zone's offset the subject got wrong
@@ -460,6 +473,7 @@ mod tests {
             all_day,
             calendar_id: "cal".into(),
             event_id: "ev".into(),
+            answer: None,
         }
     }
 
@@ -496,7 +510,18 @@ mod tests {
         assert_eq!(said(Kind::Invitation).notice_title(&names, "u"), "Jane Doe invited you to “Design sync”");
         assert_eq!(said(Kind::Update).notice_title(&names, "u"), "Jane Doe changed “Design sync”");
         assert_eq!(said(Kind::Cancellation).notice_title(&names, "u"), "Jane Doe cancelled “Design sync”");
-        assert_eq!(said(Kind::Answer).notice_title(&names, "u"), "Jane Doe answered “Design sync”");
+        assert_eq!(said(Kind::Answer).notice_title(&names, "u"), "Jane Doe answered “Design sync”", "an answer the store does not hold yet is only said to be one");
+        let mut answered = said(Kind::Answer);
+        for (answer, title, row) in [
+            (Answer::Yes, "Jane Doe accepted “Design sync”", "Accepted · Tomorrow 14:00 · Design sync"),
+            (Answer::Maybe, "Jane Doe answered Maybe to “Design sync”", "Maybe · Tomorrow 14:00 · Design sync"),
+            (Answer::No, "Jane Doe declined “Design sync”", "Declined · Tomorrow 14:00 · Design sync"),
+        ] {
+            answered.answer = Some(answer);
+            assert_eq!(answered.notice_title(&names, "u"), title);
+            assert_eq!(answered.row_subject(&now, &clock), row);
+        }
+        assert_eq!(said(Kind::Answer).row_subject(&now, &clock), "Answer · Tomorrow 14:00 · Design sync");
         assert_eq!(said(Kind::Invitation).row_subject(&now, &clock), "Invitation · Tomorrow 14:00 · Design sync");
         assert_eq!(said(Kind::Update).row_subject(&now, &clock), "Updated · Tomorrow 14:00 · Design sync");
         assert_eq!(said(Kind::Cancellation).row_subject(&now, &clock), "Cancelled · Tomorrow 14:00 · Design sync");

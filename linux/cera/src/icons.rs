@@ -39,6 +39,23 @@ const ICONS: &[(&str, &str)] = &[
     // Adwaita's `changes-allow-symbolic` (50.0): the open lock of a message that is signed and not encrypted (`lock`);
     // the closed lock is `channel-secure-symbolic`, as the person card's.
     ("cera-lock-open-symbolic", include_str!("../icons/cera-lock-open-symbolic.svg")),
+    // The meeting services' marks (`cera_calendar::links::MARKS`, drawn by `linux/packaging/icons/draw_meetings.py`): a
+    // monogram of each known service, a video camera for one Cera does not know; beside the service's name.
+    ("cera-meeting-proton-meet-symbolic", include_str!("../icons/cera-meeting-proton-meet-symbolic.svg")),
+    ("cera-meeting-zoom-symbolic", include_str!("../icons/cera-meeting-zoom-symbolic.svg")),
+    ("cera-meeting-google-meet-symbolic", include_str!("../icons/cera-meeting-google-meet-symbolic.svg")),
+    ("cera-meeting-teams-symbolic", include_str!("../icons/cera-meeting-teams-symbolic.svg")),
+    ("cera-meeting-slack-symbolic", include_str!("../icons/cera-meeting-slack-symbolic.svg")),
+    ("cera-meeting-webex-symbolic", include_str!("../icons/cera-meeting-webex-symbolic.svg")),
+    ("cera-meeting-jitsi-symbolic", include_str!("../icons/cera-meeting-jitsi-symbolic.svg")),
+    ("cera-meeting-whereby-symbolic", include_str!("../icons/cera-meeting-whereby-symbolic.svg")),
+    ("cera-meeting-goto-symbolic", include_str!("../icons/cera-meeting-goto-symbolic.svg")),
+    ("cera-meeting-skype-symbolic", include_str!("../icons/cera-meeting-skype-symbolic.svg")),
+    ("cera-meeting-zoho-symbolic", include_str!("../icons/cera-meeting-zoho-symbolic.svg")),
+    ("cera-meeting-bluejeans-symbolic", include_str!("../icons/cera-meeting-bluejeans-symbolic.svg")),
+    ("cera-meeting-chime-symbolic", include_str!("../icons/cera-meeting-chime-symbolic.svg")),
+    ("cera-meeting-ringcentral-symbolic", include_str!("../icons/cera-meeting-ringcentral-symbolic.svg")),
+    ("cera-meeting-video-symbolic", include_str!("../icons/cera-meeting-video-symbolic.svg")),
     // The tray's icon and its three states (`cera_core::tray::Badge`), under the app's icon name in every build: the
     // desktop's top bar looks them up by name, in the theme or in `tray_folder`.
     ("dev.hviid.Cera-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-symbolic.svg")),
@@ -203,5 +220,15 @@ mod tests {
         wanted.extend(["dev.hviid.Cera.txt".to_owned(), "someone-else.svg".to_owned()]);
         wanted.sort();
         assert_eq!(left, wanted);
+    }
+
+    /// Every mark the core names for a meeting service has its drawing, and a drawing is a mark the core names.
+    #[test]
+    fn every_meeting_mark_the_core_names_is_drawn() {
+        for mark in cera_calendar::links::MARKS {
+            assert!(ICONS.iter().any(|(name, svg)| *name == mark && svg.contains("<path")), "{mark}");
+        }
+        let drawn: Vec<&str> = ICONS.iter().map(|(name, _)| *name).filter(|name| name.starts_with("cera-meeting-")).collect();
+        assert_eq!(drawn.len(), cera_calendar::links::MARKS.len(), "{drawn:?}");
     }
 }

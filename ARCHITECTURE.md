@@ -1616,6 +1616,21 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   Proton told where it came from (`SourceCalendarID`, `SharedEventID`, `IsOrganizer: 0`); then deleted from the first
   as moved (`DeletionReason: 1`), two requests as the organiser's move. A cancelled copy goes with no question and no
   mail (`remove_cancelled_copy`).
+- **Mail's invitation card, from the store** (`OpenAccount::invitation_own_copy`, `invitation_card::card`): the card is
+  drawn first from what the message holds and then again with the person's own copy of the event (`listed_calendars`
+  and `own_copy`: what an update changed since the copy they last had, and the note Proton holds for them), read from
+  the store with no request, for GNOME and the Mac through the same `In`. **Reply with a Note** is one write, as the
+  Calendar window's is (`answer_invitation_noted`, through `answer_event_noted`; with no note the answer is the write
+  it always was); the card holds it for the Undo Send delay first. A row of the Invitations list says what it overlaps
+  (`OpenAccount::clashes_of`, the store of the row's own account: the same meeting in two accounts is not counted
+  once), and an invitation's notice and its list row in Mail name the answer from the attendee's answer in the store
+  (`invite_names`), renamed by the window a second after the calendar store changes; none of it asks Proton.
+- **Meeting links** (`cera_calendar::links`): a link is a meeting where it is the event's conference, a known service's
+  in the place or the notes (strict path forms for free text, looser host-based ones for a conference), or a place that
+  is only an explicit link. The service is named, the host for one Cera does not know ("Meeting on example.org"), never
+  the whole link; its mark is a symbolic icon Cera draws (`linux/packaging/icons/draw_meetings.py`), named by the core
+  (`links::MARKS`, tested against GNOME's table) and drawn by each platform. Only a known service's Join is prominent.
+  Proton's automatic Meet link is added by the same rule as before (`links::known_link`: a known service's link).
 - **Invitations waiting** (`OpenAccount::waiting_invitations`): the occurrences of the person's own calendars (shown
   or not) they are invited to and have not answered, not cancelled and not over, each event once, read from the store
   over whole days half a year ahead (`INVITATIONS_AHEAD_DAYS`; three of Proton's ranges per calendar the first time,
@@ -3766,7 +3781,9 @@ and drag and drop between the apps and out to others.
   `search-events`). The calendars' checks are the commands `calendar-show`, `calendar-hide`, `calendar-only`,
   `show-all-calendars` and `show-account-only`, through `calendar::shown` as GNOME's checks. Opening the window asks
   what GNOME's opening asks, its steps only for days not read, its checks and search nothing
-  (`the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread`).
+  (`the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread`
+  in `tests/core/requests.rs`, exact: 14 the first look, each request named, 16 for the weeks and months stopped on, 16
+  stepped back, none for the checks and the search).
   Flatpak: no change.
 - **Making and changing events** (10E; wire protocol 18; `remote::calendar_edit`, `cera_core::calendar_edits`,
   `cera_core::calendar_pane`). One message, `ToCore::Calendar { ask, request }`, answered by `FromCore::Calendar`:

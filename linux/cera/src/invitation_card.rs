@@ -12,12 +12,15 @@
 //! asks nothing of Proton for a message that is no invitation, else `apply_reply`), read once per opening of the
 //! conversation and kept for the body shown again.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
+use cera_calendar::invitee;
+use cera_calendar::pane::Answer as Said;
 use cera_calendar::recurrence::When as Times;
-use cera_core::calendar::{Shown, Telling};
+use cera_core::calendar::{OwnCopy, Shown, Telling};
 use cera_core::core::OpenAccount;
 use cera_core::invitation_card as words;
 use cera_core::invitations::{Answer, InMessage, Invitation, InvitationState, When};
@@ -102,25 +105,81 @@ fn clock(time: jiff::civil::Time) -> String {
     crate::calendar::clock_text(time)
 }
 
+/// What a card holds besides what it draws: the invitation as it stands, what the store says of the person's own copy
+/// (`OpenAccount::invitation_own_copy`: what an update changed, the note Proton holds), and the note's field.
+struct Card {
+    invitation: RefCell<Invitation>,
+    own: RefCell<OwnCopy>,
+    /// What was typed in Reply with a Note's field and not sent, kept for the next time it opens.
+    typed: RefCell<Option<String>>,
+    noting: Noting,
+}
+
+/// Reply with a Note's field while it is open: the card's answers choose the answer for Send rather than send it.
+#[derive(Default)]
+struct Noting {
+    open: Cell<bool>,
+    chosen: Cell<Option<Answer>>,
+    /// Says again whether Send may go, once the answer chosen changes.
+    heard: RefCell<Option<Rc<dyn Fn()>>>,
+}
+
+impl Noting {
+    /// The card's answers chose `answer`: kept for Send while the field is open (true), else sent as ever.
+    fn chose(&self, answer: Answer) -> bool {
+        if !self.open.get() {
+            return false;
+        }
+        self.chosen.set(Some(answer));
+        let heard = self.heard.borrow().clone();
+        if let Some(heard) = heard {
+            heard();
+        }
+        true
+    }
+}
+
+fn said(answer: Answer) -> Said {
+    match answer {
+        Answer::Yes => Said::Going,
+        Answer::Maybe => Said::Maybe,
+        Answer::No => Said::NotGoing,
+    }
+}
+
 /// The card for `invitation`.
 fn card(account: &Arc<OpenAccount>, invitation: Invitation) -> gtk::Widget {
     let frame = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(12).margin_end(12).margin_bottom(12).build();
     frame.add_css_class("card");
     frame.add_css_class("cera-invitation");
-    let held = Rc::new(std::cell::RefCell::new(invitation));
-    fill(account, &frame, &held);
+    let asking = invitation.clone();
+    let card = Rc::new(Card { invitation: RefCell::new(invitation), own: RefCell::default(), typed: RefCell::default(), noting: Noting::default() });
+    fill(account, &frame, &card);
+    // What an update changed and the note Proton holds, from the store (no request): drawn once read.
+    let reading = Arc::clone(account);
+    let (account, weak) = (Arc::clone(account), frame.downgrade());
+    tasks::run(async move { reading.invitation_own_copy(&asking).await }, move |own| {
+        let (Some(frame), Ok(own)) = (weak.upgrade(), own) else { return };
+        if own == OwnCopy::default() || *card.own.borrow() == own {
+            return;
+        }
+        card.own.replace(own);
+        if !card.noting.open.get() {
+            fill(&account, &frame, &card);
+        }
+    });
     frame.upcast()
 }
 
-/// Draws the card from what `held` says now.
-fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCell<Invitation>>) {
+/// Draws the card from what `card` says now.
+fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, card: &Rc<Card>) {
     // The card is drawn again from what it says now, which takes away the button the person pressed: the focus goes
     // back to the answer chosen (the events flow review, D10), as it would on a card that changed in place.
     let focused = has_focus(frame);
     while let Some(child) = frame.first_child() {
         frame.remove(&child);
     }
-    let invitation = held.borrow().clone();
+    let invitation = card.invitation.borrow().clone();
     let inner = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
     let title = words::title_of(&invitation);
     let head = gtk::Box::builder().spacing(8).build();
@@ -157,9 +216,17 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
     if let Some(why) = words::state_words(invitation.state) {
         inner.append(&gtk::Label::builder().label(why).xalign(0.0).wrap(true).css_classes(["caption"]).build());
     }
+    // What an update changed since the person last had the event, until they answer it (from the store).
+    let now = jiff::Zoned::now();
+    let own = card.own.borrow();
+    let here = words::In { zone: &zone, clock: &clock, names: crate::calendar::date_names(), now: &now, own: Some(&own) };
+    if let Some(changed) = words::changed_line(&own, &here).filter(|_| answerable || matches!(invitation.state, InvitationState::Unanswerable(_))) {
+        inner.append(&gtk::Label::builder().label(changed).xalign(0.0).wrap(true).css_classes(["caption", "accent"]).build());
+    }
     // The answers, then the buttons beside them where there is room and under them where there is not: three answers
     // and Show in Calendar in a row cut each one to "A…" in a Mail window of 1100 pixels.
     let buttons = adw::WrapBox::builder().child_spacing(8).line_spacing(6).margin_top(6).build();
+    let mut note_field = None;
     if answerable {
         let given = invitation.your_answer();
         inner.append(&dim(answer_words(given)));
@@ -169,76 +236,24 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
             group.add(adw::Toggle::builder().name(name_of(answer)).label(words).build());
         }
         group.set_active_name(given.map(name_of));
-        let (account, frame, held, title) = (Arc::clone(account), frame.clone(), Rc::clone(held), title.clone());
-        group.connect_active_name_notify(move |group| {
-            let Some(chosen) = group.active_name().and_then(|name| ANSWERS.iter().map(|(answer, _)| *answer).find(|answer| name_of(*answer) == name)) else { return };
-            if held.borrow().your_answer() == Some(chosen) {
-                return;
-            }
-            // Shown at once, waiting the account's Undo Send delay before it goes, with Undo (DESIGN.md, "Telling
-            // people, with Undo"); a second answer meanwhile takes the first one's place.
-            let mut answering = held.borrow().clone();
-            let given = answering.your_answer();
-            frame.add_css_class(ANSWERING);
-            let shown = match answering.calendar_event() {
-                Some((calendar_id, event_id)) => Shown::Answered { calendar_id, event_id, answer: chosen },
-                None => Shown::Nothing,
-            };
-            let (account, frame, held, title, organizer, group) = (Arc::clone(&account), frame.clone(), Rc::clone(&held), title.clone(), organizer.clone(), group.downgrade());
-            let holding = Arc::clone(&account);
-            tasks::run(async move { holding.hold(shown).await }, move |hold| {
-                let hold = match hold {
-                    Ok(hold) => hold,
-                    Err(problem) => {
-                        refused(&frame, &title, chosen, &problem);
-                        fill(&account, &frame, &held);
-                        answered_in_a_while(&frame);
-                        return;
-                    }
-                };
-                let said = cera_core::calendar::said_told(&cera_core::calendar::answered_words(chosen, &title), cera_core::calendar::told_in(std::slice::from_ref(&organizer), hold.seconds).as_deref());
-                // In front at once, never queued behind another toast while its wait runs out unseen.
-                let undo = adw::Toast::builder().title(&said).button_label("Undo").timeout(hold.seconds).priority(adw::ToastPriority::High).build();
-                {
-                    let (account, title, group, frame) = (Arc::clone(&account), title.clone(), group.clone(), frame.clone());
-                    undo.connect_button_clicked(move |_| {
-                        if account.undo_hold(hold.id) {
-                            toast(&cera_core::calendar::answer_taken_back(&title));
-                            answered_in_a_while(&frame);
-                            // The buttons back at the answer given before: the same as the card's, so nothing is sent.
-                            if let Some(group) = group.upgrade() {
-                                group.set_active_name(given.map(name_of));
-                            }
-                        }
-                    });
+        {
+            let (account, frame, card, title, organizer) = (Arc::clone(account), frame.clone(), Rc::clone(card), title.clone(), organizer.clone());
+            group.connect_active_name_notify(move |group| {
+                let Some(chosen) = group.active_name().and_then(|name| ANSWERS.iter().map(|(answer, _)| *answer).find(|answer| name_of(*answer) == name)) else { return };
+                // While Reply with a Note's field is open the answer is chosen for its Send, not sent.
+                if card.noting.chose(chosen) || card.invitation.borrow().your_answer() == Some(chosen) {
+                    return;
                 }
-                crate::application::toast_in_front_with(undo.clone());
-                let (sending, writing) = (Arc::clone(&account), Arc::clone(&account));
-                tasks::run(
-                    async move {
-                        let done = sending.after_hold(hold, async { writing.answer_invitation(&mut answering, chosen).await }).await;
-                        (answering, done)
-                    },
-                    move |(answered, done)| {
-                        // Gone or taken back: its "told in 10 s" no longer holds.
-                        undo.dismiss();
-                        match done {
-                            Ok(Telling::Sent(())) => {
-                                held.replace(answered);
-                            }
-                            Ok(Telling::Undone | Telling::Replaced) => return,
-                            Err(problem) => refused(&frame, &title, chosen, &problem),
-                        }
-                        fill(&account, &frame, &held);
-                        answered_in_a_while(&frame);
-                        if let Some(window) = crate::calendar::open_window() {
-                            window.read();
-                        }
-                    },
-                );
+                send(&account, &frame, &card, (&title, &organizer), chosen, None, group.downgrade());
             });
-        });
+        }
         buttons.append(&group);
+        // Reply with a Note, where the answer can go with one (the event is in the calendar).
+        if words::note_field(&invitation, Some(&card.own.borrow())).is_some() {
+            let (line, field) = note_line(account, frame, card, (&title, &organizer), &group);
+            buttons.append(&line);
+            note_field = Some(field);
+        }
     }
     let show = invitation.calendar_event().map(|(calendar_id, event_id)| {
         let show = gtk::Button::builder().label(words::SHOW_IN_CALENDAR).build();
@@ -254,6 +269,16 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
         buttons.append(show);
     }
     inner.append(&buttons);
+    if let Some(field) = note_field {
+        inner.append(&field);
+    }
+    // The note Proton holds for the answer given, as the event's pane says it.
+    if answerable
+        && let Some(mine) = words::note_field(&invitation, Some(&card.own.borrow())).map(|field| field.given).filter(|given| !given.is_empty())
+        && !card.noting.open.get()
+    {
+        inner.append(&dim(&invitee::note_said(&mine)));
+    }
     frame.append(&inner);
     frame.update_property(&[gtk::accessible::Property::Label(&words::card_spoken(&title, &when))]);
     if focused {
@@ -265,6 +290,203 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
             }
         });
     }
+}
+
+/// Reply with a Note: its button, which opens or closes the field, and the field (its entry, its count "12/128" and
+/// Send), hidden until the button is pressed. While it is open the card's answers choose the answer for Send rather
+/// than send it; Send goes when an answer is chosen and the note has words and differs from what Proton holds; leaving
+/// the field sends nothing and keeps what was typed for the next time it opens (DESIGN.md, "An invitation is yours").
+fn note_line(account: &Arc<OpenAccount>, frame: &gtk::Box, card: &Rc<Card>, (title, organizer): (&str, &str), group: &adw::ToggleGroup) -> (gtk::Widget, gtk::Widget) {
+    let invitation = card.invitation.borrow().clone();
+    let given = invitation.your_answer();
+    let given_note = words::note_field(&invitation, Some(&card.own.borrow())).map(|field| field.given).filter(|given| !given.is_empty());
+    let button = gtk::Button::builder().label(invitee::REPLY_WITH_NOTE).icon_name("mail-reply-sender-symbolic").css_classes(["flat"]).build();
+    button.set_child(Some(&{
+        let content = gtk::Box::builder().spacing(6).build();
+        content.append(&gtk::Image::from_icon_name("mail-reply-sender-symbolic"));
+        content.append(&gtk::Label::new(Some(invitee::REPLY_WITH_NOTE)));
+        content
+    }));
+    let start = card.typed.borrow().clone().or_else(|| given_note.clone()).unwrap_or_default();
+    let entry = gtk::Entry::builder().text(start.as_str()).placeholder_text(invitee::NOTE_PLACEHOLDER).max_length(invitee::NOTE_LONGEST as i32).hexpand(true).build();
+    entry.update_property(&[gtk::accessible::Property::Label(invitee::REPLY_WITH_NOTE)]);
+    let count = gtk::Label::builder().label(invitee::note_count(&start)).css_classes(["dimmed", "caption", "numeric"]).build();
+    let send_button = gtk::Button::builder().label(invitee::SEND_NOTE).css_classes(["suggested-action"]).valign(gtk::Align::Center).build();
+    let field = gtk::Box::builder().spacing(6).visible(card.noting.open.get()).build();
+    field.append(&entry);
+    field.append(&count);
+    field.append(&send_button);
+    let may_send: Rc<dyn Fn() -> bool> = {
+        let (entry, card, given_note) = (entry.downgrade(), Rc::clone(card), given_note.clone());
+        Rc::new(move || {
+            let Some(entry) = entry.upgrade() else { return false };
+            invitee::can_send_note(&entry.text(), card.noting.chosen.get().map(said), given.map(said), given_note.as_deref())
+        })
+    };
+    let heard: Rc<dyn Fn()> = {
+        let (send_button, count, entry, may_send) = (send_button.downgrade(), count.downgrade(), entry.downgrade(), Rc::clone(&may_send));
+        Rc::new(move || {
+            if let (Some(send), Some(count), Some(entry)) = (send_button.upgrade(), count.upgrade(), entry.upgrade()) {
+                count.set_label(&invitee::note_count(&entry.text()));
+                send.set_sensitive(may_send());
+            }
+        })
+    };
+    if card.noting.open.get() {
+        card.noting.heard.replace(Some(Rc::clone(&heard)));
+    }
+    heard();
+    {
+        let heard = Rc::clone(&heard);
+        entry.connect_changed(move |_| heard());
+    }
+    // Closing keeps what was typed and puts the answers back at the answer given.
+    let close: Rc<dyn Fn()> = {
+        let (card, field, entry, group) = (Rc::clone(card), field.downgrade(), entry.downgrade(), group.downgrade());
+        Rc::new(move || {
+            let (Some(field), Some(entry)) = (field.upgrade(), entry.upgrade()) else { return };
+            card.noting.open.set(false);
+            card.noting.heard.replace(None);
+            let typed = entry.text().to_string();
+            card.typed.replace(Some(typed).filter(|typed| !typed.trim().is_empty()));
+            field.set_visible(false);
+            if let Some(group) = group.upgrade() {
+                group.set_active_name(given.map(name_of));
+            }
+        })
+    };
+    {
+        let (card, field, entry, heard, close) = (Rc::clone(card), field.downgrade(), entry.downgrade(), Rc::clone(&heard), Rc::clone(&close));
+        button.connect_clicked(move |_| {
+            let (Some(field), Some(entry)) = (field.upgrade(), entry.upgrade()) else { return };
+            if card.noting.open.get() {
+                close();
+                return;
+            }
+            card.noting.open.set(true);
+            card.noting.chosen.set(given);
+            card.noting.heard.replace(Some(Rc::clone(&heard)));
+            field.set_visible(true);
+            heard();
+            entry.grab_focus();
+            // A note already written opens selected, so typing replaces it as it does in the web calendar.
+            if !entry.text().is_empty() {
+                entry.select_region(0, -1);
+            }
+        });
+    }
+    {
+        let key = gtk::EventControllerKey::new();
+        let close = Rc::clone(&close);
+        key.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape {
+                close();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        entry.add_controller(key);
+    }
+    let go: Rc<dyn Fn()> = {
+        let (account, frame, card, entry, may_send) = (Arc::clone(account), frame.clone(), Rc::clone(card), entry.downgrade(), Rc::clone(&may_send));
+        let (title, organizer, group) = (title.to_owned(), organizer.to_owned(), group.downgrade());
+        Rc::new(move || {
+            let (Some(entry), Some(answer)) = (entry.upgrade(), card.noting.chosen.get()) else { return };
+            if !may_send() {
+                return;
+            }
+            let note = entry.text().trim().to_owned();
+            card.noting.open.set(false);
+            card.noting.heard.replace(None);
+            card.typed.replace(None);
+            send(&account, &frame, &card, (&title, &organizer), answer, Some(note), group.clone());
+        })
+    };
+    {
+        let go = Rc::clone(&go);
+        send_button.connect_clicked(move |_| go());
+    }
+    entry.connect_activate(move |_| go());
+    (button.upcast(), field.upcast())
+}
+
+/// Sends the answer `chosen` (with `note`, Reply with a Note's words, where there is one): shown at once, waiting the
+/// account's Undo Send delay before it goes, with Undo (DESIGN.md, "Telling people, with Undo"); a second answer
+/// meanwhile takes the first one's place.
+fn send(account: &Arc<OpenAccount>, frame: &gtk::Box, card: &Rc<Card>, (title, organizer): (&str, &str), chosen: Answer, note: Option<String>, group: glib::WeakRef<adw::ToggleGroup>) {
+    let mut answering = card.invitation.borrow().clone();
+    let given = answering.your_answer();
+    frame.add_css_class(ANSWERING);
+    let shown = match answering.calendar_event() {
+        Some((calendar_id, event_id)) => Shown::Answered { calendar_id, event_id, answer: chosen },
+        None => Shown::Nothing,
+    };
+    let (account, frame, card, title, organizer) = (Arc::clone(account), frame.clone(), Rc::clone(card), title.to_owned(), organizer.to_owned());
+    let holding = Arc::clone(&account);
+    tasks::run(async move { holding.hold(shown).await }, move |hold| {
+        let hold = match hold {
+            Ok(hold) => hold,
+            Err(problem) => {
+                refused(&frame, &title, chosen, &problem);
+                fill(&account, &frame, &card);
+                answered_in_a_while(&frame);
+                return;
+            }
+        };
+        let answered = cera_core::calendar::answered_words(chosen, &title);
+        let answered = if note.is_some() { invitee::with_note(&answered) } else { answered };
+        let said = cera_core::calendar::said_told(&answered, cera_core::calendar::told_in(std::slice::from_ref(&organizer), hold.seconds).as_deref());
+        // In front at once, never queued behind another toast while its wait runs out unseen.
+        let undo = adw::Toast::builder().title(&said).button_label("Undo").timeout(hold.seconds).priority(adw::ToastPriority::High).build();
+        {
+            let (account, title, group, frame) = (Arc::clone(&account), title.clone(), group.clone(), frame.clone());
+            undo.connect_button_clicked(move |_| {
+                if account.undo_hold(hold.id) {
+                    toast(&cera_core::calendar::answer_taken_back(&title));
+                    answered_in_a_while(&frame);
+                    // The buttons back at the answer given before: the same as the card's, so nothing is sent.
+                    if let Some(group) = group.upgrade() {
+                        group.set_active_name(given.map(name_of));
+                    }
+                }
+            });
+        }
+        crate::application::toast_in_front_with(undo.clone());
+        let (sending, writing) = (Arc::clone(&account), Arc::clone(&account));
+        let sent_note = note.clone();
+        tasks::run(
+            async move {
+                let done = sending.after_hold(hold, async { writing.answer_invitation_noted(&mut answering, chosen, note).await }).await;
+                (answering, done)
+            },
+            move |(answered, done)| {
+                // Gone or taken back: its "told in 10 s" no longer holds.
+                undo.dismiss();
+                match done {
+                    Ok(Telling::Sent(())) => {
+                        // Answered as it is now: what the organiser's last update changed has been seen, and the
+                        // note sent is the one Proton holds.
+                        let email = answered.you.and_then(|you| answered.attendees.get(you)).map(|you| you.person.email.to_lowercase());
+                        {
+                            let mut own = card.own.borrow_mut();
+                            own.changed = None;
+                            if let (Some(email), Some(note)) = (email, sent_note.as_deref().map(str::trim).filter(|note| !note.is_empty())) {
+                                own.notes.insert(email, note.to_owned());
+                            }
+                        }
+                        card.invitation.replace(answered);
+                    }
+                    Ok(Telling::Undone | Telling::Replaced) => return,
+                    Err(problem) => refused(&frame, &title, chosen, &problem),
+                }
+                fill(&account, &frame, &card);
+                answered_in_a_while(&frame);
+                if let Some(window) = crate::calendar::open_window() {
+                    window.read();
+                }
+            },
+        );
+    });
 }
 
 /// Says Proton did not take the answer `chosen`, in a toast with Try Again (as the Calendar window's answers have it),
@@ -332,8 +554,9 @@ fn meet_line(link: &str, when: &When) -> gtk::Widget {
     };
     let said = cera_calendar::links::meeting_line(link, times, &jiff::Zoned::now());
     let row = gtk::Box::builder().spacing(8).build();
-    row.append(&gtk::Image::from_icon_name("camera-video-symbolic"));
-    row.append(&gtk::Label::builder().label(said.service).xalign(0.0).css_classes(["dimmed"]).build());
+    // The service's small mark beside its name, never instead of it (`cera_calendar::links::MARKS`).
+    row.append(&gtk::Image::from_icon_name(said.mark));
+    row.append(&gtk::Label::builder().label(&said.service).xalign(0.0).css_classes(["dimmed"]).build());
     let join = gtk::Button::builder().label(&said.join).valign(gtk::Align::Center).build();
     if said.prominent {
         join.add_css_class("suggested-action");

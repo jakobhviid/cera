@@ -316,6 +316,44 @@ impl OpenAccount {
         Ok(event.map(Invitation::from))
     }
 
+    /// What the person's own copy of the invitation's event says beyond the invitation (what the organiser's last
+    /// update changed and not yet answered, the notes given with answers, `own_copy`), for its card in Mail: read
+    /// from the store and the calendar's kept keys, **asking Proton nothing**; empty for an invitation not in a
+    /// calendar the store has listed.
+    pub async fn invitation_own_copy(&self, invitation: &Invitation) -> Result<crate::calendar::OwnCopy, MailError> {
+        let Some((calendar_id, event_id)) = invitation.calendar_event() else { return Ok(Default::default()) };
+        let Some(calendar) = self.listed_calendars().await?.and_then(|list| list.into_iter().find(|calendar| calendar.id == calendar_id)) else {
+            return Ok(Default::default());
+        };
+        self.own_copy(&calendar, &event_id).await
+    }
+
+    /// [`Self::answer_invitation`] with a note to every participant (DESIGN.md, "The event's card": Reply with a Note),
+    /// sent with the answer in the one request the answer is (`answer_event_noted`); the invitation is brought up to
+    /// date with the answer. A note goes even with the answer the person gave already.
+    pub async fn answer_invitation_noted(&self, invitation: &mut Invitation, answer: Answer, note: Option<String>) -> Result<(), MailError> {
+        let Some(note) = note.map(|note| note.trim().to_owned()).filter(|note| !note.is_empty()) else {
+            return self.answer_invitation(invitation, answer).await;
+        };
+        if let InvitationState::Cancelled { .. } = invitation.state {
+            return Err(MailError::Invitation("The organiser cancelled this event"));
+        }
+        let Some((calendar_id, event_id)) = invitation.calendar_event() else {
+            return Err(MailError::Invitation("The event is not in your calendar"));
+        };
+        let Some(calendar) = self.listed_calendars().await?.and_then(|list| list.into_iter().find(|calendar| calendar.id == calendar_id)) else {
+            return Err(MailError::Invitation("The event's calendar is not known yet"));
+        };
+        self.answer_event_noted(&calendar, &event_id, answer, Some(note)).await?;
+        if let Some(attendee) = invitation.you.and_then(|you| invitation.attendees.get_mut(you)) {
+            attendee.answer = Some(answer);
+        }
+        if let Some(message) = invitation.message {
+            self.messages_read_for_calendar().put(message, InMessage::Invitation(Box::new(invitation.clone())));
+        }
+        Ok(())
+    }
+
     /// The message that brought the invitation to the event `event_id` in `calendar_id`: Show Invitation in Mail.
     /// Looked for in the mail on this computer, newest first, among the messages from `organizer` (when known) whose
     /// subject is one of Proton's for an invitation or an update, each read as an invitation until one is for the

@@ -1692,3 +1692,162 @@ async fn a_read_receipt_asked_for_goes_with_the_drafts_next_save_and_is_read_bac
     let last = sent.last().expect("a save").body_json::<serde_json::Value>().expect("JSON");
     assert_eq!((&last["Message"]["Flags"], &last["Message"]["DraftFlags"]), (&json!(0), &json!(0)));
 }
+
+/// The Calendar app's first look over the wire, two calendars (the sidebar's list and settings, the week shown and the
+/// mini month's six weeks), opened in two apps: what the fake Proton has had of it, each request, and no more than
+/// GNOME's window asks for the same through the core's own calls.
+const CALENDAR_APP_FIRST_LOOK: usize = 14;
+/// Stepping quickly through twelve weeks, then through six months (each step a view of its own, the one before
+/// closed, as the Mac's toolbar makes them, sent back to back): the days stopped on (each step reads its period and
+/// mini month), each calendar's four kinds of event once for each run, as GNOME's window is held to, never the days
+/// passed.
+const CALENDAR_APP_STEPPED: usize = 16;
+/// Stepped back over them: the days it stops on that the first run passed (a step's read is cut short once the next
+/// comes, `calendar::while_wanted`): the first month and the first week, 8 requests each (each calendar's four kinds
+/// of event for two calendars), since a period stepped back to shows its events, never an empty period.
+const CALENDAR_APP_STEPPED_BACK: usize = 16;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread() {
+    use cera_wire::calendar::{CalendarView, MonthRoom};
+    use cera_wire::hello::App;
+    use cera_wire::messages::Command;
+    use cera_wire::views::{Rows, View};
+    use jiff::ToSpan as _;
+    let zone = jiff::tz::TimeZone::system();
+    let today = jiff::Timestamp::now().to_zoned(zone.clone()).date();
+    // GNOME's look through the core's own calls: the list, the settings, the mini month around today.
+    let own = {
+        let fake = crate::calendar::calendar().await;
+        crate::guard::two_calendars_listed(&fake).await;
+        let (_core, account) = fake.sign_in().await;
+        let before = fake.settled_exactly().await;
+        let calendars = account.calendars().await.expect("the list");
+        account.calendar_settings().await.expect("the settings");
+        let week_start = account.week_start().await.unwrap_or(jiff::civil::Weekday::Monday);
+        let mini = cera_calendar::view::mini_month(today, week_start);
+        let from = mini.first.to_zoned(zone.clone()).expect("the first day");
+        let to = mini.last().tomorrow().expect("a day").to_zoned(zone.clone()).expect("the day after");
+        account.period(&calendars, &from, &to).await.expect("the first read");
+        fake.settled_exactly().await - before
+    };
+
+    // The one event is today's, so Search Events finds it among the days the store holds on any day the test runs.
+    let fake = crate::remote::kept_calendars_holding(crate::calendar::fields_on("Lab review", today, 10, 11)).await;
+    let process = crate::remote::process(&fake).await;
+    let started = fake.settled_exactly().await;
+    let period = |view: CalendarView, date: jiff::civil::Date| View::CalendarPeriod { view, date: date.to_string(), mini: date.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
+    let read = |rows: &Rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "head" && !row.states.iter().any(|state| state == "loading")));
+    let look = || async {
+        let mut apps = Vec::new();
+        for _ in 0..2 {
+            let (app, _) = crate::remote::app(&process, App::Calendar).await;
+            let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
+            crate::remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().filter(|row| row.kind == "calendar").count() == 2)).await;
+            let mut week = app.open(period(CalendarView::Week, today)).await.expect("open");
+            crate::remote::until(&mut week, read).await;
+            apps.push((app, sidebar, week));
+        }
+        apps
+    };
+    let apps = look().await;
+    let looked = fake.settled_exactly().await;
+    drop(apps);
+    let apps = look().await;
+    let again = fake.settled_exactly().await - looked;
+    eprintln!("GNOME's first look through the core's calls: {own} requests");
+    assert_eq!(looked - started, CALENDAR_APP_FIRST_LOOK, "the first look: {:#?}", fake.requests_after(started).await);
+    assert_eq!(again, 0, "the look again: {:#?}", fake.requests_after(looked).await);
+    assert!(looked - started <= own, "the Calendar app asked {} times, GNOME's look {own}", looked - started);
+
+    // Steps: each a view of its own, the one before closed once the next is open, as a held key makes them. They are
+    // sent back to back, so the core's settle is the only clock: a pause of the test's own on a loaded machine would
+    // be a slow step, which rightly asks for its days. Each run starts from a period already read, shown read first,
+    // as the person looks at one and then holds the key: the first step after a pause asks at once (`Steps::settle`),
+    // so a run started cold would ask for the period it first passes, or not, as its read and the next step race.
+    let (app, _, _) = &apps[0];
+    let walk = |view: CalendarView, from: jiff::civil::Date, dates: Vec<jiff::civil::Date>| async move {
+        let mut open = app.open(period(view, from)).await.expect("open");
+        crate::remote::until(&mut open, read).await;
+        for date in dates {
+            let next = app.open(period(view, date)).await.expect("open");
+            drop(std::mem::replace(&mut open, next));
+        }
+        crate::remote::until(&mut open, read).await;
+    };
+    // Away from today, so the count is the same on any day: from the first of the month after next (whose six weeks
+    // share no day with the first look's mini month), twelve weeks; then six months from two months past the last
+    // week's (whose six weeks share none with it). Each period stopped on is then six weeks the store lacks whole: one
+    // part a calendar, its four kinds, 8 requests for the two calendars.
+    let anchor = today.first_of_month().checked_add(2.months()).expect("two months on");
+    let weeks: Vec<_> = (0..12).map(|at| anchor.checked_add((7 * at).days()).expect("a week on")).collect();
+    let months: Vec<_> = (4..=9).map(|at| anchor.checked_add(at.months()).expect("a month on")).collect();
+    let (last_week, last_month) = (*weeks.last().expect("a week"), *months.last().expect("a month"));
+    let before = fake.settled_exactly().await;
+    // From today's week (the first look's), and then from the last week's month (its mini month's six weeks).
+    walk(CalendarView::Week, today, weeks.clone()).await;
+    walk(CalendarView::Month, last_week, months.clone()).await;
+    let stepped = fake.settled_exactly().await;
+    assert_eq!(stepped - before, CALENDAR_APP_STEPPED, "stepping: {:#?}", fake.requests_after(before).await);
+    // Back over the same, from the period each run stopped on: the days stopped on are kept, the days passed are not
+    // asked for.
+    walk(CalendarView::Month, last_month, months.into_iter().rev().skip(1).collect()).await;
+    walk(CalendarView::Week, last_week, weeks.into_iter().rev().skip(1).collect()).await;
+    let back = fake.settled_exactly().await - stepped;
+    // Exactly the two periods stopped on that the first run passed, read for real: fewer is a period stepped back to
+    // shown empty as if read (a read cut short taken for complete), more is a period passed asked for.
+    assert_eq!(back, CALENDAR_APP_STEPPED_BACK, "stepped back over: {:#?}", fake.requests_after(stepped).await);
+
+    // The sidebar's checks, kept on this computer: hiding a calendar asks nothing, showing it again reads the days the
+    // store has. Search Events reads the store alone.
+    let before = fake.settled_exactly().await;
+    let mut apps = apps;
+    let (app, sidebar, mut week) = apps.remove(0);
+    drop(apps);
+    for name in ["calendar-hide", "calendar-show"] {
+        let command = Command { name: name.into(), rows: vec![format!("{}/cal2", mail_common::test_utils::message_body::TEST_USER_ID)], ..Command::default() };
+        app.command(command).await.expect("answered");
+        crate::remote::until(&mut week, read).await;
+    }
+    let mut found = app.open(View::CalendarSearch { find: "lab".into() }).await.expect("open");
+    crate::remote::until(&mut found, |rows| matches!(rows, Rows::CalendarSearch(rows) if rows.iter().any(|row| row.kind == "event"))).await;
+    // The windows closed, so the core's work is done once it has done what they asked (a view open waits to be read).
+    drop((found, week, sidebar, app));
+    let checked = fake.settled_exactly().await - before;
+    assert_eq!(checked, 0, "the sidebar's checks and the search: {:#?}", fake.requests_after(before).await);
+    process.quit();
+}
+
+/// What an invitation overlaps, as the Invitations list's rows and Mail's card say it (`OpenAccount::clashes_of`): read
+/// from the store's day alone, asking Proton nothing the first time or again, once the period is read.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_invitation_overlaps_is_read_from_the_store_and_asks_nothing() {
+    let zone = jiff::tz::TimeZone::system();
+    let today = jiff::Timestamp::now().to_zoned(zone.clone()).date();
+    use crate::calendar::{CALENDAR, kept, sent};
+    let fake = crate::calendar::calendar().await;
+    crate::guard::two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in_counted().await;
+    account.create_event(CALENDAR, &crate::calendar::fields_on("Lab review", today, 10, 11)).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let event = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [event], "More": 0 })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let calendars = account.calendars().await.expect("the list");
+    let from = today.to_zoned(zone.clone()).expect("the day");
+    let to = today.tomorrow().expect("a day").to_zoned(zone).expect("the day after");
+    let found = account.period(&calendars, &from, &to).await.expect("the day read");
+    let occurrence = found.iter().find(|found| found.summary == "Lab review").expect("the event").clone();
+    let mut again = Again::new(&fake);
+    again
+        .flow("an invitation's overlaps read", 0, 0, || async {
+            // The event's own time holds only itself: nothing else overlaps it.
+            assert!(account.clashes_of(&occurrence).await.expect("the overlaps").is_empty());
+        })
+        .await;
+    again.checked();
+}

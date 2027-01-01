@@ -40,15 +40,16 @@ pub fn card_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Opti
     if occurrence.cancelled {
         return None;
     }
-    let icon = Icon::Named("camera-video-symbolic", "Meeting");
     match &occurrence.link {
         Some(link) => {
-            let line = Line::new(icon, cera_calendar::links::service_name(link), None, Does::Reads);
+            // The service's small mark beside its name, never instead of it (`cera_calendar::links::MARKS`).
+            let service = cera_calendar::links::service(link);
+            let line = Line::new(Icon::Named(service.mark, "Meeting"), &service.name, None, Does::Reads);
             show_link(window, item, &line, link, organizing && occurrence.conference);
             Some(line)
         }
         None if organizing && !occurrence.cancelled => {
-            let line = Line::new(icon, "Add Proton Meet Link", None, Does::Acts);
+            let line = Line::new(Icon::Named(cera_calendar::links::GENERIC_MARK, "Meeting"), "Add Proton Meet Link", None, Does::Acts);
             line.set_hint(true);
             let (window, item) = (window.clone(), item.clone());
             line.on_press(move |line| add_from_card(&window, &item, line));

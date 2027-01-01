@@ -186,9 +186,14 @@ pub fn reminder_body(reminder: &DueReminder, now: Timestamp, zone: &TimeZone) ->
     } else {
         starts_in(reminder.starts_at, now)
     };
-    match reminder.location.as_deref().map(str::trim).filter(|place| !place.is_empty()) {
-        Some(place) => format!("{when} · {place}"),
-        None => when,
+    // A place that is only the meeting's link (which may carry its password) is never said: the meeting is named by its
+    // service instead ("In 10 minutes · Zoom Meeting"), as the event's card names it.
+    let link = reminder.link.as_deref();
+    let place = reminder.location.as_deref().and_then(|place| cera_calendar::links::place_shown(place, link));
+    match (place, link) {
+        (Some(place), _) => format!("{when} · {place}"),
+        (None, Some(link)) if reminder.location.as_deref().is_some_and(|place| !place.trim().is_empty()) => format!("{when} · {}", cera_calendar::links::service_name(link)),
+        _ => when,
     }
 }
 
@@ -653,6 +658,15 @@ mod tests {
         let zone = TimeZone::UTC;
         assert_eq!(reminder_body(&reminder("a", 10, 20), at(10), &zone), "In 10 minutes · Room 4");
         assert_eq!(reminder_body(&DueReminder { location: None, ..reminder("a", 10, 20) }, at(20), &zone), "Now");
+        // A place that is only the meeting's link, which may carry its password, is never said: the service is.
+        let link = "https://us02web.zoom.us/j/81234567890?pwd=secret";
+        let online = DueReminder { location: Some(link.to_owned()), link: Some(link.to_owned()), ..reminder("a", 10, 20) };
+        assert_eq!(reminder_body(&online, at(10), &zone), "In 10 minutes · Zoom Meeting");
+        let unknown = "https://talk.acme.example/call/abc?password=secret";
+        let online = DueReminder { location: Some(unknown.to_owned()), link: Some(unknown.to_owned()), ..reminder("a", 10, 20) };
+        assert_eq!(reminder_body(&online, at(10), &zone), "In 10 minutes · Meeting on talk.acme.example");
+        let with_room = DueReminder { link: Some(link.to_owned()), ..reminder("a", 10, 20) };
+        assert_eq!(reminder_body(&with_room, at(10), &zone), "In 10 minutes · Room 4", "a room with a link in the notes");
         assert_eq!(starts_in(at(1), at(0)), "In 1 minute");
         assert_eq!(starts_in(at(60), at(0)), "In 1 hour");
         assert_eq!(starts_in(at(90), at(0)), "In 1 hour 30 minutes");

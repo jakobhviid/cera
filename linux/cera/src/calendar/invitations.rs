@@ -115,6 +115,9 @@ fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk:
     texts.append(&under);
     // Changed since the person last had it: what changed, from the store (`invitee::changed_line`).
     texts.append(&super::invitee::changed_caption(window, item));
+    // What it overlaps among the person's own events, from the store (`OpenAccount::clashes_of`, no request), where
+    // something does.
+    texts.append(&overlap_caption(window, item));
     let buttons = gtk::Box::builder().spacing(6).build();
     let linked = gtk::Box::builder().css_classes(["linked"]).build();
     let row = gtk::ListBoxRow::builder().activatable(true).build();
@@ -157,4 +160,20 @@ fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk:
     let spoken = cera_core::calendar_invitations::spoken(&title_of(item), &time, &from);
     row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
     row
+}
+
+/// A row's caption naming the events its invitation overlaps ("Overlaps “Standup” and “Lunch”"), hidden until the store
+/// says some do.
+fn overlap_caption(window: &CalendarWindow, item: &Item) -> gtk::Label {
+    let label = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).css_classes(["caption", "warning"]).build();
+    let Some(open) = super::edit::account(window, &item.user_id) else { return label };
+    let (occurrence, weak) = (item.occurrence.clone(), label.downgrade());
+    tasks::run(async move { open.clashes_of(&occurrence).await }, move |found| {
+        let (Some(label), Ok(titles)) = (weak.upgrade(), found) else { return };
+        if let Some(words) = cera_core::calendar_invitations::overlaps_line(&titles) {
+            label.set_label(&words);
+            label.set_visible(true);
+        }
+    });
+    label
 }

@@ -544,20 +544,16 @@ pub fn zone_page(when: &When, changed: Rc<dyn Fn(When)>) -> gtk::Widget {
     end_row.set_visible(apart);
     let ask_end = adw::ButtonRow::builder().title(words::SET_END_TIME_ZONE).build();
     ask_end.set_visible(!apart);
+    // The times moved by the core's one rule (`cera_core::calendar_edits::zone_moved`), which the Mac's Time Zone uses too:
+    // a start chosen while both ends share a zone moves the end with it, an end chosen is its own.
     {
         let (now, changed, end_row) = (Rc::clone(&now), Rc::clone(&changed), end_row.clone());
         start_row.connect_chosen(move |picked| {
-            let Ok(zone) = jiff::tz::TimeZone::get(picked) else { return };
-            let When::Timed { start, end } = now.borrow().clone() else { return };
-            let together = !end_row.is_visible();
-            let again = |at: &jiff::Zoned, from: &jiff::tz::TimeZone| at.with_time_zone(from.clone()).datetime().to_zoned(zone.clone());
-            let start_zone = start.time_zone().clone();
-            let moved = match (again(&start, &start_zone), if together { again(&end, &start_zone) } else { Ok(end.clone()) }) {
-                (Ok(start), Ok(end)) => When::Timed { start, end },
-                _ => return,
-            };
-            if together {
-                end_row.set_zone(picked);
+            let Some(moved) = cera_core::calendar_edits::zone_moved(&now.borrow(), Some(picked), None) else { return };
+            if let When::Timed { end, .. } = &moved
+                && let Some(zone) = end.time_zone().iana_name()
+            {
+                end_row.set_zone(cera_calendar::zones::proton_zone(zone));
             }
             now.replace(moved.clone());
             changed(moved);
@@ -566,10 +562,7 @@ pub fn zone_page(when: &When, changed: Rc<dyn Fn(When)>) -> gtk::Widget {
     {
         let (now, changed) = (Rc::clone(&now), Rc::clone(&changed));
         end_row.connect_chosen(move |picked| {
-            let Ok(zone) = jiff::tz::TimeZone::get(picked) else { return };
-            let when = now.borrow().clone();
-            let When::Timed { end, .. } = &when else { return };
-            let moved = cera_calendar::editing::end_in_zone(&when, &end.time_zone().clone(), &zone);
+            let Some(moved) = cera_core::calendar_edits::zone_moved(&now.borrow(), None, Some(picked)) else { return };
             now.replace(moved.clone());
             changed(moved);
         });

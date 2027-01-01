@@ -160,6 +160,7 @@ mod tests {
             all_day: false,
             calendar_id: "cal".into(),
             event_id: event.into(),
+            answer: None,
         }
     }
 

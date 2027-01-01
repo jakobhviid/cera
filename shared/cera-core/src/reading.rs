@@ -57,6 +57,14 @@ pub fn print_head(subject: &str, from_name: &str, from: &str, to: &str, when: &s
     )
 }
 
+/// A printed message's page: `head` ([`print_head`]) above `body` opened light, in black on white (`color-scheme: light`,
+/// text `#000`, page `#fff`), whatever the window's style is: a body with no colour of its own (no background, and text
+/// the transformer set none for) comes on paper as black text and never as the dark style's light text (Package V, 15).
+/// One page for both platforms' Print.
+pub fn print_page(head: &str, body: &str) -> String {
+    format!("<div style=\"color-scheme:light;color:#000;background:#fff\">{head}{body}</div>")
+}
+
 /// What a screen reader hears on a message's head: who it is from, its subject where it has one, and when.
 pub fn head_words(name: &str, subject: &str, when: &str) -> String {
     if subject.trim().is_empty() { format!("From {name}, {when}") } else { format!("From {name}, {subject}, {when}") }
@@ -411,6 +419,13 @@ mod tests {
     }
 
     use super::*;
+
+    /// A printed page is black on white whatever the window's style, with the head above the body.
+    #[test]
+    fn a_printed_page_is_black_on_white_in_the_light_scheme() {
+        let page = print_page("<div>head</div>", "<p>body</p>");
+        assert_eq!(page, "<div style=\"color-scheme:light;color:#000;background:#fff\"><div>head</div><p>body</p></div>");
+    }
 
     #[test]
     fn a_printed_date_names_the_weekday_and_the_year() {

@@ -1028,12 +1028,10 @@ fn point_at_middle(window: &CalendarWindow, popover: &gtk::Popover) {
 /// the width of the placeholder it points at: all of it beside it, or only its left part where no side has room for
 /// the `needs` of the card, which then lies over the rest (Day's placeholder spans the grid).
 fn beside(left: f64, right: f64, width: f64, needs: f64) -> (gtk::PositionType, f64) {
-    /// The least of the placeholder left showing beside the card that lies over it.
-    const SHOWING: f64 = 48.0;
     match super::popover::side(left, right, needs) {
         gtk::PositionType::Bottom => {
             let showing = width - (needs - right.max(0.0));
-            if showing >= SHOWING { (gtk::PositionType::Right, showing) } else { (gtk::PositionType::Bottom, width) }
+            if showing >= super::popover::SHOWING { (gtk::PositionType::Right, showing) } else { (gtk::PositionType::Bottom, width) }
         }
         side => (side, width),
     }

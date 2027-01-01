@@ -33,4 +33,14 @@ impl OpenAccount {
         found.sort_by_key(|(_, found)| found.occurrence.moment);
         Ok(any.then_some(found))
     }
+
+    /// The titles of the person's own events that overlap the timed `occurrence` (the Invitations list's rows say
+    /// "Overlaps “Standup”"), from the store alone as [`Self::kept_day`] reads it: the occurrence's own event, cancelled
+    /// ones and ones the person declined are not counted, all-day ones are not, and none where the store has not that time.
+    pub async fn clashes_of(&self, occurrence: &EventOccurrence) -> Result<Vec<String>, MailError> {
+        let cera_calendar::recurrence::When::Timed { start, end } = &occurrence.occurrence.when else { return Ok(Vec::new()) };
+        let Some(day) = self.kept_day(start, end).await? else { return Ok(Vec::new()) };
+        let others = crate::invitation_card::others_of(day, Some(&occurrence.event_id));
+        Ok(crate::invitation_card::overlapping((start.timestamp().as_second(), end.timestamp().as_second()), &others))
+    }
 }

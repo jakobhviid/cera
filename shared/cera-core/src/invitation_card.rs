@@ -6,7 +6,7 @@
 //! (`OpenAccount::in_message`) and the store's own day.
 
 use cera_calendar::recurrence::When as Times;
-use cera_wire::calendar::PaneAct;
+use cera_wire::calendar::{NoteField, PaneAct};
 use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, StripBlock};
 use cera_wire::messages::Route;
 use jiff::civil::Time;
@@ -262,11 +262,42 @@ pub fn strip(shown: (i64, i64), span: (i64, i64), others: &[Other], ends: (&Zone
 
 // The card ----------------------------------------------------------------------------------------------------------
 
-/// What a card is made in: the person's zone and clock, and the time now (for the meeting's "starts in 5 min").
+/// What a card is made in: the person's zone and clock, the names of the days and months as the platform writes them
+/// (for what an update changed), and the time now (for the meeting's "starts in 5 min").
 pub struct In<'a> {
     pub zone: &'a TimeZone,
     pub clock: &'a dyn Fn(Time) -> String,
+    pub names: &'a cera_calendar::view::DateNames,
     pub now: &'a Zoned,
+    /// The person's own copy of the event as the store holds it, where it has one (`OpenAccount::invitation_own_copy`).
+    pub own: Option<&'a crate::calendar::OwnCopy>,
+}
+
+/// What an update changed, in the card's line ("Changed: Moved to 13:00 (was 10:00)"), from the person's own copy as the
+/// store holds it (`OpenAccount::invitation_own_copy`); none where nothing they would see changed.
+pub fn changed_line(own: &crate::calendar::OwnCopy, here: &In) -> Option<String> {
+    let (was, now) = own.changed.as_ref()?;
+    let today = here.now.with_time_zone(here.zone.clone()).date();
+    let words = cera_calendar::invitee::changed_words(was, now, here.zone, today, here.clock, here.names)?;
+    Some(crate::calendar_invitations::changed_line(&words))
+}
+
+/// Reply with a Note's field under the answers: its words, and the note Proton holds for the person (`own`'s, by their
+/// address). None where the card offers no answers or the event is not in a calendar (the note goes with the answer
+/// written into the event).
+pub fn note_field(invitation: &Invitation, own: Option<&crate::calendar::OwnCopy>) -> Option<NoteField> {
+    if !answerable(invitation) || invitation.calendar_event().is_none() {
+        return None;
+    }
+    let you = invitation.you.and_then(|you| invitation.attendees.get(you))?;
+    let given = own.and_then(|own| own.notes.get(&you.person.email.to_lowercase())).cloned().unwrap_or_default();
+    Some(NoteField {
+        title: cera_calendar::invitee::REPLY_WITH_NOTE.into(),
+        placeholder: cera_calendar::invitee::NOTE_PLACEHOLDER.into(),
+        limit: u32::try_from(cera_calendar::invitee::NOTE_LONGEST).unwrap_or(128),
+        send: cera_calendar::invitee::SEND_NOTE.into(),
+        given,
+    })
 }
 
 /// What stands apart from the invitation on a card as it is drawn now.
@@ -294,7 +325,7 @@ pub fn meet_line(invitation: &Invitation, now: &Zoned) -> Option<MeetLine> {
         When::Days { .. } => None,
     };
     let said = cera_calendar::links::meeting_line(&link, times, now);
-    Some(MeetLine { service: said.service.to_string(), join: said.join, prominent: said.prominent, soon: said.when, href: link })
+    Some(MeetLine { service: said.service, join: said.join, mark: said.mark.to_owned(), prominent: said.prominent, soon: said.when, href: link })
 }
 
 /// Where Show in Calendar goes, for an event in the person's calendar.
@@ -332,9 +363,11 @@ pub fn card(message: u64, user_id: &str, invitation: &Invitation, organiser: &st
         calendar: invitation.calendar.as_ref().map(|calendar| in_calendar(&calendar.name)),
         calendar_colour: invitation.calendar.as_ref().map(|calendar| calendar.colour.clone()),
         state: state_words(invitation.state).map(str::to_owned),
+        changed: here.own.and_then(|own| changed_line(own, here)).filter(|_| answered || matches!(invitation.state, InvitationState::Unanswerable(_))),
         given: answered.then(|| answer_words(given).to_owned()),
         answers_label: if answered { YOUR_ANSWER.to_owned() } else { String::new() },
         answers: if answered { answers(given) } else { Vec::new() },
+        note: note_field(invitation, here.own),
         remove: (cancelled_in_calendar && !drawn.removed).then(|| PaneAct { act: ACT_REMOVE.into(), title: REMOVE_FROM_CALENDAR.into(), served: true, ..PaneAct::default() }),
         remove_tip: (cancelled_in_calendar && !drawn.removed).then(|| REMOVE_TIP.to_owned()),
         removed: drawn.removed.then(|| REMOVED_LINE.to_owned()),

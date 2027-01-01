@@ -647,7 +647,7 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
             }
         }
         ReadingRequest::Invitation { afresh, .. } => invitation_read(inner, &state, &open, message, afresh).await,
-        ReadingRequest::InvitationAnswer { answer, .. } => Box::pin(invitation_answered(inner, conversation, &state, &open, message, &answer)).await,
+        ReadingRequest::InvitationAnswer { answer, note, .. } => Box::pin(invitation_answered(inner, conversation, &state, &open, message, &answer, note)).await,
         ReadingRequest::InvitationSettle { hold, .. } => Box::pin(invitation_settled(inner, conversation, &state, &open, message, hold)).await,
         ReadingRequest::InvitationUndo { hold, .. } => invitation_undone(&open, message, hold).await,
         ReadingRequest::InvitationRemove { .. } => invitation_removed(inner, &state, &open, message).await,
@@ -689,7 +689,11 @@ async fn invitation_card_of(inner: &Inner, state: &State, open: &Arc<OpenAccount
     let names = state.names.clone().unwrap_or_default();
     let organiser = invitation_card::organiser_named(&names, &state.user, &invitation.organizer);
     let strip = strip_of(open, invitation, &zone, &clock).await;
-    invitation_card::card(message, &state.user, invitation, &organiser, strip, &invitation_card::In { zone: &zone, clock: &clock, now: &now }, drawn)
+    // What an update changed and the note Proton holds: from the store, asking nothing.
+    let own = open.invitation_own_copy(invitation).await.ok();
+    // The Mac's days and months are the defaults' (English); the platform's own names come with FM2.
+    let date_names = cera_calendar::view::DateNames::default();
+    invitation_card::card(message, &state.user, invitation, &organiser, strip, &invitation_card::In { zone: &zone, clock: &clock, names: &date_names, now: &now, own: own.as_ref() }, drawn)
 }
 
 /// The strip of the person's own day around a timed invitation: read from the store alone, none where the store has not
@@ -733,7 +737,7 @@ async fn invitation_read(inner: &Inner, state: &State, open: &Arc<OpenAccount>, 
 /// An answer given on the card: shown at once and held for the account's Undo Send delay, as GNOME's card holds it
 /// (`OpenAccount::hold`), then sent through the SDK's RSVP answer (`answer_invitation`, which asks nothing of Proton for
 /// an answer given already) in a task of its own; [`invitation_settled`] says how it ended.
-async fn invitation_answered(inner: &Inner, conversation: &Conversation, state: &State, open: &Arc<OpenAccount>, message: u64, act: &str) -> (ReadingAnswer, Vec<u8>) {
+async fn invitation_answered(inner: &Inner, conversation: &Conversation, state: &State, open: &Arc<OpenAccount>, message: u64, act: &str, note: Option<String>) -> (ReadingAnswer, Vec<u8>) {
     let refused = |words: String, retry: bool| (ReadingAnswer::Refused { words, retry }, Vec::new());
     let Some(chosen) = crate::calendar_pane::answer_of(act) else { return refused("That is not an answer".to_owned(), false) };
     let invitation = match invitation_kept(open, message).await {
@@ -744,7 +748,8 @@ async fn invitation_answered(inner: &Inner, conversation: &Conversation, state: 
         return refused(invitation_card::NOTHING_TO_ANSWER.to_owned(), false);
     }
     let title = invitation_card::title_of(&invitation);
-    if invitation.your_answer() == Some(chosen) {
+    let note = note.map(|note| note.trim().to_owned()).filter(|note| !note.is_empty());
+    if invitation.your_answer() == Some(chosen) && note.is_none() {
         // Chosen again: nothing to hold or send.
         let card = invitation_card_of(inner, state, open, message, &invitation, Drawn::default()).await;
         return (ReadingAnswer::Invitation { card: Some(card), line: None }, Vec::new());
@@ -759,13 +764,15 @@ async fn invitation_answered(inner: &Inner, conversation: &Conversation, state: 
     };
     let names = state.names.clone().unwrap_or_default();
     let organiser = invitation_card::organiser_named(&names, &state.user, &invitation.organizer);
-    let said = crate::calendar::said_told(&crate::calendar::answered_words(chosen, &title), crate::calendar::told_in(std::slice::from_ref(&organiser), hold.seconds).as_deref());
+    let answered = crate::calendar::answered_words(chosen, &title);
+    let answered = if note.is_some() { cera_calendar::invitee::with_note(&answered) } else { answered };
+    let said = crate::calendar::said_told(&answered, crate::calendar::told_in(std::slice::from_ref(&organiser), hold.seconds).as_deref());
     let (sender, ended) = oneshot::channel();
     locked(&conversation.settling).insert(hold.id, ended);
     let (sending, writing) = (Arc::clone(open), Arc::clone(open));
     let mut answering = invitation.clone();
     tokio::spawn(async move {
-        let done = Box::pin(sending.after_hold(hold, async { writing.answer_invitation(&mut answering, chosen).await })).await;
+        let done = Box::pin(sending.after_hold(hold, async { writing.answer_invitation_noted(&mut answering, chosen, note).await })).await;
         let _ = sender.send(Ended { invitation: answering, done });
     });
     // Shown as chosen meanwhile.

@@ -90,9 +90,15 @@ pub fn note_field(given: Option<&str>) -> NoteField {
     }
 }
 
+/// What a row says of the events it overlaps, "Overlaps “Standup” and “Lunch”", from the titles
+/// (`OpenAccount::clashes_of`); none where there are none.
+pub fn overlaps_line(titles: &[String]) -> Option<String> {
+    crate::invitation_card::overlap_words(titles)
+}
+
 /// One invitation's row: `organiser` as its lines name them, `changed` what an update changed since the person last
-/// answered (in words), `key` the occurrence's key the answers name.
-pub fn row(item: &Item, key: String, organiser: Option<&str>, changed: Option<String>, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> InvitationRow {
+/// answered (in words), `overlaps` what it overlaps ([`overlaps_line`]), `key` the occurrence's key the answers name.
+pub fn row(item: &Item, key: String, organiser: Option<&str>, changed: Option<String>, overlaps: Option<String>, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> InvitationRow {
     let occurrence = &item.occurrence;
     let title = if occurrence.summary.trim().is_empty() { crate::calendar::UNNAMED.to_owned() } else { occurrence.summary.trim().to_owned() };
     let when = when_line(&occurrence.occurrence.when, zone, clock);
@@ -109,6 +115,7 @@ pub fn row(item: &Item, key: String, organiser: Option<&str>, changed: Option<St
         when,
         from,
         changed: changed.map(|words| changed_line(&words)),
+        overlaps,
         date: found::first_day(&occurrence.occurrence.when, zone).to_string(),
         answers,
         acts: vec![PaneAct { act: "show-invitation".into(), title: SHOW_IN_MAIL.into(), served: true, ..PaneAct::default() }],

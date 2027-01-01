@@ -56,7 +56,9 @@ pub(super) async fn invitations(inner: &Arc<Inner>) -> CalendarAnswer {
         });
         let copy = open.own_copy(&item.calendar, &item.occurrence.event_id).await.ok();
         let changed = copy.as_ref().and_then(|copy| copy.changed.as_ref()).and_then(|(was, now)| cera_calendar::invitee::changed_words(was, now, &zone, today, &clock, &inner.serving.names));
-        rows.push(words::row(item, item.key(&zone), organiser.as_deref(), changed, &zone, &clock));
+        // What it overlaps among the person's own events, from the store (no request).
+        let overlaps = open.clashes_of(&item.occurrence).await.ok().and_then(|titles| words::overlaps_line(&titles));
+        rows.push(words::row(item, item.key(&zone), organiser.as_deref(), changed, overlaps, &zone, &clock));
     }
     CalendarAnswer::Invitations { invitations: Invitations { title: words::TITLE.into(), empty: words::NONE_WAITING.into(), rows } }
 }

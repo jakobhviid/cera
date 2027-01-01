@@ -586,6 +586,7 @@ mod tests {
             all_day: false,
             calendar_id: "c".into(),
             event_id: "e".into(),
+            answer: None,
         };
         let subject = "Invitation for an event starting on Monday, December 28th, 2026 at 10:00 AM (GMT+01:00)";
         let named = message("u1", (7, "m", 3), ("jane@example.com", "Jane Doe"), subject, Some(&invite), &words(&names, Some("Work")));

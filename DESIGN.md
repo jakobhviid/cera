@@ -1148,7 +1148,8 @@ address.
   expires asks first, "Save a Copy? A saved copy will not expire." (Cancel the default), and its files are fetched, once
   each, as Forward as Attachment's are. **Print…** (Ctrl+P) prints the message through the print dialog (the portal in a
   Flatpak) with its subject, From, To and date above the body, on a page of its own made as bodies are (no script, no
-  network), from the body the store holds, opened light as paper is (never the window's colours), whether or not its
+  network), from the body the store holds, opened light as paper is (never the window's colours: the page's own
+  `color-scheme:light`, black on white, whatever the window's style, `cera_core::reading::print_page`, also the Mac's Print), whether or not its
   card has been scrolled to; the page is let go when the print is done or cancelled. Dragging a message's head out gives its `.eml`, written when the receiving app asks, as a card's file is,
   and not for a message that expires. Not yet: the plain-text form of that drag.
 - **A message's own actions** (maintainer's report, 2026-12-29; Proton's web app offers them on each message of a
@@ -2252,7 +2253,8 @@ dragging mail in.
   the card's lines in the card's order, with the groups the card leaves out: Title, the answer, When, **Time Zone**
   ("Time Zone · Copenhagen", or "Copenhagen to Tokyo" for a flight; a sub-page with Time Zone, or Start Time Zone and
   End Time Zone, each a row of the time zone picker, and Set End Time Zone; a zone chosen keeps the clock, 19:00
-  there as it was 19:00 here, for the start and the end alike), **Repeat** (the named choices in place, below; Custom…
+  there as it was 19:00 here, for the start and the end alike: the core's `calendar_edits::zone_moved`, which GNOME's
+  page calls for each end, an end left where it was when only the other is chosen; built 2027-01-01), **Repeat** (the named choices in place, below; Custom…
   a sub-page with Done; one occurrence of a series changed alone says "One event of every weekday, 5 times"), the
   meeting, the place, the calendar, **People** (below), **Reminders** (a row per reminder in words, pressed to choose
   its time and its kind, Notification or Email, with a trash to remove it; Add Reminder; "From the calendar" while the
@@ -2336,6 +2338,20 @@ dragging mail in.
   one from 10 minutes before until the end (maintainer, 2026-12-30), and from then in the notification and the tray. Ctrl+J and Go To's "Join “Standup”" join the event selected where it has a
   link, else the soonest shown whose Join is on offer now; with neither, a toast says there is no meeting to join
   (built on GNOME, 2026-12-28).
+  **Every service is known by name and drawn beside it** (built on GNOME, 2027-01-01; `cera_calendar::links::service`):
+  Proton Meet, Zoom, Google Meet, Teams, Slack, Webex (its `meet`, `join`, `j.php` and personal-room forms), Jitsi,
+  Whereby, GoTo Meeting, Skype, Zoho Meeting, BlueJeans, Chime and RingCentral, in a line "Zoom Meeting" with Join
+  "Join Zoom Meeting" and the service's small mark before its name: a one-colour symbol drawn for Cera (a letter in a
+  rounded square, `linux/packaging/icons/draw_meetings.py`), never instead of the name, and never a service's or
+  Proton's logo as Cera's own branding (the mark only identifies the service where its link is, as AGENTS.md allows).
+  **A link to a service Cera does not know** is a meeting where Proton's calendar makes it one (the event's conference
+  link) or where the place is only an explicit link: it is named "Meeting on example.org", the host and never the whole
+  link, with a generic camera mark and a plain Join Meeting, never the prominent one (decided by the agent, 2027-01-01:
+  Proton's web calendar, Outlook and Google Calendar give Join only to services they know, so one that Cera cannot
+  vouch for is never pushed at the person; a link in the notes that no service owns stays a plain link). A place that
+  is only the meeting link is not shown, and a reminder's notification says the service in its place. The tray says
+  "Join Proton Meet" in words only: the shell draws its menu and cannot see Cera's marks. Each service's link forms
+  are tested in `cera_calendar::links`.
 - **Proton Meet links,** made as the web calendar makes them (maintainer, 2026-12-27: "it is nothing new, so port
   it"). Add Proton Meet Link, the meeting's line in the card and the pane of an event the person organises with none,
   makes the meeting at once, as the person asked for it (with the change itself, once its wait is over where
@@ -2448,7 +2464,10 @@ dragging mail in.
   wide and made of the event line, as the event's own card is. It goes to the placeholder's right, else its left,
   where that side has room for the card whole; where neither has, as in Day, where the placeholder spans the grid, it
   lies over the placeholder's right part, pointing at its left, whose title still shows (a card placed where it does
-  not fit is closed by GTK as it opens, and in Day none showed, 2026-12-31); under 600sp it is a bottom sheet inside the window, as
+  not fit is closed by GTK as it opens, and in Day none showed, 2026-12-31; **the event's own card is placed the same
+  way** (built 2027-01-01): beside the event, else below it or above it where that side holds the card's height, and where
+  none has room, as in Day at 800 pixels with an event in the middle of the hours, over the event's right part pointing at its left, the event's
+  title showing; `calendar/popover.rs`, `placed`); under 600sp it is a bottom sheet inside the window, as
   the event's card is, never a popover pointing off it (2026-12-30). A time chosen in another week, or one let go
   when an event was selected, is no time a new event begins at (the next whole hour, or 9:00 of a day shown, instead),
   and a new event added takes the focus in the grid, never a day's header. Its **title reads a sentence**, in English or Danish
@@ -2547,6 +2566,12 @@ dragging mail in.
 **Invitations.** One list of those waiting (title, time, organiser, the calendar it goes to) with Accept, Maybe,
 Decline and Show Invitation in Mail; answering removes it. The same three are in the event's popover, the
 invitation card in Mail and the notification. Answering one from outside Proton asks which calendar once per account.
+- **Overlaps and names in the Invitations list (built on GNOME, 2027-01-01):** a row says what its invitation overlaps
+  among the person's own events under its time, in red ("Overlaps “Standup” and “Lunch”"), read from the store of the
+  row's own account and nothing asked (`OpenAccount::clashes_of`, the row's `overlaps` on the wire for the Mac). **An
+  answer's notice and its row in Mail's list name the answer** ("Jane Doe accepted “Lunch”", "answered Maybe to",
+  "declined"; a row's subject "Accepted: Lunch"), from the attendee's answer in the calendar store, and a row shown is
+  named again, a second after the store changes, where the store now names what Proton's subject only hinted at.
 - **Built on GNOME (2026-12-27):** an invitation not answered is hatched and outlined in its calendar's colour; one
   declined is hidden, or with Preferences' Show Declined Events (Cera's own, off: Proton's web calendar keeps no such
   setting) shown faded and struck through. **The Invitations row** under the mini month shows while any wait, with
@@ -3149,7 +3174,11 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    answer from the card waits its turn behind the calendar's other changes, as one from the Calendar window does
    (2026-12-29). An answer Proton refuses once its wait is over puts the card back as it was and says so in a toast
    with **Try Again**, as the Calendar window's answers do ("“Lunch” is as it was: Proton did not take it (…)"),
-   which chooses the answer once more on the card, with the same wait and Undo (built 2026-12-31). **On the Mac** (10G3)
+   which chooses the answer once more on the card, with the same wait and Undo (built 2026-12-31). **What an update changed and Reply with a Note are on GNOME's card too** (built 2027-01-01): the changed line under the
+   answers (`invitation_card::changed_line`, from the store's copy the person last had; nothing asked), and "Reply with
+   a Note" opening its field with the count "12/128" and Send, the answers choosing the answer for Send while it is
+   open, the answer and note sent together after the account's Undo Send delay as one write (`answer_invitation_noted`;
+   none for an answer with no note, which is the write it was), and the note Proton holds shown as "Note: …". **On the Mac** (10G3)
    the same card sits above the body in Cera Mail's conversation, every word the core's (`cera_core::invitation_card`,
    which GNOME's card reads too): the title, the time in the person's zone with how it repeats, the organiser's time
    where it differs, the strip of the day drawn as a bar of the hours with the events in their calendars' colours, those

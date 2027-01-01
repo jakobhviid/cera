@@ -177,7 +177,7 @@ pub(super) async fn answer(
                     let now = jiff::Zoned::now();
                     let when = reading::print_when(row.time, &now, &*inner.serving.clock);
                     let head = reading::print_head(&row.subject, &row.from_name, &row.from, &row.to, &when);
-                    let page = format!("<div style=\"color:#000;background:#fff\">{head}{}</div>", opened.html);
+                    let page = reading::print_page(&head, &opened.html);
                     (ReadingAnswer::Print { title: row.subject }, page.into_bytes())
                 }
                 Err(error) => {

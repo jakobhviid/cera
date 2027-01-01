@@ -153,7 +153,14 @@ pub enum ReadingRequest {
     Invitation { view: ViewId, message: u64, afresh: bool },
     /// Answers the invitation in the message: `accept`, `maybe` or `decline`. The answer is shown at once and waits the
     /// account's Undo Send delay ([`ReadingAnswer::InvitationHeld`]); [`Self::InvitationSettle`] then waits for its end.
-    InvitationAnswer { view: ViewId, message: u64, answer: String },
+    /// With `note`, Reply with a Note's words to every participant, sent with the answer (and waiting with it).
+    InvitationAnswer {
+        view: ViewId,
+        message: u64,
+        answer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// Waits for the end of the answer held as `hold`: [`ReadingAnswer::InvitationSettled`].
     InvitationSettle { view: ViewId, message: u64, hold: u64 },
     /// Undo on the answer held as `hold`, inside its wait: [`ReadingAnswer::Done`], or a refusal where it has gone.
@@ -1146,7 +1153,7 @@ mod tests {
             ToCore::Front { conversation: None },
             ToCore::Reading { ask: 5, request: ReadingRequest::Link { view: 2, message: 9, href: "https://example.org/".into() } },
             ToCore::Reading { ask: 6, request: ReadingRequest::Invitation { view: 2, message: 9, afresh: true } },
-            ToCore::Reading { ask: 7, request: ReadingRequest::InvitationAnswer { view: 2, message: 9, answer: "accept".into() } },
+            ToCore::Reading { ask: 7, request: ReadingRequest::InvitationAnswer { view: 2, message: 9, answer: "accept".into(), note: Some("Running late".into()) } },
             ToCore::Reading { ask: 8, request: ReadingRequest::InvitationSettle { view: 2, message: 9, hold: 3 } },
             ToCore::Reading { ask: 9, request: ReadingRequest::InvitationUndo { view: 2, message: 9, hold: 3 } },
             ToCore::Reading { ask: 10, request: ReadingRequest::InvitationRemove { view: 2, message: 9 } },

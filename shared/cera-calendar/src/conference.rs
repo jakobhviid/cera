@@ -212,7 +212,7 @@ pub fn without_details(notes: &str) -> String {
 /// the event is given its first invitees (`invitees_before` none, `invitees` some, the person's own address not
 /// counted), and has no conference and no video link of any service the web calendar knows in its place or notes.
 pub fn adds_meet_link(conference: Option<&Conference>, location: &str, notes: &str, invitees_before: usize, invitees: usize) -> bool {
-    let has_video = crate::links::meeting_link(None, Some(location), Some(notes)).is_some();
+    let has_video = crate::links::known_link(Some(location), Some(notes)).is_some();
     !has_video && conference.is_none() && invitees > 0 && invitees_before == 0
 }
 

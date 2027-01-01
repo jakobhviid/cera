@@ -335,6 +335,9 @@ pub struct PaneGroup {
     /// Join's words ("Join Zoom"), and whether it is the card's prominent button now (from ten minutes before).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub join: String,
+    /// The meeting service's small mark, an icon name of the apps' own (`cera_calendar::links::MARKS`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mark: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prominent: bool,
     /// What a screen reader says of it ("Calendar: Work").
@@ -712,6 +715,10 @@ pub struct InvitationRow {
     pub from: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed: Option<String>,
+    /// What the invitation overlaps among the person's own events ("Overlaps “Standup” and “Lunch”"), from the store;
+    /// none where nothing does, or the store has not that day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlaps: Option<String>,
     pub date: String,
     pub spoken: String,
     pub answers: Vec<PaneAct>,

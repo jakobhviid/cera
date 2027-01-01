@@ -39,6 +39,10 @@ pub struct InvitationCard {
     /// Why there are no answers ("The organiser cancelled this event"), or what the message is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// What an update from the organiser changed since the person last had the event, until they answer it
+    /// ("Changed: Moved to 13:00 (was 10:00)"); read from the store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<String>,
     /// The person's answer in words, over the answers ("Not answered yet"); none where none is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given: Option<String>,
@@ -48,6 +52,10 @@ pub struct InvitationCard {
     /// Accept, Maybe and Decline, the one given `on`; none where the card offers no answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<PaneAct>,
+    /// Reply with a Note's field under the answers, where the card offers them and the event is in the calendar (the
+    /// note goes with an answer, `ReadingRequest::InvitationAnswer`'s `note`); `given` the note Proton holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<crate::calendar::NoteField>,
     /// Remove from Calendar, for a cancellation still in the calendar, with what it says to a screen reader.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remove: Option<PaneAct>,
@@ -77,6 +85,10 @@ pub struct MeetLine {
     pub service: String,
     /// "Join Zoom Meeting".
     pub join: String,
+    /// The service's small mark, as an icon name of the apps' own (`cera_calendar::links::MARKS`), drawn beside its
+    /// name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mark: String,
     /// The one prominent button, from ten minutes before until the end.
     pub prominent: bool,
     /// "starts in 5 min".

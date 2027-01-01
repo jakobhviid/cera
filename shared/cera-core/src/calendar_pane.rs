@@ -324,7 +324,7 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                     When::AllDay { .. } => None,
                 };
                 let meeting = cera_calendar::links::meeting_line(&link, times, now);
-                groups.push(PaneGroup { under: meeting.when.clone(), join: meeting.join.clone(), prominent: meeting.prominent, link: Some(link), card: true, ..line(each, meeting.service) });
+                groups.push(PaneGroup { under: meeting.when.clone(), join: meeting.join.clone(), mark: meeting.mark.to_owned(), prominent: meeting.prominent, link: Some(link), card: true, ..line(each, meeting.service) });
             }
             Group::Place => {
                 let place = occurrence.location.as_deref().unwrap_or_default();

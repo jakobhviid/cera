@@ -505,7 +505,9 @@ impl Summary {
             if join_open(event, now)
                 && let Some(link) = &event.link
             {
-                lines.push(Line::Action("Join Meeting".into(), Command::Join(link.clone())));
+                // Named by its service where Cera knows it ("Join Zoom Meeting"); the shell draws this menu and cannot draw
+                // Cera's own mark of the service, so the name carries it.
+                lines.push(Line::Action(cera_calendar::links::service(link).join, Command::Join(link.clone())));
             }
             shown += 1;
         }
@@ -804,7 +806,7 @@ mod tests {
                 "Per Holm: Lunch on Friday?",
                 "-",
                 "Design review, 14:00 to 15:00, in 10 min",
-                "Join Meeting",
+                "Join Proton Meet",
                 "Dentist, 16:00 to 16:30",
                 "Gym, 18:00 to 19:00",
                 "Tomorrow: 2 events",
@@ -825,7 +827,7 @@ mod tests {
         );
         let lines = all.lines(&now, &clock);
         assert_eq!(lines.last(), Some(&Line::Action("Quit Cera".into(), Command::Quit)), "Quit at the foot");
-        assert!(lines.contains(&Line::Action("Join Meeting".into(), Command::Join("https://meet.proton.me/join/id-a#pwd-b".into()))));
+        assert!(lines.contains(&Line::Action("Join Proton Meet".into(), Command::Join("https://meet.proton.me/join/id-a#pwd-b".into()))));
         assert!(lines.contains(&Line::Action("Jane Doe Must Sign In Again…".into(), Command::SignIn("u1".into()))));
         assert!(lines.contains(&Line::Action("Per Holm: Lunch on Friday?".into(), Command::Message(1))), "a message's row names its place");
         assert_eq!(lines[1], Line::Text("Offline: Cera cannot reach Proton".into()), "the offline line is grey, no action");
@@ -833,7 +835,7 @@ mod tests {
             Line::Action(words, command) => command.icon().map(|icon| (words.as_str(), icon)),
             _ => None,
         }).collect();
-        assert_eq!(icons, [("Jane Doe Must Sign In Again…", "dialog-warning-symbolic"), ("Join Meeting", "camera-web-symbolic")]);
+        assert_eq!(icons, [("Jane Doe Must Sign In Again…", "dialog-warning-symbolic"), ("Join Proton Meet", "camera-web-symbolic")]);
     }
 
     fn unread(account: &str, id: u64, from: &str, subject: &str, time: u64) -> Unread {
@@ -904,8 +906,8 @@ mod tests {
         meeting.link = None;
         assert!(!join_open(&meeting, &at("14:30")), "no link, no Join");
         let with_link = Summary { events: vec![Event { link: Some("https://meet.proton.me/x".into()), ..event("Call", "14:00:00", "15:00:00") }], ..summary() };
-        assert!(!texts(&with_link.lines(&at("13:30"), &clock)).contains(&"Join Meeting".to_string()), "too early");
-        assert!(texts(&with_link.lines(&at("13:55"), &clock)).contains(&"Join Meeting".to_string()));
+        assert!(!texts(&with_link.lines(&at("13:30"), &clock)).contains(&"Join Proton Meet".to_string()), "too early");
+        assert!(texts(&with_link.lines(&at("13:55"), &clock)).contains(&"Join Proton Meet".to_string()));
     }
 
     #[test]

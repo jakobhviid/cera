@@ -501,7 +501,7 @@ impl BodyView {
                 kept.borrow_mut().take();
             }
         });
-        page.show(format!("{head}{body}"), move |why| {
+        page.show(cera_core::reading::print_page(head, body), move |why| {
             tracing::warn!("a message could not be printed: {why}");
             let_go();
         });

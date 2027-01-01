@@ -545,9 +545,9 @@ mod tests {
         let words: Vec<&str> = view.items.iter().filter(|item| item.kind != Kind::Separator).map(|item| item.title.as_str()).collect();
         assert_eq!(words.first(), Some(&"John Smith Must Sign In Again…"), "the alerts first");
         assert!(words.contains(&"Inbox: 3 Unread") && words.contains(&"Anna Berg: Budget") && words.contains(&"Design review, 14:00 to 15:00, in 10 min"));
-        assert!(words.contains(&"Join Meeting") && words.contains(&"Invitations (1)…") && words.contains(&"Quit Cera"));
+        assert!(words.contains(&"Join Proton Meet") && words.contains(&"Invitations (1)…") && words.contains(&"Quit Cera"));
         let marks: Vec<(&str, Mark)> = view.items.iter().filter_map(|item| Some((item.title.as_str(), item.mark?))).collect();
-        assert_eq!(marks, [("John Smith Must Sign In Again…", Mark::Warning), ("Join Meeting", Mark::Camera)]);
+        assert_eq!(marks, [("John Smith Must Sign In Again…", Mark::Warning), ("Join Proton Meet", Mark::Camera)]);
         assert_eq!(view.badge, Badge::SignIn);
         assert_eq!(view.tooltip, "John Smith must sign in again · 3 unread · Next: Design review at 14:00");
     }

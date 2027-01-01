@@ -250,7 +250,7 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
         popover.set_parent(at);
     }
     // Measured once it has its parent, and so its style.
-    popover.set_position(side_of(window, at, &popover));
+    place(window, at, &popover);
     {
         let popover = popover.downgrade();
         window.editing_for(&item.user_id, move || {
@@ -283,13 +283,58 @@ fn give_back_focus(window: &CalendarWindow, key: &str, at: Option<gtk::Widget>) 
 
 /// Where the popover goes about `at`: to its right, else its left, where either has room for it; below it (GTK moves it
 /// above near the window's bottom) where the event spans the grid, as one does in Day, where neither side has room and
-/// a popover placed to a side was never shown.
-fn side_of(window: &CalendarWindow, at: &gtk::Widget, popover: &gtk::Popover) -> gtk::PositionType {
+/// a popover placed to a side was never shown; and where neither has room for its height either (a mid-day event in a
+/// window 800 pixels tall, GTK closes a popover given less room than its least size as it opens), over the event's left
+/// part, as the new event's card lies over its placeholder (`placeholder::point`), the event's title still showing.
+fn place(window: &CalendarWindow, at: &gtk::Widget, popover: &gtk::Popover) {
     let root = window.window();
-    match at.compute_bounds(root) {
-        Some(bounds) => side(f64::from(bounds.x()), f64::from(root.width()) - f64::from(bounds.x() + bounds.width()), needs(popover)),
-        None => gtk::PositionType::Right,
+    let Some(bounds) = at.compute_bounds(root) else {
+        popover.set_position(gtk::PositionType::Right);
+        return;
+    };
+    let (left, right) = (f64::from(bounds.x()), f64::from(root.width()) - f64::from(bounds.x() + bounds.width()));
+    let (below, above) = (f64::from(root.height()) - f64::from(bounds.y() + bounds.height()), f64::from(bounds.y()));
+    let (position, showing) = placed(Room { left, right, below, above }, f64::from(bounds.width()), needs(popover), tall(popover));
+    popover.set_position(position);
+    match showing {
+        #[allow(clippy::cast_possible_truncation, reason = "pixels")]
+        Some(showing) => popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(0, 0, showing as i32, popover.parent().map_or(bounds.height() as i32, |parent| parent.height()))))
+        ,
+        None => popover.set_pointing_to(None),
     }
+}
+
+/// The room about an event in the window, in pixels.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Room {
+    pub left: f64,
+    pub right: f64,
+    pub below: f64,
+    pub above: f64,
+}
+
+/// The side the card of an event `width` wide goes to, given the `room` about it, the width the card `needs` beside
+/// it and its `height`: beside it where there is room ([`side`]); else below it where the room below or above holds its
+/// height; else to its right, pointing at only the event's left part of the width given (the second value), over the
+/// rest, where at least [`SHOWING`] of the event is left beside the card; else below it all the same.
+pub(super) fn placed(room: Room, width: f64, needs: f64, height: f64) -> (gtk::PositionType, Option<f64>) {
+    let position = side(room.left, room.right, needs);
+    if position != gtk::PositionType::Bottom || room.below.max(room.above) >= height {
+        return (position, None);
+    }
+    let showing = width - (needs - room.right.max(0.0));
+    if showing >= SHOWING { (gtk::PositionType::Right, Some(showing)) } else { (gtk::PositionType::Bottom, None) }
+}
+
+/// The least of an event left showing beside the card that lies over it.
+pub(super) const SHOWING: f64 = 48.0;
+
+/// The height `popover` needs: its child's, with its padding and arrow, at the card's width.
+fn tall(popover: &gtk::Popover) -> f64 {
+    /// What a popover adds about its child, as [`needs`] has it.
+    const CHROME: i32 = 84;
+    let natural = popover.child().map_or(0, |child| child.measure(gtk::Orientation::Vertical, WIDTH).1);
+    f64::from(natural + CHROME)
 }
 
 /// The width `popover` needs beside what it points at: its least width as GTK measures it, with its padding, shadow
@@ -1593,6 +1638,20 @@ mod tests {
             shown.destroy();
             window.window().close();
         });
+    }
+
+    /// An event's card goes beside the event, below it where neither side has room (Day), and over the event's left
+    /// part where the window has not the height for it either, as the new event's card lies over its placeholder.
+    #[test]
+    fn an_event_card_lies_over_the_event_where_nothing_has_room() {
+        let room = |left, right, below, above| Room { left, right, below, above };
+        assert_eq!(placed(room(100.0, 900.0, 50.0, 50.0), 200.0, 444.0, 700.0), (gtk::PositionType::Right, None), "beside it");
+        assert_eq!(placed(room(900.0, 100.0, 50.0, 50.0), 200.0, 444.0, 700.0), (gtk::PositionType::Left, None), "on its left");
+        assert_eq!(placed(room(100.0, 100.0, 500.0, 50.0), 800.0, 444.0, 400.0), (gtk::PositionType::Bottom, None), "Day: below it, room for its height");
+        assert_eq!(placed(room(100.0, 100.0, 50.0, 450.0), 800.0, 444.0, 400.0), (gtk::PositionType::Bottom, None), "above it, GTK moves it there");
+        // A mid-day event in a window 800 pixels tall: a card of 700 pixels fits neither below nor above.
+        assert_eq!(placed(room(100.0, 100.0, 200.0, 300.0), 800.0, 444.0, 700.0), (gtk::PositionType::Right, Some(456.0)), "over its left part");
+        assert_eq!(placed(room(0.0, 0.0, 100.0, 100.0), 300.0, 444.0, 700.0), (gtk::PositionType::Bottom, None), "too narrow an event to lie over");
     }
 
     /// A change to a meeting or a repeating event waits in the card and is said at its foot, each thing changed named
