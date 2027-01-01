@@ -223,6 +223,14 @@ contact list) are views over each account's state, never copies.
   copies shows them as ordinary cards. Without a bond nothing changes: the main account's order (Save Contacts In's).
   The rule is the core's (`cera_core::contacts::area`), in its reads, so the Mac's apps follow it as they are; making
   and leaving a bond is the Sync page's ("Sync", built on GNOME 2026-12-31). Flatpak impact: none.
+  **The Contacts window looks like one account while copies are on** (maintainer, 2027-01-01; to build, ROADMAP's FP and
+  FM2): one address book is edited, the main account's, so no row and no card names an account, the sidebar has one
+  Groups section, and New Contact and New Group… make theirs in the main account without asking. A follower's own
+  contacts (not brought in yet, or added in its web interface) are not mixed in: a sidebar row "Only in Work (3)" lists
+  them, with Bring In to the main account and Delete, and goes once none is left. One dim line at the sidebar's foot,
+  "Copied to Work" ("Copied to Work, Family and 2 more"; "Copying to Work…" during the first copy), opens Preferences,
+  Sync. The rule is the core's contact reads', so the Mac's Contacts app follows it. Without copies several accounts
+  keep their labels.
 
 ### The three windows
 
