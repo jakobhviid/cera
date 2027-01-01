@@ -1776,6 +1776,18 @@ dragging mail in.
   come, each with Join where its meeting has a link; off by default, turned on from the View menu (Show Up Next) and in
   Settings, on GNOME and the Mac; the same list (`cera_calendar` and the core's one rule) serves the Mac's menu bar
   redesign (D-0064), to make joining easy.
+- **Reminders, planned** (the maintainer, 2027-01-01, D-0082: "The reminders stuff is approved"): the Calendar window
+  shows this computer's reminders as Apple's Calendar shows Apple's: on the Mac Apple's Reminders (EventKit, asked
+  for when the person turns it on), on GNOME Evolution Data Server's task lists. Only reminders with a date, at their
+  time as a rounded pill with a ring, or in the all-day row when they have no time, in their list's colour; a done one
+  dimmed with its ring filled, a repeating one with the repeat glyph. The ring completes it at once, with Undo; a
+  double click opens a popover like an event's (title, date and time, list, notes, link, priority, flag, repeat, and
+  Show in Reminders); a drag moves it; New Reminder from New Event's menu and the new item's Event | Reminder switch.
+  One row in the sidebar's group for this computer, off until the person turns it on and the system allows it. Cera
+  sends no notification of its own for a reminder (Reminders already does) and nothing of them to Proton, which has no
+  tasks. Left out: undated reminders, subtasks, tags, smart lists, location reminders. The rules (where a reminder
+  sits, the ring, done and overdue) are the core's; each platform's store is an adapter. Flatpak impact: none new,
+  Evolution Data Server's names are already asked for by Calendars from the system.
 - **Sidebar:** a mini month (dots on days with events; **the period shown marked** (built on GNOME 2026-12-30, the
   calendar review's finding 9): Week's days a band of the accent's tint across the week, rounded at its ends, Day's day
   ringed, nothing in Month, Year and Agenda, whose period is the month or year itself; today the accent's filled
