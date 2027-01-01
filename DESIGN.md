@@ -2004,6 +2004,25 @@ dragging mail in.
   over the period is a row of the window's bar; Search Events' "No Results" the system's empty state; the period and
   the sidebar are the window's areas for Tab. Context menus show only what applies. The now-line red, as Calendar.app.
   No narrow layout.
+- **On the Mac, Apple's Calendar as the measure, planned** (the maintainer, 2027-01-01, D-0081: "On the question i
+  agree with what you said to it"): Cera Calendar's window follows Apple's Calendar on macOS 26 in every difference the
+  maintainer's screenshots showed. The sidebar a translucent glass panel inset with its own rounded corners, a divider
+  above the mini month; the toolbar's controls large glass circles and a glass capsule: by the window's buttons a pair,
+  the calendar list and Invitations with its count, Invitations opening in the sidebar itself (New and Replied, each
+  with the sender's picture and its answer), New Event alone at the sidebar's edge, Day | Week | Month | Year centred
+  and larger, search one round button that opens its field. The title the month and year, the month bold and the year
+  regular, below the toolbar, with ‹ Today › at its line's end, Today never dimmed. With Show Week Numbers, "W53" in
+  the corner above the hours on the days' line and a column before the mini month's days with a thin rule after it.
+  Week's days scroll sideways continuously, so the seven shown may start on any day; the day heads larger and of
+  regular weight, the weekend's dimmer. The all-day row labelled "all-day" in the hours' gutter, each event a rounded
+  capsule in its calendar's tint with coloured text and its calendar's glyph, stacked, a heavier rule under the row.
+  The hours with a leading zero ("06.00"), centred on their lines, opening at the morning, no shading outside the
+  working day, the grid's lines faint. An event a light tint of its calendar's colour with a bright edge, its title
+  bold in the calendar's colour and wrapping, a place line with a pin and a time line with a clock, "09.30–11.25",
+  the repeat glyph on a repeating event and the people glyph on one with invitees, overlapping events side by side.
+  The sidebar's calendars under one level of group headers, larger rows, the selected one highlighted, a shared one's,
+  a subscribed one's and a count of changes' glyphs at the row's end. The mini month's name centred between its
+  arrows, one-letter weekdays, as wide as the sidebar, no dots and no band on the period shown, moving on its own.
 - **Built on GNOME (2026-12-27), seeing the calendars:** the window opens by Ctrl+Alt+2, "Calendar" in the main menu's first
   section and Go To's "Go to Calendar", one window raised when asked for again ("Mail" and Ctrl+Alt+1 back). Every
   open account's calendars merged. The header (as "Header" above, reworked 2026-12-29): the period's title in the
