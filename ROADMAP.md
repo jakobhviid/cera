@@ -143,7 +143,7 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   after a move in Mail, Chosen Folders with real folders. Fixed with it: a new event made after 23:00 on GNOME lost its
   card, its time having no place in the grid shown.
 - **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** a List Density control on the Mac's Settings,
-  Mail page (MG2); the stepping arrows in the conversation's toolbar (ME); GNOME's `list_row` and `pictures` reading
+  Mail page (MG2); GNOME's `list_row` and `pictures` reading
   `Density::chips_below` and `verified_mark`, chips by the core's Soft and Vivid rule, initials in colour (the Mac draws
   them neutral), with the next GNOME package in Mail's list; on a Mac VM, Compact and Relaxed, Back to the List and the
   label chip after Label As (MB2's VM check).
@@ -1755,8 +1755,7 @@ package moves these into the core first, with tests and no behaviour change, bef
   viewer windows (with 10B). With 10B, as a package of its own or beside it.
 - *10A, 10C, 10D* (from 9C): each shows the message, reply or event its app is routed to (`Route::Message`,
   `Route::Reply`, `Route::Event`, carried in the app's `place`).
-- *10B* (from 9C): the Mail window tells the core which conversation is in front, so new mail in it does not notify.
-- *10B* (from 9D): Show Mail, New Message, Show Contact, Edit Contact and Add to Contacts in a person's Go To level.
+- *10B* (from 9D): Show Mail in a person's Go To level (with MD's `act:show-mail`).
 - *10D* (from 9D): an event's Open, answers, Duplicate, Email Attendees and New Event With… in Go To, the calendars'
   show and hide rows, and the grid's selection for Go To.
 - *10B to 10E* (from 9B): each window takes `ClientModel.place`, the route kept for a window not yet built (inbox, a
@@ -1773,17 +1772,16 @@ package moves these into the core first, with tests and no behaviour change, bef
   tokens, the ⌘' quote keys, composers reopened after the core restarts, a notification for a send finishing with no
   Mail window. Not run on the VM yet: Password, Expiration, attachments, Attach Public Key, the Plain or Rich switch, a
   reply with Signature in Replies, From with several addresses.
-- *The Mac's conversation, left from 10B* (merged 2026-12-30, wire protocol 14): the person inspector; the lock and
-  shield (with GNOME's); Show Mail and New Message in a person's Go To level (with the Mac's search and composer
-  wiring); the Message menu, Go To and Undo acting on a viewer window; New Viewer Window; the message backgrounds
-  switcher; the link hover bubble; drag out; Save as File and Print; the Move to…, Label As… and Snooze pickers;
-  Report Phishing and Block Sender; the keys acting on the message with focus; a hidden window counted as unseen for
-  marking read; GNOME's rule that leaves messages opened by a restored opening unread; Mark as Read's setting and the
-  newest-first setting in the Mac's Settings. Not seen on the VM yet: a crashed web view, the notices, a deleted
-  conversation seen live, Show Contact, Edit Contact and Add to Contacts….
+- *The Mac's conversation, left from 10B* (merged 2026-12-30; ME merged 2027-01-01, wire protocol 42, built the
+  rest but these): New Viewer Window and tabs (MV below); the viewer's Message menu dimmed by the core's selection
+  rules; GNOME's rule that leaves messages opened by a restored opening unread (with a Mac restore of the open row);
+  drag out (MM); Block Email Trackers… in the shield's popover opening Settings at the Privacy row once the Mac's
+  Settings can open at a row. Not seen on a VM yet: a crashed web view, the notices, a deleted conversation seen live,
+  Show Contact, Edit Contact and Add to Contacts…, the shield's popover, background switching, Save as File, Report
+  Phishing, Block Sender, Trust This Key, attachment thumbnails, and the Proton badge (it needs Proton's own mail).
 - *The Mac's inline reply, left from 10B2* (merged 2026-12-30, wire protocol 17): Return on a Mail list row opens it
-  in a window (only a double click does now); the viewer window's Reply still opens a window (inline only in the
-  pane); Reply answers the newest message that is not a draft, not the one with focus in the conversation; the inline
+  in a window (only a double click does now; with MV); the viewer window's Reply still opens a window (inline only in
+  the pane); the inline
   composers reopened after the core restarts; Pop Out has no key, only its button; a core test for `Close { quiet }`
   (no "Draft saved", the draft kept). To check on the VM: Attach and Password in the card, ⌘⌫'s gating while the list
   has focus, and the 22 to 25 attachment reads a minute seen twice after opening a reply to Proton's welcome mail
@@ -1866,22 +1864,22 @@ the beta.
 | ID | Package | Rows (docs/parity.md) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
 | MA | **Mail's sidebar, completed** (merged 2026-12-31, wire protocol 27: `cera_core::place_menus` holding the sidebar's menus and words, GNOME reading them; `cera_core::favorites`, the rule and its file, with `go-to-favorite-1` to `9` on ⌘1 to ⌘9; the Next event row from the core; the Mac's row menus and sheets, Colour as GNOME's, the account's problem mark, foot lines with Undo; docs/parity.md's Mac column checked against the code, 273 rows) | | `mac/Mail/Viewer/` | none | yes | Sonnet |
-| ME | **The conversation, completed** (started 2027-01-01, wire protocol 42) | New Viewer Window and tabs, the trackers shield, text zoom, the lock's words and popover, the Proton badge, a link's address on hover, the person pane beside the conversation, attachments' thumbnails, print, and the 10B and 10B2 left lines | `mac/Mail/Conversation/` | MC | L | Sonnet, high |
 | MB2 | **Favorites and Colour** (started 2027-01-01, wire protocol 39) | Move to Favorite 1 to 9 as a core command (⌃⌘1 to 9), dragging a row to pin it and reordering Favorites, the Colour submenu's swatches as an `NSMenu` (left by MA and MB) | `mac/Mail/Viewer/`; core `favorites`, `commands` | none | S | Sonnet, medium |
+| MV | **New Viewer Window and tabs** (left by ME) | A second whole Mail window on the same mailboxes, tabbed ("Prefer tabs"), as GNOME's New Viewer Window; Return on a list row opening a viewer; the Mac's `MailModel` and `MailWindow` made per-window (today one shared model used in about 11 places) | `mac/Mail/Viewer/`, `mac/Mail/MailApp.swift` | MB2 | M | Sonnet, high |
 | MG2 | **Mail rules and Proton's address settings** (started 2027-01-01, wire protocol 40) | Filters, auto-reply, blocked senders; Secondary Time Zone and Default Calendar pickers (10D's left line); the rest of Calendar's settings (left by MI); the Settings leftovers of MG1, MB and MF ("From MG1", "From MB", "From MF") | `mac/Shared/Settings/MailRules/`; core `filters`, `zone_picker` | MG1 | M | Sonnet, high (Opus if the builder's rules must move into the core first) |
 | MH | **Calendar's grid, completed** (merged 2026-12-31, wire protocol 28: the zoom of the hours served by the core, `cera_wire::zoom`, ⌃⌘+, ⌃⌘− and ⌃⌘0 and pinch; Refresh on ⌥⌘R as GNOME's; tiles' heights and lines from the core; the Maybe, unanswered, declined, waiting and refused marks; ⌥⌘-click Show Only; dates in the person's language, `DateWords`, GNOME following its locale too) | | `mac/Calendar/` | none | yes | Sonnet |
 | MI2 | **Recent Mail and Upcoming Events on the contact card**, both platforms (started 2027-01-01, wire protocol 41; left by MI, merged 2026-12-31: booking pages, the 10E3 fixes and the pane's Invitees are built) | The card's two lists (DESIGN.md, the contact card), their rules and store queries in the core with tests first, then GNOME's card and the Mac's; the rest of "Invitees named" ("From MI") | core `contacts`, `cards`; `linux/`'s contact card; `mac/Contacts/` | GD | M | Sonnet, high |
 | MP | **The system's calendars and contacts, and the local DAV server** | EventKit and the Contacts framework into the Mac's local source only (mac-process-model.md, 6), the guards of GNOME's 5E and 6H, the local CalDAV and CardDAV server | `mac/Core/SystemCalendars/`, `mac/Core/SystemContacts/`, `mac/Core/Dav/`, `shared/cera-bridge/`; core `contacts::sync`, `dav` | MG1 | L | Opus, high; a spike on the VM first (permissions, the sandbox) |
-| MR | **The frame** | Refresh and "Updating…" in all three apps, a window's place restored, Go To from anywhere (off by default), the menu bar icon's and the Dock's unread count, Cera in other apps' Share menu and Services, Calendar's Dock icon with today's date; the window switcher only once decision 12 is settled | `mac/Shared/Frame/`, `mac/Shared/Client/`, `mac/Core/`, each `*App.swift` | MC | M | Sonnet, high |
+| MR | **The frame** (started 2027-01-01, wire protocol 43) | Refresh and "Updating…" in all three apps, a window's place restored, Go To from anywhere (off by default), the menu bar icon's and the Dock's unread count, Cera in other apps' Share menu and Services, Calendar's Dock icon with today's date; the window switcher only once decision 12 is settled | `mac/Shared/Frame/`, `mac/Shared/Client/`, `mac/Core/`, each `*App.swift` | MC | M | Sonnet, high |
 | MK | **Areas, states and accessibility** | Moving between the areas by keyboard; empty, loading and one-failed states with Retry; the request guard's "Trying again at" in each window; reduced motion, focus rings, VoiceOver over Mail's list and cards (rows added to docs/parity.md first) | every window's views, `mac/Shared/States/` | all above | L | Sonnet, high |
 
 | MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MP (MA, MH, MC and MG1 merged); **P2** MD, MB2, MG2, MR, MI2 (MI and MB merged) (each after the P1 package that owns its files); **P3**
-ME (MF merged); **P4** MM; **P5** MK alone, since it touches every window.
+Waves: **P1** MP (MA, MH, MC and MG1 merged); **P2** MB2, MG2, MR, MI2, then MV (MI, MB and MD merged) (each after the P1 package that owns its files); **P3**
+(ME and MF merged); **P4** MM; **P5** MK alone, since it touches every window.
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42; the next free is 43.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44 (reserved); the next free is 45.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
 composer (out of 10G, 2026-12-31: the core's rule first), and Recent Mail and Upcoming Events on the contact card
