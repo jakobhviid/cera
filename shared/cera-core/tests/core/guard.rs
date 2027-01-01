@@ -9203,9 +9203,8 @@ async fn go_to_on_the_mac_asks_proton_nothing() {
 
 /// The Settings window of Cera Mail, in three apps, opened and closed again and again: nothing. Cera's own settings
 /// and the accounts' names and tints are files and cost no request; the Proton settings the window shows are the
-/// store's, and the calendar's one call is asked once and kept (`PROTON_SETTINGS_READ`), with the calendar list Default
-/// Calendar chooses among, one request kept a few minutes as GNOME's Preferences keeps it.
-const SETTINGS_SHOWN: Budget = Budget { first: 2, again: 0 };
+/// store's, and the calendar's one call is asked once and kept (`PROTON_SETTINGS_READ`).
+const SETTINGS_SHOWN: Budget = Budget { first: 1, again: 0 };
 /// A change of Cera's own, of an account's name, tint or agents, and of Keep Running: nothing, however often.
 const CERA_SETTINGS_CHANGED: Budget = Budget { first: 0, again: 0 };
 /// A setting Proton keeps, written: its one PUT. The same value written again, and a value Proton refuses: the
@@ -9221,7 +9220,6 @@ async fn the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes
     use cera_wire::messages::{Command, Outcome, Value as Setting};
     use cera_wire::views::View;
     let (fake, ids) = remote::kept_inbox(&["m-0", "m-1"]).await;
-    two_calendars_listed(&fake).await;
     fake.proton.mock_put_messages_read(remote::proton_ids(&["m-0"]), vec![]).await;
     fake.proton.mock_put_messages_unread(remote::proton_ids(&["m-0"]), vec![]).await;
     crate::settings::mock_put(&fake, "hide-sender-images", json!({ "HideSenderImages": 1 }), crate::settings::mail_answer(|s| s.hide_sender_images = true), 1).await;
@@ -11447,7 +11445,6 @@ async fn new_mail_chosen_in_settings_asks_proton_nothing() {
     use cera_wire::messages::{Change, Outcome, Value};
     use cera_wire::views::View;
     let fake = FakeProton::new().await;
-    two_calendars_listed(&fake).await;
     let (core, account) = fake.sign_in().await;
     drop((account, core));
     let process = remote::process(&fake).await;
