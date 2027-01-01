@@ -288,16 +288,19 @@ pub fn rows(state: &State, time: &dyn Fn(u64) -> String) -> Vec<MeetingRow> {
     let mut people: Vec<&Person> = state.people.iter().collect();
     people.sort_by_key(|person| !person.me);
     for person in people {
+        // The person's own devices are what they chose and switched here: LiveKit tells of their tracks only as they
+        // join, before Cera has published any, and never again.
+        let (microphone, camera) = if person.me { (state.microphone, state.camera) } else { (person.microphone, person.camera) };
         let name = person.name.clone().unwrap_or_else(|| if person.me { state.name.clone() } else { words::LOADING.to_owned() });
         let tag = [person.me.then_some(words::YOU), person.host.then_some(words::HOST)].into_iter().flatten().collect::<Vec<_>>().join(", ");
         let mut spoken = vec![name.clone()];
         if !tag.is_empty() {
             spoken.push(tag.clone());
         }
-        if !person.microphone {
+        if !microphone {
             spoken.push("microphone off".to_owned());
         }
-        if !person.camera {
+        if !camera {
             spoken.push("camera off".to_owned());
         }
         if person.speaking {
@@ -309,8 +312,8 @@ pub fn rows(state: &State, time: &dyn Fn(u64) -> String) -> Vec<MeetingRow> {
             name,
             tag,
             me: person.me,
-            microphone_on: person.microphone,
-            camera_on: person.camera,
+            microphone_on: microphone,
+            camera_on: camera,
             speaking: person.speaking,
             spoken: spoken.join(", "),
         }));
@@ -567,6 +570,20 @@ mod tests {
         assert_eq!((theirs.from.as_str(), theirs.time.as_str(), theirs.state.as_deref()), ("Anna Berg", "t61", None));
         let MeetingRow::Line(mine) = &rows[6] else { panic!() };
         assert_eq!((mine.from.as_str(), mine.state.as_deref()), ("You", Some("Sending…")));
+    }
+
+    #[test]
+    fn the_persons_own_tile_shows_the_devices_they_chose_not_what_livekit_said_at_join() {
+        let mut state = State::opening("user", "Jane Doe");
+        state.phase = Phase::In;
+        (state.microphone, state.camera) = (true, true);
+        state.people = vec![Person { id: "p1".to_owned(), me: true, microphone: false, camera: false, ..Person::default() }];
+        let MeetingRow::Person(me) = &rows(&state, &time)[1] else { panic!() };
+        assert!(me.microphone_on && me.camera_on);
+        assert_eq!(me.spoken, "Jane Doe, You");
+        state.microphone = false;
+        let MeetingRow::Person(me) = &rows(&state, &time)[1] else { panic!() };
+        assert!(!me.microphone_on && me.camera_on);
     }
 
     #[test]

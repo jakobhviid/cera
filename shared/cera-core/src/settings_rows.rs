@@ -360,7 +360,8 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::TopBarColour, Page::General, TOP_BAR, "Colour Icon", Owner::Cera)
     },
     SettingRow {
-        meaning: "Where a Proton Meet link opens: your default browser, Cera's own window, signed in already, or Proton's Meet app where it is installed",
+        // Short, so the chosen value beside it is never cut ("Cera (Beta)" keeps its mark on GNOME's row).
+        meaning: "Where a Proton Meet link opens",
         keywords: "meeting window, proton meet app, video meeting",
         ..row(SettingId::MeetLinks, Page::General, PROTON_MEET, "Open Meet Links In", Owner::Cera)
     },

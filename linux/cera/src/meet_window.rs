@@ -130,7 +130,7 @@ impl MeetWindow {
         let leave = gtk::Button::with_label(cera_core::meeting::words::LEAVE);
         leave.add_css_class("destructive-action");
         header.pack_end(&leave);
-        let chat_shown = gtk::ToggleButton::builder().icon_name("chat-symbolic").visible(false).build();
+        let chat_shown = gtk::ToggleButton::builder().icon_name("chat-message-new-symbolic").visible(false).build();
         header.pack_end(&chat_shown);
 
         let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();

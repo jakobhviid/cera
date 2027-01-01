@@ -4559,8 +4559,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 
 **Open Meet Links In** (maintainer, 2026-12-31: "Let's have it on both platforms."). Settings, General, under Proton
 Meet on the Mac, and Preferences, General, under Proton Meet on GNOME: **Open Meet Links In**, a choice, its line "Where
-a Proton Meet link opens: your default browser, Cera's own window, signed in already, or Proton's Meet app where it is
-installed". Its choices, in this order: **Default Browser**, the default; **Cera (Beta)**, offered only where Cera's
+a Proton Meet link opens" (short, so the value chosen beside it is never cut and Cera's keeps its Beta). Its choices, in this order: **Default Browser**, the default; **Cera (Beta)**, offered only where Cera's
 Meet window is built (GNOME's; the Mac's with its window), Beta in its title since a choice in a list has no capsule of
 its own; and **Proton Meet**, as the system names the app, offered only where the system has an app other than Cera
 that opens `proton-meet:` links (GNOME asks GIO which apps open the scheme, the Mac asks NSWorkspace), launched by
@@ -4580,8 +4579,9 @@ asks.
 **GNOME's Meet window** (`linux/cera/src/meet_window.rs`), drawn from the core's rows (`cera_core::meeting::rows`) as
 Cera's other windows are: every word, what shows and in which order is the core's. It belongs to Cera's application,
 so it is never a second app in the dock, and its icon is Meet's (the tiles, in the look chosen under App Icon, "The
-icon"). Its header is Cera's: the meeting's name as the title with the **Beta** capsule beside it, **Leave** at the
-start, and **Chat** at the end once in the meeting. Its pages, one at a time:
+icon"). Its header is Cera's: the meeting's name as the title, with how many are in it under it ("2 people") and the **Beta**
+capsule beside it, and at the end, once in the meeting, **Chat** (a toggle for the side pane) and **Leave** in the
+destructive style. Its pages, one at a time:
 - **Opening:** "Opening the meeting…" with a spinner, while the core reads the meeting.
 - **The lobby:** the meeting's name, "Your meeting is end-to-end encrypted.", **Your Name** (the account's display
   name, changeable), the Microphone and Camera switches, and **Join Meeting** ("Ask to Join" where the meeting has a

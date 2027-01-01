@@ -3153,7 +3153,10 @@ under Open Meet Links In:
   started and stopped with the person's Camera, through VP8 (a keyframe first and whenever LiveKit asks) to
   `Room::send_video`, shown as the person's own tile; each remote video track through its `FrameDecoder` to an RGB
   texture on that person's tile (BT.601). The media's threads hand the window what it shows over a channel to GTK's
-  main loop; nothing is polled.
+  main loop; nothing is polled. In a build of one's own, `CERA_MEET_TEST_SOURCES` takes GStreamer's test tone and
+  pattern for the microphone and camera, for a check on the lab's VMs, which have neither. The person's own tile shows
+  the devices as they chose them (`State::microphone`, `State::camera`), not LiveKit's word for their own participant,
+  which comes once as they join, before Cera has published anything.
 - **What a meeting asks** (`shared/cera-meet/tests/budget.rs`, on a fake Meet core whose requests are the live
   runs' shapes; `tests/core/guard.rs`, `a_meeting_forks_the_session_once_and_its_view_asks_nothing`): the fork, 1,
   from Cera's core; joining alone and leaving, 13 of Meet's core (taking the fork, the user and its addresses, the

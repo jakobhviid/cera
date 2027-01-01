@@ -58,6 +58,17 @@ fn pipeline(description: &str) -> Result<gst::Pipeline, String> {
     gst::parse::launch(description).map_err(|error| error.to_string())?.downcast::<gst::Pipeline>().map_err(|_| "not a pipeline".to_owned())
 }
 
+/// The microphone's and the camera's GStreamer sources: the system's defaults, or in a build of one's own with
+/// `CERA_MEET_TEST_SOURCES` set, GStreamer's test tone and pattern, for a check on a machine with neither (the lab's
+/// VMs).
+fn sources() -> (&'static str, &'static str) {
+    if cfg!(debug_assertions) && std::env::var_os("CERA_MEET_TEST_SOURCES").is_some() {
+        ("audiotestsrc is-live=true wave=sine freq=440 volume=0.2", "videotestsrc is-live=true pattern=ball")
+    } else {
+        ("autoaudiosrc", "autovideosrc")
+    }
+}
+
 /// The pipelines running for the meeting, stopped when it ends.
 #[derive(Default)]
 struct Running {
@@ -111,7 +122,8 @@ fn start(room: Arc<Room>, events: mpsc::UnboundedReceiver<RoomEvent>) {
 /// The microphone: GStreamer's frames cut into 10 ms, made Opus and sent by the room.
 fn microphone(room: &Arc<Room>, runtime: &tokio::runtime::Handle) -> Result<gst::Pipeline, String> {
     let pipeline = pipeline(&format!(
-        "autoaudiosrc ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,rate={SAMPLE_RATE},channels=1,layout=interleaved ! appsink name=out sync=false max-buffers=20 drop=true"
+        "{} ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,rate={SAMPLE_RATE},channels=1,layout=interleaved ! appsink name=out sync=false max-buffers=20 drop=true",
+        sources().0
     ))?;
     let out = pipeline.by_name("out").and_then(|sink| sink.downcast::<gst_app::AppSink>().ok()).ok_or("no sink")?;
     let (frames, mut taken) = mpsc::unbounded_channel::<Vec<f32>>();
@@ -224,7 +236,8 @@ fn follow_camera(room: &Arc<Room>, runtime: &tokio::runtime::Handle, running: &A
 /// The camera: I420 frames made VP8 and sent by the room, and each shown on the person's own tile.
 fn camera(room: &Arc<Room>, runtime: &tokio::runtime::Handle, pictures: &async_channel::Sender<Shown>) -> Result<gst::Pipeline, String> {
     let pipeline = pipeline(&format!(
-        "autovideosrc ! videoconvert ! videoscale ! videorate ! video/x-raw,format=I420,width={WIDTH},height={HEIGHT},framerate={FPS}/1,pixel-aspect-ratio=1/1 ! appsink name=out sync=false max-buffers=2 drop=true"
+        "{} ! videoconvert ! videoscale ! videorate ! video/x-raw,format=I420,width={WIDTH},height={HEIGHT},framerate={FPS}/1,pixel-aspect-ratio=1/1 ! appsink name=out sync=false max-buffers=2 drop=true",
+        sources().1
     ))?;
     let out = pipeline.by_name("out").and_then(|sink| sink.downcast::<gst_app::AppSink>().ok()).ok_or("no sink")?;
     let (frames, mut taken) = mpsc::channel::<I420Frame>(2);
