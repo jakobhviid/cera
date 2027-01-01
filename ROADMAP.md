@@ -45,6 +45,7 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
+- Busy Times, finished (D-0077, approved 2027-01-01): the new event's card's rows with the colour dot and Availability unknown; Show or Hide Busy Times per person in the row's menu and sub-page; the Mac's person page inside the popover. Flatpak impact: none.
 - Up Next (D-0072, approved 2027-01-01): today's events still to come, Join where there is a link, in the Calendar's sidebar, off by default, on from View and Settings, on GNOME and the Mac; one list reused by the Mac's menu bar redesign (D-0064). Flatpak impact: none.
 - A contact row's account as a short label at its end, not a third line (D-0072, approved 2027-01-01); and in the contact card's package (D-0062), two columns when wide, fields left and history right. Flatpak impact: none.
 - The meeting services' marks on the Mac seen with a meeting, redrawn to SF Symbols' weight if thin (D-0072), with the next Mac check.
@@ -672,6 +673,7 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    Left: the Mac, where AppKit is said to localise the menus' key equivalents for the input source itself; check that
    on the macOS VM with a Danish input source, and give the Mac the same map from the core where it does not.
 5. **A person's history on the contact card (D-0041 and D-0062, approved 2027-01-01):** Recent Events, Often Interacting With, Files From Them, Also at Their Organisation and My Card found automatically, all derived from Proton's data, as DESIGN.md, the contact card, "A person's history, planned", says; one package on both platforms, starting with a modern interface designer's pass over the card written in docs/design/ before it is built. After the first release's basics. Flatpak impact: none.
+6. **Find a Time (D-0077, approved 2027-01-01):** the earliest time all invited are free, from the busy slots already fetched, no request more; GNOME and the Mac; checked on a paid plan.
 
 ## M3: the Mac
 
