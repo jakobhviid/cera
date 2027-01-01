@@ -819,12 +819,13 @@ mod tests {
         assert_eq!(read.hover_choice.count(), 3, "at most three, whatever a file says");
         assert_eq!(Density::Comfortable.row_height(), 72);
         assert_eq!(Density::Compact.row_height(), 56);
-        assert_eq!(Density::Relaxed.row_height(), 88);
+        assert_eq!(Density::Relaxed.row_height(), 112);
         assert_eq!(Preferences::from_json(br#"{"listDensity": "relaxed"}"#).list_density, Density::Relaxed);
         assert_eq!(Density::ALL.map(Density::title), ["Comfortable", "Compact", "Relaxed"]);
         for density in Density::ALL {
-            let text = 2 * Density::LINE + density.gap();
-            assert_eq!(density.row_height(), text.max(density.picture()) + 2 * density.padding(), "two lines, a gap apart, or the picture, padded");
+            let lines = if density.preview() > 0 { 3 } else { 2 };
+            let text = lines * Density::LINE + (lines - 1) * density.gap();
+            assert_eq!(density.row_height(), text.max(density.picture()) + 2 * density.padding(), "the lines (Relaxed's third the preview's place), a gap apart, or the picture, padded");
         }
     }
 
