@@ -2829,7 +2829,9 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 **Layout:** groups sidebar, list, card. **The list's edge is dragged as Mail's is** (the same handle, `divider.rs`): the
 list is 320 wide until the person drags it, 260 to 480, and never so wide that the card keeps under 380; in a window too
 small for both the list holds 260. **The groups hide and show with F9**, the toggle after the search button (the pair of the window's top-left corner) and Go To's
-Hide Sidebar and Show Sidebar (only while there is a sidebar); a hidden sidebar stays hidden when the groups come again
+Hide Sidebar and Show Sidebar (only while there is a sidebar); **planned** (the maintainer, 2027-01-01, D-0076): with one
+account, or with the accounts bound (one main, the others copies), the sidebar starts collapsed, on GNOME and the Mac,
+and opens as ever; with several unbound accounts it starts open. A hidden sidebar stays hidden when the groups come again
 (a second account, a first group) and across runs. Both are kept in `windows.json` with the window's size
 (`cera_core::windows::Layout`), one for the window, not per place; a window made narrow, where the groups overlay and
 the list and card are pages, keeps what the person chose for the wide one. Flatpak impact: none (the data folder).

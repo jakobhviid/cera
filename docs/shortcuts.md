@@ -446,6 +446,11 @@ names are XKB's own, unlocalised ("Danish", "Danish (Macintosh)", "Danish (no de
 the keys again at once; GDK holds a US keymap for a moment after the start, so the real layout comes as such a switch.
 This reads the same in a Flatpak (the keymap comes over Wayland), so no Preferences setting chooses the map.
 
+**On the Mac, planned** (the maintainer, 2027-01-01, D-0075: "remember the DANISH keyboard layout automatically as with
+the linux version so i dont have to find impossible keys on the danish keyboard"): the same map from the core, read from
+the system's active input source and switching with it, no setting; the menus, Go To and the tooltips show the keys
+that work.
+
 **The Danish map** (every Danish variant):
 
 | Command | US keys (the tables') | Danish keys | Why |

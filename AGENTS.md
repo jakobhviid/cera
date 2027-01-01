@@ -193,6 +193,8 @@ Start with ROADMAP.md, "Where things stand, and what is next": what is built, an
   and release it when done, leaving the VM running; a timer stops a VM free for 2 hours.
 - **Drive the core with no window** with `cera-dev` (`./target/debug/cera-dev`, `--help`), on the lab accounts' kept
   sessions ("Jane Doe", "John Smith"). Never `sign-out` them; mask their addresses in anything written down.
+  Screenshots for the maintainer's review are not masked: "here it's private anyway and you are protecting nobody"
+  (maintainer, 2027-01-01, D-0074); only the website's screenshots are.
 - **Release** with the `release` skill (`ci/release.sh build`, then `publish BUILD beta`).
 - **Design** is DESIGN.md, made from `docs/design/`; a behaviour the maintainer settles is written there with its date.
 - Screenshots for the maintainer go to `~/developer/Private/Default/review/cera/`, linked relatively
