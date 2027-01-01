@@ -2750,6 +2750,29 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     the card or the pane open, read from the store and never fetched. On the Mac the same lines are the card's rows; the person pane's on the Mac is the conversation's
     inspector (ME), which reads the same lists. Built 2027-01-01 on GNOME's card and pane and the Mac's card;
     Show All Mail waits on the Mac for Mail's search. Flatpak impact: none.
+  - **A person's history, planned** (the maintainer, 2027-01-01, D-0041 and D-0062): everything the card shows is
+    derived from Proton's data alone, nothing kept on one machine, so every computer shows the same; Cera is not a
+    relationship manager ("It must be derivable from the data we have"). No settings of its own; it asks Proton
+    nothing. A modern interface designer lays the card out on both platforms first (written in `docs/design/` before
+    it is built; Apple's newest guidelines on the Mac, GNOME's HIG), since the card now holds much more. Beside Recent
+    Mail and Upcoming Events:
+    - *Recent Events:* the **last three events** with the person that have ended, over the **past year**, in a
+      calendar the person shows, newest first, never one cancelled or declined by either; a series once, at its last
+      occurrence; a line is the title, when and which calendar, opening Calendar at the event with its card open;
+      "No recent events on this computer" when there are none.
+    - *Often Interacting With:* one line of up to **three people** who share two or more mail threads or events with
+      the person in the past year, counting only threads and events of ten people or fewer, a series once and known
+      declines left out; a contact by name, opening their card, anyone else by address.
+    - *Files From Them:* the **last three files** (Proton's listable kinds) the person sent, each opening its message.
+    - *Also at Their Organisation:* one line with the count of contacts on the same company domain (free-mail domains
+      never), opening Contacts' list filtered to them.
+    - **My Card:** a contact holding any address of an open account is the person's own, found automatically with no
+      marking, shown at the top of the list as Contacts.app shows it; every address on it is left out of Often
+      Interacting With.
+    Left out: "last contacted" (contact happens where Cera cannot see), keep-in-touch reminders and any history or
+    nudge kept on one computer, an unanswered mail's line, a time zone guessed from mail, a setting to exclude
+    colleagues, and any hiding for a screen share (what the card shows is the person's own to show). Flatpak impact:
+    none.
   - "Signed" at the foot for a verified card; a failed signature is a line at the top in Proton's words, nothing
     hidden.
 - **Edit** turns the card into a form in place: the name in its parts and the work fields always, Add Field for the
