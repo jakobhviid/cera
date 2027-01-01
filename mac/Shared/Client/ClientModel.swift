@@ -463,7 +463,13 @@ final class ClientModel {
             openWindow?("shortcuts")
         case "customize-toolbar":
             // The toolbar palette of the window in front (Cera Mail's toolbar is customizable, D-0067).
-            NSApp.keyWindow?.toolbar?.runCustomizationPalette(nil)
+            guard let toolbar = NSApp.keyWindow?.toolbar else {
+                note("customize-toolbar: the window in front has no toolbar")
+                break
+            }
+            note("customize-toolbar: customizable \(toolbar.allowsUserCustomization), \(toolbar.items.count) items")
+            toolbar.allowsUserCustomization = true
+            toolbar.runCustomizationPalette(nil)
         case "quit": NSApp.terminate(nil)
         default: note("an act this build does not know: \(act)")
         }
