@@ -31,12 +31,15 @@ private struct GoToOverlay: View {
     let forSettings: Bool
     /// A sheet over the window shows it instead (a Mail Rules form's zone picker).
     let covered: Bool
-    /// Only the window in front draws the card: with several windows of an app open, it is shown over the key one. A
-    /// sheet is a window of its own and key while it is up, so its own overlay draws the card over it.
+    /// Only the window in front draws the card: with several windows of an app open, it is shown over the key one. The
+    /// Settings window and its sheets (one of each at most, and `overSettings` already picks them) draw it whenever it
+    /// is theirs, so a sheet's key state never decides.
     @Environment(\.controlActiveState) private var active
 
     var body: some View {
-        if model.shown, !covered, model.overSettings == forSettings, active == .key { GoToCardView(model: model) }
+        if model.shown, !covered, model.overSettings == forSettings, forSettings || active == .key {
+            GoToCardView(model: model)
+        }
     }
 }
 
