@@ -244,7 +244,7 @@ enum ConversationCommands {
             return (true, conversation.target != nil)
         }
         // A viewer's Message menu: the core's selection for its one message (`Select` on its view).
-        if conversation.viewer, onRow.contains(command) || ConversationModel.answers.contains(command) {
+        if conversation.actsOnItsRow, onRow.contains(command) || ConversationModel.answers.contains(command) {
             return conversation.standing(item)
         }
         return nil
@@ -269,7 +269,7 @@ enum ConversationCommands {
             }
             return true
         }
-        guard conversation.viewer else { return false }
+        guard conversation.actsOnItsRow else { return false }
         if ConversationModel.answers.contains(command) {
             if let card = conversation.replyTarget { conversation.answer(command, to: card) }
             return true

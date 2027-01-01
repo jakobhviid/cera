@@ -99,9 +99,15 @@ final class ConversationModel {
         self.viewer = viewer
     }
 
-    /// In a window of its own: what its one message can have done to it, as the core last said (`Select` on its view).
-    /// The Message menu and the toolbar follow it. None until the core has said, and in a Mail window's pane, whose
-    /// selection is the list's.
+    /// Opened in a Mail window's pane from the search's suggestions, no row of the list selected: it acts as a viewer
+    /// does, on its own row, asking the core what its message can have done to it (DESIGN.md, "Search"; MD).
+    var found = false
+    /// The menus, the toolbar and the keys act on this conversation's own row, with no list to select in.
+    var actsOnItsRow: Bool { viewer || found }
+
+    /// In a window of its own, or found by the search: what its one message can have done to it, as the core last said
+    /// (`Select` on its view). The Message menu and the toolbar follow it. None until the core has said, and in a Mail
+    /// window's pane with a row selected, whose selection is the list's.
     private(set) var selection: Selection?
     /// What the selection was last asked for: the messages' marks, so it is asked again when one changes.
     private var selectionFor = ""
@@ -186,7 +192,7 @@ final class ConversationModel {
     /// A viewer asks the core again what its message can have done to it when a mark of its messages changed (read,
     /// starred, a draft gone, the conversation deleted): the core reads the store, asks Proton nothing.
     private func askSelection() {
-        guard viewer, let view else { return }
+        guard actsOnItsRow, let view else { return }
         let marks = cards.map { "\($0.id)\($0.unread)\($0.starred)\($0.draft)" }.joined(separator: ",")
             + "|" + rows.map(\.kind).joined(separator: ",")
         guard marks != selectionFor else { return }

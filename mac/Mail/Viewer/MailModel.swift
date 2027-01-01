@@ -260,6 +260,8 @@ final class MailModel {
         guard keys != selected else { return }
         restoredRow = nil
         selected = keys
+        // A row of the list chosen: the list's selection acts again, not the message the search found.
+        if !keys.isEmpty { conversation?.found = false }
         list?.select(rows: keys)
         read(keys)
     }
@@ -349,7 +351,11 @@ final class MailModel {
         paneDraft = nil
         conversation?.stop()
         conversation = shownConversation(key)
+        // Acting on its own row, as a viewer does, while the list has none selected; the focus goes to it, as GNOME's
+        // does (a reply or a key then acts on it).
+        conversation?.found = true
         conversation?.start()
+        DispatchQueue.main.async { [weak self] in Areas.shared.focus("conversation", in: self?.window) }
     }
 
     /// The conversation of the row `key` for this window's pane: its inline reply is this window's, and Back to the

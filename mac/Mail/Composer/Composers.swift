@@ -291,6 +291,12 @@ final class Composers {
     /// or the newest message of the conversation shown for it (as GNOME's header bar's Reply).
     private func replying(_ command: String) -> (account: String, id: UInt64)? {
         guard let mail = MailWindows.front else { return nil }
+        // A message the search found, opened with no row selected: the conversation says what it takes.
+        if mail.selected.isEmpty, let shown = mail.conversation, shown.found {
+            guard shown.selection?.on.contains(command) == true, shown.answers(command), let target = shown.replyTarget
+            else { return nil }
+            return (target.account, target.id)
+        }
         guard mail.selection?.on.contains(command) == true, mail.selected.count == 1,
               let line = mail.messages.first(where: { $0.key == mail.selected[0] }) else { return nil }
         guard line.conversation else { return (line.account, line.id) }
