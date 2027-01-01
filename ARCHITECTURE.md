@@ -365,7 +365,7 @@ stops it.
 | Proton answers a page of conversations after an anchor with the anchor first, and the SDK's next page asked that conversation's messages again, which the page before had fetched | Patch 0036: the next page leaves the conversation it starts at out of its messages' request. Tested: `requests::pictures_and_conversations_again_ask_nothing`, "the threads listed" (3, then 2) |
 | The content index's fill asked Proton's batch for every body in its page, those the store held too (the prefetch of new mail, a message opened), so a start after a day away fetched each new body twice | Patch 0037: the fill queues a stored body for the search worker, which reads it from the store. Tested: `requests::a_start_after_a_day_away_asks_what_the_pages_supersede_once` (the fill: All Mail's page, no batch) |
 | An account Proton signed out, forgotten after the SDK had closed it, told of a change to the accounts open, which woke the global feature flags for a round that asked Proton | Patch 0034: removing an account already gone changes nothing. Tested: `requests::an_account_proton_signed_out_is_forgotten_asking_nothing` (0, then 0) |
-| *Open:* after Proton ends a session (a 401), the SDK's network monitor takes the failure for being offline and tests the network with a session of its own and a ping, 2 requests the person's use does not make | Seen in `requests::an_account_proton_signed_out_is_forgotten_asking_nothing`, which waits for them by their requests; not counted by the core |
+| After Proton ends a session (a 401), the SDK's network monitor takes the refused refresh for being offline and tests the network with a session of its own and a ping, 2 requests the person's use does not make; and the SDK's logout of the account wakes the feature flags for the flags of no account, with their own session, 2 more. All four came after the core said its work was done | Patch 0040 counts them as the SDK's background work, so the sign-out settles exactly: 6 requests, each named (`requests::an_account_proton_signed_out_is_forgotten_asking_nothing`, `SIGNED_OUT_REQUESTS`). The check itself is the SDK's way of telling a lost network, not changed here |
 | A test whose core context cannot be made panicked with "failed to create core context" and no cause | Patch 0038 prints each cause in the error's chain (tests only) |
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
 | A message sender's `is_proton` (the API's `Sender.IsProton`, undocumented in the SDK) reads like "a Proton address" but marks Proton's own official mail; a recipient's `is_proton` and a contact address's are the Proton-address ones | The person card takes a Proton address from `ContactEmail::is_proton` or the `INTERNAL` flag of an authenticated message (`OpenAccount::person_card`; tested in `a_person_card_and_a_signature_ask_nothing`); the sender's flag is used only for the pictures' verified mark |
@@ -436,9 +436,10 @@ stops it.
 | On a From change the SDK swaps the old address's key for the new one's only when the account's setting attaches keys, and then whether this draft carried one or not: with the setting off the old address's key stayed, with it on a key taken off came back | `OpenDraft::change_sender` keeps the draft's choice for the new address, either way (tested with the setting off and on); the composer carries it across a move to another account too |
 | The SDK's list of a draft's keys (`public_key_attachments`) keeps a key while its removal is under way, so a From change just after the key was taken off removed it a second time, and failed ("Attachment Metadata for Attachment 2 does not exist") | `set_public_key` and a From change wait until the keys taken off have left the list, for 3 s at most (offline it ends once back online): not for Cera's own removal alone, since a From change makes the SDK queue one for the old key too, which runs beside Cera's, so Cera's can end while the SDK's is still under way (tested: met in the From-change test before the guard, and again under load, two keys listed) |
 | The SDK reads a draft's files in two steps, the files and then their records (`DraftAttachment::build_list`): a file whose removal ends between the two reads as there, uploaded, with its record gone | `OpenDraft::files` reads the SDK's list until two reads in a row agree (local reads, nothing asked of Proton), so a file that ends its removal between the two steps shows for no read of Cera's; a removal of the key that fails because the file is gone is taken as done, the files read again to be sure (met in the From-change test, which saw the key again for one read) |
-| The SDK saves every draft with no flags (`DraftFlags: 0` in `actions/draft/save.rs`) and keeps none on a draft, so a draft cannot ask for a read receipt; and it signs mail to outside recipients only as the account's setting says (`MailSettings::crypto_mail_settings`, read at each send), with no choice for one message | *Open:* Request Read Receipt and Sign are not offered (DESIGN.md, "The composer"). A read receipt needs an SDK patch (a flag carried on the draft into its save, and read back from the message's flags when it opens); Sign for one message is offered by none of Proton's apps |
+| On a free plan the SDK writes Proton's line into a new draft as text under the signature (`get_full_signature`, "Sent from Proton Mail." with a link), where Proton's web app keeps it as a block of its own (`protonmail_signature_block-proton`, "Sent with Proton Mail secure email."); the composer showed it as the person's own words, to edit or delete | `Document::from_html` reads the SDK's line under the signature block (the web's, the Android and iOS forms) as a kept block, `KeptKind::Footer`, written back as the web app's block, so the composer shows it as Proton's footer, the way the web composer does, and a new message with nothing but it is still blank. Unit-tested in `cera_core::composer` |
+| The SDK saves every draft with no flags (`DraftFlags: 0` in `actions/draft/save.rs`) and keeps none on a draft, so a draft cannot ask for a read receipt; and it signs mail to outside recipients only as the account's setting says (`MailSettings::crypto_mail_settings`, read at each send), with no choice for one message | Patch 0041: the draft keeps a receipt flag, carried by each save as `DraftFlags` 65536 and set on the stored message, read back from the message's flags when a draft opens; Request Read Receipt is a check item in GNOME's composer (`OpenDraft::request_read_receipt`, which makes the next save due and asks nothing itself). Tested: `requests::a_read_receipt_asked_for_goes_with_the_drafts_next_save_and_is_read_back`. Sign is not offered: Sign for one message is offered by none of Proton's apps |
 | The SDK checks no recipient of a draft held with its default options; Proton's apps turn the checks on (`address_validation_enabled`) and with them its own saving, which would save to Proton at each change | `drafts::OpenDraft` holds its draft with the checks on and the SDK's saving off: Cera saves as one types (`OpenDraft::save`), and the SDK checks each address put on the draft (`OpenDraft::set_recipients`) in the background |
-| The SDK looks each new recipient up twice (`keys/all`, once for whether it exists, once for its lock), and again each time an address is taken off and put back, as an edited token is | Accepted for the first: it is Proton's own use. `recipients::set` keeps what was found of each address for the draft's life and puts it back with the address, so an edit asks nothing (tested). A token is made only of a finished address, never per keystroke |
+| The SDK looked each new recipient up twice (`keys/all`, once for whether it exists and once for its lock, in two tasks at once, so neither found the other's answer in the cache, and a failed answer, which the cache does not keep, was asked again), and again each time an address is taken off and put back, as an edited token is | Patch 0039: one task validates and then calculates the locks of the addresses that validated from the cache the validation filled, one that failed taking the default lock with no request; counted as background work, so a draft's lookups settle exactly. `recipients::set` keeps what was found of each address for the draft's life and puts it back with the address, so an edit asks nothing. A token is made only of a finished address, never per keystroke. Tested: `requests::a_composer_opened_from_a_mailto_link_asks_for_nothing_but_its_addresses_keys` (three addresses, three lookups) and `requests::email_attendees_asks_what_a_new_message_to_them_asks` (two, two) |
 | A lock the SDK could not work out (a key problem, a failed request) goes back to `PrivacyLockState::Default`, the state of one never worked out, and the reason is only logged: the token would say "checking" for ever | `RecipientWatch` asks once, for that address alone and only while online, what went wrong (`recipient_send_preferences`) and shows it as a warning in words (`recipients::key_problem`; tested with a key that cannot encrypt) |
 | Offline, an address is left `Unchecked` and its lock unworked, and nothing checks it again | `RecipientWatch` asks the SDK again once the account is online, at most every half minute after that (tested: not checked offline, end to end once the line is back) |
 | A draft opened from the store (Proton out of reach) keeps no lock (`privacy_lock` is not saved), and a check under way when it was saved stays `Validating`; the SDK checks such a draft's recipients only when it was fetched from Proton | `OpenAccount::open_draft` asks the SDK to check them again when the draft came from the store (`DraftSyncStatus::Cached`); not shown on the fake, which cannot hold a draft's copy back |
@@ -653,8 +654,8 @@ their own shape (a long list's pages, a long conversation's bodies, a search typ
 address books or two accounts opened at once, a restart keeping what was fetched); pacing over time (each calendar's
 change log at most every five minutes with no window, twice a minute with one; a DAV client's looping writes; the
 content-search fill at about one request per ten messages; a paragraph typed saving the draft a few times); and an
-account offline asking nothing and asking once when back. Those counts settle as the properties do, exactly; the
-drafts' alone then wait for a quiet moment as well ("Counting requests").
+account offline asking nothing and asking once when back. Those counts settle as the properties do, exactly
+("Counting requests").
 
 Flatpak impact: none (in-process counts, no permission).
 
@@ -668,7 +669,10 @@ come later than any wait, so the core says when its work is done instead (`cera_
 - none of the SDK's background work is running (patch 0032's `BackgroundWork`: each piece counted from the moment it is
   due until it has asked or handed on what will ask: an event loop's poll, the prefetch jobs on their way to the
   prefetch task, a mail list's command on its way to the list's worker, until handled or the list closed, and the page
-  task it starts, a search's page, an opened account's feature flags until a round that saw it has asked them);
+  task it starts, a search's page, an opened account's feature flags until a round that saw it has asked them; a
+  draft's recipient lookups until their answers are handed back, patch 0039; and what a sign-out leaves running,
+  patch 0040: the network monitor's check a refused request makes due, until its first ping has asked, the logout the
+  session observer starts, and the feature flags' round an account closing wakes, until it has read the accounts);
 - no account's action queue holds an action.
 
 All three read at one moment with nothing starting meanwhile mean every request already caused has been made, at any
@@ -701,19 +705,22 @@ On it, `tests/core/requests.rs` holds properties, each count exact (`FakeProton:
 - **Whole scenarios, exact:** the first start (26), a start after a day away (90 for fifteen pages of mail and five of
   settings, where asking each page's counters and settings again made 122, and then the content index's fill, 1: All
   Mail's page, no body, each stored by the prefetch), the calendar's fill at two calendars (78,
-  and nothing again or on a later start but the list, the settings and each change log) and a move of 240 messages (2).
+  and nothing again or on a later start but the list, the settings and each change log), a move of 240 messages (2),
+  and an account Proton signs out (6, each named: the poll Proton answers 401, the refused refresh, the network
+  monitor's session and ping, and the feature flags of no account with their own session).
 - **The guard is never tripped:** the fake Proton fails any test that trips it.
 
 A flow a window gains joins its window's test there: made in a `flow` with its two counts, each explained where it is
 not nothing, signed in with `sign_in_counted`; a flow with no window's test yet gets one, and a whole start or fill a
-scenario of its own. A write's count goes in `tests/core/guard.rs` ("The request guard", In the tests).
+scenario of its own. A write joins the same file with its count and what each request is (a draft discarded, moved
+to Trash and back, a read receipt's save); the writes still in `tests/core/guard.rs` move there when their code next
+changes (maintainer, 2027-01-01).
 
 The other counts on the fake Proton (`FakeProton::settled_count`, `tests/core/guard.rs` and the rest) settle the same
-way, exactly, with no quiet moment. The drafts' tests alone wait for one after (`FakeProton::settled_after_a_quiet_moment`),
-for the SDK's drafts, which the core does not count yet: a recipient's key lookups and a draft's save. With
-`CERA_SETTLE_LATE` set, `settled_count` waits a quiet moment too and prints any request that came after the core said
-its work was done (`cera-settle-late`, with the test's name), the same count returned; on 2027-01-01 none did outside
-the drafts' tests. A test never measures by time (maintainer, 2026-12-31).
+way, exactly, with no quiet moment, the drafts' too. With `CERA_SETTLE_LATE` set, `settled_count` waits a quiet moment
+as well and prints any request that came after the core said its work was done (`cera-settle-late`, with the test's
+name), the same count returned; on 2027-01-01 none did in the whole core suite. A test never measures by time
+(maintainer, 2026-12-31).
 
 Flatpak impact: none (test support and in-process counts).
 

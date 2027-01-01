@@ -704,6 +704,13 @@ async fn calendar_again_asks_nothing() {
             crate::guard::the_windows_first_look(&account, &zone).await;
         })
         .await;
+    again
+        // Insert ▸ Free Times… in a composer: the week from what the store holds of both calendars.
+        .flow("Insert ▸ Free Times…", 0, 0, || async {
+            let week = account.free_times_week(&jiff::Zoned::now()).await;
+            assert_eq!(week.days.len(), cera_core::free_times::DAYS);
+        })
+        .await;
     let calendars = [crate::guard::info("cal1"), crate::guard::info("cal2")];
     let first = jiff::Zoned::now().start_of_day().expect("a day").with().month(1).day(1).build().expect("1 January");
     let year = (first.clone(), first.checked_add(1.year()).expect("the next year"));
@@ -1344,32 +1351,12 @@ async fn the_frames_rest_asks_nothing() {
     process.quit();
 }
 
-/// A request the SDK makes by work Cera does not count, as Proton has had it so far: [`Self::one_more`] waits for the
-/// next, by the request itself, never by a quiet moment.
-struct Marked {
-    what: &'static str,
-    method: &'static str,
-    tail: &'static str,
-    had: usize,
-}
-
-impl Marked {
-    async fn now(fake: &FakeProton, what: &'static str, method: &'static str, tail: &'static str) -> Self {
-        Self { what, method, tail, had: fake.requests(method, tail).await.len() }
-    }
-
-    async fn one_more(self, fake: &FakeProton) {
-        let Self { what, method, tail, had } = self;
-        fake.waits_for_count(what, had + 1, move |request| request.method.as_str() == method && request.url.path().ends_with(tail)).await;
-    }
-}
-
 /// An account Proton signed out, forgotten (`Core::forget_account`): its record, its files and its caches go, and
 /// Proton is asked nothing, the first time or again: the session is Proton's to have ended, and the SDK's map of open
 /// accounts, which lost the account with its session, tells no change (patch 0034), where it woke the feature flags to
-/// ask the flags of no account a second time. The sign-out's own trailing work is the SDK's, which it does not count:
-/// the network's check after the refused refresh (a session of no account and its ping) and the flags of no account,
-/// each waited for by its request before the count.
+/// ask the flags of no account a second time. The sign-out itself is counted as it happens, each request named
+/// ([`SIGNED_OUT_REQUESTS`]): the network's check it causes and the SDK's logout after it are the SDK's background
+/// work (patches 0040 and 0041), so no request of it is waited for by name.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_proton_signed_out_is_forgotten_asking_nothing() {
     let fake = FakeProton::new().await;
@@ -1379,22 +1366,36 @@ async fn an_account_proton_signed_out_is_forgotten_asking_nothing() {
     let refused = |status: u16, code: u32| ResponseTemplate::new(status).set_body_json(json!({ "Code": code }));
     Mock::given(method("GET")).and(path("/api/core/v6/events/0")).respond_with(refused(401, 401)).with_priority(1).mount(fake.server()).await;
     Mock::given(method("POST")).and(path("/api/auth/v4/refresh")).respond_with(refused(422, 10013)).with_priority(1).mount(fake.server()).await;
-    let checked = Marked::now(&fake, "the network's check after the sign-out", "GET", "/core/v4/tests/ping").await;
-    let flags = Marked::now(&fake, "the flags of no account after the sign-out", "GET", "/feature/v2/frontend").await;
+    let before = fake.settled_exactly().await;
     let _ = account.catch_up(WAIT).await;
     tokio::time::timeout(WAIT, signed_out.next()).await.expect("told in time");
-    checked.one_more(&fake).await;
-    flags.one_more(&fake).await;
     drop(account);
-    let before = fake.settled_exactly().await;
+    let out = fake.settled_count().await;
+    let asked = fake.requests_after(before).await;
+    assert_eq!(asked.len(), out - before, "{asked:#?}");
+    assert_eq!(asked, SIGNED_OUT_REQUESTS, "the sign-out, each request: {asked:#?}");
     core.forget_account(&user_id).await.expect("forgotten");
     let forgotten = fake.settled_exactly().await;
-    assert_eq!(forgotten - before, 0, "{:#?}", fake.requests_after(before).await);
+    assert_eq!(forgotten - out, 0, "{:#?}", fake.requests_after(out).await);
     let _ = core.forget_account(&user_id).await;
     let again = fake.settled_exactly().await;
     assert_eq!(again - forgotten, 0, "{:#?}", fake.requests_after(forgotten).await);
     assert!(fake.requests("DELETE", "/auth/v4").await.is_empty(), "no session was ended: Proton had ended it");
 }
+
+/// The requests of [`an_account_proton_signed_out_is_forgotten_asking_nothing`]'s sign-out, in order: the core event
+/// loop's poll, which Proton answers 401; the refresh of the session, which Proton refuses (422, 10013), so the account
+/// is signed out; the check the SDK's network monitor then makes, taking the refused refresh for the network gone, its
+/// own session and its ping (patch 0040); and the feature flags of no account, with their task's own session, which the
+/// SDK's logout of the account wakes as it leaves no account open (patch 0040).
+const SIGNED_OUT_REQUESTS: [&str; 6] = [
+    "GET /api/core/v6/events/0",
+    "POST /api/auth/v4/refresh",
+    "POST /api/auth/v4/sessions",
+    "GET /api/core/v4/tests/ping",
+    "POST /api/auth/v4/sessions",
+    "GET /api/feature/v2/frontend",
+];
 
 /// A body with two pictures on the web opened twice at once (its light and dark bodies, a conversation shown in two
 /// windows), Block Email Trackers on: the tracker pass asks Proton's image proxy about each picture once (`DryRun=1`),
@@ -1422,4 +1423,271 @@ async fn a_body_opened_twice_at_once_asks_about_its_pictures_once() {
         })
         .await;
     again.checked();
+}
+
+/// What `fake` has had since `before`, once the core's work is done ([`FakeProton::settled_count`]), each request's
+/// method and path with no query: as many as the count says, so a count and its list are the same requests.
+async fn asked_since(fake: &FakeProton, before: usize) -> (usize, Vec<String>) {
+    let now = fake.settled_count().await;
+    let asked: Vec<String> =
+        fake.requests_after(before).await.into_iter().map(|request| request.split('?').next().unwrap_or_default().to_owned()).collect();
+    assert_eq!(asked.len(), now - before, "{asked:#?}");
+    (now, asked)
+}
+
+/// A composer opened from a `mailto:` link (package 3D) asks Proton for nothing of its own: the draft is made in the
+/// store, filled from the link and read back as the composer reads it, and Proton hears of the message only when the
+/// person saves or sends it. The one thing asked is what typing the same addresses into the composer asks: each
+/// recipient's keys, once ([`A_RECIPIENT_LOOKED_UP`]), so three addresses are three requests, and a link with no
+/// address, or only text, none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_composer_opened_from_a_mailto_link_asks_for_nothing_but_its_addresses_keys() {
+    use mail_core_api::services::proton::GetKeysAllResponse;
+    use mail_core_common::test_utils::addresses_public::testdata_address_keys_other_user;
+    let fake = FakeProton::new().await;
+    for email in ["a@example.com", "b@example.com", "c@example.com"] {
+        let mut outside: GetKeysAllResponse = testdata_address_keys_other_user();
+        outside.address_keys.keys.clear();
+        outside.address_keys.signed_key_list = None;
+        outside.proton_mx = false;
+        fake.proton.mock_get_keys_all(email, outside).await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let before = fake.settled_count().await;
+    let draft_for = |uri: &'static str| {
+        let account = &account;
+        async move {
+            let link = cera_core::outside::mailto(uri).expect("a link");
+            let draft = account.new_draft_from_link(&link).await.expect("a draft");
+            let _ = (draft.fields().await.expect("fields"), draft.sender().await.expect("sender"));
+            for field in cera_core::recipients::Field::ALL {
+                let _ = draft.tokens(field).await.expect("tokens");
+            }
+            draft
+        }
+    };
+    // No address: nothing, however much text.
+    let text = draft_for("mailto:?subject=Hi&body=Line%20one%0ALine%20two").await;
+    let (now, asked) = asked_since(&fake, before).await;
+    assert!(asked.is_empty(), "a link with no address: {asked:#?}");
+    text.discard().await.expect("discarded").done(WAIT).await.expect("done");
+    assert_eq!(fake.settled_count().await - now, 0, "a draft never saved, discarded: nothing");
+    // Three addresses in To and Cc: each one's keys, once.
+    let before = fake.settled_count().await;
+    let people = draft_for("mailto:a@example.com,b@example.com?cc=c@example.com&subject=Hi&body=Text").await;
+    let (_, asked) = asked_since(&fake, before).await;
+    assert_eq!(asked, [A_RECIPIENT_LOOKED_UP; 3], "three addresses, each looked up once");
+    people.discard().await.expect("discarded").done(WAIT).await.expect("done");
+}
+
+/// The one request a new recipient asks, `GET core/v4/keys/all` for its address: whether it can be written to and how
+/// mail to it goes (its lock) both read from the one answer (patch 0039; the SDK asked it twice, once for each).
+const A_RECIPIENT_LOOKED_UP: &str = "GET /api/core/v4/keys/all";
+
+/// Email Attendees…: whom it writes to read from the store, asking nothing, and the new message to them with the
+/// event's title as its subject asks exactly what a new message to the same people asks: each address's keys once
+/// ([`A_RECIPIENT_LOOKED_UP`]), the person's own address none; the subject asks nothing until the draft is saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn email_attendees_asks_what_a_new_message_to_them_asks() {
+    use cera_core::calendar::attendee_addresses;
+    use cera_core::calendar::Attendee;
+    use cera_core::invitations::Person;
+    use cera_core::recipients::{Address, Field, Wanted};
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    for with_subject in [false, true] {
+        let fake = FakeProton::new().await;
+        let (_core, account) = fake.sign_in().await;
+        let me = mail_common::test_utils::message_body::message_body_test_addresses()[0].email.clone();
+        let person = |email: &str| Person { name: None, email: email.to_owned() };
+        let attendees = [Attendee { person: person(&me), answer: None }, Attendee { person: person("someone@example.com"), answer: None }];
+
+        let before = fake.settled_count().await;
+        let own = account.own_addresses().await.expect("own addresses");
+        let to = attendee_addresses(Some(&person(TEST_OTHER_USER_EMAIL)), &attendees, &own);
+        let (before, asked) = asked_since(&fake, before).await;
+        assert!(asked.is_empty(), "whom Email Attendees writes to, from the store: {asked:#?}");
+        assert_eq!(to, [TEST_OTHER_USER_EMAIL, "someone@example.com"], "the organiser and the attendees, never the person");
+
+        let draft = account.new_draft().await.expect("a draft");
+        let wanted: Vec<Wanted> = to.iter().map(|email| Wanted::Person(Address { name: String::new(), email: email.clone() })).collect();
+        draft.set_recipients(Field::To, &wanted).await.expect("set");
+        if with_subject {
+            draft.set_subject("Lunch on Friday").await.expect("the subject");
+            assert_eq!(draft.fields().await.expect("its fields").subject, "Lunch on Friday");
+        }
+        let (_, asked) = asked_since(&fake, before).await;
+        assert_eq!(asked, [A_RECIPIENT_LOOKED_UP; 2], "with the subject {with_subject}: the two addresses, each once: {:#?}", fake.requests_after(before).await);
+    }
+}
+
+/// A message sent, shown in its conversation at once (DESIGN.md, "The composer", Sending): the store has it as a
+/// message, no longer a draft, as soon as the send is queued, and its body opens from what the composer wrote. As
+/// Proton's web app keeps the send's own answer, nothing is asked beyond the send itself, the first time or again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_shows_in_its_conversation_with_nothing_more_asked() {
+    use crate::mail::{OUTSIDE, mock_draft, mock_sent, no_keys};
+    use cera_core::bodies::Showing;
+    use cera_core::composer::Document;
+    use cera_core::drafts::DraftFields;
+    use cera_core::threads::Stored;
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    mock_sent(&fake, &draft, 0).await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    let fields = DraftFields {
+        to: vec![OUTSIDE.to_owned()],
+        subject: "Hello".to_owned(),
+        body: Document::from_text("Sent from the test."),
+        ..Default::default()
+    };
+    let mut sending = open.send_now(&fields).await.expect("queued");
+    let id = sending.id();
+    // While it goes: a message of its conversation, not a draft.
+    let Stored::Messages(going) = account.stored_thread(id, false).await.expect("its thread") else { panic!("gone") };
+    assert!(going.iter().any(|row| row.id == id && !row.draft), "on its way, a message: {going:?}");
+    let started = tokio::time::Instant::now();
+    let sent = loop {
+        if let Some(outcome) = sending.outcome(std::time::Duration::from_secs(1)).await {
+            break outcome.expect("sent");
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "no outcome in a minute");
+    };
+
+    let before = fake.settled_count().await;
+    let Stored::Messages(shown) = account.stored_thread(sent.id, false).await.expect("its thread") else { panic!("gone") };
+    assert!(shown.iter().any(|row| row.id == sent.id && !row.draft), "sent, a message: {shown:?}");
+    let opened = account.open(sent.id, Showing::default()).await.expect("its body");
+    assert!(opened.html.contains("Sent from the test."), "{}", opened.html);
+    let (before, asked) = asked_since(&fake, before).await;
+    assert!(asked.is_empty(), "a message sent, shown in its conversation: {asked:#?}");
+    account.open(sent.id, Showing::default()).await.expect("its body again");
+    let (_, asked) = asked_since(&fake, before).await;
+    assert!(asked.is_empty(), "and again: {asked:#?}");
+}
+
+/// A draft thrown away (the composer's Discard, once its toast's Undo has gone): one request, Proton's delete
+/// (`PUT mail/v4/messages/delete`). What the composer had written since its last save, kept for Undo, asks nothing. A
+/// draft never saved, nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_discarded_asks_proton_once() {
+    let fake = FakeProton::new().await;
+    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
+    let id = draft.metadata.id.to_string();
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/messages/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "Responses": [{"ID": id, "Response": {"Code": 1000}}]})))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    open.save(&crate::drafts::written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
+
+    let before = fake.settled_count().await;
+    open.write_fields_unsaved(&crate::drafts::written("Notes, and more")).await.expect("written here");
+    open.discard().await.expect("queued").done(WAIT).await.expect("Proton dropped it");
+    let (_, asked) = asked_since(&fake, before).await;
+    assert_eq!(asked, ["PUT /api/mail/v4/messages/delete"], "a draft discarded: Proton's delete");
+
+    let never_saved = account.new_draft().await.expect("a draft");
+    let before = fake.settled_count().await;
+    never_saved.discard().await.expect("queued").done(WAIT).await.expect("gone");
+    let (_, asked) = asked_since(&fake, before).await;
+    assert!(asked.is_empty(), "a draft never saved, discarded: {asked:#?}");
+}
+
+/// A draft moved to Trash from Drafts (the Delete key, Move to Trash): one request, Proton's move to Trash
+/// (`PUT mail/v4/messages/label`). Undo is the SDK's take back of any move: Trash's label taken off
+/// (`PUT mail/v4/messages/unlabel`) and Drafts' put back (`PUT mail/v4/messages/label`), two.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_moved_to_trash_and_back_asks_each_move() {
+    use cera_core::actions::Act;
+    use cera_core::places::Kind;
+    use mail_common::datatypes::SystemLabelId as _;
+    use mail_core_api::services::proton::LabelId;
+    let fake = FakeProton::new().await;
+    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
+    let id = draft.metadata.id.clone();
+    fake.proton.mock_label_messages(&LabelId::trash(), vec![id.clone()]).await;
+    fake.proton.mock_unlabel_messages(&LabelId::trash(), vec![id.clone()], vec![]).await;
+    fake.proton.mock_label_messages(&LabelId::drafts(), vec![id.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    open.save(&crate::drafts::written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
+    let local = open.id().await.expect("its ID");
+    let trash = crate::sender::place_id(&account, Kind::Trash).await;
+
+    let before = fake.settled_count().await;
+    let mut moved = account.act(Act::MoveTo(trash), &[local]).await.expect("moved");
+    let back = moved.take_back().expect("a move can be taken back");
+    moved.done(WAIT).await.expect("Proton has it");
+    let (_, asked) = asked_since(&fake, before).await;
+    assert_eq!(asked, ["PUT /api/mail/v4/messages/label"], "a draft moved to Trash");
+
+    let before = fake.settled_count().await;
+    account.undoable(&back).await.expect("still in Trash");
+    account.take_back(back).await.expect("taken back");
+    let (_, asked) = asked_since(&fake, before).await;
+    assert_eq!(asked, ["PUT /api/mail/v4/messages/unlabel", "PUT /api/mail/v4/messages/label"], "the move undone");
+}
+
+/// Request Read Receipt (patch 0041): choosing it asks nothing; the draft's next save carries it, one request, the
+/// save itself (`PUT mail/v4/messages/{id}`, its `DraftFlags` 65536, `RECEIPT_REQUEST`), and taking it off the same
+/// with none. Opened again, the draft reads the flag back from the message as Proton keeps it, asking nothing more
+/// than opening a draft asks: its message (`GET mail/v4/messages/{id}`) and its recipient's keys
+/// ([`A_RECIPIENT_LOOKED_UP`]).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_receipt_asked_for_goes_with_the_drafts_next_save_and_is_read_back() {
+    let fake = FakeProton::new().await;
+    let draft = crate::drafts::proton_saves(&fake, "Receipt").await;
+    let id = draft.metadata.id.to_string();
+    // Proton keeps the flags it was sent: its answer to a change carries them.
+    let answer = serde_json::to_value(&draft).expect("JSON");
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/mail/v4/messages/{id}")))
+        .respond_with(move |request: &wiremock::Request| {
+            let sent: serde_json::Value = request.body_json().expect("JSON");
+            let mut answer = answer.clone();
+            answer["Flags"] = json!(answer["Flags"].as_u64().unwrap_or_default() & !65536 | sent["Message"]["DraftFlags"].as_u64().unwrap_or_default());
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Message": answer }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let mut kept = draft.clone();
+    kept.metadata.flags |= mail_api::services::proton::response_data::MessageFlags::RECEIPT_REQUEST;
+    fake.proton.mock_get_message(&draft.metadata.id, kept).await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    let fields = crate::drafts::written("Receipt");
+    open.save(&fields).await.expect("queued").done(WAIT).await.expect("saved");
+    assert!(!open.requests_read_receipt().await.expect("its flag"), "none asked for as a draft begins");
+
+    let before = fake.settled_count().await;
+    open.request_read_receipt(true).await.expect("chosen");
+    let (before, asked) = asked_since(&fake, before).await;
+    assert!(asked.is_empty(), "choosing it asks nothing: {asked:#?}");
+    open.save(&fields).await.expect("queued").done(WAIT).await.expect("saved");
+    let (_, asked) = asked_since(&fake, before).await;
+    let saved = format!("PUT /api/mail/v4/messages/{id}");
+    assert_eq!(asked, [saved.as_str()], "the save carries it");
+    let sent = fake.requests("PUT", &format!("/mail/v4/messages/{id}")).await;
+    let last = sent.last().expect("a save").body_json::<serde_json::Value>().expect("JSON");
+    assert_eq!(last["Message"]["DraftFlags"], 65536, "RECEIPT_REQUEST");
+
+    let local = open.id().await.expect("its ID");
+    drop(open);
+    let before = fake.settled_count().await;
+    let again = account.open_draft(local).await.expect("opened again");
+    assert!(again.requests_read_receipt().await.expect("its flag"), "read back from the message");
+    let (before, asked) = asked_since(&fake, before).await;
+    assert_eq!(asked, [format!("GET /api/mail/v4/messages/{id}"), A_RECIPIENT_LOOKED_UP.to_owned()], "a draft opened asks for its message and its recipient's keys, as any does");
+
+    again.request_read_receipt(false).await.expect("taken off");
+    let fields = again.fields().await.expect("its fields");
+    again.save(&fields).await.expect("queued").done(WAIT).await.expect("saved");
+    let (_, asked) = asked_since(&fake, before).await;
+    assert_eq!(asked, [saved.as_str()], "taken off, the save again");
+    let sent = fake.requests("PUT", &format!("/mail/v4/messages/{id}")).await;
+    assert_eq!(sent.last().expect("a save").body_json::<serde_json::Value>().expect("JSON")["Message"]["DraftFlags"], 0);
 }

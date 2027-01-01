@@ -17,10 +17,12 @@
 //! once over Proton's limits (a drag of them while it hovers), and Send waits until every one is up. Password (a
 //! popover) and Expiration (a menu, its choice marked, and the time dialog Schedule Send's Custom… shares) show their
 //! state on their buttons and in a line each above the body; Send asks first when an expiry would miss someone. The
-//! "…" menu's Attach Public Key is a check item: the sender's key, a file of the draft, put on or taken off.
+//! "…" menu's Attach Public Key is a check item: the sender's key, a file of the draft, put on or taken off; Request Read
+//! Receipt another, the draft's flag, saved as a change is.
 
 mod attachments;
 mod body;
+mod free_times;
 pub(crate) mod recipients;
 mod said;
 mod spelling;
@@ -53,6 +55,7 @@ use self::attachments::{Files, picture_texture};
 use self::body::{Body, Formats, Mark};
 use self::recipients::Recipients;
 pub(crate) use self::said::undo_discard;
+pub(crate) use self::free_times::STYLE as FREE_TIMES_STYLE;
 use crate::mail_window::MailWindow;
 use crate::model::label;
 use crate::tasks;
@@ -1092,12 +1095,13 @@ impl Composer {
                 let extras = Extras { password: password.map(|password| password.hint), expiry: None };
                 let expiry = draft.expiry().await.map_err(|error| error.to_string())?;
                 let reach = draft.expiry_reach().await.unwrap_or_default();
-                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, (extras, expiry, reach)))
+                let receipt = draft.requests_read_receipt().await.unwrap_or(false);
+                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, (extras, expiry, reach, receipt)))
             },
             move |read| {
                 let Some(this) = weak.upgrade() else { return };
                 match read {
-                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, (extras, expiry, reach))) => {
+                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, (extras, expiry, reach, receipt))) => {
                         this.show_schedule(times);
                         let mut textures = this.pictures.borrow_mut();
                         for (cid, data) in pictures {
@@ -1119,6 +1123,7 @@ impl Composer {
                         this.show(&fields, &sender, plain, new);
                         this.show_extras(&extras);
                         this.show_expiry(expiry, reach);
+                        this.show_read_receipt(receipt);
                         this.show_files(files);
                         this.watch_recipients();
                     }
@@ -2068,6 +2073,33 @@ impl Composer {
         }
     }
 
+    fn show_read_receipt(&self, on: bool) {
+        if let Some(action) = self.actions.lookup_action("read-receipt").and_downcast::<gio::SimpleAction>() {
+            action.set_state(&on.to_variant());
+        }
+    }
+
+    /// Request Read Receipt, chosen: the draft's flag (`OpenDraft::request_read_receipt`), saved as a change is, once
+    /// typing would stop.
+    fn set_read_receipt(self: &Rc<Self>, on: bool) {
+        if self.closing.get() || self.loading.get() {
+            return;
+        }
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        self.show_read_receipt(on);
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { draft.request_read_receipt(on).await }, move |done| {
+            let Some(this) = weak.upgrade() else { return };
+            match done {
+                Ok(()) => this.changed(),
+                Err(problem) => {
+                    this.show_read_receipt(!on);
+                    this.toast(&format!("Read receipt not changed: {problem}"));
+                }
+            }
+        });
+    }
+
     /// Attach Public Key, chosen: the sender's key put on the draft or taken off, its chip following. The account's
     /// setting is only where a draft begins.
     fn set_public_key(self: &Rc<Self>, on: bool) {
@@ -2609,6 +2641,7 @@ impl Composer {
             });
         }
         self.actions.add_action(&booking);
+        plain("free-times", |this| this.free_times());
         plain("remove-formatting", |this| this.body.remove_formatting());
         plain("quote-more", |this| this.body.quote(true));
         plain("quote-less", |this| this.body.quote(false));
@@ -2662,6 +2695,15 @@ impl Composer {
             this.set_public_key(on);
         });
         self.actions.add_action(&public_key);
+        // Request Read Receipt, its check mark the draft's flag (`show_read_receipt`).
+        let read_receipt = gio::SimpleAction::new_stateful("read-receipt", None, &false.to_variant());
+        let weak = Rc::downgrade(self);
+        read_receipt.connect_activate(move |action, _| {
+            let Some(this) = weak.upgrade() else { return };
+            let on = !action.state().and_then(|state| state.get::<bool>()).unwrap_or(false);
+            this.set_read_receipt(on);
+        });
+        self.actions.add_action(&read_receipt);
         for (name, mark) in [("bold", Mark::Bold), ("italic", Mark::Italic), ("underline", Mark::Underline), ("strikethrough", Mark::Strike)] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
             let body = self.body.clone();
@@ -2860,6 +2902,24 @@ impl Composer {
             if let Some(this) = weak.upgrade() {
                 this.bookings.replace(pages);
             }
+        });
+    }
+
+    /// Insert ▸ Free Times…: the core's week from what the store holds of the writing account's calendars (no
+    /// request), the person marking the slots they offer; the words go in at the caret.
+    fn free_times(self: &Rc<Self>) {
+        let Some(open) = self.held.borrow().as_ref().map(|held| held.open.clone()) else { return };
+        let now = crate::clock::now_zoned();
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { open.free_times_week(&now).await }, move |week| {
+            let Some(this) = weak.upgrade() else { return };
+            let inserting = Rc::downgrade(&this);
+            free_times::show(&this.root, week, move |words| {
+                if let Some(this) = inserting.upgrade() {
+                    this.body.view().buffer().insert_interactive_at_cursor(&words, true);
+                    this.body.view().grab_focus();
+                }
+            });
         });
     }
 

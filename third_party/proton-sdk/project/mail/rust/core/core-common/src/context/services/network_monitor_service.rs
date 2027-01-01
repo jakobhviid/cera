@@ -110,6 +110,13 @@ impl Service for NetworkMonitorService {
             }
         });
 
+        // Cera, patch 0040: the check a request found offline causes is the SDK's background work, counted until its
+        // first answer, so the requests it makes (the check's own session and its ping) are waited for as the rest.
+        let work = ctx.background_work().clone();
+        self.service.read().set_work_counter(Arc::new(move || {
+            Box::new(work.busy()) as Box<dyn Send + Sync>
+        }));
+
         let connection_monitor = self.service.read().new_connection_monitor();
         let client = ctx
             .new_network_monitor_api_session(connection_monitor)

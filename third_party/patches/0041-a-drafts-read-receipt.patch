@@ -1,0 +1,167 @@
+diff --git a/project/mail/rust/mail/mail-common/src/actions/draft/save.rs b/project/mail/rust/mail/mail-common/src/actions/draft/save.rs
+index 2add8139..833710ec 100644
+--- a/project/mail/rust/mail/mail-common/src/actions/draft/save.rs
++++ b/project/mail/rust/mail/mail-common/src/actions/draft/save.rs
+@@ -4,7 +4,7 @@ use crate::actions::draft::{
+     local_all_mail_label_id, local_draft_label_id, local_sent_label_id, sanitize_draft_subject,
+ };
+ use crate::datatypes::{
+-    AttachmentMetadata, Disposition, LocalAttachmentId, LocalMessageId, MessageSender,
++    AttachmentMetadata, Disposition, LocalAttachmentId, LocalMessageId, MessageFlags, MessageSender,
+     MessageSenders, MimeType, RollbackItemType, SystemLabelId,
+ };
+ use crate::draft::compose::maybe_sanitize;
+@@ -69,6 +69,11 @@ pub struct Save {
+     // can be different from the address email when using aliases
+     #[serde(default)]
+     sender_email: Option<String>,
++
++    /// (Cera, patch 0041.) Whether the message asks for a read receipt (`MessageFlags::RECEIPT_REQUEST`). A save
++    /// queued before it was carried reads as none.
++    #[serde(default)]
++    receipt_request: bool,
+ }
+ 
+ impl Save {
+@@ -98,6 +103,16 @@ impl Save {
+             unread: None,
+             sender: None,
+             sender_email: Some(draft.sender.clone()),
++            receipt_request: draft.receipt_request,
++        }
++    }
++
++    /// (Cera, patch 0041.) The draft's flags as Proton takes them with a save.
++    fn flags(&self) -> MessageFlags {
++        if self.receipt_request {
++            MessageFlags::RECEIPT_REQUEST
++        } else {
++            MessageFlags::empty()
+         }
+     }
+ 
+@@ -119,7 +134,8 @@ impl Save {
+                 &self.bcc_list.to_message_recipients(),
+             ),
+             external_id: self.external_id.clone().map(|id| id.to_string()),
+-            draft_flags: 0,
++            // (Cera, patch 0041.) The web app's flags for a draft: the read receipt asked for.
++            draft_flags: u32::try_from(self.flags().bits()).unwrap_or_default(),
+             body: encrypted_draft,
+             mime_type: MimeType::from(self.mime_type).into(),
+         }
+@@ -912,7 +928,7 @@ impl Save {
+             location: None,
+             expiration_time: 0.into(),
+             external_id: None,
+-            flags: Default::default(),
++            flags: self.flags(),
+             is_forwarded: false,
+             is_replied: false,
+             is_replied_all: false,
+@@ -964,6 +980,10 @@ impl Save {
+         message.subject = self.subject.clone();
+         message.time = time;
+         message.expiration_time = 0.into();
++        // (Cera, patch 0041.) The store says what the save asks, so a draft opened again reads it back.
++        message
++            .flags
++            .set(MessageFlags::RECEIPT_REQUEST, self.receipt_request);
+     }
+ 
+     #[allow(clippy::too_many_arguments)]
+diff --git a/project/mail/rust/mail/mail-common/src/draft.rs b/project/mail/rust/mail/mail-common/src/draft.rs
+index 61cf0432..2a839334 100644
+--- a/project/mail/rust/mail/mail-common/src/draft.rs
++++ b/project/mail/rust/mail/mail-common/src/draft.rs
+@@ -1087,6 +1087,17 @@ impl DraftActor {
+         self.act(DraftActorMessage::GetSender).await
+     }
+ 
++    /// (Cera, patch 0041.) Whether the message asks for a read receipt.
++    pub async fn receipt_request(&self) -> Result<bool, MailContextError> {
++        self.act(DraftActorMessage::GetReceiptRequest).await
++    }
++
++    /// (Cera, patch 0041.) Asks for a read receipt, or stops asking: carried by the draft's next save.
++    pub async fn set_receipt_request(&self, on: bool) -> Result<(), MailContextError> {
++        self.act(|sender| DraftActorMessage::SetReceiptRequest { on, sender })
++            .await
++    }
++
+     pub async fn address_validation_result(
+         &self,
+     ) -> Result<Option<DraftAddressValidationResult>, MailContextError> {
+@@ -1507,6 +1518,15 @@ enum DraftActorMessage {
+     #[display("GetSender")]
+     GetSender(oneshot::Sender<String>),
+ 
++    #[display("GetReceiptRequest")]
++    GetReceiptRequest(oneshot::Sender<bool>),
++
++    #[display("SetReceiptRequest")]
++    SetReceiptRequest {
++        on: bool,
++        sender: oneshot::Sender<()>,
++    },
++
+     #[display("GetAddressValidationResult")]
+     GetAddressValidationResult(oneshot::Sender<Option<DraftAddressValidationResult>>),
+ 
+@@ -2052,6 +2072,15 @@ impl DraftActor {
+                     let _ = sender.send(draft.sender.clone());
+                 }
+ 
++                DraftActorMessage::GetReceiptRequest(sender) => {
++                    let _ = sender.send(draft.receipt_request);
++                }
++
++                DraftActorMessage::SetReceiptRequest { on, sender } => {
++                    draft.receipt_request = on;
++                    let _ = sender.send(());
++                }
++
+                 DraftActorMessage::GetAddressValidationResult(sender) => {
+                     let _ = sender.send(draft.address_validation_result.clone());
+                 }
+diff --git a/project/mail/rust/mail/mail-common/src/draft/draft_v1.rs b/project/mail/rust/mail/mail-common/src/draft/draft_v1.rs
+index e72c9f19..32246261 100644
+--- a/project/mail/rust/mail/mail-common/src/draft/draft_v1.rs
++++ b/project/mail/rust/mail/mail-common/src/draft/draft_v1.rs
+@@ -94,6 +94,10 @@ pub struct Draft {
+ 
+     /// Wether this is a bring your own email address
+     pub is_byoe: bool,
++
++    /// (Cera, patch 0041.) Whether the message asks for a read receipt: sent with each save as the draft's
++    /// `RECEIPT_REQUEST` flag, as Proton's web app sends it, and read back from the message's flags as a draft opens.
++    pub receipt_request: bool,
+ }
+ 
+ impl Draft {
+@@ -290,6 +294,9 @@ impl Draft {
+             sender_alias,
+             last_draft_save_action_id: metadata.save_action_id,
+             is_byoe: address.is_byoe(),
++            receipt_request: message
++                .flags
++                .contains(crate::datatypes::MessageFlags::RECEIPT_REQUEST),
+         };
+ 
+         draft.sanitize_body();
+@@ -435,6 +442,7 @@ impl Draft {
+             sender_alias: None,
+             last_draft_save_action_id: None,
+             is_byoe: address.is_byoe(),
++            receipt_request: false,
+         }
+     }
+ 
+@@ -706,6 +714,7 @@ impl Draft {
+             sender_alias,
+             last_draft_save_action_id: None,
+             is_byoe: address.is_byoe(),
++            receipt_request: false,
+         };
+ 
+         patch_draft_with_reply_mode(

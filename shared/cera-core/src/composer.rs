@@ -105,13 +105,22 @@ pub struct Kept {
 }
 
 /// What a kept block is, so a platform can show it as such: the quote folded, the signature replaced when the
-/// sending address changes.
+/// sending address changes, Proton's footer apart from the signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeptKind {
     Quote,
     Signature,
+    /// Proton's line under the signature, "Sent with Proton Mail secure email.", which Proton's setting adds (its free
+    /// plan's, on and locked): written and shown as Proton's web app writes it, in a block of its own
+    /// ([`PROTON_FOOTER`]), never as the person's text or their address's signature.
+    Footer,
     Other,
 }
+
+/// Proton's footer as Proton's web app writes it (WebClients: `packages/shared/lib/mail/signature.ts`,
+/// `getProtonMailSignature`, in `messageSignature.ts`'s `protonmail_signature_block-proton`).
+pub const PROTON_FOOTER: &str = "<div class=\"protonmail_signature_block-proton\">Sent with <a href=\"https://proton.me/mail/home\" target=\"_blank\">Proton Mail</a> secure email.</div>";
+const FOOTER_CLASSES: [&str; 1] = ["protonmail_signature_block-proton"];
 
 const LINK_SCHEMES: [&str; 3] = ["http:", "https:", "mailto:"];
 const FONT_PROPERTIES: [&str; 2] = ["font-family", "font-size"];
@@ -139,6 +148,7 @@ impl Document {
             }
         }
         read_blocks(&body, &mut blocks);
+        footer_of_the_sdk(&mut blocks);
         Self { blocks }
     }
 
@@ -503,6 +513,37 @@ fn attribute(node: &NodeRef, name: &str) -> Option<String> {
     node.as_element().and_then(|element| element.attributes.borrow().get(name).map(str::to_owned))
 }
 
+/// The line the SDK writes under the address's signature where Proton's footer goes ("Sent from Proton Mail.", with a
+/// link to Proton's site, after the signature's block and its blank lines), read as Proton's footer in the web app's
+/// words and block ([`PROTON_FOOTER`]): with the blank line the web app puts between it and a signature with text,
+/// none under an empty one. The SDK wrote it as loose text, which showed as the person's own, below the signature.
+fn footer_of_the_sdk(blocks: &mut Vec<Block>) {
+    let is_footer = |block: &Block| {
+        let Block::Paragraph(paragraph) = block else { return false };
+        let mut words = String::new();
+        let mut linked = false;
+        for inline in &paragraph.content {
+            let Inline::Text(text) = inline else { return false };
+            words.push_str(&text.text);
+            linked |= text.link.as_deref().is_some_and(|link| link.starts_with("https://proton.me"));
+        }
+        linked && matches!(words.trim(), "Sent from Proton Mail." | "Sent from Proton Mail for Android." | "Sent from Proton Mail for iOS.")
+    };
+    let is_empty = |block: &Block| matches!(block, Block::Paragraph(paragraph) if paragraph.content.is_empty());
+    let Some(at) = blocks.iter().position(is_footer) else { return };
+    let mut signature = at;
+    while signature > 0 && is_empty(&blocks[signature - 1]) {
+        signature -= 1;
+    }
+    let Some(Block::Kept(kept)) = signature.checked_sub(1).map(|index| &blocks[index]) else { return };
+    if kept.kind != KeptKind::Signature {
+        return;
+    }
+    let space = if kept.text().trim().is_empty() { Vec::new() } else { vec![Block::Paragraph(Paragraph::default())] };
+    let footer = Block::Kept(Kept { kind: KeptKind::Footer, html: PROTON_FOOTER.to_owned() });
+    blocks.splice(signature..=at, space.into_iter().chain(std::iter::once(footer)));
+}
+
 fn has_class(node: &NodeRef, classes: &[&str]) -> bool {
     attribute(node, "class").is_some_and(|value| value.split_whitespace().any(|class| classes.contains(&class)))
 }
@@ -578,6 +619,9 @@ fn read_block(node: &NodeRef) -> Block {
         || (name_of(node).as_deref() == Some("blockquote") && attribute(node, "type").as_deref() == Some("cite"))
     {
         return Block::Kept(Kept { kind: KeptKind::Quote, html: node.to_string() });
+    }
+    if has_class(node, &FOOTER_CLASSES) {
+        return Block::Kept(Kept { kind: KeptKind::Footer, html: node.to_string() });
     }
     if has_class(node, &SIGNATURE_CLASSES) {
         return Block::Kept(Kept { kind: KeptKind::Signature, html: node.to_string() });
@@ -1036,6 +1080,32 @@ mod tests {
         // Writing it back keeps the kept blocks as they were.
         let again = Document::from_html(&document.to_html());
         assert_eq!(again, document);
+    }
+
+    #[test]
+    fn reads_the_sdks_line_under_the_signature_as_protons_footer() {
+        // A free plan's new message with no address signature, as the SDK starts it (`get_full_signature`).
+        let html = "<br><br><br><div class=\"protonmail_signature_block-user\"></div><br><br>\
+                    Sent from <a target=\"_blank\" href=\"https://proton.me/mail/home\">Proton Mail</a>.";
+        let document = Document::from_html(html);
+        let footer = Block::Kept(Kept { kind: KeptKind::Footer, html: PROTON_FOOTER.to_owned() });
+        let signature = Block::Kept(Kept { kind: KeptKind::Signature, html: "<div class=\"protonmail_signature_block-user\"></div>".to_owned() });
+        assert_eq!(document.blocks, [bare(vec![]), bare(vec![]), bare(vec![]), signature, footer.clone()], "no blank line under an empty signature");
+        assert!(document.is_blank(), "a new message with nothing but Proton's footer is blank");
+        assert_eq!(Kept { kind: KeptKind::Footer, html: PROTON_FOOTER.to_owned() }.text(), "Sent with Proton Mail secure email.");
+        // Written back, it is the web app's block, read as the footer again.
+        assert_eq!(Document::from_html(&document.to_html()), document);
+        // Under a signature with text, one blank line between, as the web app leaves.
+        let html = "<br><div class=\"protonmail_signature_block-user\">Jakob</div><br><br>\
+                    Sent from <a href=\"https://proton.me/mail/home\">Proton Mail</a>.<div class=\"protonmail_quote\">q</div>";
+        let document = Document::from_html(html);
+        assert!(matches!(&document.blocks[1], Block::Kept(kept) if kept.kind == KeptKind::Signature));
+        assert_eq!(document.blocks[2], bare(vec![]));
+        assert_eq!(document.blocks[3], footer);
+        assert!(matches!(&document.blocks[4], Block::Kept(kept) if kept.kind == KeptKind::Quote));
+        // The person's own words are never taken: the same line with no signature above it stays theirs.
+        let own = Document::from_html("Sent from <a href=\"https://proton.me/mail/home\">Proton Mail</a>.");
+        assert!(matches!(&own.blocks[0], Block::Paragraph(_)));
     }
 
     #[test]

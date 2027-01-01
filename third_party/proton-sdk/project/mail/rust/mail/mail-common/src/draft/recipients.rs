@@ -862,8 +862,7 @@ impl<'l, T: OnBackgroundValidationComplete + OnPrivacyLockUpdate> ValidatingReci
             }
         }
 
-        self.validate_addresses(ctx, emails_to_validate);
-        self.calculate_privacy_locks(ctx, locks_to_calculate);
+        self.check(ctx, emails_to_validate, locks_to_calculate);
     }
 
     pub fn recalculate_all_privacy_locks(&mut self, ctx: &MailUserContext) {
@@ -910,8 +909,7 @@ impl<'l, T: OnBackgroundValidationComplete + OnPrivacyLockUpdate> ValidatingReci
             vec![]
         };
 
-        self.validate_addresses(ctx, emails);
-        self.calculate_privacy_locks(ctx, to_calculate);
+        self.check(ctx, emails, to_calculate);
 
         Ok(())
     }
@@ -951,10 +949,77 @@ impl<'l, T: OnBackgroundValidationComplete + OnPrivacyLockUpdate> ValidatingReci
             })
             .collect::<Vec<_>>();
 
-        self.validate_addresses(ctx, to_validate);
-        self.calculate_privacy_locks(ctx, to_calculate);
+        self.check(ctx, to_validate, to_calculate);
 
         duplicates
+    }
+
+    /// Validates `to_validate` and calculates the privacy locks of `to_calculate` (Cera, patch 0039). Both look the
+    /// addresses' keys up with `AllowCachedFallback`, which keeps what it fetched for an hour; spawned as two tasks at
+    /// once, both found nothing kept yet and asked Proton's `core/v4/keys/all`, so each new recipient was looked up
+    /// twice. Done one after the other in one task, the locks find the keys the validation kept: one request an
+    /// address. An address the validation could not check is not asked again for its lock. The locks still end with
+    /// their own cancellation token.
+    fn check(
+        &self,
+        ctx: &MailUserContext,
+        to_validate: Vec<PrivateEmail>,
+        to_calculate: Vec<PrivateEmail>,
+    ) {
+        if to_validate.is_empty() || to_calculate.is_empty() || self.is_byoe {
+            self.validate_addresses(ctx, to_validate);
+            self.calculate_privacy_locks(ctx, to_calculate);
+            return;
+        }
+
+        let cb = self.cb.clone();
+        let ctx = ctx.as_arc();
+        let ctx_cloned = Arc::clone(&ctx);
+        let lock_cancellation_token = self.lock_cancellation_token.clone();
+        let draft_id = self.draft_id;
+        let mime_type = self.mime_type;
+        // Cera, patch 0039: the lookups count as the SDK's background work until their answers are handed back.
+        let busy = ctx.mail_context().core_context().background_work().busy();
+
+        ctx_cloned
+            .mail_context()
+            .core_context()
+            .task_service()
+            .spawn_cancellable(self.cancellation_token.clone(), async move {
+                let _busy = busy;
+                let updates = validate_addresses(&ctx, to_validate).await;
+                // An address whose keys could not be had (Proton's refusal is not kept, and a network failure is the
+                // same again) gets the lock the calculation gives on that failure, without asking once more.
+                let failed: Vec<PrivateEmail> = updates
+                    .updates
+                    .iter()
+                    .filter(|(_, state)| !matches!(state, ValidationState::Valid { .. }))
+                    .map(|(email, _)| email.clone())
+                    .collect();
+                cb.recipients_validation_state_updated(updates).await;
+
+                let (unreachable, to_calculate): (Vec<_>, Vec<_>) = to_calculate
+                    .into_iter()
+                    .partition(|email| failed.contains(email));
+                let locks = lock_cancellation_token
+                    .run_until_cancelled(async {
+                        let mut updates = if to_calculate.is_empty() {
+                            RecipientPrivacyLockUpdate { updates: Vec::new() }
+                        } else {
+                            calculate_privacy_locks(&ctx, draft_id, mime_type, to_calculate).await
+                        };
+                        updates.updates.extend(
+                            unreachable
+                                .into_iter()
+                                .map(|email| (email, PrivacyLockState::Default)),
+                        );
+                        updates
+                    })
+                    .await;
+                if let Some(updates) = locks {
+                    cb.recipient_privacy_lock_updated(updates).await;
+                }
+            });
     }
 
     fn validate_addresses(&self, ctx: &MailUserContext, to_validate: Vec<PrivateEmail>) {
@@ -965,24 +1030,17 @@ impl<'l, T: OnBackgroundValidationComplete + OnPrivacyLockUpdate> ValidatingReci
         let cb = self.cb.clone();
         let ctx = ctx.as_arc();
         let ctx_cloned = Arc::clone(&ctx);
+        // Cera, patch 0039: counted as the SDK's background work until the answers are handed back.
+        let busy = ctx.mail_context().core_context().background_work().busy();
 
         ctx_cloned
             .mail_context()
             .core_context()
             .task_service()
             .spawn_cancellable(self.cancellation_token.clone(), async move {
-                let tether = ctx.user_stash().connection();
-
-                let mut update_statuses = Vec::with_capacity(to_validate.len());
-                for email in to_validate {
-                    let status = validate_address(&ctx, email.clone(), &tether).await;
-                    update_statuses.push((email, status));
-                }
-
-                cb.recipients_validation_state_updated(RecipientValidationUpdate {
-                    updates: update_statuses,
-                })
-                .await;
+                let _busy = busy;
+                let updates = validate_addresses(&ctx, to_validate).await;
+                cb.recipients_validation_state_updated(updates).await;
             });
     }
 
@@ -1012,17 +1070,37 @@ impl<'l, T: OnBackgroundValidationComplete + OnPrivacyLockUpdate> ValidatingReci
             let ctx_cloned = Arc::clone(&ctx);
             let draft_id = self.draft_id;
             let mime_type = self.mime_type;
+            // Cera, patch 0039: counted as the SDK's background work until the locks are handed back.
+            let busy = ctx.mail_context().core_context().background_work().busy();
 
             ctx_cloned
                 .mail_context()
                 .core_context()
                 .task_service()
                 .spawn_cancellable(self.lock_cancellation_token.clone(), async move {
+                    let _busy = busy;
                     let updates =
                         calculate_privacy_locks(&ctx, draft_id, mime_type, to_calculate).await;
                     cb.recipient_privacy_lock_updated(updates).await;
                 });
         }
+    }
+}
+
+/// Validates each of `to_validate` in turn (Cera, patch 0039: shared by both tasks that validate).
+async fn validate_addresses(
+    ctx: &MailUserContext,
+    to_validate: Vec<PrivateEmail>,
+) -> RecipientValidationUpdate {
+    let tether = ctx.user_stash().connection();
+
+    let mut update_statuses = Vec::with_capacity(to_validate.len());
+    for email in to_validate {
+        let status = validate_address(ctx, email.clone(), &tether).await;
+        update_statuses.push((email, status));
+    }
+    RecipientValidationUpdate {
+        updates: update_statuses,
     }
 }
 

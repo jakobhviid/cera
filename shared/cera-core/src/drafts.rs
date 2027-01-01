@@ -392,6 +392,12 @@ impl OpenDraft {
         &self.context
     }
 
+    /// Makes the next [`OpenDraft::save`] go though the fields say what they said: something saved with them, not one
+    /// of them, has changed (Request Read Receipt).
+    pub(crate) fn save_due(&self) {
+        self.saved.lock().expect("not poisoned").take();
+    }
+
     pub(crate) fn draft(&self) -> &Draft {
         &self.draft
     }

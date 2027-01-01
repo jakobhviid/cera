@@ -297,6 +297,23 @@ const REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 const REMOVAL_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 impl OpenDraft {
+    /// Whether the message asks for a read receipt (Request Read Receipt): the draft's flag, as Proton keeps it on the
+    /// message and the SDK reads it back as a draft opens (patch 0041).
+    pub async fn requests_read_receipt(&self) -> Result<bool, MailError> {
+        self.draft().receipt_request().await.map_err(sdk)
+    }
+
+    /// Request Read Receipt, chosen or taken off: the draft's flag, carried by its next save (which it makes due),
+    /// as `DraftFlags` with `RECEIPT_REQUEST` (patch 0041); asks Proton nothing itself.
+    pub async fn request_read_receipt(&self, on: bool) -> Result<(), MailError> {
+        if self.requests_read_receipt().await? == on {
+            return Ok(());
+        }
+        self.draft().set_receipt_request(on).await.map_err(sdk)?;
+        self.save_due();
+        Ok(())
+    }
+
     /// Whether the message carries the sender's public key: as the account's setting attached it, or as it was
     /// chosen for this draft. A key forwarded with a message is not the sender's, and does not count.
     pub async fn attaches_public_key(&self) -> Result<bool, MailError> {

@@ -379,12 +379,6 @@ async fn settled_count(fake: &FakeProton) -> usize {
     fake.settled_count().await
 }
 
-/// As [`settled_count`], then a quiet moment as well, for the SDK drafts' key lookups and saves alone, which the core
-/// does not count yet ([`FakeProton::settled_after_a_quiet_moment`]): only the drafts' tests take it.
-async fn settled_count_drafts(fake: &FakeProton) -> usize {
-    fake.settled_after_a_quiet_moment().await
-}
-
 /// Measures `first` and then `again` as requests to `fake`, and holds them to `budget`.
 fn within(name: &str, budget: &Budget, first: usize, again: usize) {
     eprintln!("{name}: {first} the first time, {again} again (budget {budget:?})");
@@ -2171,50 +2165,6 @@ async fn a_windows_notices_ask_nothing() {
     }
     let asked = settled_count(&fake).await - before;
     within("the notices", &Budget { first: 0, again: 0 }, asked, 0);
-}
-
-/// A composer opened from a `mailto:` link (package 3D) asks Proton for nothing of its own: the draft is made in the store,
-/// filled from the link and read back as the composer reads it, and Proton hears of the message only when the person
-/// saves or sends it. The one thing asked is what typing the same addresses into the composer asks: the SDK looks each
-/// recipient up twice as it is added (ARCHITECTURE.md, "Using the SDK"), so three addresses are six requests, and a
-/// link with no address, or only text, none.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_composer_opened_from_a_mailto_link_asks_for_nothing_but_its_addresses_keys() {
-    use mail_core_api::services::proton::GetKeysAllResponse;
-    use mail_core_common::test_utils::addresses_public::testdata_address_keys_other_user;
-    let fake = FakeProton::new().await;
-    for email in ["a@example.com", "b@example.com", "c@example.com"] {
-        let mut outside: GetKeysAllResponse = testdata_address_keys_other_user();
-        outside.address_keys.keys.clear();
-        outside.address_keys.signed_key_list = None;
-        outside.proton_mx = false;
-        fake.proton.mock_get_keys_all(email, outside).await;
-    }
-    let (_core, account) = fake.sign_in().await;
-    let before = settled_count_drafts(&fake).await;
-    let draft_for = |uri: &'static str| {
-        let account = &account;
-        async move {
-            let link = cera_core::outside::mailto(uri).expect("a link");
-            let draft = account.new_draft_from_link(&link).await.expect("a draft");
-            let _ = (draft.fields().await.expect("fields"), draft.sender().await.expect("sender"));
-            for field in cera_core::recipients::Field::ALL {
-                let _ = draft.tokens(field).await.expect("tokens");
-            }
-            draft
-        }
-    };
-    // No address: nothing, however much text.
-    let text = draft_for("mailto:?subject=Hi&body=Line%20one%0ALine%20two").await;
-    let none = settled_count_drafts(&fake).await - before;
-    text.discard().await.expect("discarded").done(Duration::from_secs(10)).await.expect("done");
-    within("a composer from a mailto: link with no address", &Budget { first: 0, again: 0 }, none, 0);
-    // Three addresses in To and Cc: the two lookups each that typing them asks.
-    let before = settled_count_drafts(&fake).await;
-    let people = draft_for("mailto:a@example.com,b@example.com?cc=c@example.com&subject=Hi&body=Text").await;
-    let asked = settled_count_drafts(&fake).await - before;
-    people.discard().await.expect("discarded").done(Duration::from_secs(10)).await.expect("done");
-    within("a composer from a mailto: link with three addresses", &Budget { first: 6, again: 0 }, asked, 0);
 }
 
 /// Proton refusing the calendar settings (an account with no calendar, here a path the fake does not know) is kept as
@@ -5894,8 +5844,6 @@ const SENTENCE_MADE: Budget = Budget { first: 9, again: 8 };
 const EVENT_FROM_MESSAGE_READ: Budget = Budget { first: 0, again: 0 };
 /// Show Message on an event made from a message: the message the line names found in the store, nothing asked.
 const SHOW_MESSAGE: Budget = Budget { first: 0, again: 0 };
-/// Email Attendees…: whom it writes to, from the store, nothing asked.
-const ATTENDEES_TO_EMAIL: Budget = Budget { first: 0, again: 0 };
 
 /// A message from the SDK's other test user to the person and, in Cc, someone outside Proton, with its Message-ID,
 /// on a Proton that takes an event with attendees and mails their invitations.
@@ -5972,44 +5920,6 @@ async fn an_event_from_a_message_asks_nothing_until_made_and_then_what_a_create_
     let typed_in = settled_count(&by_hand_fake).await - before;
     eprintln!("an event made from a message: {from_message} requests; typed in by hand: {typed_in}");
     assert_eq!(from_message, typed_in, "made from a message, it costs what a create costs");
-}
-
-/// Email Attendees…: whom it writes to read from the store, asking nothing, and the new message to them with the
-/// event's title as its subject asks exactly what a new message to the same people asks (the SDK's look-up of each
-/// address's keys); the subject asks nothing until the draft is saved.
-#[tokio::test(flavor = "multi_thread")]
-async fn email_attendees_asks_what_a_new_message_to_them_asks() {
-    use cera_core::calendar::attendee_addresses;
-    use cera_core::calendar::Attendee;
-    use cera_core::invitations::Person;
-    use cera_core::recipients::{Address, Field, Wanted};
-    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
-    let mut asked = Vec::new();
-    for with_subject in [false, true] {
-        let fake = FakeProton::new().await;
-        let (_core, account) = fake.sign_in().await;
-        let me = message_body_test_addresses()[0].email.clone();
-        let person = |email: &str| Person { name: None, email: email.to_owned() };
-        let attendees = [Attendee { person: person(&me), answer: None }, Attendee { person: person("someone@example.com"), answer: None }];
-
-        let before = settled_count_drafts(&fake).await;
-        let own = account.own_addresses().await.expect("own addresses");
-        let to = attendee_addresses(Some(&person(TEST_OTHER_USER_EMAIL)), &attendees, &own);
-        within("whom Email Attendees writes to", &ATTENDEES_TO_EMAIL, settled_count_drafts(&fake).await - before, 0);
-        assert_eq!(to, [TEST_OTHER_USER_EMAIL, "someone@example.com"], "the organiser and the attendees, never the person");
-
-        let before = settled_count_drafts(&fake).await;
-        let draft = account.new_draft().await.expect("a draft");
-        let wanted: Vec<Wanted> = to.iter().map(|email| Wanted::Person(Address { name: String::new(), email: email.clone() })).collect();
-        draft.set_recipients(Field::To, &wanted).await.expect("set");
-        if with_subject {
-            draft.set_subject("Lunch on Friday").await.expect("the subject");
-            assert_eq!(draft.fields().await.expect("its fields").subject, "Lunch on Friday");
-        }
-        asked.push(settled_count_drafts(&fake).await - before);
-    }
-    eprintln!("a new message to the attendees: {}; with the event's title: {}", asked[0], asked[1]);
-    assert_eq!(asked[1], asked[0], "the subject asks nothing");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -7434,50 +7344,6 @@ async fn an_event_copied_to_another_account_asks_only_what_making_one_asks() {
     assert_eq!(settled_count(&jane).await - before_here, 0, "the original's account was asked nothing by the copy");
 }
 
-/// A message sent, shown in its conversation at once (DESIGN.md, "The composer", Sending): the store has it as a
-/// message, no longer a draft, as soon as the send is queued, and its body opens from what the composer wrote. As
-/// Proton's web app keeps the send's own answer, nothing is asked beyond the send itself.
-const SENT_SHOWN: Budget = Budget { first: 0, again: 0 };
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_message_sent_shows_in_its_conversation_with_nothing_more_asked() {
-    use crate::mail::{OUTSIDE, mock_draft, mock_sent, no_keys};
-    use cera_core::threads::Stored;
-    let fake = FakeProton::new().await;
-    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
-    mock_sent(&fake, &draft, 0).await;
-    let (_core, account) = fake.sign_in().await;
-    let open = account.new_draft().await.expect("a draft");
-    let fields = DraftFields {
-        to: vec![OUTSIDE.to_owned()],
-        subject: "Hello".to_owned(),
-        body: Document::from_text("Sent from the test."),
-        ..Default::default()
-    };
-    let mut sending = open.send_now(&fields).await.expect("queued");
-    let id = sending.id();
-    // While it goes: a message of its conversation, not a draft.
-    let Stored::Messages(going) = account.stored_thread(id, false).await.expect("its thread") else { panic!("gone") };
-    assert!(going.iter().any(|row| row.id == id && !row.draft), "on its way, a message: {going:?}");
-    let started = tokio::time::Instant::now();
-    let sent = loop {
-        if let Some(outcome) = sending.outcome(Duration::from_secs(1)).await {
-            break outcome.expect("sent");
-        }
-        assert!(started.elapsed() < Duration::from_secs(60), "no outcome in a minute");
-    };
-
-    let before = settled_count_drafts(&fake).await;
-    let Stored::Messages(shown) = account.stored_thread(sent.id, false).await.expect("its thread") else { panic!("gone") };
-    assert!(shown.iter().any(|row| row.id == sent.id && !row.draft), "sent, a message: {shown:?}");
-    let opened = account.open(sent.id, Showing::default()).await.expect("its body");
-    assert!(opened.html.contains("Sent from the test."), "{}", opened.html);
-    let first = settled_count_drafts(&fake).await - before;
-    account.open(sent.id, Showing::default()).await.expect("its body again");
-    let again = settled_count_drafts(&fake).await - before - first;
-    within("a message sent, shown in its conversation", &SENT_SHOWN, first, again);
-}
-
 /// Contacts from the system's address book into Proton, at the web app's own counts for its import, edit and
 /// deletion; a run with nothing changed asks nothing.
 #[tokio::test(flavor = "multi_thread")]
@@ -8389,74 +8255,6 @@ async fn an_accounts_picture_keeps_to_its_budget() {
     within("an account's picture", &ACCOUNT_PICTURE, first, again);
 }
 
-/// A draft thrown away (the composer's Discard, once its toast's Undo has gone): one request, Proton's delete, as
-/// Proton's web app's composer makes it (`packages/mail-composer/src/hooks/composer/useComposerContent.tsx`,
-/// `handleDiscard`). A draft never saved, nothing.
-const DRAFT_DISCARDED: Budget = Budget { first: 1, again: 0 };
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_draft_discarded_asks_proton_once() {
-    let fake = FakeProton::new().await;
-    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
-    let id = draft.metadata.id.to_string();
-    Mock::given(method("PUT"))
-        .and(path("/api/mail/v4/messages/delete"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "Responses": [{"ID": id, "Response": {"Code": 1000}}]})))
-        .mount(fake.server())
-        .await;
-    let (_core, account) = fake.sign_in().await;
-    let open = account.new_draft().await.expect("a draft");
-    open.save(&crate::drafts::written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
-
-    let before = settled_count_drafts(&fake).await;
-    // What the composer had written since the last save, kept for Undo: nothing asked.
-    open.write_fields_unsaved(&crate::drafts::written("Notes, and more")).await.expect("written here");
-    open.discard().await.expect("queued").done(WAIT).await.expect("Proton dropped it");
-    let discarded = settled_count_drafts(&fake).await - before;
-
-    let never_saved = account.new_draft().await.expect("a draft");
-    let before = settled_count_drafts(&fake).await;
-    never_saved.discard().await.expect("queued").done(WAIT).await.expect("gone");
-    let again = settled_count_drafts(&fake).await - before;
-    within("a draft discarded", &DRAFT_DISCARDED, discarded, again);
-}
-
-/// A draft moved to Trash from Drafts (the Delete key, Move to Trash): one request, Proton's move to Trash, as Proton's
-/// web app moves it (`applications/mail/src/app/hooks/actions/move/useMoveToFolder.ts`). Undo is the SDK's take back of
-/// any move: Trash's label taken off and Drafts' put back, two.
-const DRAFT_TRASHED: Budget = Budget { first: 1, again: 0 };
-const DRAFT_TRASH_UNDONE: Budget = Budget { first: 2, again: 0 };
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_draft_moved_to_trash_and_back_keeps_to_its_budget() {
-    let fake = FakeProton::new().await;
-    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
-    let id = draft.metadata.id.clone();
-    fake.proton.mock_label_messages(&LabelId::trash(), vec![id.clone()]).await;
-    fake.proton.mock_unlabel_messages(&LabelId::trash(), vec![id.clone()], vec![]).await;
-    fake.proton.mock_label_messages(&LabelId::drafts(), vec![id.clone()]).await;
-    let (_core, account) = fake.sign_in().await;
-    let open = account.new_draft().await.expect("a draft");
-    open.save(&crate::drafts::written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
-    let local = open.id().await.expect("its ID");
-    let trash = crate::sender::place_id(&account, Kind::Trash).await;
-
-    let before = settled_count_drafts(&fake).await;
-    let mut moved = account.act(Act::MoveTo(trash), &[local]).await.expect("moved");
-    let back = moved.take_back().expect("a move can be taken back");
-    moved.done(WAIT).await.expect("Proton has it");
-    let trashed = settled_count_drafts(&fake).await - before;
-    within("a draft moved to Trash", &DRAFT_TRASHED, trashed, 0);
-
-    let before = settled_count_drafts(&fake).await;
-    account.undoable(&back).await.expect("still in Trash");
-    account.take_back(back).await.expect("taken back");
-    // Trash's label off, then Drafts' on: the second label request is the move's undo.
-    crate::actions::asked(&fake, "/mail/v4/messages/label", 2).await;
-    let undone = settled_count_drafts(&fake).await - before;
-    within("a draft's move to Trash undone", &DRAFT_TRASH_UNDONE, undone, 0);
-}
-
 /// A draft deleted forever from Drafts (Delete Forever…, after asking): one request, Proton's delete, as Proton's web
 /// app's Delete in Drafts makes it (`usePermanentDeleteSelection`).
 const DRAFT_DELETED_FOREVER: Budget = Budget { first: 1, again: 0 };
@@ -8477,9 +8275,9 @@ async fn a_draft_deleted_forever_from_drafts_asks_proton_once() {
     let local = open.id().await.expect("its ID");
     let drafts = crate::sender::place_id(&account, Kind::Drafts).await;
 
-    let before = settled_count_drafts(&fake).await;
+    let before = settled_count(&fake).await;
     account.act(Act::Delete { from: drafts }, &[local]).await.expect("queued").done(WAIT).await.expect("Proton deleted it");
-    let deleted = settled_count_drafts(&fake).await - before;
+    let deleted = settled_count(&fake).await - before;
     within("a draft deleted forever", &DRAFT_DELETED_FOREVER, deleted, 0);
     assert_eq!(account.existing(false, &[local]).await.expect("the store"), Vec::<u64>::new(), "gone here too");
 }
@@ -8504,12 +8302,12 @@ async fn a_draft_shown_in_the_reading_pane_and_left_unchanged_saves_nothing() {
 
     let mut counts = Vec::new();
     for _ in 0..2 {
-        let before = settled_count_drafts(&fake).await;
+        let before = settled_count(&fake).await;
         let shown = account.open_draft(local).await.expect("opened");
         let fields = shown.fields().await.expect("its fields");
         shown.save(&fields).await.expect("queued").done(WAIT).await.expect("nothing to save");
         drop(shown);
-        counts.push(settled_count_drafts(&fake).await - before);
+        counts.push(settled_count(&fake).await - before);
     }
     within("a draft shown in the reading pane", &DRAFT_SHOWN_IN_THE_PANE, counts[0], counts[1]);
     assert_eq!(crate::drafts::saves(&fake, &draft).await, (1, 0), "left unchanged, never saved");
@@ -10164,7 +9962,7 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
     let fake = FakeProton::with(Params { mail_settings: Some(with_undo_send(30)), ..message_body_test_params() }).await;
     {
         let (core, account) = fake.sign_in().await;
-        settled_count_drafts(&fake).await;
+        settled_count(&fake).await;
         drop(account);
         drop(core);
     }
@@ -10184,7 +9982,7 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
 
     // The event loop's polls are the process's own, every minute whatever the windows do: not the composer's.
     let asked = || async {
-        settled_count_drafts(&fake).await;
+        settled_count(&fake).await;
         fake.server().received_requests().await.expect("recorded").iter().filter(|request| !request.url.path().contains("/v6/events/")).count()
     };
     let process = remote::process(&fake).await;

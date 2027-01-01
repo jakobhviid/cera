@@ -833,10 +833,7 @@ impl Context {
     /// - deleting stored sessions from the account DB
     pub async fn invalidate_user_session(&self, user_id: UserId) -> CoreContextResult<()> {
         self.cancel_user_tasks(&user_id).await;
-        self.active_user_contexts
-            .lock()
-            .await
-            .remove(&user_id, self.event_service());
+        self.remove_active_user_context(&user_id).await;
         self.force_logout_account_locally(user_id).await
     }
 
@@ -907,10 +904,7 @@ impl Context {
         }
 
         tracing::info!("Remove user from active_contexts");
-        self.active_user_contexts
-            .lock()
-            .await
-            .remove(&user_id, self.event_service());
+        self.remove_active_user_context(&user_id).await;
 
         tracing::info!("Archive & try to remove user database");
 
@@ -1309,6 +1303,20 @@ impl Context {
         active_contexts.insert(user_id, Arc::downgrade(&user_context), self.event_service());
 
         Ok(user_context)
+    }
+
+    /// Takes the account out of the map of open accounts. The round of the feature flags' task its change wakes is
+    /// counted as background work from here, before the change is published, until it has asked.
+    ///
+    /// (Cera, patch 0040.)
+    async fn remove_active_user_context(&self, user_id: &UserId) {
+        let mut active_contexts = self.active_user_contexts.lock().await;
+        if active_contexts.get(user_id).is_some()
+            && let Some(flags) = self.get_service_opt::<FeatureFlagsService>()
+        {
+            flags.account_closing(self.background_work.busy());
+        }
+        active_contexts.remove(user_id, self.event_service());
     }
 
     /// Cancel all tasks associated with a user.

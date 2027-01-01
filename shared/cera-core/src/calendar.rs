@@ -551,6 +551,29 @@ impl OpenAccount {
         Ok(list)
     }
 
+    /// The person's busy times for Insert ▸ Free Times… (`crate::free_times`): the week from `now` as the store holds
+    /// it, over the calendars that make the person busy ([`crate::free_times::counted`]), with **no request to
+    /// Proton**: the list as last given (from memory or the store) and each calendar's events as kept (the fill keeps
+    /// the weeks around today). A calendar that cannot be read leaves the others; none held, the week is free.
+    pub async fn free_times_week(&self, now: &Zoned) -> crate::free_times::Week {
+        let mut calendars = self.kept_calendars().await;
+        if calendars.is_empty() {
+            let mut tether = self.context().user_stash().connection();
+            if let Ok(Some(answer)) = store::list(&mut tether).await {
+                calendars = list_of(answer).unwrap_or_default();
+            }
+        }
+        let (from, to) = crate::free_times::span(now);
+        let mut found = Vec::new();
+        for calendar in crate::free_times::counted(&calendars) {
+            match self.occurrences_as(&calendar.id, Some(&calendar.email), &from, &to, false).await {
+                Ok(occurrences) => found.extend(occurrences),
+                Err(error) => tracing::warn!(calendar = %calendar.id, %error, "a calendar's busy times could not be read"),
+            }
+        }
+        crate::free_times::week(now, &found)
+    }
+
     /// The calendars as last fetched, however long ago, and **no request**: empty until a window has listed them. For
     /// what only reads (the tray's next event); [`Self::calendars`] asks Proton when its list is older than a few
     /// minutes.

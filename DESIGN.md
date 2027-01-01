@@ -1417,8 +1417,14 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   1 day"). In the composer's menu: **Attach Public Key**, a check item, from the account's setting; **Insert ▸ Booking Link** where the
   account has a booking page ("Moving between the windows", 6; built on GNOME, 2026-12-28: "Here is my
   availability:" and the page's name linked to it, as the web composer inserts it; the link alone in plain text; one
-  line per page, by name, with several); and **Insert ▸ Free Times…**, which waits for Calendar. **Request Read
-  Receipt** and **Sign** are left out: Proton's SDK cannot do them for one message (below).
+  line per page, by name, with several); **Insert ▸ Free Times…**, always there ("Moving between the windows", 6;
+  built on GNOME, 2027-01-01: the seven days from today, 08:00 to 20:00 in half hours, the times the person's own and
+  shared calendars hold shaded from what this computer keeps, asking Proton nothing; a declined or cancelled event
+  and an all-day one leave the time free; the past is not markable; a click, Space or a drag marks a cell and a drag
+  clears when it starts on a marked one; Insert puts "Tuesday 14:00 to 15:00, Wednesday 10:00 to 11:30 (Copenhagen)"
+  at the caret, in the desktop's clock, the city from the zone; the rule is the core's `free_times`); and **Request
+  Read Receipt**, a check item, the draft's state (built on GNOME, 2027-01-01: carried by the draft's next save,
+  read back when a draft opens; Proton's SDK carries it through Cera's patch). **Sign** is left out (below).
 - **Attachments:** a button, a drop anywhere, a paste; a picture dropped in the text goes inline; a file over
   Proton's limit is refused at once with why.
 - **Drafts save as one types, paced (2026-12-28; `cera_core::save_pace`).** A keystroke never makes a request: the draft
@@ -1443,8 +1449,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (its composer puts the signature before the quote); it is replaced when From changes, and a reply with only its
   signature counts as nothing written (no draft is saved, no question asked on closing). Preferences, Mail, Composing:
   **Signature in Replies and Forwards**, on, takes it out of the replies and forwards begun after the switch is
-  turned off (built on GNOME, 2026-12-30; the Mac follows, the rule is the core's `reply_draft_with`). "Sent from
-  Proton Mail" is the account's mobile footer, not the address's signature, and stays either way.
+  turned off (built on GNOME, 2026-12-30; the Mac follows, the rule is the core's `reply_draft_with`). On a free
+  plan, Proton's footer stays either way: the line the SDK writes under the signature is shown as Proton's web app
+  shows it, a block of its own under the signature, "Sent with Proton Mail secure email." with Proton Mail linked,
+  not as words of the signature (built on GNOME, 2027-01-01; `KeptKind::Footer`).
 - **Sending:** the window closes; during Proton's undo-send delay (Proton's setting, Undo Send in Composing) Undo takes it back to the
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
@@ -1583,11 +1591,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   conversation), and a draft is refused ("A draft is not a message yet") (`docs/design/drag-and-drop.md`, sections
   3 and 8). A composer that is a dialog over the window takes no drag from the list behind it; an inline reply or a
   composer in its own window does.
-- **Request Read Receipt and Sign, left out (2026-12-27):** Proton's SDK saves every draft with no flags and keeps
-  none on a draft, so it cannot ask for a read receipt (Proton's web app sets the draft's receipt flag; Cera would
-  need a patch to the SDK; the maintainer chose to carry one, 2026-12-28, not built yet). Signing mail to outside recipients follows the account's
-  setting ("Sign external messages", Sign Messages to Outside Recipients in Composing) and a contact's own, which the SDK reads at each send; none of Proton's apps,
-  the web app included, offers it for one message, so neither does Cera. Both are named in ROADMAP.md.
+- **Sign, left out (2026-12-27):** signing mail to outside recipients follows the account's setting ("Sign external
+  messages", Sign Messages to Outside Recipients in Composing) and a contact's own, which the SDK reads at each send;
+  none of Proton's apps, the web app included, offers it for one message, so neither does Cera. Request Read Receipt,
+  which Proton's SDK could not carry, is built through Cera's patch (the maintainer chose to carry one, 2026-12-28).
 - **On GNOME:** an `AdwWindow` whose header bar holds only the title (the subject, or "New Message") and the close
   button. Everything about sending is in one bottom bar, so the inline reply, which has no header bar, has the same
   layout: at the start "Aa", Attach, Password, Expiration and the "…" menu; at the end the draft's state and Send, an
@@ -3417,7 +3424,7 @@ buttons. A click opens the right window at the message, event or account.
 
 | Kind | Says | Buttons |
 |---|---|---|
-| New mail | Sender; subject; the account label first with two or more. For an invitation's, an update's, a cancellation's or an answer's mail: "Anna invited you to “Design review”" and the time (below) | Mark as Read, Archive, Trash, in that order, and no setting for them (the maintainer, 2027-01-01, D-0046: "three buttons, mark as read, archive, trash. that is the simple solution (in that order). then no setting is needed"); Reply is not offered, a click opens the message to read first |
+| New mail | Sender; subject; the account label first with two or more. For an invitation's, an update's, a cancellation's or an answer's mail: "Anna invited you to “Design review”" and the time (below) | Mark as Read, Archive, Trash, in that order, each done with no window, and no setting for them (the maintainer, 2027-01-01, D-0046: "three buttons, mark as read, archive, trash. that is the simple solution (in that order). then no setting is needed"); Reply is not offered, a click opens the message to read first |
 | Reminder | Event; "In 10 minutes · Room 4" | Join (with a link), Snooze (5 minutes) |
 | Invitation | "Anna invited you to Design review"; the time | Accept, Maybe, Decline |
 | An answer to one's event | "Anna accepted Design review" | none; quiet |
@@ -3433,7 +3440,8 @@ buttons. A click opens the right window at the message, event or account.
   which shows a notification's words there only with the app's Show Details on in GNOME Settings (off by default),
   so Cera has no setting of its own for it (GNotification cannot pass the portal's display hint).
 - **Built on GNOME (2026-12-27):** new mail (the sender; the subject, after the account's label with two or more;
-  Archive, Mark as Read, Reply, the last opening a reply in a window of its own; a click opens the message in Mail),
+  Mark as Read, Archive and Trash, each done with no window, the buttons from the core's notice; a click opens the
+  message in Mail),
   each account's Inbox only by default, nothing for mail the person sent, read elsewhere, or is reading in the Mail
   window in front of them, nor for mail that came before Cera first watched; a reminder at its time, or as soon as
   Cera learns of it if that is later and its event has not begun (an event made elsewhere a moment before, 2026-12-29)
@@ -3470,8 +3478,8 @@ buttons. A click opens the right window at the message, event or account.
   buttons included, headed by the app's name; a sender's picture goes as a file in the cache folder, as that server
   takes no bytes. In the Flatpak they go through Plasma's notification portal. As Vox Nubis, verified in Plasma 6.8.
   Checked for Cera's on 2026-12-28: a new message arrives as one `Notify` with the default action and the buttons
-  Archive, Mark as Read and Reply, which Plasma shows as View, Archive, Mark as Read and Reply under the sender and
-  keeps in its history; a button runs its action (Mark as Read marked the message). The server's own grouping is by
+  (Mark as Read, Archive and Trash since 2027-01-01), which Plasma shows with View first under the sender and keeps
+  in its history; a button runs its action (Mark as Read marked the message). The server's own grouping is by
   application, so Cera's notifications sit under one heading, named "Cera" (the name GLib sends is set to it).
 - **On the Mac:** `UNUserNotificationCenter`; grouped by conversation; reminders time-sensitive, and the next 24
   hours' handed to the system ahead so they fire after a quit; mail as communication notifications so a Focus can let

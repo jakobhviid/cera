@@ -94,6 +94,10 @@ pub struct Draft {
 
     /// Wether this is a bring your own email address
     pub is_byoe: bool,
+
+    /// (Cera, patch 0041.) Whether the message asks for a read receipt: sent with each save as the draft's
+    /// `RECEIPT_REQUEST` flag, as Proton's web app sends it, and read back from the message's flags as a draft opens.
+    pub receipt_request: bool,
 }
 
 impl Draft {
@@ -290,6 +294,9 @@ impl Draft {
             sender_alias,
             last_draft_save_action_id: metadata.save_action_id,
             is_byoe: address.is_byoe(),
+            receipt_request: message
+                .flags
+                .contains(crate::datatypes::MessageFlags::RECEIPT_REQUEST),
         };
 
         draft.sanitize_body();
@@ -435,6 +442,7 @@ impl Draft {
             sender_alias: None,
             last_draft_save_action_id: None,
             is_byoe: address.is_byoe(),
+            receipt_request: false,
         }
     }
 
@@ -706,6 +714,7 @@ impl Draft {
             sender_alias,
             last_draft_save_action_id: None,
             is_byoe: address.is_byoe(),
+            receipt_request: false,
         };
 
         patch_draft_with_reply_mode(

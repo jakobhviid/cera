@@ -2455,6 +2455,7 @@ async fn reply_start(which: &str, id: u64, rest: &[&str]) -> Result<(), String> 
             Block::Kept(kept) => {
                 let kind = match kept.kind {
                     KeptKind::Signature => "signature",
+                    KeptKind::Footer => "footer",
                     KeptKind::Quote => "quote",
                     KeptKind::Other => "kept",
                 };

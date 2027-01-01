@@ -419,8 +419,9 @@ impl Offer {
 }
 
 /// The composer's menu, in sections: folded in a narrow window, Password… and Expiration first; Rich Text and Plain
-/// Text, a radio pair; Attach Public Key (a check item, the draft's state) and Insert ▸ Booking Link where the account
-/// has a page (each by its name where there are several, `bookings` the pages' IDs and names); Discard Draft, away
+/// Text, a radio pair; Attach Public Key and Request Read Receipt (check items, the draft's state) and Insert: Free
+/// Times… (`crate::free_times`), and Booking Link where the account has a page (each by its name where there are
+/// several, `bookings` the pages' IDs and names) in a section of their own; Discard Draft, away
 /// from Send; Keyboard Shortcuts. Expiration's submenu is [`expiration_choices`] with Remove Expiration while one is
 /// set (`expires`).
 pub fn menu_offers(narrow: bool, expires: bool, bookings: &[(String, String)], expirations: &[Choice]) -> Vec<Vec<Offer>> {
@@ -436,17 +437,20 @@ pub fn menu_offers(narrow: bool, expires: bool, bookings: &[(String, String)], e
         ]);
     }
     menu.push(vec![Offer::with("Rich Text", "format", "rich"), Offer::with("Plain Text", "format", "plain")]);
-    let mut message = vec![Offer::act("Attach Public Key", "public-key")];
+    let mut message = vec![Offer::act("Attach Public Key", "public-key"), Offer::act("Request Read Receipt", "read-receipt")];
+    let mut insert = vec![vec![Offer::act("Free Times…", "free-times")]];
     if !bookings.is_empty() {
-        let insert = bookings
-            .iter()
-            .map(|(id, name)| {
-                let words = if bookings.len() == 1 { "Booking Link".to_owned() } else { format!("Booking Link: {name}") };
-                Offer::with(&words, "booking-link", id)
-            })
-            .collect();
-        message.push(Offer { words: "Insert".to_owned(), act: "insert", target: None, submenu: vec![insert] });
+        insert.push(
+            bookings
+                .iter()
+                .map(|(id, name)| {
+                    let words = if bookings.len() == 1 { "Booking Link".to_owned() } else { format!("Booking Link: {name}") };
+                    Offer::with(&words, "booking-link", id)
+                })
+                .collect(),
+        );
     }
+    message.push(Offer { words: "Insert".to_owned(), act: "insert", target: None, submenu: insert });
     menu.push(message);
     menu.push(vec![Offer::act("Discard Draft", "delete-draft")]);
     menu.push(vec![Offer::act("Keyboard Shortcuts", "show-shortcuts")]);
@@ -599,14 +603,15 @@ mod tests {
     fn the_menu_offers_what_applies() {
         let plain = menu_offers(false, false, &[], &[]);
         let acts: Vec<Vec<&str>> = plain.iter().map(|section| section.iter().map(|offer| offer.act).collect()).collect();
-        assert_eq!(acts, vec![vec!["format", "format"], vec!["public-key"], vec!["delete-draft"], vec!["show-shortcuts"]]);
+        assert_eq!(acts, vec![vec!["format", "format"], vec!["public-key", "read-receipt", "insert"], vec!["delete-draft"], vec!["show-shortcuts"]]);
+        assert_eq!(plain[1][2].submenu, vec![vec![Offer::act("Free Times…", "free-times")]], "Free Times… always, no booking page");
         let pages = [("a".to_owned(), "Office hours".to_owned()), ("b".to_owned(), "Calls".to_owned())];
         let narrow = menu_offers(true, true, &pages, &[Choice { key: "1h".into(), words: "1 Hour".into() }]);
         assert_eq!(narrow[0][0].act, "password");
         assert_eq!(narrow[0][1].submenu.len(), 2, "the choices, then Remove Expiration");
-        assert_eq!(narrow[2][1].submenu[0][1].words, "Booking Link: Calls");
+        assert_eq!(narrow[2][2].submenu[1][1].words, "Booking Link: Calls");
         let one = menu_offers(false, false, &pages[..1], &[]);
-        assert_eq!(one[1][1].submenu[0][0].words, "Booking Link");
+        assert_eq!(one[1][2].submenu[1][0].words, "Booking Link");
     }
 
     #[test]

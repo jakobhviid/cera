@@ -306,10 +306,16 @@ impl Held {
         let menu = window::menu_offers(false, self.expiry != Expiry::Never, &pages, &[])
             .into_iter()
             .enumerate()
+            // The wire's menu is flat: Insert's items stand in its place (Booking Link where there is a page).
             .flat_map(|(section, offers)| {
-                offers.into_iter().map(move |offer| (section, offer))
+                offers
+                    .into_iter()
+                    .flat_map(|offer| if offer.act == "insert" { offer.submenu.into_iter().flatten().collect() } else { vec![offer] })
+                    .map(move |offer| (section, offer))
             })
-            .filter(|(_, offer)| offer.act != "show-shortcuts")
+            // Request Read Receipt and Free Times… wait for the Mac's composer to carry them (a request of its own on
+            // the wire, a week to mark).
+            .filter(|(_, offer)| !matches!(offer.act, "show-shortcuts" | "read-receipt" | "free-times"))
             .map(|(section, offer)| ComposerOffer {
                 checked: match offer.act {
                     "format" => offer.target.as_deref() == Some(if self.plain { "plain" } else { "rich" }),
@@ -493,6 +499,7 @@ fn lines_to_wire(body: &Document, kept: &mut Vec<Kept>) -> Vec<TextLine> {
                         match block.kind {
                             KeptKind::Quote => "quote",
                             KeptKind::Signature => "signature",
+                            KeptKind::Footer => "footer",
                             KeptKind::Other => "other",
                         }
                         .into(),

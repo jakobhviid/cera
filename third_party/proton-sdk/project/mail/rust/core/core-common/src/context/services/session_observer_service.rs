@@ -1,18 +1,30 @@
 use crate::app_events::{UserSessionCreatedEvent, UserSessionDeletedEvent};
 use crate::db::account::{CoreSessionObserver, CoreSessionObserverNotification};
 use crate::{Context, CoreContextError, OnSessionDeletedResponse};
+use crate::background_work::Busy;
+use mail_core_api::services::proton::UserId;
 use mail_event_service::{EventService, EventStream};
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
+
+/// (Cera, patch 0040.) The sign-outs told and not yet cleaned up after: each account's logout, which the deleted
+/// session's event starts, counted as background work from the event until the logout is done, with what it causes
+/// (the feature flags' round its map change wakes).
+type Logouts = Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>;
 
 pub struct SessionObserverService {
     context: Weak<Context>,
     capacity: usize,
+    logouts: Logouts,
 }
 
 impl SessionObserverService {
     #[must_use]
     pub fn new(context: Weak<Context>, capacity: usize) -> Self {
-        Self { context, capacity }
+        Self {
+            context,
+            capacity,
+            logouts: Logouts::default(),
+        }
     }
 
     pub fn subscribe_to_session_deleted(
@@ -28,7 +40,11 @@ impl SessionObserverService {
     }
 
     #[tracing::instrument(skip_all)]
-    async fn on_session_notification(mut observer: CoreSessionObserver, ctx: Weak<Context>) {
+    async fn on_session_notification(
+        mut observer: CoreSessionObserver,
+        ctx: Weak<Context>,
+        logouts: Logouts,
+    ) {
         tracing::debug!("Starting task");
         while let Ok(notifications) = observer.next().await {
             let Some(ctx) = ctx.upgrade() else {
@@ -58,6 +74,10 @@ impl SessionObserverService {
                             continue;
                         }
                         tracing::info!("User {user_id}'s session {session_id} has been deleted");
+                        // (Cera, patch 0040.) The logout this event starts is due from before it is told.
+                        logouts
+                            .lock()
+                            .push((user_id.clone(), ctx.background_work().busy()));
                         event_service.publish(UserSessionDeletedEvent {
                             session_id,
                             user_id,
@@ -87,8 +107,10 @@ impl SessionObserverService {
         self.register_session_events(event_service, capacity);
 
         let ctx_weak = self.context.clone();
-        ctx.task_service()
-            .spawn(async move { Self::on_session_notification(session_observer, ctx_weak).await });
+        let logouts = Arc::clone(&self.logouts);
+        ctx.task_service().spawn(async move {
+            Self::on_session_notification(session_observer, ctx_weak, logouts).await;
+        });
 
         Ok(())
     }
@@ -119,6 +141,15 @@ impl SessionObserverService {
     }
 }
 
+/// (Cera, patch 0040.) Lets go of an account's due logouts when its logout has ended.
+struct LogoutDone(Logouts, UserId);
+
+impl Drop for LogoutDone {
+    fn drop(&mut self) {
+        self.0.lock().retain(|(user_id, _)| *user_id != self.1);
+    }
+}
+
 use super::Service;
 use async_trait::async_trait;
 
@@ -135,10 +166,14 @@ impl Service for SessionObserverService {
         self.start(event_service, self.capacity).await?;
 
         let ctx_weak = self.context.clone();
-        self.on_session_deleted(event_service, move |_, user_id| {
+        let logouts = Arc::clone(&self.logouts);
+        self.on_session_deleted(event_service, move |_, user_id: UserId| {
             let ctx_weak = ctx_weak.clone();
+            let logouts = Arc::clone(&logouts);
 
             async move {
+                // (Cera, patch 0040.) However this ends, the account's logout is due no longer.
+                let _done = LogoutDone(logouts, user_id.clone());
                 let Some(ctx) = ctx_weak.upgrade() else {
                     return OnSessionDeletedResponse::Terminate;
                 };

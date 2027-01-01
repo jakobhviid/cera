@@ -391,7 +391,7 @@ else Cera Mail's. Show in Menu Bar off hides it; the core runs on.
 
 **Posted by the core process,** under its bundle: "Cera", with Cera's mark. The core already decides them
 (`cera_core::notify`, ARCHITECTURE.md, "Notifications and running in the background"), withdraws them when handled
-elsewhere, and answers their buttons with no app open (Archive, Mark as Read, Accept, Maybe, Decline, Snooze, through
+elsewhere, and answers their buttons with no app open (Mark as Read, Archive, Trash, Accept, Maybe, Decline, Snooze, through
 the core's own paths and budgets). A click routes to the app whose window it is (section 4): a message to Cera Mail, a
 reminder or an invitation to Cera Calendar, "Sign in again" to the app last in front. One permission to ask, at the
 first sign-in (mac.md 3.7), one entry in System Settings, Notifications, and Cera's own Settings, Notifications for the

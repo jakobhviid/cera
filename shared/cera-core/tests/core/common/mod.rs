@@ -411,14 +411,6 @@ impl FakeProton {
         settled
     }
 
-    /// As [`Self::settled_count`], then a quiet moment as well: only for the SDK drafts' key lookups and saves, which the
-    /// core does not count yet (ROADMAP.md, "Request tests: what is left"). A count is never lower than the quiet moment
-    /// gave. Every other count is exact and takes none.
-    pub async fn settled_after_a_quiet_moment(&self) -> usize {
-        let settled = self.settled_exactly().await;
-        self.after_a_quiet_moment(settled).await
-    }
-
     async fn after_a_quiet_moment(&self, settled: usize) -> usize {
         let started = tokio::time::Instant::now();
         let mut count = settled;

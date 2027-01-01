@@ -1,0 +1,493 @@
+diff --git a/project/mail/rust/core/core-common/src/context.rs b/project/mail/rust/core/core-common/src/context.rs
+index 5f7aa5b9..4d4913ac 100644
+--- a/project/mail/rust/core/core-common/src/context.rs
++++ b/project/mail/rust/core/core-common/src/context.rs
+@@ -833,10 +833,7 @@ impl Context {
+     /// - deleting stored sessions from the account DB
+     pub async fn invalidate_user_session(&self, user_id: UserId) -> CoreContextResult<()> {
+         self.cancel_user_tasks(&user_id).await;
+-        self.active_user_contexts
+-            .lock()
+-            .await
+-            .remove(&user_id, self.event_service());
++        self.remove_active_user_context(&user_id).await;
+         self.force_logout_account_locally(user_id).await
+     }
+ 
+@@ -907,10 +904,7 @@ impl Context {
+         }
+ 
+         tracing::info!("Remove user from active_contexts");
+-        self.active_user_contexts
+-            .lock()
+-            .await
+-            .remove(&user_id, self.event_service());
++        self.remove_active_user_context(&user_id).await;
+ 
+         tracing::info!("Archive & try to remove user database");
+ 
+@@ -1311,6 +1305,20 @@ impl Context {
+         Ok(user_context)
+     }
+ 
++    /// Takes the account out of the map of open accounts. The round of the feature flags' task its change wakes is
++    /// counted as background work from here, before the change is published, until it has asked.
++    ///
++    /// (Cera, patch 0040.)
++    async fn remove_active_user_context(&self, user_id: &UserId) {
++        let mut active_contexts = self.active_user_contexts.lock().await;
++        if active_contexts.get(user_id).is_some()
++            && let Some(flags) = self.get_service_opt::<FeatureFlagsService>()
++        {
++            flags.account_closing(self.background_work.busy());
++        }
++        active_contexts.remove(user_id, self.event_service());
++    }
++
+     /// Cancel all tasks associated with a user.
+     pub async fn cancel_user_tasks(&self, user_id: &UserId) {
+         if let Some(ctx) = (self.active_user_contexts.lock().await)
+diff --git a/project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs b/project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs
+index aa2188b9..cab58b0d 100644
+--- a/project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs
++++ b/project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs
+@@ -33,6 +33,9 @@ pub struct FeatureFlagsService {
+     /// yet, each counted as background work until a round that saw the account has asked.
+     task_running: Arc<AtomicBool>,
+     due: Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>,
++    /// (Cera, patch 0040.) The accounts closed whose map change the background task has not yet had a round for, each
++    /// counted as background work until that round has asked (the flags of no account, when none is left open).
++    woken: Arc<parking_lot::Mutex<Vec<Busy>>>,
+ }
+ 
+ impl FeatureFlagsService {
+@@ -43,6 +46,18 @@ impl FeatureFlagsService {
+             background_task_setting,
+             task_running: Arc::default(),
+             due: Arc::default(),
++            woken: Arc::default(),
++        }
++    }
++
++    /// An account is about to leave the map of open accounts, which wakes the background task for a round: `busy`
++    /// until that round has asked. Given before the map's change is published, so the round that change starts
++    /// finds it. Dropped at once when no task runs.
++    ///
++    /// (Cera, patch 0040.)
++    pub fn account_closing(&self, busy: Busy) {
++        if self.task_running.load(Ordering::SeqCst) {
++            self.woken.lock().push(busy);
+         }
+     }
+ 
+@@ -224,12 +239,14 @@ impl FeatureFlagsService {
+ struct TaskEnding {
+     running: Arc<AtomicBool>,
+     due: Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>,
++    woken: Arc<parking_lot::Mutex<Vec<Busy>>>,
+ }
+ 
+ impl Drop for TaskEnding {
+     fn drop(&mut self) {
+         self.running.store(false, Ordering::SeqCst);
+         self.due.lock().clear();
++        self.woken.lock().clear();
+     }
+ }
+ 
+@@ -280,6 +297,7 @@ impl Service for FeatureFlagsService {
+         let ending = TaskEnding {
+             running: Arc::clone(&self.task_running),
+             due: Arc::clone(&self.due),
++            woken: Arc::clone(&self.woken),
+         };
+         task_service.spawn(
+             async move {
+@@ -332,6 +350,9 @@ impl Service for FeatureFlagsService {
+                 drop(first_ticks);
+                 let mut refreshed: HashSet<UserId> = HashSet::new();
+                 loop {
++                    // (Cera, patch 0040.) The closings this round sees, taken before it looks at the map; one after
++                    // comes with a change the next round wakes to.
++                    let woken = std::mem::take(&mut *self_clone.woken.lock());
+                     let Some(ctx) = self_clone.ctx.upgrade() else {
+                         debug!("Could not upgrade context");
+                         return;
+@@ -388,6 +409,7 @@ impl Service for FeatureFlagsService {
+                     };
+                     self_clone.due.lock().retain(|(user_id, _)| !open.contains(user_id) && alive.contains(user_id));
+                     drop(ticked.take());
++                    drop(woken);
+                     let last_updated = Instant::now();
+                     let timeout = tokio::time::sleep(Duration::from_secs(REFRESH_TIMEOUT_SECS));
+                     tokio::pin!(timeout);
+diff --git a/project/mail/rust/core/core-common/src/context/services/network_monitor_service.rs b/project/mail/rust/core/core-common/src/context/services/network_monitor_service.rs
+index 3c8ef67f..db5c4024 100644
+--- a/project/mail/rust/core/core-common/src/context/services/network_monitor_service.rs
++++ b/project/mail/rust/core/core-common/src/context/services/network_monitor_service.rs
+@@ -110,6 +110,13 @@ impl Service for NetworkMonitorService {
+             }
+         });
+ 
++        // Cera, patch 0040: the check a request found offline causes is the SDK's background work, counted until its
++        // first answer, so the requests it makes (the check's own session and its ping) are waited for as the rest.
++        let work = ctx.background_work().clone();
++        self.service.read().set_work_counter(Arc::new(move || {
++            Box::new(work.busy()) as Box<dyn Send + Sync>
++        }));
++
+         let connection_monitor = self.service.read().new_connection_monitor();
+         let client = ctx
+             .new_network_monitor_api_session(connection_monitor)
+diff --git a/project/mail/rust/core/core-common/src/context/services/session_observer_service.rs b/project/mail/rust/core/core-common/src/context/services/session_observer_service.rs
+index bee04107..9a6918a1 100644
+--- a/project/mail/rust/core/core-common/src/context/services/session_observer_service.rs
++++ b/project/mail/rust/core/core-common/src/context/services/session_observer_service.rs
+@@ -1,18 +1,30 @@
+ use crate::app_events::{UserSessionCreatedEvent, UserSessionDeletedEvent};
+ use crate::db::account::{CoreSessionObserver, CoreSessionObserverNotification};
+ use crate::{Context, CoreContextError, OnSessionDeletedResponse};
++use crate::background_work::Busy;
++use mail_core_api::services::proton::UserId;
+ use mail_event_service::{EventService, EventStream};
+-use std::sync::Weak;
++use std::sync::{Arc, Weak};
++
++/// (Cera, patch 0040.) The sign-outs told and not yet cleaned up after: each account's logout, which the deleted
++/// session's event starts, counted as background work from the event until the logout is done, with what it causes
++/// (the feature flags' round its map change wakes).
++type Logouts = Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>;
+ 
+ pub struct SessionObserverService {
+     context: Weak<Context>,
+     capacity: usize,
++    logouts: Logouts,
+ }
+ 
+ impl SessionObserverService {
+     #[must_use]
+     pub fn new(context: Weak<Context>, capacity: usize) -> Self {
+-        Self { context, capacity }
++        Self {
++            context,
++            capacity,
++            logouts: Logouts::default(),
++        }
+     }
+ 
+     pub fn subscribe_to_session_deleted(
+@@ -28,7 +40,11 @@ impl SessionObserverService {
+     }
+ 
+     #[tracing::instrument(skip_all)]
+-    async fn on_session_notification(mut observer: CoreSessionObserver, ctx: Weak<Context>) {
++    async fn on_session_notification(
++        mut observer: CoreSessionObserver,
++        ctx: Weak<Context>,
++        logouts: Logouts,
++    ) {
+         tracing::debug!("Starting task");
+         while let Ok(notifications) = observer.next().await {
+             let Some(ctx) = ctx.upgrade() else {
+@@ -58,6 +74,10 @@ impl SessionObserverService {
+                             continue;
+                         }
+                         tracing::info!("User {user_id}'s session {session_id} has been deleted");
++                        // (Cera, patch 0040.) The logout this event starts is due from before it is told.
++                        logouts
++                            .lock()
++                            .push((user_id.clone(), ctx.background_work().busy()));
+                         event_service.publish(UserSessionDeletedEvent {
+                             session_id,
+                             user_id,
+@@ -87,8 +107,10 @@ impl SessionObserverService {
+         self.register_session_events(event_service, capacity);
+ 
+         let ctx_weak = self.context.clone();
+-        ctx.task_service()
+-            .spawn(async move { Self::on_session_notification(session_observer, ctx_weak).await });
++        let logouts = Arc::clone(&self.logouts);
++        ctx.task_service().spawn(async move {
++            Self::on_session_notification(session_observer, ctx_weak, logouts).await;
++        });
+ 
+         Ok(())
+     }
+@@ -119,6 +141,15 @@ impl SessionObserverService {
+     }
+ }
+ 
++/// (Cera, patch 0040.) Lets go of an account's due logouts when its logout has ended.
++struct LogoutDone(Logouts, UserId);
++
++impl Drop for LogoutDone {
++    fn drop(&mut self) {
++        self.0.lock().retain(|(user_id, _)| *user_id != self.1);
++    }
++}
++
+ use super::Service;
+ use async_trait::async_trait;
+ 
+@@ -135,10 +166,14 @@ impl Service for SessionObserverService {
+         self.start(event_service, self.capacity).await?;
+ 
+         let ctx_weak = self.context.clone();
+-        self.on_session_deleted(event_service, move |_, user_id| {
++        let logouts = Arc::clone(&self.logouts);
++        self.on_session_deleted(event_service, move |_, user_id: UserId| {
+             let ctx_weak = ctx_weak.clone();
++            let logouts = Arc::clone(&logouts);
+ 
+             async move {
++                // (Cera, patch 0040.) However this ends, the account's logout is due no longer.
++                let _done = LogoutDone(logouts, user_id.clone());
+                 let Some(ctx) = ctx_weak.upgrade() else {
+                     return OnSessionDeletedResponse::Terminate;
+                 };
+diff --git a/project/mail/rust/shared/network-monitor-service/src/connection_monitor.rs b/project/mail/rust/shared/network-monitor-service/src/connection_monitor.rs
+index 4339aa72..093862f2 100644
+--- a/project/mail/rust/shared/network-monitor-service/src/connection_monitor.rs
++++ b/project/mail/rust/shared/network-monitor-service/src/connection_monitor.rs
+@@ -1,12 +1,10 @@
+-use crate::{
+-    NetworkMonitorService, NetworkStatusObserver, RequestNetworkStatus, update_watcher_value,
+-};
++use crate::{Dues, NetworkMonitorService, NetworkStatusObserver, RequestNetworkStatus};
+ use tokio::sync::watch;
+ 
+ #[derive(Debug, Clone)]
+ enum ConnectionMonitorMode {
+     Standalone,
+-    Monitored(watch::Sender<RequestNetworkStatus>),
++    Monitored(watch::Sender<RequestNetworkStatus>, Dues),
+ }
+ 
+ #[derive(Clone)]
+@@ -32,7 +30,7 @@ impl ConnectionMonitor {
+     pub fn monitored(monitor: &NetworkMonitorService) -> Self {
+         Self {
+             request_network_status: monitor.request_watcher(),
+-            mode: ConnectionMonitorMode::Monitored(monitor.subscriber_watcher()),
++            mode: ConnectionMonitorMode::Monitored(monitor.subscriber_watcher(), monitor.dues()),
+         }
+     }
+ 
+@@ -40,12 +38,25 @@ impl ConnectionMonitor {
+     pub fn network_status_observer(&self) -> NetworkStatusObserver {
+         let receiver = match &self.mode {
+             ConnectionMonitorMode::Standalone => self.request_network_status.subscribe(),
+-            ConnectionMonitorMode::Monitored(sender) => sender.subscribe(),
++            ConnectionMonitorMode::Monitored(sender, _) => sender.subscribe(),
+         };
+         NetworkStatusObserver::new(receiver)
+     }
+ 
+     pub fn update_request_status(&self, status: RequestNetworkStatus) {
+-        update_watcher_value(&self.request_network_status, status);
++        self.request_network_status.send_if_modified(|old_value| {
++            if *old_value == status {
++                return false;
++            }
++            // Cera, patch 0040: a request that finds the network gone makes the service's check due, counted from
++            // here, before the request itself ends, until the background task has started the check.
++            if status.is_offline()
++                && let ConnectionMonitorMode::Monitored(_, dues) = &self.mode
++            {
++                dues.make_due();
++            }
++            *old_value = status;
++            true
++        });
+     }
+ }
+diff --git a/project/mail/rust/shared/network-monitor-service/src/lib.rs b/project/mail/rust/shared/network-monitor-service/src/lib.rs
+index 8a776edc..b840e7be 100644
+--- a/project/mail/rust/shared/network-monitor-service/src/lib.rs
++++ b/project/mail/rust/shared/network-monitor-service/src/lib.rs
+@@ -205,6 +205,49 @@ impl OsNetworkStatusObserver {
+     }
+ }
+ 
++/// Makes a piece of work counted as running for as long as what it gives is held (Cera, patch 0040): the network
++/// check a request found offline causes, from that request until the check's first answer.
++pub type WorkCounter = std::sync::Arc<dyn Fn() -> Box<dyn Send + Sync> + Send + Sync>;
++
++/// The checks a connection's request made due and the background task has not yet started (Cera, patch 0040), shared
++/// by the service and its connection monitors.
++#[derive(Clone, Default)]
++pub(crate) struct Dues(std::sync::Arc<std::sync::Mutex<DuesInner>>);
++
++#[derive(Default)]
++struct DuesInner {
++    counter: Option<WorkCounter>,
++    due: Vec<Box<dyn Send + Sync>>,
++}
++
++impl std::fmt::Debug for Dues {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("Dues").field("due", &self.lock().due.len()).finish()
++    }
++}
++
++impl Dues {
++    fn lock(&self) -> std::sync::MutexGuard<'_, DuesInner> {
++        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
++    }
++
++    pub(crate) fn set_counter(&self, counter: WorkCounter) {
++        self.lock().counter = Some(counter);
++    }
++
++    /// A check made due: counted until the background task has started it or found none is needed.
++    pub(crate) fn make_due(&self) {
++        let mut inner = self.lock();
++        if let Some(counter) = inner.counter.clone() {
++            inner.due.push(counter());
++        }
++    }
++
++    pub(crate) fn take(&self) -> Vec<Box<dyn Send + Sync>> {
++        std::mem::take(&mut self.lock().due)
++    }
++}
++
+ #[cfg_attr(test, mockall::automock)]
+ #[async_trait::async_trait]
+ pub trait OnlineTester: Send + Sync + 'static {
+diff --git a/project/mail/rust/shared/network-monitor-service/src/service.rs b/project/mail/rust/shared/network-monitor-service/src/service.rs
+index eff9329f..a74145f9 100644
+--- a/project/mail/rust/shared/network-monitor-service/src/service.rs
++++ b/project/mail/rust/shared/network-monitor-service/src/service.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+-    ConnectionMonitor, NetworkStatusObserver, OnlineTester, OsNetworkStatus,
+-    OsNetworkStatusObserver, RequestNetworkStatus, update_watcher_value,
++    ConnectionMonitor, Dues, NetworkStatusObserver, OnlineTester, OsNetworkStatus,
++    OsNetworkStatusObserver, RequestNetworkStatus, WorkCounter, update_watcher_value,
+ };
+ use futures::FutureExt;
+ use mail_muon::common::RetryPolicy;
+@@ -81,6 +81,7 @@ pub struct NetworkMonitorService {
+     monitor_task: Option<JoinHandle<()>>,
+     config: Config,
+     immediate_test_requester: Option<mpsc::Sender<oneshot::Sender<RequestNetworkStatus>>>,
++    dues: Dues,
+ }
+ 
+ impl NetworkMonitorService {
+@@ -96,9 +97,20 @@ impl NetworkMonitorService {
+             monitor_task: None,
+             config,
+             immediate_test_requester: None,
++            dues: Dues::default(),
+         }
+     }
+ 
++    /// Counts the check a request that found the network gone makes due, from that request until the check has had
++    /// its first answer (Cera, patch 0040), so a reader of the count knows when the requests it causes are made.
++    pub fn set_work_counter(&self, counter: WorkCounter) {
++        self.dues.set_counter(counter);
++    }
++
++    pub(crate) fn dues(&self) -> Dues {
++        self.dues.clone()
++    }
++
+     pub fn update_os_network_status(&self, status: OsNetworkStatus) {
+         update_watcher_value(&self.os_network_watcher, status);
+     }
+@@ -224,6 +236,9 @@ struct NetworkMonitorBackgroundTask {
+     immediate_check_running: bool,
+     immediate_check_result_receiver: mpsc::Receiver<RequestNetworkStatus>,
+     immediate_check_request_sender: mpsc::Sender<oneshot::Sender<RequestNetworkStatus>>,
++    dues: Dues,
++    /// What the request status just read made due, handed to a check started for it (Cera, patch 0040).
++    due: Vec<Box<dyn Send + Sync>>,
+ }
+ 
+ impl NetworkMonitorBackgroundTask {
+@@ -282,6 +297,8 @@ impl NetworkMonitorBackgroundTask {
+             immediate_check_running: false,
+             immediate_check_request_sender,
+             immediate_check_result_receiver,
++            dues: monitor.dues(),
++            due: Vec::new(),
+         };
+         tracing::debug!(
+             "Current status os={os_network_status:?} request={request_network_status:?}"
+@@ -340,7 +357,9 @@ impl NetworkMonitorBackgroundTask {
+     }
+ 
+     fn update_request_network_status(&mut self) {
+-        let new_request_network_status = *self.request_network_subscriber.borrow();
++        // Taken before the status is read: a due made after it comes with a change read next.
++        self.due = self.dues.take();
++        let new_request_network_status = *self.request_network_subscriber.borrow_and_update();
+         if new_request_network_status != self.request_network_status {
+             self.request_network_status = new_request_network_status;
+             tracing::debug!(
+@@ -349,6 +368,8 @@ impl NetworkMonitorBackgroundTask {
+             );
+             self.update_subscriber_status();
+         }
++        // No check started for it (one runs already, or the network is back): nothing more is due.
++        self.due.clear();
+     }
+ 
+     fn update_subscriber_status(&mut self) {
+@@ -370,10 +391,11 @@ impl NetworkMonitorBackgroundTask {
+                         let config = self.config.background.clone();
+                         let tester = self.tester.clone();
+                         let watcher = self.request_watcher.clone();
++                        let due = std::mem::take(&mut self.due);
+                         self.tester_task = Some(
+                             self.spawner.spawn_boxed_task(
+                                 async move {
+-                                    network_tester(config, tester.as_ref(), watcher).await;
++                                    network_tester(config, tester.as_ref(), watcher, due).await;
+                                 }
+                                 .boxed(),
+                             ),
+@@ -421,11 +443,18 @@ async fn network_tester(
+     config: BackgroundConfig,
+     tester: &dyn OnlineTester,
+     watcher: watch::Sender<RequestNetworkStatus>,
++    mut due: Vec<Box<dyn Send + Sync>>,
+ ) {
+     tracing::info!("Starting...");
+     loop {
+-        let status =
+-            perform_tester_check(tester, config.timeout, config.retry_policy, &watcher).await;
++        let status = perform_tester_check(
++            tester,
++            config.timeout,
++            config.retry_policy,
++            &watcher,
++            std::mem::take(&mut due),
++        )
++        .await;
+         if status.is_online() {
+             tracing::info!("Network detected as online, exiting");
+             return;
+@@ -455,6 +484,7 @@ async fn immediate_tester(
+                 config.request_timeout,
+                 config.retry_policy,
+                 &request_watcher,
++                Vec::new(),
+             )
+             .await;
+             tracing::debug!("Performing immediate check... -> {status:?}");
+@@ -473,9 +503,12 @@ async fn perform_tester_check(
+     timeout: Duration,
+     retry_policy: RetryPolicy,
+     request_watcher: &watch::Sender<RequestNetworkStatus>,
++    due: Vec<Box<dyn Send + Sync>>,
+ ) -> RequestNetworkStatus {
+     let mut status = tester.check(timeout).await;
+     update_watcher_value(request_watcher, status);
++    // Cera, patch 0040: the check made due has asked; a retry after a wait is a cause of its own.
++    drop(due);
+     if status.is_online() {
+         return status;
+     }

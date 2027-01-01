@@ -33,6 +33,9 @@ pub struct FeatureFlagsService {
     /// yet, each counted as background work until a round that saw the account has asked.
     task_running: Arc<AtomicBool>,
     due: Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>,
+    /// (Cera, patch 0040.) The accounts closed whose map change the background task has not yet had a round for, each
+    /// counted as background work until that round has asked (the flags of no account, when none is left open).
+    woken: Arc<parking_lot::Mutex<Vec<Busy>>>,
 }
 
 impl FeatureFlagsService {
@@ -43,6 +46,18 @@ impl FeatureFlagsService {
             background_task_setting,
             task_running: Arc::default(),
             due: Arc::default(),
+            woken: Arc::default(),
+        }
+    }
+
+    /// An account is about to leave the map of open accounts, which wakes the background task for a round: `busy`
+    /// until that round has asked. Given before the map's change is published, so the round that change starts
+    /// finds it. Dropped at once when no task runs.
+    ///
+    /// (Cera, patch 0040.)
+    pub fn account_closing(&self, busy: Busy) {
+        if self.task_running.load(Ordering::SeqCst) {
+            self.woken.lock().push(busy);
         }
     }
 
@@ -224,12 +239,14 @@ impl FeatureFlagsService {
 struct TaskEnding {
     running: Arc<AtomicBool>,
     due: Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>,
+    woken: Arc<parking_lot::Mutex<Vec<Busy>>>,
 }
 
 impl Drop for TaskEnding {
     fn drop(&mut self) {
         self.running.store(false, Ordering::SeqCst);
         self.due.lock().clear();
+        self.woken.lock().clear();
     }
 }
 
@@ -280,6 +297,7 @@ impl Service for FeatureFlagsService {
         let ending = TaskEnding {
             running: Arc::clone(&self.task_running),
             due: Arc::clone(&self.due),
+            woken: Arc::clone(&self.woken),
         };
         task_service.spawn(
             async move {
@@ -332,6 +350,9 @@ impl Service for FeatureFlagsService {
                 drop(first_ticks);
                 let mut refreshed: HashSet<UserId> = HashSet::new();
                 loop {
+                    // (Cera, patch 0040.) The closings this round sees, taken before it looks at the map; one after
+                    // comes with a change the next round wakes to.
+                    let woken = std::mem::take(&mut *self_clone.woken.lock());
                     let Some(ctx) = self_clone.ctx.upgrade() else {
                         debug!("Could not upgrade context");
                         return;
@@ -388,6 +409,7 @@ impl Service for FeatureFlagsService {
                     };
                     self_clone.due.lock().retain(|(user_id, _)| !open.contains(user_id) && alive.contains(user_id));
                     drop(ticked.take());
+                    drop(woken);
                     let last_updated = Instant::now();
                     let timeout = tokio::time::sleep(Duration::from_secs(REFRESH_TIMEOUT_SECS));
                     tokio::pin!(timeout);

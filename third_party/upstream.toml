@@ -86,8 +86,13 @@ paths = ["project/mail/rust/shared/ical", "project/mail/rust/shared/ical-tz"]
 cera = "shared/cera-core/src/composer.rs"
 source = "sdk"
 how = "follows"
-# The quote and signature the SDK writes into a new draft, and the HTML parser it pins.
-paths = ["project/mail/rust/mail/mail-common/src/draft/compose.rs", "project/mail/rust/mail/mail-html-transformer/Cargo.toml"]
+# The quote and signature the SDK writes into a new draft, the free plan's "Sent from Proton Mail." line it puts under
+# the signature (read as Proton's footer), and the HTML parser it pins.
+paths = [
+    "project/mail/rust/mail/mail-common/src/draft/compose.rs",
+    "project/mail/rust/mail/mail-common/src/models/custom_settings.rs",
+    "project/mail/rust/mail/mail-html-transformer/Cargo.toml",
+]
 
 [[uses]]
 cera = "shared/cera-core/src/guard.rs"
@@ -125,6 +130,15 @@ paths = [
     "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs",
     "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs",
     "project/mail/rust/shared/action-queue/src/queue.rs",
+    # A draft's recipients looked up (patch 0039), and a sign-out's trailing work (patch 0040): the network monitor's
+    # check a request found offline causes, the logout the session observer starts, and the feature flags' round an
+    # account closing wakes.
+    "project/mail/rust/mail/mail-common/src/draft/recipients.rs",
+    "project/mail/rust/shared/network-monitor-service/src/lib.rs",
+    "project/mail/rust/shared/network-monitor-service/src/connection_monitor.rs",
+    "project/mail/rust/shared/network-monitor-service/src/service.rs",
+    "project/mail/rust/core/core-common/src/context/services/network_monitor_service.rs",
+    "project/mail/rust/core/core-common/src/context/services/session_observer_service.rs",
 ]
 
 [[uses]]
@@ -207,6 +221,19 @@ how = "follows"
 paths = [
     "project/mail/rust/mail/mail-common/src/draft/compose.rs",
     "project/mail/rust/mail/mail-common/src/actions/draft/save.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/extras.rs"
+source = "sdk"
+how = "follows"
+# Request Read Receipt (patch 0041): the draft's flag, carried by each save as `DraftFlags` and set on the stored
+# message, and read back from the message's flags as a draft opens.
+paths = [
+    "project/mail/rust/mail/mail-common/src/draft.rs",
+    "project/mail/rust/mail/mail-common/src/draft/draft_v1.rs",
+    "project/mail/rust/mail/mail-common/src/actions/draft/save.rs",
+    "project/mail/rust/mail/mail-api/src/services/proton/request_data.rs",
 ]
 
 [[uses]]

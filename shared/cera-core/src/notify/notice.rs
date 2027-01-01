@@ -71,7 +71,7 @@ impl Kind {
     /// actions): each one's key and title.
     pub fn buttons(self) -> Vec<(&'static str, &'static str)> {
         match self {
-            Self::Message => vec![(ARCHIVE, "Archive"), (READ, "Mark as Read"), (REPLY, "Reply")],
+            Self::Message => vec![(READ, "Mark as Read"), (ARCHIVE, "Archive"), (TRASH, "Trash")],
             Self::ReminderWithJoin => vec![(JOIN, "Join"), (SNOOZE, "Snooze")],
             Self::Reminder => vec![(SNOOZE, "Snooze")],
             Self::Invitation => ANSWERS.iter().map(|(_, key, title)| (*key, *title)).collect(),
@@ -84,7 +84,7 @@ impl Kind {
 /// The buttons' keys, the platform's names for them.
 pub const ARCHIVE: &str = "archive";
 pub const READ: &str = "read";
-pub const REPLY: &str = "reply";
+pub const TRASH: &str = "trash";
 pub const JOIN: &str = "join";
 pub const SNOOZE: &str = "snooze";
 pub const SIGN_IN: &str = "sign-in";
@@ -99,7 +99,7 @@ pub const ANSWERS: [(Answer, &str, &str); 3] =
 /// Whether a button opens something in front of the person (a window, a link), so the platform brings it forward,
 /// rather than being done with no window.
 pub fn opens(key: &str) -> bool {
-    matches!(key, REPLY | JOIN | SIGN_IN)
+    matches!(key, JOIN | SIGN_IN)
 }
 
 /// An invitation's answer, as a notice carries it.
@@ -141,14 +141,14 @@ pub enum Target {
     Inbox { account: String },
     /// The event's occurrence starting at `start` (Unix seconds) shown in Calendar, its popover open.
     Event { account: String, calendar: String, event: String, start: i64, all_day: bool },
-    /// A reply to the message, in a window of its own.
-    Reply { account: String, id: u64 },
     /// The account signed in again.
     SignIn { account: String },
     /// Archive, with no window.
     Archive { account: String, id: u64 },
     /// Mark as Read, with no window.
     Read { account: String, id: u64 },
+    /// Moved to Trash, with no window.
+    Trash { account: String, id: u64 },
     /// The reminder again in five minutes.
     Snooze { account: String, calendar: String, alarm: String },
     /// The invitation answered, with no window.
@@ -162,9 +162,14 @@ impl Target {
     pub fn app(&self) -> Option<cera_wire::hello::App> {
         use cera_wire::hello::App;
         match self {
-            Self::Message { .. } | Self::Inbox { .. } | Self::Reply { .. } | Self::SignIn { .. } => Some(App::Mail),
+            Self::Message { .. } | Self::Inbox { .. } | Self::SignIn { .. } => Some(App::Mail),
             Self::Event { .. } => Some(App::Calendar),
-            Self::Archive { .. } | Self::Read { .. } | Self::Snooze { .. } | Self::Answer { .. } | Self::Join { .. } => None,
+            Self::Archive { .. }
+            | Self::Read { .. }
+            | Self::Trash { .. }
+            | Self::Snooze { .. }
+            | Self::Answer { .. }
+            | Self::Join { .. } => None,
         }
     }
 
@@ -175,7 +180,6 @@ impl Target {
             Self::Message { account, id } => Route::Message { account, id },
             Self::Inbox { .. } => Route::Present,
             Self::Event { account, calendar, event, start, all_day } => Route::Event { account, calendar, event, start, all_day },
-            Self::Reply { account, id } => Route::Reply { account, id },
             Self::SignIn { account } => Route::SignIn { account },
             _ => return None,
         })
@@ -187,10 +191,10 @@ impl Target {
             Self::Message { .. } => "message",
             Self::Inbox { .. } => "inbox",
             Self::Event { .. } => "event",
-            Self::Reply { .. } => "reply",
             Self::SignIn { .. } => "sign-in",
             Self::Archive { .. } => "archive",
             Self::Read { .. } => "read",
+            Self::Trash { .. } => "trash",
             Self::Snooze { .. } => "snooze",
             Self::Answer { .. } => "answer",
             Self::Join { .. } => "join",
@@ -211,10 +215,10 @@ impl Target {
             Self::Message { account, .. }
             | Self::Inbox { account }
             | Self::Event { account, .. }
-            | Self::Reply { account, .. }
             | Self::SignIn { account }
             | Self::Archive { account, .. }
             | Self::Read { account, .. }
+            | Self::Trash { account, .. }
             | Self::Snooze { account, .. }
             | Self::Answer { account, .. } => Some(account),
             Self::Join { .. } => None,
@@ -297,17 +301,22 @@ pub fn answered(answers: &str, key: &str) -> Option<Target> {
 pub const WORK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl crate::core::OpenAccount {
-    /// A button's work with no window, through the core's own paths: Archive and Mark as Read as a window's (the
+    /// A button's work with no window, through the core's own paths: Mark as Read, Archive and Trash as a window's (the
     /// SDK's queue, waited for until Proton has it, at most [`WORK_WAIT`]), an invitation answered
     /// (`answer_event`). Other targets are no work of this kind. Why not, in words, for [`not_done`].
     pub async fn notification_work(&self, target: &Target) -> Result<(), String> {
         use crate::actions::Act;
         match target {
-            Target::Archive { id, .. } | Target::Read { id, .. } => {
-                let act = if matches!(target, Target::Archive { .. }) {
+            Target::Archive { id, .. } | Target::Read { id, .. } | Target::Trash { id, .. } => {
+                let into = match target {
+                    Target::Archive { .. } => Some((crate::places::Kind::Archive, "the account has no Archive")),
+                    Target::Trash { .. } => Some((crate::places::Kind::Trash, "the account has no Trash")),
+                    _ => None,
+                };
+                let act = if let Some((kind, missing)) = into {
                     let places = self.places().await.map_err(|error| error.to_string())?;
-                    let archive = places.system.iter().find(|place| place.kind == crate::places::Kind::Archive);
-                    Act::MoveTo(archive.ok_or("the account has no Archive")?.id)
+                    let place = places.system.iter().find(|place| place.kind == kind);
+                    Act::MoveTo(place.ok_or(missing)?.id)
                 } else {
                     Act::Read
                 };
@@ -339,8 +348,9 @@ pub struct Words<'a> {
     pub zone: TimeZone,
 }
 
-/// A new message's notice: the sender, by their card's name where their address is on one; the subject; Archive, Mark
-/// as Read and Reply; a click shows it in Mail.
+/// A new message's notice: the sender, by their card's name where their address is on one; the subject; Mark as Read,
+/// Archive and Trash, in that order, each done with no window (the maintainer, 2027-01-01: Reply is not on it); a click
+/// shows it in Mail.
 ///
 /// An invitation's mail whose event the calendar's store names (`invite`, `crate::invite_names`) says the event in
 /// calendar words in place of Proton's generic subject: "Jane Doe invited you to “Design sync”", "Thu 14:00".
@@ -364,9 +374,9 @@ pub fn message(
         body: invite.map_or_else(|| subject.to_owned(), |invite| invite.when(&Zoned::now().with_time_zone(words.zone.clone()), words.clock)),
         click: Some(of(|account, id| Target::Message { account, id })),
         buttons: vec![
-            Button { key: ARCHIVE, title: "Archive", target: of(|account, id| Target::Archive { account, id }) },
             Button { key: READ, title: "Mark as Read", target: of(|account, id| Target::Read { account, id }) },
-            Button { key: REPLY, title: "Reply", target: of(|account, id| Target::Reply { account, id }) },
+            Button { key: ARCHIVE, title: "Archive", target: of(|account, id| Target::Archive { account, id }) },
+            Button { key: TRASH, title: "Trash", target: of(|account, id| Target::Trash { account, id }) },
         ],
         urgent: false,
         group: Some(format!("mail/{user_id}/thread/{thread}")),
@@ -615,7 +625,10 @@ mod tests {
         let route = Target::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 5, all_day: true };
         assert_eq!(route.app(), Some(cera_wire::hello::App::Calendar));
         assert!(Target::Read { account: "u1".into(), id: 1 }.app().is_none(), "done with no window");
-        assert!(opens(REPLY) && opens(JOIN) && !opens(ARCHIVE));
+        assert_eq!(answered(&answers, TRASH), Some(Target::Trash { account: "u1".into(), id: 7 }));
+        assert_eq!(notice.buttons.iter().map(|button| button.title).collect::<Vec<_>>(), ["Mark as Read", "Archive", "Trash"]);
+        assert_eq!(Kind::Message.buttons(), [(READ, "Mark as Read"), (ARCHIVE, "Archive"), (TRASH, "Trash")], "registered as posted");
+        assert!(opens(JOIN) && !opens(ARCHIVE) && !opens(TRASH) && !opens(READ));
     }
 
     #[test]

@@ -1087,6 +1087,17 @@ impl DraftActor {
         self.act(DraftActorMessage::GetSender).await
     }
 
+    /// (Cera, patch 0041.) Whether the message asks for a read receipt.
+    pub async fn receipt_request(&self) -> Result<bool, MailContextError> {
+        self.act(DraftActorMessage::GetReceiptRequest).await
+    }
+
+    /// (Cera, patch 0041.) Asks for a read receipt, or stops asking: carried by the draft's next save.
+    pub async fn set_receipt_request(&self, on: bool) -> Result<(), MailContextError> {
+        self.act(|sender| DraftActorMessage::SetReceiptRequest { on, sender })
+            .await
+    }
+
     pub async fn address_validation_result(
         &self,
     ) -> Result<Option<DraftAddressValidationResult>, MailContextError> {
@@ -1506,6 +1517,15 @@ enum DraftActorMessage {
 
     #[display("GetSender")]
     GetSender(oneshot::Sender<String>),
+
+    #[display("GetReceiptRequest")]
+    GetReceiptRequest(oneshot::Sender<bool>),
+
+    #[display("SetReceiptRequest")]
+    SetReceiptRequest {
+        on: bool,
+        sender: oneshot::Sender<()>,
+    },
 
     #[display("GetAddressValidationResult")]
     GetAddressValidationResult(oneshot::Sender<Option<DraftAddressValidationResult>>),
@@ -2050,6 +2070,15 @@ impl DraftActor {
 
                 DraftActorMessage::GetSender(sender) => {
                     let _ = sender.send(draft.sender.clone());
+                }
+
+                DraftActorMessage::GetReceiptRequest(sender) => {
+                    let _ = sender.send(draft.receipt_request);
+                }
+
+                DraftActorMessage::SetReceiptRequest { on, sender } => {
+                    draft.receipt_request = on;
+                    let _ = sender.send(());
                 }
 
                 DraftActorMessage::GetAddressValidationResult(sender) => {

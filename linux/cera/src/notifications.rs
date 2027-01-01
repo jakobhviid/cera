@@ -183,10 +183,10 @@ fn action_of(target: &Target) -> (&'static str, Option<glib::Variant>) {
         Target::Event { account, calendar, event, start, all_day } => {
             ("app.notification-event", Some((account, calendar, event, start, all_day).to_variant()))
         }
-        Target::Reply { account, id } => ("app.notification-reply", Some((account, id).to_variant())),
         Target::SignIn { account } => ("app.sign-in", Some(account.to_variant())),
         Target::Archive { account, id } => ("app.notification-archive", Some((account, id).to_variant())),
         Target::Read { account, id } => ("app.notification-read", Some((account, id).to_variant())),
+        Target::Trash { account, id } => ("app.notification-trash", Some((account, id).to_variant())),
         Target::Snooze { account, calendar, alarm } => ("app.notification-snooze", Some((account, calendar, alarm).to_variant())),
         Target::Answer { account, calendar, event, answer, title } => (
             "app.notification-answer",
@@ -341,23 +341,10 @@ pub fn open_message(mail: &MailWindow, user_id: String, id: u64) {
     );
 }
 
-/// Reply: a reply to the message in a window of its own, as Reply in a New Window makes it.
-pub fn reply(mail: &MailWindow, user_id: &str, id: u64) {
-    let Some(open) = account(user_id) else { return };
-    let Some(at) = mail.account_index(&open) else { return };
-    let how = match crate::settings::get().default_reply {
-        cera_core::preferences::DefaultReply::Reply => cera_core::sending::Reply::Sender,
-        cera_core::preferences::DefaultReply::ReplyAll => cera_core::sending::Reply::All,
-    };
-    crate::composer::Composer::reply_in_window(mail, at, id, how);
-}
-
-/// Archive or Mark as Read, with no window: the core's own work (`OpenAccount::notification_work`, the SDK's queue as a
-/// window's), its failure said in a notification of its own, in the core's words, as no window shows it.
-pub fn act(user_id: &str, id: u64, archive: bool) {
-    let Some(open) = account(user_id) else { return };
-    let account = user_id.to_owned();
-    let target = if archive { Target::Archive { account, id } } else { Target::Read { account, id } };
+/// Mark as Read, Archive or Trash, with no window: the core's own work (`OpenAccount::notification_work`, the SDK's
+/// queue as a window's), its failure said in a notification of its own, in the core's words, as no window shows it.
+pub fn act(target: Target) {
+    let Some(open) = target.account().and_then(account) else { return };
     tasks::run(
         {
             let target = target.clone();

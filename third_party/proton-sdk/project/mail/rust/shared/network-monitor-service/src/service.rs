@@ -1,6 +1,6 @@
 use crate::{
-    ConnectionMonitor, NetworkStatusObserver, OnlineTester, OsNetworkStatus,
-    OsNetworkStatusObserver, RequestNetworkStatus, update_watcher_value,
+    ConnectionMonitor, Dues, NetworkStatusObserver, OnlineTester, OsNetworkStatus,
+    OsNetworkStatusObserver, RequestNetworkStatus, WorkCounter, update_watcher_value,
 };
 use futures::FutureExt;
 use mail_muon::common::RetryPolicy;
@@ -81,6 +81,7 @@ pub struct NetworkMonitorService {
     monitor_task: Option<JoinHandle<()>>,
     config: Config,
     immediate_test_requester: Option<mpsc::Sender<oneshot::Sender<RequestNetworkStatus>>>,
+    dues: Dues,
 }
 
 impl NetworkMonitorService {
@@ -96,7 +97,18 @@ impl NetworkMonitorService {
             monitor_task: None,
             config,
             immediate_test_requester: None,
+            dues: Dues::default(),
         }
+    }
+
+    /// Counts the check a request that found the network gone makes due, from that request until the check has had
+    /// its first answer (Cera, patch 0040), so a reader of the count knows when the requests it causes are made.
+    pub fn set_work_counter(&self, counter: WorkCounter) {
+        self.dues.set_counter(counter);
+    }
+
+    pub(crate) fn dues(&self) -> Dues {
+        self.dues.clone()
     }
 
     pub fn update_os_network_status(&self, status: OsNetworkStatus) {
@@ -224,6 +236,9 @@ struct NetworkMonitorBackgroundTask {
     immediate_check_running: bool,
     immediate_check_result_receiver: mpsc::Receiver<RequestNetworkStatus>,
     immediate_check_request_sender: mpsc::Sender<oneshot::Sender<RequestNetworkStatus>>,
+    dues: Dues,
+    /// What the request status just read made due, handed to a check started for it (Cera, patch 0040).
+    due: Vec<Box<dyn Send + Sync>>,
 }
 
 impl NetworkMonitorBackgroundTask {
@@ -282,6 +297,8 @@ impl NetworkMonitorBackgroundTask {
             immediate_check_running: false,
             immediate_check_request_sender,
             immediate_check_result_receiver,
+            dues: monitor.dues(),
+            due: Vec::new(),
         };
         tracing::debug!(
             "Current status os={os_network_status:?} request={request_network_status:?}"
@@ -340,7 +357,9 @@ impl NetworkMonitorBackgroundTask {
     }
 
     fn update_request_network_status(&mut self) {
-        let new_request_network_status = *self.request_network_subscriber.borrow();
+        // Taken before the status is read: a due made after it comes with a change read next.
+        self.due = self.dues.take();
+        let new_request_network_status = *self.request_network_subscriber.borrow_and_update();
         if new_request_network_status != self.request_network_status {
             self.request_network_status = new_request_network_status;
             tracing::debug!(
@@ -349,6 +368,8 @@ impl NetworkMonitorBackgroundTask {
             );
             self.update_subscriber_status();
         }
+        // No check started for it (one runs already, or the network is back): nothing more is due.
+        self.due.clear();
     }
 
     fn update_subscriber_status(&mut self) {
@@ -370,10 +391,11 @@ impl NetworkMonitorBackgroundTask {
                         let config = self.config.background.clone();
                         let tester = self.tester.clone();
                         let watcher = self.request_watcher.clone();
+                        let due = std::mem::take(&mut self.due);
                         self.tester_task = Some(
                             self.spawner.spawn_boxed_task(
                                 async move {
-                                    network_tester(config, tester.as_ref(), watcher).await;
+                                    network_tester(config, tester.as_ref(), watcher, due).await;
                                 }
                                 .boxed(),
                             ),
@@ -421,11 +443,18 @@ async fn network_tester(
     config: BackgroundConfig,
     tester: &dyn OnlineTester,
     watcher: watch::Sender<RequestNetworkStatus>,
+    mut due: Vec<Box<dyn Send + Sync>>,
 ) {
     tracing::info!("Starting...");
     loop {
-        let status =
-            perform_tester_check(tester, config.timeout, config.retry_policy, &watcher).await;
+        let status = perform_tester_check(
+            tester,
+            config.timeout,
+            config.retry_policy,
+            &watcher,
+            std::mem::take(&mut due),
+        )
+        .await;
         if status.is_online() {
             tracing::info!("Network detected as online, exiting");
             return;
@@ -455,6 +484,7 @@ async fn immediate_tester(
                 config.request_timeout,
                 config.retry_policy,
                 &request_watcher,
+                Vec::new(),
             )
             .await;
             tracing::debug!("Performing immediate check... -> {status:?}");
@@ -473,9 +503,12 @@ async fn perform_tester_check(
     timeout: Duration,
     retry_policy: RetryPolicy,
     request_watcher: &watch::Sender<RequestNetworkStatus>,
+    due: Vec<Box<dyn Send + Sync>>,
 ) -> RequestNetworkStatus {
     let mut status = tester.check(timeout).await;
     update_watcher_value(request_watcher, status);
+    // Cera, patch 0040: the check made due has asked; a retry after a wait is a cause of its own.
+    drop(due);
     if status.is_online() {
         return status;
     }

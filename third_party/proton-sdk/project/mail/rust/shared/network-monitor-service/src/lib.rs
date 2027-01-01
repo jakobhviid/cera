@@ -205,6 +205,49 @@ impl OsNetworkStatusObserver {
     }
 }
 
+/// Makes a piece of work counted as running for as long as what it gives is held (Cera, patch 0040): the network
+/// check a request found offline causes, from that request until the check's first answer.
+pub type WorkCounter = std::sync::Arc<dyn Fn() -> Box<dyn Send + Sync> + Send + Sync>;
+
+/// The checks a connection's request made due and the background task has not yet started (Cera, patch 0040), shared
+/// by the service and its connection monitors.
+#[derive(Clone, Default)]
+pub(crate) struct Dues(std::sync::Arc<std::sync::Mutex<DuesInner>>);
+
+#[derive(Default)]
+struct DuesInner {
+    counter: Option<WorkCounter>,
+    due: Vec<Box<dyn Send + Sync>>,
+}
+
+impl std::fmt::Debug for Dues {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Dues").field("due", &self.lock().due.len()).finish()
+    }
+}
+
+impl Dues {
+    fn lock(&self) -> std::sync::MutexGuard<'_, DuesInner> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_counter(&self, counter: WorkCounter) {
+        self.lock().counter = Some(counter);
+    }
+
+    /// A check made due: counted until the background task has started it or found none is needed.
+    pub(crate) fn make_due(&self) {
+        let mut inner = self.lock();
+        if let Some(counter) = inner.counter.clone() {
+            inner.due.push(counter());
+        }
+    }
+
+    pub(crate) fn take(&self) -> Vec<Box<dyn Send + Sync>> {
+        std::mem::take(&mut self.lock().due)
+    }
+}
+
 #[cfg_attr(test, mockall::automock)]
 #[async_trait::async_trait]
 pub trait OnlineTester: Send + Sync + 'static {

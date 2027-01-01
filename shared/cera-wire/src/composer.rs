@@ -113,7 +113,7 @@ pub struct TextLine {
     pub quote: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
-    /// A kept block's number in the session, and what it is (`quote`, `signature`, `other`) and its text.
+    /// A kept block's number in the session, and what it is (`quote`, `signature`, `footer`, `other`) and its text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

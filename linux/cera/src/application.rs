@@ -831,8 +831,8 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
 }
 
 /// What the notifications' clicks and buttons ask for (`crate::notifications`): a message or an event opened in its
-/// window once the window shows the accounts, Reply in a window of its own, and Archive, Mark as Read, Snooze and an
-/// invitation's answer with no window at all.
+/// window once the window shows the accounts, and Mark as Read, Archive, Trash, Snooze and an invitation's answer with
+/// no window at all.
 fn add_notification_actions(app: &adw::Application, held: &Rc<Held>) {
     fn with<T: glib::variant::FromVariant + glib::variant::StaticVariantType + 'static>(app: &adw::Application, name: &str, run: impl Fn(&adw::Application, T) + 'static) {
         let kind = T::static_variant_type();
@@ -856,19 +856,9 @@ fn add_notification_actions(app: &adw::Application, held: &Rc<Held>) {
             });
         }
     });
-    with(app, "notification-reply", {
-        let held = Rc::clone(held);
-        move |app, (user_id, id): (String, u64)| {
-            present_mail(app, &held);
-            when_open(&held, Opens::Mail, true, move |held| {
-                if let Some(mail) = held.mail.borrow().as_ref() {
-                    crate::notifications::reply(mail, &user_id, id);
-                }
-            });
-        }
-    });
-    with(app, "notification-archive", |_, (user_id, id): (String, u64)| crate::notifications::act(&user_id, id, true));
-    with(app, "notification-read", |_, (user_id, id): (String, u64)| crate::notifications::act(&user_id, id, false));
+    with(app, "notification-read", |_, (account, id): (String, u64)| crate::notifications::act(cera_core::notify::notice::Target::Read { account, id }));
+    with(app, "notification-archive", |_, (account, id): (String, u64)| crate::notifications::act(cera_core::notify::notice::Target::Archive { account, id }));
+    with(app, "notification-trash", |_, (account, id): (String, u64)| crate::notifications::act(cera_core::notify::notice::Target::Trash { account, id }));
     with(app, "notification-snooze", |_, (user_id, calendar_id, alarm_id): (String, String, String)| {
         crate::notifications::snooze(&user_id, calendar_id, alarm_id);
     });
@@ -1226,7 +1216,7 @@ list.boxed-list > row.setting-found { background-color: alpha(@accent_bg_color, 
 
 fn style() {
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(&format!("{STYLE}{}{}{}", crate::calendar::STYLE, crate::list_row::mark_style(), crate::drag::STYLE));
+    provider.load_from_string(&format!("{STYLE}{}{}{}{}", crate::calendar::STYLE, crate::list_row::mark_style(), crate::drag::STYLE, crate::composer::FREE_TIMES_STYLE));
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }

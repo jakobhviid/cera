@@ -4,7 +4,7 @@ use crate::actions::draft::{
     local_all_mail_label_id, local_draft_label_id, local_sent_label_id, sanitize_draft_subject,
 };
 use crate::datatypes::{
-    AttachmentMetadata, Disposition, LocalAttachmentId, LocalMessageId, MessageSender,
+    AttachmentMetadata, Disposition, LocalAttachmentId, LocalMessageId, MessageFlags, MessageSender,
     MessageSenders, MimeType, RollbackItemType, SystemLabelId,
 };
 use crate::draft::compose::maybe_sanitize;
@@ -69,6 +69,11 @@ pub struct Save {
     // can be different from the address email when using aliases
     #[serde(default)]
     sender_email: Option<String>,
+
+    /// (Cera, patch 0041.) Whether the message asks for a read receipt (`MessageFlags::RECEIPT_REQUEST`). A save
+    /// queued before it was carried reads as none.
+    #[serde(default)]
+    receipt_request: bool,
 }
 
 impl Save {
@@ -98,6 +103,16 @@ impl Save {
             unread: None,
             sender: None,
             sender_email: Some(draft.sender.clone()),
+            receipt_request: draft.receipt_request,
+        }
+    }
+
+    /// (Cera, patch 0041.) The draft's flags as Proton takes them with a save.
+    fn flags(&self) -> MessageFlags {
+        if self.receipt_request {
+            MessageFlags::RECEIPT_REQUEST
+        } else {
+            MessageFlags::empty()
         }
     }
 
@@ -119,7 +134,8 @@ impl Save {
                 &self.bcc_list.to_message_recipients(),
             ),
             external_id: self.external_id.clone().map(|id| id.to_string()),
-            draft_flags: 0,
+            // (Cera, patch 0041.) The web app's flags for a draft: the read receipt asked for.
+            draft_flags: u32::try_from(self.flags().bits()).unwrap_or_default(),
             body: encrypted_draft,
             mime_type: MimeType::from(self.mime_type).into(),
         }
@@ -912,7 +928,7 @@ impl Save {
             location: None,
             expiration_time: 0.into(),
             external_id: None,
-            flags: Default::default(),
+            flags: self.flags(),
             is_forwarded: false,
             is_replied: false,
             is_replied_all: false,
@@ -964,6 +980,10 @@ impl Save {
         message.subject = self.subject.clone();
         message.time = time;
         message.expiration_time = 0.into();
+        // (Cera, patch 0041.) The store says what the save asks, so a draft opened again reads it back.
+        message
+            .flags
+            .set(MessageFlags::RECEIPT_REQUEST, self.receipt_request);
     }
 
     #[allow(clippy::too_many_arguments)]

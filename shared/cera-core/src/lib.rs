@@ -57,6 +57,7 @@ pub mod files;
 pub mod list_views;
 pub mod filters;
 pub mod finding;
+pub mod free_times;
 pub mod forwarding;
 pub mod goto;
 pub mod hotkey;
