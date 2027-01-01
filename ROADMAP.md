@@ -45,6 +45,7 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
+- **Builders lose their line to the orchestrator in Paseo** (the maintainer, 2027-01-01, D-0054): "the orchestrator should create subagents for work. if another orchestrator should take over they can detach. it's a huge pain for me to figure out wht is connected to what now, especially if i am running orchestrators for several apps at a time. the orange line typically keeps that in order. so there is a defect in the skill design of how we work that should be fixed." The daily handover (D-0011) detaches every running builder, and docs/design/po-and-orchestrator.md ("What was proved") still says builders are made detached. Fix in the orchestrate skill, the hook and the design note.
 - **The Mac apps as built look like a mess** (the maintainer, 2027-01-01, D-0048): "right now it looks like a mess with things just thrown in, but little consideration for moden design and design guidelines other thatn what was explicitly mentioned in the design. it's as if critical thinking was disabled during the building of it." They "will soon need a redesign to make it more modern", on the Mac's direction (D-0047 when settled). Planned: the Mac revamp (D-0049) in FM3, FM1 and FM2.
 - **GNOME drawing the core's `rules::copy` and `rules::places` forms** (from MG3; left by FP, 2027-01-01): GNOME has
   no renderer for the core's `SettingsRow` forms, and the acts (`folders_change`, `place_change`, `copy_on_change`) are
