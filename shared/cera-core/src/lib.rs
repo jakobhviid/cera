@@ -125,6 +125,7 @@ pub mod system_calendars;
 pub mod system_contacts;
 pub mod system_mirror;
 pub mod preferences;
+pub mod previews;
 pub mod save_in;
 pub mod privacy;
 pub mod settings;

@@ -291,13 +291,20 @@ impl Density {
         }
     }
 
-    /// A row of two lines: 72 high, 56, or 88 (a third line of label chips adds a line and a gap: Comfortable 96, Relaxed 112).
+    /// A row of two lines: 72 high or 56; Relaxed's three (the subject's line, then the preview's place, held whether
+    /// the message has a line or not) 112. A line of label chips adds a line and a gap: Comfortable 96, Relaxed 138.
     pub fn row_height(self) -> i32 {
         match self {
             Density::Comfortable => 72,
             Density::Compact => 56,
-            Density::Relaxed => 88,
+            Density::Relaxed => 112,
         }
+    }
+
+    /// The height of the preview line under the subject, whose place is held, or none: Relaxed's one line of the
+    /// message's text where the store holds its body (`crate::previews`), never a body fetched for it.
+    pub fn preview(self) -> i32 {
+        if self == Density::Relaxed { Self::LINE } else { 0 }
     }
 
     /// The sender's picture's size.
@@ -368,6 +375,7 @@ impl Density {
             inset: self.inset(),
             line: Self::LINE,
             mark: self.verified_mark(),
+            preview: self.preview(),
         }
     }
 }

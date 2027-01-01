@@ -302,7 +302,7 @@ fn viewer_rows(state: &State) -> Vec<crate::views::feed::FeedRow> {
     row.conversation = state.conversation;
     row.unread = state.messages.iter().any(|message| message.unread);
     row.starred = state.messages.iter().any(|message| message.starred);
-    vec![crate::views::feed::FeedRow { account: 0, row, found: None }]
+    vec![crate::views::feed::FeedRow { account: 0, row, found: None, preview: None }]
 }
 
 /// The view's rows for an app: none until the store has answered or the spinner's moment has passed.

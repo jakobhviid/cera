@@ -681,7 +681,7 @@ mod tests {
     }
 
     fn row(unread: bool, starred: bool) -> FeedRow {
-        FeedRow { account: 0, found: None, row: MessageRow { id: 1, conversation: true, messages: 1, unread, starred, ..MessageRow::default() } }
+        FeedRow { account: 0, found: None, preview: None, row: MessageRow { id: 1, conversation: true, messages: 1, unread, starred, ..MessageRow::default() } }
     }
 
     #[test]

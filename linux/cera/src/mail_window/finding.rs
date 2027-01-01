@@ -81,8 +81,8 @@ impl MailWindow {
         self.with_list(crate::message_list::MessageList::unselect);
         let several = self.opened.borrow().len() > 1;
         let name = several.then(|| label.to_owned());
-        self.found.replace(Some(FeedRow { account: at, row: row.clone(), found: None }));
-        self.triage_follows(&[FeedRow { account: at, row: row.clone(), found: None }]);
+        self.found.replace(Some(FeedRow { account: at, row: row.clone(), found: None, preview: None }));
+        self.triage_follows(&[FeedRow { account: at, row: row.clone(), found: None, preview: None }]);
         match place {
             Some(place) => self.open_at(at, account, place, row, name, true),
             None => self.open_in_its_place(at, account, row, name, true),

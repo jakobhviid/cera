@@ -588,6 +588,8 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
         let (Some(user), Some((_, place))) = (state.users.get(feed.account), state.opened.get(feed.account)) else { continue };
         let time = mail_window::row_time(feed.row.time, &now, &**clock);
         let mut words = mail_window::row_words(feed, names, Some(user), recipients, &time);
+        // Relaxed's line under the subject, where the store holds the body (`previews`); no other density draws one.
+        let preview = if preferences.list_density.preview() > 0 { feed.preview.clone() } else { None };
         // An invitation's mail says its event where the store names it, after the row's own words (`invite_names`).
         if let Some(name) = state.invites.get(&(feed.account, feed.row.id)) {
             let said = name.row_subject(&now, &|at: &jiff::Zoned| clock(at));
@@ -628,6 +630,7 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
             trailing: Some(act(trailing)),
             spoken: words.spoken,
             found: words.found.map(str::to_owned),
+            preview,
         }));
     }
     Some(rows)

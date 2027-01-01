@@ -240,6 +240,38 @@ async fn a_feed_hands_a_window_its_changes() {
     pending.done(WAIT).await.expect("Proton has it");
 }
 
+/// A feed hands each row the line of its message's text, read from the store where the body is held (the SDK's prefetch
+/// of a list's first page puts it there, and Proton is asked for the body once, for that): a Relaxed row's preview.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feed_gives_each_row_the_line_of_its_stored_body() {
+    use cera_core::views::feed::Feed;
+    let fake = crate::bodies::inbox_holding(&crate::bodies::message_with("<p>Hello <b>there</b>,</p><p>the plan for Monday.</p>"), |_| {}).await;
+    let (_core, account) = fake.sign_in().await;
+    let merged = MergedView::new(vec![inbox_view(&account).await]);
+    let (woken, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+    let feed = Feed::new(merged, move || {
+        let _ = woken.send(());
+    });
+    // The line comes as the body arrives: a row drawn at first without one is handed over again with it.
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let rows = feed.rows();
+            if rows.len() == 1 && rows.iter().all(|row| row.preview.is_some()) {
+                return;
+            }
+            wakes.recv().await.expect("woken");
+            feed.take();
+            feed.more();
+        }
+    })
+    .await
+    .expect("the line in time");
+    let lines: Vec<Option<String>> = feed.rows().into_iter().map(|row| row.preview).collect();
+    assert_eq!(lines, [Some("Hello there, the plan for Monday.".to_owned())]);
+    let taken = feed.take();
+    assert!(taken.rows.iter().all(|(_, row)| row.preview.is_some()), "the row was handed over with its line");
+}
+
 /// A feed says that a page is being asked of Proton until it comes, for a window's "Updating…" (caching step 4): on
 /// at the first take, off once the rows are in, and never from anything but the view's own ask.
 #[tokio::test(flavor = "multi_thread")]

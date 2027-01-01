@@ -1278,6 +1278,7 @@ pub struct MessageLine {
     pub trailing: Option<RowAct>,
     pub spoken: String,
     pub found: Option<String>,
+    pub preview: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -1314,6 +1315,7 @@ pub struct ListMetrics {
     pub inset: i32,
     pub line: i32,
     pub mark: i32,
+    pub preview: i32,
 }
 
 #[uniffi::remote(Record)]

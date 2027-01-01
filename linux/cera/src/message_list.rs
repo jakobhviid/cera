@@ -1266,6 +1266,7 @@ mod tests {
         FeedRow {
             account: 0,
             found: None,
+            preview: None,
             row: MessageRow {
                 trashed: false,
                 id,

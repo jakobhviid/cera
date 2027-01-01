@@ -223,6 +223,7 @@ async fn on_rows(inner: &Inner, command: Command) -> Ran {
                 account: 0,
                 row: crate::mail::MessageRow { id: *id, conversation: *conversation, unread: command.name == "mark-read", starred: command.name == "unstar", ..Default::default() },
                 found: None,
+                preview: None,
             })
         })
         .collect();

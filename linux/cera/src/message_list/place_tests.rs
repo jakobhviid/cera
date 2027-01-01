@@ -20,6 +20,7 @@ fn row(id: u64) -> FeedRow {
     FeedRow {
         account: 0,
         found: None,
+        preview: None,
         row: MessageRow {
             trashed: false,
             id,

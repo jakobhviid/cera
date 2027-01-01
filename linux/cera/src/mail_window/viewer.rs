@@ -100,7 +100,7 @@ impl MailWindow {
         this.showing.replace(Some(key));
         this.opening.replace(Some((at, opening.clone())));
         let banner = adw::Banner::builder().revealed(false).build();
-        let row = FeedRow { account: at, row: opening.row.clone(), found: None };
+        let row = FeedRow { account: at, row: opening.row.clone(), found: None, preview: None };
         this.viewed.replace(Some(Viewed { row, place: opening.place, home: None, origin: (opening.place, None), gone: false, banner: banner.clone(), menu }));
         let view = ConversationView::new(&this, opening.clone(), false);
         let toolbar = adw::ToolbarView::new();

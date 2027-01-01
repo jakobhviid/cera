@@ -21,6 +21,9 @@ pub struct FeedRow {
     /// Where a search's row was found, said in its tooltip and to a screen reader, never as a mark (DESIGN.md,
     /// "Search"); none for a place's rows.
     pub found: Option<Origin>,
+    /// One line of the message's text (a conversation's newest message's) where the store holds its body, for a
+    /// Relaxed row's preview line (`crate::previews`); none where it does not, filled in when the body arrives.
+    pub preview: Option<String>,
 }
 
 /// What changed since the last take ([`Feed::take`]).
@@ -140,7 +143,15 @@ impl Drop for Feed {
 
 fn keyed(rows: &[FeedRow]) -> Vec<((usize, u64), u64)> {
     // Where a row was found is part of what it shows: a row of this computer's that Proton finds too is drawn again.
-    rows.iter().map(|feed| ((feed.account, feed.row.id), fingerprint(&feed.row) ^ origin_mark(feed.found))).collect()
+    rows.iter().map(|feed| ((feed.account, feed.row.id), fingerprint(&feed.row) ^ origin_mark(feed.found) ^ preview_mark(&feed.preview))).collect()
+}
+
+/// The line a row shows is part of what it draws: a row whose line arrived is drawn again.
+fn preview_mark(preview: &Option<String>) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    preview.hash(&mut hasher);
+    hasher.finish().rotate_left(17)
 }
 
 fn origin_mark(found: Option<Origin>) -> u64 {
@@ -152,8 +163,72 @@ fn origin_mark(found: Option<Origin>) -> u64 {
     }
 }
 
+/// How long after a body is stored the lines are read again, once for a burst of them (the content search's fill
+/// stores many a second).
+const BODIES_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// Rings once for every change of an open account's stored bodies, for as long as it is held.
+struct BodyRing {
+    rung: Arc<tokio::sync::Notify>,
+    watchers: Vec<AbortHandle>,
+}
+
+impl BodyRing {
+    fn of(view: &MergedView) -> Self {
+        let rung = Arc::new(tokio::sync::Notify::new());
+        let watchers = view
+            .contexts()
+            .into_iter()
+            .flatten()
+            .map(|context| {
+                let rung = Arc::clone(&rung);
+                tokio::spawn(async move {
+                    let Ok(watch) = crate::previews::watch_bodies(&context).await else { return };
+                    // A body stored before the watch began rang nothing: the rows are looked at once now it has.
+                    rung.notify_one();
+                    drop(context);
+                    while watch.receiver.recv_async().await.is_ok() {
+                        rung.notify_one();
+                    }
+                })
+                .abort_handle()
+            })
+            .collect();
+        Self { rung, watchers }
+    }
+}
+
+impl Drop for BodyRing {
+    fn drop(&mut self) {
+        for watcher in &self.watchers {
+            watcher.abort();
+        }
+    }
+}
+
+/// A view's rows with the lines the store holds of them: read, and kept between reads.
+struct Lines {
+    previews: crate::previews::Previews,
+}
+
+impl Lines {
+    /// Reads the lines the rows lack from the store (no request); `again` also looks anew at rows whose body was not
+    /// held when last looked at.
+    async fn read(&mut self, view: &MergedView, again: bool) {
+        // The contexts are held weakly by the view: taken for the read, let go again after.
+        let contexts = view.contexts();
+        let rows = view.rows();
+        let shown: Vec<(usize, &crate::mail::MessageRow)> = rows.iter().map(|(account, row)| (*account, row)).collect();
+        self.previews.keep(&shown);
+        self.previews.fill(&contexts, &shown, again).await;
+    }
+}
+
 async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut asked: mpsc::UnboundedReceiver<()>) {
-    publish(&view, &shared, &wake, None);
+    let bodies = BodyRing::of(&view);
+    let mut lines = Lines { previews: crate::previews::Previews::default() };
+    lines.read(&view, false).await;
+    publish(&view, &lines.previews, &shared, &wake, None);
     let mut look = tokio::time::interval(HELD_LOOK_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // The first paint's deadline: from then the list shows what the accounts that answered have.
@@ -165,28 +240,38 @@ async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut a
             () = &mut first_paint, if !painted => {
                 painted = true;
                 if view.first_paint_due() {
-                    publish(&view, &shared, &wake, None);
+                    lines.read(&view, false).await;
+                    publish(&view, &lines.previews, &shared, &wake, None);
                 }
             }
             update = view.next_update() => match update {
                 Ok(update) => {
                     let failed = view.apply(update).await.err();
-                    publish(&view, &shared, &wake, failed);
+                    lines.read(&view, false).await;
+                    publish(&view, &lines.previews, &shared, &wake, failed);
                 }
                 Err(closed) => {
-                    publish(&view, &shared, &wake, Some(closed));
+                    publish(&view, &lines.previews, &shared, &wake, Some(closed));
                     break;
                 }
+            },
+            // A body was stored: the lines the rows lack are read again once the burst has settled, from the store.
+            () = bodies.rung.notified() => {
+                tokio::time::sleep(BODIES_SETTLE).await;
+                lines.read(&view, true).await;
+                publish(&view, &lines.previews, &shared, &wake, None);
             },
             // Held, whether what held it is over; the one ask for each held list goes when it is.
             _ = look.tick(), if view.waiting() => {
                 let failed = view.release().await.err();
-                publish(&view, &shared, &wake, failed);
+                lines.read(&view, false).await;
+                publish(&view, &lines.previews, &shared, &wake, failed);
             }
             ask = asked.recv() => match ask {
                 Some(()) => {
                     let failed = view.load_more().await.err();
-                    publish(&view, &shared, &wake, failed);
+                    lines.read(&view, false).await;
+                    publish(&view, &lines.previews, &shared, &wake, failed);
                 }
                 None => break,
             },
@@ -195,9 +280,17 @@ async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut a
 }
 
 /// Puts the view's rows where the window takes them, and wakes it if they moved and it is not woken already.
-fn publish(view: &MergedView, shared: &Mutex<Shared>, wake: &Wake, failed: Option<AccountFailed>) {
-    let latest: Vec<FeedRow> =
-        view.rows().into_iter().map(|(account, row)| FeedRow { account, found: view.origin(account, row.id), row }).collect();
+fn publish(view: &MergedView, previews: &crate::previews::Previews, shared: &Mutex<Shared>, wake: &Wake, failed: Option<AccountFailed>) {
+    let latest: Vec<FeedRow> = view
+        .rows()
+        .into_iter()
+        .map(|(account, row)| FeedRow {
+            account,
+            found: view.origin(account, row.id),
+            preview: previews.line(account, &row).map(str::to_owned),
+            row,
+        })
+        .collect();
     let complete = view.complete();
     let partial = view.partial();
     let held = view.held();

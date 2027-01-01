@@ -501,6 +501,7 @@ mod tests {
             account: 0,
             row: MessageRow { id: 1, subject: subject.into(), unread, starred, messages: 1, ..MessageRow::default() },
             found: None,
+            preview: None,
         }
     }
 

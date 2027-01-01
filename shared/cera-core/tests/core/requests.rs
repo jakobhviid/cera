@@ -1311,6 +1311,55 @@ async fn a_second_mail_window_and_a_viewer_ask_nothing_more() {
     process.quit();
 }
 
+/// A Relaxed list on the Mac shows a line of each message's text under its subject, from the bodies the store holds,
+/// and opening it asks exactly what the list asks at any density: the preview adds no request, ever (D-0021). A
+/// Comfortable list carries no line and draws the same rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relaxed_list_shows_its_preview_lines_from_the_store_and_asks_no_more_than_any_list() {
+    use cera_core::preferences::{Density, Preferences};
+    use cera_wire::hello::App;
+    use cera_wire::views::View;
+    // The account signed in once and kept, its message's body stored by the SDK's prefetch (the one request for it:
+    // the fake expects exactly one, so a fetch for the preview would fail the test).
+    let fake = crate::bodies::inbox_holding(&crate::bodies::message_with("<p>Hello <b>there</b>,</p><p>the plan for Monday.</p>"), |_| {}).await;
+    let (core, account) = fake.sign_in().await;
+    account.inbox(10, std::time::Duration::from_secs(10)).await.expect("the inbox");
+    fake.settled_count().await;
+    drop(account);
+    drop(core);
+    crate::remote::recounts_the_inbox(&fake).await;
+    let data = fake.paths().data;
+    std::fs::create_dir_all(&data).expect("the data folder");
+    Preferences { list_density: Density::Relaxed, ..Preferences::default() }.save(&data.join(cera_core::preferences::FILE)).expect("kept");
+    let process = crate::remote::process(&fake).await;
+    let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+    fake.settled_exactly().await;
+
+    let before = fake.settled_exactly().await;
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = crate::remote::until(&mut inbox, |rows| {
+        let lines = crate::remote::messages(rows);
+        lines.len() == 1 && lines.iter().all(|line| line.preview.is_some())
+    })
+    .await;
+    let lines = crate::remote::messages(&rows);
+    assert!(lines.iter().all(|line| line.preview.as_deref() == Some("Hello there, the plan for Monday.")), "{lines:?}");
+    let head = match &rows {
+        cera_wire::views::Rows::Mailbox(rows) => rows.iter().find_map(|row| match row {
+            cera_wire::views::MailRow::Note(note) if note.kind == "head" => note.metrics,
+            _ => None,
+        }),
+        other => panic!("not a mailbox: {other:?}"),
+    }
+    .expect("the measures");
+    assert_eq!((head.row, head.row_with_chips, head.preview), (112, 138, 20), "Relaxed holds the line's place");
+    let asked = fake.settled_exactly().await - before;
+    eprintln!("a Relaxed list opened with its preview lines: {asked} requests");
+    assert_eq!(asked, FIRST_MAIL_WINDOW, "the preview asks nothing of its own: {:#?}", fake.requests_after(before).await);
+    drop(inbox);
+    process.quit();
+}
+
 /// What the first Mail window asks the first time, started on an account kept: its list opened again after the start
 /// asks what a list reopened does ([`LIST_REOPENED`]); the places and the message's conversation are in the store.
 const FIRST_MAIL_WINDOW: usize = LIST_REOPENED;

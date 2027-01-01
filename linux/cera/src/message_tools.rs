@@ -293,7 +293,7 @@ impl Tools {
             self.window.with_list(crate::message_list::MessageList::may_leave);
         }
         let Some(account) = self.window.account_index(&self.account) else { return };
-        triage::on_message(cera_core::views::feed::FeedRow { account, row, found: None }, run);
+        triage::on_message(cera_core::views::feed::FeedRow { account, row, found: None, preview: None }, run);
     }
 
     /// Which of the message's own actions ([`OWN`]) its menu offers, as it stands and where it is read: Mark as Read

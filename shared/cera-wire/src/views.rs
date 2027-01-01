@@ -900,6 +900,10 @@ pub struct MessageLine {
     /// Where a search's row was found, said in its tooltip, never as a mark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub found: Option<String>,
+    /// One line of the message's text under the subject, at Relaxed, where the store holds its body (a conversation's
+    /// newest message's): none where it does not, and filled in when the body arrives (`cera_core::previews`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
 }
 
 /// A label's chip: its name, and its colour as `#rrggbb` (the count of the rest has none).
@@ -958,6 +962,9 @@ pub struct ListMetrics {
     pub line: i32,
     /// The verified mark on the picture's corner, which grows with the picture.
     pub mark: i32,
+    /// The preview line under the subject, whose place the row holds: a line high at Relaxed, else none.
+    #[serde(default)]
+    pub preview: i32,
 }
 
 /// One line of a list's filter and sort menu: a heading, a separator, or a choice with its command, and `to` where the

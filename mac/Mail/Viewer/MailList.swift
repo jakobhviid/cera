@@ -64,7 +64,7 @@ struct MailList: NSViewRepresentable {
         /// Set while the table is changed by the core's rows, so its selection change is not the person's.
         private var applying = false
         /// The measures of a row at the person's List Density, the core's (the head's), until the head says.
-        private(set) var metrics = ListMetrics(row: 72, rowWithChips: 96, picture: 40, padding: 14, gap: 4, inset: 12, line: 20, mark: 12)
+        private(set) var metrics = ListMetrics(row: 72, rowWithChips: 96, picture: 40, padding: 14, gap: 4, inset: 12, line: 20, mark: 12, preview: 0)
 
         init(mail: MailModel) {
             self.mail = mail
@@ -158,23 +158,50 @@ struct MailList: NSViewRepresentable {
         }
 
         /// A row's start of a drag, as the core says it gives (`cera_core::remote::drag`): Cera's item for the row and an
-        /// `.eml` promised for its first message, written only when an app asks; an expiring message or a draft carries
-        /// Cera's items alone. A conversation's other messages are not promised: AppKit takes one writer a row, and a
-        /// promise put on the pasteboard after the drag began is one Finder never asks for. The writer is the row's own,
-        /// returned here as AppKit asks. A note does not drag.
+        /// `.eml` promised for each of its messages (a conversation: every message, in the core's order), written only
+        /// when an app asks; an expiring message or a draft carries Cera's items alone. AppKit takes one writer a row, so
+        /// the row's first writer is the table's own and the rest are put in the drag's own items as it begins
+        /// ([`withEveryMessage`]): a promise put on the pasteboard after the drag began is one Finder never asks for. A
+        /// note does not drag.
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
             guard row < shown.count, case .message = shown[row] else { return nil }
             // A new drag's rows come one after another; the writers of the drag before are let go.
             let now = Date.timeIntervalSinceReferenceDate
-            if now - lastWriter > 1 { CeraDrag.shared.writing = [] }
+            if now - lastWriter > 1 {
+                CeraDrag.shared.writing = []
+                rowWriters = [:]
+            }
             lastWriter = now
-            guard let out = CeraDrag.out(.messages, keys: [shown[row].key]), let writer = CeraDrag.writers(out).first else { return nil }
+            guard let out = CeraDrag.out(.messages, keys: [shown[row].key]) else { return nil }
+            let writers = CeraDrag.writers(out)
+            guard let first = writers.first else { return nil }
             // Kept until the next drag or the quit: an app the files were dropped on may ask for them after the drag ends.
-            CeraDrag.shared.writing.append(writer)
-            return writer
+            CeraDrag.shared.writing += writers
+            rowWriters[ObjectIdentifier(first as AnyObject)] = writers
+            return first
         }
 
         private var lastWriter: TimeInterval = 0
+        /// Every writer of each row's drag, by the row's first (the one the table was given).
+        private var rowWriters: [ObjectIdentifier: [NSPasteboardWriting]] = [:]
+
+        /// The drag's items as the table made them (one a row) with a promise for each further message of a conversation
+        /// beside its row's own, at the row's place and with no picture of their own: the drag session begins with all
+        /// of them, so Finder asks for every file (`.eml`, named by the core).
+        func withEveryMessage(_ items: [NSDraggingItem]) -> [NSDraggingItem] {
+            var all: [NSDraggingItem] = []
+            for item in items {
+                all.append(item)
+                guard let first = item.item as AnyObject?, let writers = rowWriters[ObjectIdentifier(first)] else { continue }
+                for writer in writers.dropFirst() {
+                    let more = NSDraggingItem(pasteboardWriter: writer)
+                    more.setDraggingFrame(item.draggingFrame, contents: nil)
+                    more.imageComponentsProvider = { [] }
+                    all.append(more)
+                }
+            }
+            return all
+        }
 
         func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
             guard shown.indices.contains(row), case .message = shown[row] else { return false }
@@ -308,6 +335,13 @@ private extension MailRow {
 private final class ListTable: NSTableView, NSMenuItemValidation {
     weak var coordinator: MailList.Coordinator?
 
+    /// The drag the table begins for its rows, with every message of a conversation row promised as a file beside the row's
+    /// own (AppKit gives one writer a row; `MailList.Coordinator.withEveryMessage`).
+    override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource)
+        -> NSDraggingSession {
+        super.beginDraggingSession(with: coordinator?.withEveryMessage(items) ?? items, event: event, source: source)
+    }
+
     /// Edit ▸ Undo (⌘Z) with the list in front: the core takes back what was last done (a mark, a move).
     @objc func undo(_ sender: Any?) { ClientModel.shared.command("undo") }
 
@@ -355,6 +389,9 @@ private final class MessageCell: NSTableCellView {
     private let person = NSTextField(labelWithString: "")
     private let time = NSTextField(labelWithString: "")
     private let subject = NSTextField(labelWithString: "")
+    /// Relaxed's preview line under the subject: one line of the message's text where the store holds its body, the
+    /// core's (`MessageLine.preview`); its place is held whether it has text or not, so the row keeps its height.
+    private let preview = NSTextField(labelWithString: "")
     private let account = NSTextField(labelWithString: "")
     private let count = PillView()
     private let chipsBelow = NSStackView()
@@ -367,6 +404,9 @@ private final class MessageCell: NSTableCellView {
     private var hover: [RowAct] = []
     private var top: NSLayoutConstraint?
     private var gap: NSLayoutConstraint?
+    private var previewTop: NSLayoutConstraint?
+    private var previewHeight: NSLayoutConstraint?
+    private var chipsTop: NSLayoutConstraint?
     private var pictureSize: [NSLayoutConstraint] = []
     private var textStart: NSLayoutConstraint?
     private var pictureStart: NSLayoutConstraint?
@@ -381,7 +421,7 @@ private final class MessageCell: NSTableCellView {
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
-        for label in [person, time, subject, account] {
+        for label in [person, time, subject, preview, account] {
             label.lineBreakMode = .byTruncatingTail
             label.maximumNumberOfLines = 1
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -392,6 +432,8 @@ private final class MessageCell: NSTableCellView {
         time.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         account.textColor = .secondaryLabelColor
         account.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        preview.textColor = .secondaryLabelColor
+        preview.font = .systemFont(ofSize: NSFont.systemFontSize)
         unread.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
         unread.contentTintColor = .controlAccentColor
         unread.symbolConfiguration = .init(pointSize: 7, weight: .regular)
@@ -410,7 +452,7 @@ private final class MessageCell: NSTableCellView {
             stack.alignment = .centerY
             stack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        for view in [avatar, person, count, account, time, subject, chipsBelow, chipsInline, unread, star, paperclip, buttons] as [NSView] {
+        for view in [avatar, person, count, account, time, subject, preview, chipsBelow, chipsInline, unread, star, paperclip, buttons] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -421,7 +463,11 @@ private final class MessageCell: NSTableCellView {
         let textStart = person.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 12)
         let top = person.topAnchor.constraint(equalTo: topAnchor, constant: 14)
         let gap = subject.topAnchor.constraint(equalTo: person.bottomAnchor, constant: 4)
+        let previewTop = preview.topAnchor.constraint(equalTo: subject.bottomAnchor, constant: 0)
+        let previewHeight = preview.heightAnchor.constraint(equalToConstant: 0)
+        let chipsTop = chipsBelow.topAnchor.constraint(equalTo: preview.bottomAnchor, constant: 4)
         (self.pictureStart, self.textStart, self.top, self.gap) = (pictureStart, textStart, top, gap)
+        (self.previewTop, self.previewHeight, self.chipsTop) = (previewTop, previewHeight, chipsTop)
         NSLayoutConstraint.activate([
             size, tall, pictureStart, textStart, top, gap,
             avatar.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -445,7 +491,9 @@ private final class MessageCell: NSTableCellView {
             paperclip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             paperclip.centerYAnchor.constraint(equalTo: subject.centerYAnchor),
             chipsBelow.leadingAnchor.constraint(equalTo: person.leadingAnchor),
-            chipsBelow.topAnchor.constraint(equalTo: subject.bottomAnchor, constant: 4),
+            previewTop, previewHeight, chipsTop,
+            preview.leadingAnchor.constraint(equalTo: person.leadingAnchor),
+            preview.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             chipsBelow.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
         ])
     }
@@ -457,6 +505,13 @@ private final class MessageCell: NSTableCellView {
         self.act = act
         top?.constant = CGFloat(metrics.padding)
         gap?.constant = CGFloat(metrics.gap)
+        // The preview line (Relaxed) holds its place under the subject, filled or empty; no other density has one.
+        let held = metrics.preview > 0
+        preview.isHidden = !held
+        previewTop?.constant = held ? CGFloat(metrics.gap) : 0
+        previewHeight?.constant = CGFloat(metrics.preview)
+        chipsTop?.constant = CGFloat(metrics.gap)
+        preview.stringValue = line.preview ?? ""
         pictureStart?.constant = CGFloat(metrics.inset)
         textStart?.constant = CGFloat(metrics.inset)
         pictureSize.forEach { $0.constant = CGFloat(metrics.picture) }

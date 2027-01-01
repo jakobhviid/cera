@@ -677,6 +677,11 @@ impl MergedView {
         self.places.get(account).and_then(|place| place.origin(id))
     }
 
+    /// Each account's context, for reading what its store holds of the rows (`previews`); none where it is closed.
+    pub(crate) fn contexts(&self) -> Vec<Option<Arc<mail_common::MailUserContext>>> {
+        self.places.iter().map(|place| place.context.upgrade()).collect()
+    }
+
     /// The stored places the store does not hold whole yet: how many rows they have, of how many, together.
     pub fn partial(&self) -> Option<(u64, u64)> {
         let partial: Vec<(u64, u64)> = self.places.iter().filter_map(PlaceView::partial).collect();

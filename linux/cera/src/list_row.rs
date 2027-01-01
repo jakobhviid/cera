@@ -1,7 +1,7 @@
 //! A row of the Mail list as a widget (DESIGN.md, "The list", "A row"; docs/design/review-mail-list.md, section 4): the
 //! picture, then the sender and the time over the subject and its marks, at one of three densities. Built once per
 //! recycled row, drawn from the feed's row by [`fill`], resized by [`set_density`]. The measures are the same on both
-//! platforms (points on the Mac): Comfortable 72 high with a 40 picture, Compact 56 with a 32 picture, Relaxed 88 with a 48 picture, each line 20.
+//! platforms (points on the Mac): Comfortable 72 high with a 40 picture, Compact 56 with a 32 picture, Relaxed 112 with a 48 picture (a third line, the preview's, held), each line 20.
 
 use std::sync::Arc;
 
@@ -147,7 +147,10 @@ pub struct RowParts {
     pub inline: gtk::Box,
     pub attachment: gtk::Image,
     pub star: gtk::Image,
-    /// Comfortable's and Relaxed's label chips, a third line under the subject.
+    /// Relaxed's preview line under the subject: one line of the message's text where the store holds its body, its
+    /// place held whether it has one or not, so the row keeps its height and nothing moves when the body arrives.
+    pub preview: gtk::Label,
+    /// Comfortable's and Relaxed's label chips, a line under the subject (and the preview).
     pub chips: gtk::Box,
     pub hover: gtk::Box,
 }
@@ -174,7 +177,8 @@ impl RowParts {
         let inline = subject.next_sibling()?;
         let attachment = inline.next_sibling()?;
         let star = attachment.next_sibling()?;
-        let chips = bottom.next_sibling()?;
+        let preview = bottom.next_sibling()?;
+        let chips = preview.next_sibling()?;
         Some(Self {
             body,
             column: column.clone().downcast().ok()?,
@@ -188,6 +192,7 @@ impl RowParts {
             inline: inline.downcast().ok()?,
             attachment: attachment.downcast().ok()?,
             star: star.downcast().ok()?,
+            preview: preview.downcast().ok()?,
             chips: chips.downcast().ok()?,
             hover,
         })
@@ -236,11 +241,16 @@ pub fn new(density: Density) -> gtk::Overlay {
     bottom.append(&inline);
     bottom.append(&attachment);
     bottom.append(&star);
+    let preview = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).visible(false).build();
+    preview.add_css_class("dimmed");
+    preview.add_css_class("cera-preview");
+    preview.set_height_request(LINE);
     let chips = gtk::Box::builder().spacing(8).visible(false).build();
     chips.set_height_request(LINE);
     let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(density.gap()).hexpand(true).valign(gtk::Align::Center).build();
     column.append(&top);
     column.append(&bottom);
+    column.append(&preview);
     column.append(&chips);
     let body = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).build();
     body.append(&avatar);
@@ -277,6 +287,8 @@ pub fn set_density(row: &gtk::Overlay, density: Density) {
         }
     }
     parts.column.set_spacing(density.gap());
+    // Relaxed holds the preview line's place, filled or empty (the core's `Density::preview`).
+    parts.preview.set_visible(density.preview() > 0);
     parts.body.set_margin_start(density.inset());
     parts.body.set_spacing(density.inset());
     parts.body.set_margin_top(density.padding());
@@ -390,6 +402,7 @@ pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Op
         None => crate::pictures::initials(&parts.avatar, &first),
     }
     parts.subject.set_label(&words.subject);
+    parts.preview.set_label(feed.preview.as_deref().unwrap_or(""));
     let named = account.filter(|_| !recipients);
     parts.time.set_label(&time);
     parts.count.set_label(&row.messages.to_string());
@@ -444,6 +457,7 @@ mod tests {
         FeedRow {
             account: 0,
             found: None,
+            preview: None,
             row: MessageRow {
                 trashed: false,
                 id: 1,
@@ -558,17 +572,17 @@ mod tests {
     }
 
     /// All three heights, at the list's narrowest (320, less the rows' inset) and at 560, with a long sender, a long
-    /// subject, a long account label and every mark: the row is 72, 56 or 88 high whatever it holds.
+    /// subject, a long account label and every mark: the row is 72, 56 or 112 high whatever it holds.
     #[test]
-    fn a_row_is_72_56_or_88_high_at_320_and_560_whatever_it_holds() {
-        crate::gtk_test::run("a_row_is_72_56_or_88_high_at_320_and_560_whatever_it_holds", || {
+    fn a_row_is_72_56_or_112_high_at_320_and_560_whatever_it_holds() {
+        crate::gtk_test::run("a_row_is_72_56_or_112_high_at_320_and_560_whatever_it_holds", || {
             let long = sample(
                 "A Very Long Sender Name That Goes On, Another Quite Long Sender, And A Third One",
                 "An exceedingly long subject line that would wrap if it were allowed to, with every mark beside it",
                 true,
             );
             let short = sample("Jane Doe", "Hello", false);
-            for (density, expected) in [(Density::Comfortable, 72), (Density::Compact, 56), (Density::Relaxed, 88)] {
+            for (density, expected) in [(Density::Comfortable, 72), (Density::Compact, 56), (Density::Relaxed, 112)] {
                 for width in [320, 560] {
                     for (feed, label) in [(&long, Some("ceralab-pimb-account@proton.me")), (&short, None), (&long, None)] {
                         let height = height_at(density, width, feed, label);
@@ -582,7 +596,30 @@ mod tests {
         });
     }
 
-    /// Label chips make a Comfortable row a line taller (96) and a Relaxed one too (112), and leave Compact at 56,
+    /// Relaxed holds the preview line's place: a row with a line and one without are the same 112 high, so a body
+    /// arriving moves nothing, and the line shows at Relaxed only.
+    #[test]
+    fn the_preview_line_keeps_relaxed_at_112_with_or_without_it() {
+        crate::gtk_test::run("the_preview_line_keeps_relaxed_at_112_with_or_without_it", || {
+            let mut with = sample("Jane Doe", "Hello", true);
+            with.preview = Some("The plan for Monday is ready and a long tail of words that would wrap if it were allowed to, so it is cut".into());
+            let without = sample("Jane Doe", "Hello", true);
+            for width in [320, 560] {
+                let (a, b) = (height_at(Density::Relaxed, width, &with, None), height_at(Density::Relaxed, width, &without, None));
+                assert!((112..=114).contains(&a) && a == b, "Relaxed at {width}: {a} with a line, {b} without");
+                let comfortable = height_at(Density::Comfortable, width, &with, None);
+                assert!((72..=74).contains(&comfortable), "Comfortable draws no preview: {comfortable}");
+            }
+            let row = new(Density::Relaxed);
+            fill(row.upcast_ref(), &with, None, None, false);
+            let parts = RowParts::of(row.upcast_ref()).expect("parts");
+            assert!(parts.preview.is_visible() && parts.preview.label().starts_with("The plan for Monday"));
+            set_density(&row, Density::Comfortable);
+            assert!(!parts.preview.is_visible(), "only Relaxed shows it");
+        });
+    }
+
+    /// Label chips make a Comfortable row a line taller (96) and a Relaxed one too (138), and leave Compact at 56,
     /// whatever the labels' number.
     #[test]
     fn label_chips_add_a_line_to_comfortable_and_relaxed_and_never_to_compact() {
@@ -597,7 +634,7 @@ mod tests {
                 let comfortable = height_at(Density::Comfortable, width, &labelled, None);
                 assert!((96..=98).contains(&comfortable), "Comfortable with chips at {width}: {comfortable}");
                 let relaxed = height_at(Density::Relaxed, width, &labelled, None);
-                assert!((112..=114).contains(&relaxed), "Relaxed with chips at {width}: {relaxed}");
+                assert!((138..=140).contains(&relaxed), "Relaxed with chips at {width}: {relaxed}");
                 let compact = height_at(Density::Compact, width, &labelled, None);
                 assert!((56..=58).contains(&compact), "Compact with chips at {width}: {compact}");
             }
