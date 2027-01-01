@@ -174,12 +174,12 @@ mod tests {
     #[test]
     fn no_key_of_cera_s_apps_is_taken_and_the_words_follow_the_key_kept() {
         for definition in crate::commands::COMMANDS {
-            if let Some(key) = definition.mac {
-                if has_modifier(&canonical(key).expect("a key")) {
-                    // Two commands may share a key (Mark as Read and Unread, by the message in view): the first is named.
-                    let first = crate::commands::COMMANDS.iter().find(|other| other.mac.and_then(canonical) == canonical(key)).expect("itself");
-                    assert_eq!(check(key), Err(Refused::Cera(first.title.to_owned())), "{key}");
-                }
+            if let Some(key) = definition.mac
+                && has_modifier(&canonical(key).expect("a key"))
+            {
+                // Two commands may share a key (Mark as Read and Unread, by the message in view): the first is named.
+                let first = crate::commands::COMMANDS.iter().find(|other| other.mac.and_then(canonical) == canonical(key)).expect("itself");
+                assert_eq!(check(key), Err(Refused::Cera(first.title.to_owned())), "{key}");
             }
         }
         assert_eq!(words("⌥⌃J"), "⌃⌥J");
