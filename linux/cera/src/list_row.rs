@@ -300,10 +300,13 @@ fn chip(text: &str, colour: Option<&str>) -> gtk::Label {
     chip
 }
 
-/// Puts the row's labels in both places they may show (Comfortable's line of the first two and "+N"; Compact's one
-/// chip and "+N" at the subject's end), and shows the one `density` uses.
+/// Puts the row's labels in both places they may show, using the core's per-density chip counts for the line under the
+/// subject and inline at its end, and shows the one `density` uses.
 fn set_chips(parts: &RowParts, labels: &[cera_core::mail::RowLabel], density: Density) {
-    for (boxed, most) in [(&parts.chips, 2), (&parts.inline, 1)] {
+    for (boxed, most) in [
+        (&parts.chips, Density::Comfortable.chips_shown()),
+        (&parts.inline, Density::Compact.chips_shown()),
+    ] {
         while let Some(old) = boxed.first_child() {
             boxed.remove(&old);
         }
@@ -314,11 +317,11 @@ fn set_chips(parts: &RowParts, labels: &[cera_core::mail::RowLabel], density: De
     show_chips(parts, density);
 }
 
-/// Shows Comfortable's line of chips or Compact's inline ones, whichever has labels and suits `density`.
+/// Shows the line of chips or the inline ones, whichever has labels and suits `density`, by the core's `chips_below` rule.
 fn show_chips(parts: &RowParts, density: Density) {
     let any = parts.chips.first_child().is_some();
-    parts.chips.set_visible(any && density != Density::Compact);
-    parts.inline.set_visible(any && density == Density::Compact);
+    parts.chips.set_visible(any && density.chips_below());
+    parts.inline.set_visible(any && !density.chips_below());
 }
 
 /// The density a row was last given.

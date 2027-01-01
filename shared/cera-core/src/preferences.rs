@@ -281,6 +281,15 @@ pub enum Density {
     Relaxed,
 }
 
+/// The verified mark's size for a picture, by the core's rule: 14 at 48, 12 at 40, 10 below that.
+pub fn verified_mark_at(picture: i32) -> i32 {
+    match picture {
+        48.. => 14,
+        40.. => 12,
+        _ => 10,
+    }
+}
+
 impl Density {
     pub const ALL: [Density; 3] = [Density::Comfortable, Density::Compact, Density::Relaxed];
 
@@ -338,13 +347,9 @@ impl Density {
     /// Each line of text is this high, in every density.
     pub const LINE: i32 = 20;
 
-    /// The verified mark on a sender's picture grows with it: 14 at 48, 12 at 40, 10 at 32.
+    /// The verified mark on a sender's picture, sized by the core's `verified_mark_at` rule.
     pub fn verified_mark(self) -> i32 {
-        match self.picture() {
-            48.. => 14,
-            40.. => 12,
-            _ => 10,
-        }
+        verified_mark_at(self.picture())
     }
 
     /// Whether label chips are a line under the subject (Comfortable and Relaxed), else inline at its end (Compact).
@@ -802,6 +807,17 @@ mod tests {
         for density in Density::ALL {
             let text = 2 * Density::LINE + density.gap();
             assert_eq!(density.row_height(), text.max(density.picture()) + 2 * density.padding(), "two lines, a gap apart, or the picture, padded");
+        }
+    }
+
+    /// The verified mark's size is the core's rule at each picture size and for every density.
+    #[test]
+    fn the_verified_mark_follows_the_cores_rule() {
+        assert_eq!(verified_mark_at(48), 14);
+        assert_eq!(verified_mark_at(40), 12);
+        assert_eq!(verified_mark_at(32), 10);
+        for density in Density::ALL {
+            assert_eq!(density.verified_mark(), verified_mark_at(density.picture()));
         }
     }
 
