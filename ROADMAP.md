@@ -2061,9 +2061,6 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
 
 ## To decide with the maintainer
 
-- **The write tests matched to Proton's web app** (GT, 2027-01-01): the approved plan replaced the per-flow budget
-  tests with properties; GT removed the read tests the properties cover and kept each write's test, held to what
-  Proton's web app asks for it (`tests/core/guard.rs`). Keep them, or replace them too?
 - **Faster builds and less disk, without sweeping** (a suggestion, 2027-01-01; not approved, no package; nothing in
   `tools/agents/` changes until it is). Measured that day: a busy worktree's `target/` (nano, 41 GB: 21 GB
   `debug/build`, 21 GB `debug/incremental`) held no stale builds; all of it was built within 40 minutes of one gate (16

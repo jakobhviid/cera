@@ -624,7 +624,9 @@ ID.
 loop shows in the gate before it reaches Proton, and `tests/core/guard.rs` reproduces the loop's shape and shows it
 stopped after the same request's limit, said once, refused after with nothing asked, the account's other requests
 going on. What each read asks is counted exactly as properties ("Counting requests"). `tests/core/guard.rs` holds the
-rest, each with a named count: what a write asks, matched to Proton's web app (a Proton Meet link made: the modulus
+rest, each with a named count: what a write asks, each matched to Proton's web app when it was written (a new write is
+counted in `requests.rs` instead, with what each request is, not researched against the web app: maintainer,
+2027-01-01; these move there when their code next changes). Those counts: (a Proton Meet link made: the modulus
 and the meeting, and the calendar's bootstrap the first time, 3, then 2 a link; a booking page made, 2 the first time
 with the calendar's bootstrap, then 1, edited, 2, and deleted, 1; a meeting renamed with its event where its key is
 not kept, 1; a filter made, changed, turned on or off, ordered or deleted, 1 each, where the web app's order is 2; a
@@ -1292,8 +1294,8 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   at the pace above, as Proton's web app does ("Using the SDK"), and new mail needs nothing more, since the SDK's prefetch of
   each new message stores its body, which queues it for the index. That prefetch runs one job at a time (one worker,
   a queue of ten), so a start after a day away asks for the new mail one after another, newest first: its
-  conversation and its body, two requests a mail, the bodies the index fetches once anyway (2027-01-01: kept as
-  Proton's apps do, with no cap: it adds no request and already keeps a pace of one). The fill starts 30 seconds after the core opens,
+  conversation and its body, two requests a mail, the bodies the index fetches once anyway (maintainer, 2027-01-01:
+  kept as Proton's apps do, with no cap: it adds no request and already keeps a pace of one). The fill starts 30 seconds after the core opens,
   and again when what held it back lifts (`linux/cera/src/content_search.rs`: the network back or not metered, Power
   Saver off); a Pause lasts until Resume or the next start. Off, the index is deleted. The search field asks its sources through
   **one search over them** (`cera_core::searching`, maintainer, 2026-12-28: "searching both is just an abstract above

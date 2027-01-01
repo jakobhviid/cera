@@ -53,8 +53,9 @@ lab).
   calendars are filled whole: bodies and events fetched once, paced, nearest first, as docs/design/caching.md says
   (maintainer, 2026-12-28). Every path that reads from Proton is counted on the fake Proton, exactly, once the core
   says its work is done (ARCHITECTURE.md, "Counting requests"): a flow joins its window's test in
-  `tests/core/requests.rs` with what it asks the first time and again, and a write is held to what Proton's web app
-  asks for it (`tests/core/guard.rs`). A guard tripping in a test is a bug, never a limit to raise without the
+  `tests/core/requests.rs` with what it asks the first time and again, and a write there too, with its count and what
+  each request is, not researched against Proton's web app (maintainer, 2027-01-01; the writes already in
+  `tests/core/guard.rs` move to that form when their code next changes). A guard tripping in a test is a bug, never a limit to raise without the
   maintainer. On the
   VM, watch the log's per-minute request count and stop the app at once if it climbs with no reason (on 2026-12-27 a
   loop sent Proton several hundred requests in three minutes before anyone saw it).

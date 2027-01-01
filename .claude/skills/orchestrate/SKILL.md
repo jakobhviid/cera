@@ -117,7 +117,8 @@ A brief is the agent's only context. Every Cera brief carried, and should carry:
 - AGENTS.md's rules that bite: what a new flow asks Proton, counted exactly (ARCHITECTURE.md, "Counting requests"): a
   read joins its window's test in `tests/core/requests.rs` as an `again.flow(name, first, again, ...)` with both
   counts, each explained where it is not nothing (a new window gets a test of its own, a whole start or fill a
-  scenario); a write gets its count, matched to Proton's web app, in `tests/core/guard.rs`; a new per-flow budget for a
+  scenario); a write the same way, its count and what each request is, not researched against Proton's web app (maintainer,
+  2027-01-01); a new per-flow budget for a
   read is not added; SDK changes only through numbered patches, shared logic in `shared/`, docs with the change, no
   em-dashes, no AI attribution, Conventional Commits, commit on the branch and never push;
 - **agents never edit ROADMAP.md** (2026-12-29: every branch editing its wave list and "Found, to fix" made a
