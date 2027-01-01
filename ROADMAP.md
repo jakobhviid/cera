@@ -15,9 +15,9 @@ FM2. docs/parity.md counts what each platform has; DESIGN.md and ARCHITECTURE.md
 `ci/release.sh build`, the VM checks, then `publish BUILD beta` once the maintainer says so (the `release` skill).
 
 **Next, in order:**
-1. The found work's next waves ("The found work's next waves"): FP and FC, and FM3, the Mac revamp's first part; then
-   FM1 and FM2, the revamp's rest (high priority: in before the Mac's first stable release, D-0049), with FI and E6 in
-   the slots beside them.
+1. The found work's next waves ("The found work's next waves"): FC and FI, and FM3, the Mac revamp's first part; then
+   FM1 and FM2, the revamp's rest (high priority: in before the Mac's first stable release, D-0049), with E6 in a slot
+   beside them.
 2. What is left of the request tests ("Request tests: what is left"), with FC and FI.
 3. The live checks with a beta ("For the maintainer to check live").
 4. Meet's native packages, MN4 to MN7 ("Proton Meet inside Cera"), in the slots the first release's packages leave.
@@ -46,26 +46,21 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 ## Found, to fix (recorded, then planned into packages)
 
 - **The Mac apps as built look like a mess** (the maintainer, 2027-01-01, D-0048): "right now it looks like a mess with things just thrown in, but little consideration for moden design and design guidelines other thatn what was explicitly mentioned in the design. it's as if critical thinking was disabled during the building of it." They "will soon need a redesign to make it more modern", on the Mac's direction (D-0047 when settled). Planned: the Mac revamp (D-0049) in FM3, FM1 and FM2.
-- **A stale pointer in code:** `shared/cera-core/src/contacts/bond/backup.rs` points to ROADMAP.md's "A backup first, of every account in the bond", which is gone; its design is DESIGN.md's Sync entry. Point it there with the next package in the core's contacts (FM2's core part).
+- **GNOME drawing the core's `rules::copy` and `rules::places` forms** (from MG3; left by FP, 2027-01-01): GNOME has
+  no renderer for the core's `SettingsRow` forms, and the acts (`folders_change`, `place_change`, `copy_on_change`) are
+  private to `remote::rules`, the copy needing `remote::Inner`: a renderer plus a session driver, with no change the
+  person sees; GNOME keeps its own layout of those two pages until it is built. With the next GNOME Preferences work.
+- **GNOME's Contacts and Calendars from the System on the core's runners, run on the VM** (FP, 2027-01-01, checked by
+  the core's tests and the Sync rows drawn, no run turned on): a run against a real address book and calendar in the
+  GNOME VM's Evolution Data Server, made, changed and deleted, with the next GNOME package that touches them.
+- **A stale pointer in code:** `shared/cera-core/src/contacts/bond/backup.rs` points to ROADMAP.md's "A backup first, of every account in the bond", which is gone; its design is DESIGN.md's Sync entry. Point it there with the next package in the core's contacts (FM2's core part). FM2 also passes `follows` from the Mac's core process (it passes `follows: None` now) and draws the
+  `only-in` and `copies` sidebar rows with the Bring In and Delete… bar (FP built them on GNOME, 2027-01-01).
 
 Defects found in use or review are written here first, each with where it is and how it shows, and built in planned
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
 
 **From the maintainer's use of 2.5.0 (build 202612312139), approved to fix (maintainer, 2027-01-01), to plan into a
 package when it suits:**
-- **The Sync page repeats whole sections for each account on GNOME.** With two accounts, Serve to Other Apps shows
-  twice, heading, description and all, one group per account ("Private", then "Work"), so many accounts make the page
-  absurdly long. Wanted: one section, with each account a row or area inside it. The agent picks the right fix
-  (shape and where the layout's rule lives: the core's `settings_page` forms, GNOME's `preferences/sync.rs`), checks
-  the page's other per-account sections the same way, and the Mac's Sync page for the same fault. Seen in the same
-  screenshot (the orchestrator): the "both ways" tag sits inside the description's text ("Only both ways apps"),
-  squeezed between its lines.
-- **Window at Launch goes** (maintainer, 2027-01-01, approved): every launcher already names its window (`cera
-  --mail`, `--calendar`, `--contacts`, and their actions), and on the Mac each app opens its own, so the setting
-  decides only a bare `cera`. Remove the row from Preferences, General (and from `settings_rows`, DESIGN.md and
-  docs/parity.md, its Mac row included); a start with nothing to restore and no window asked for opens Mail; the
-  windows open at quit still come back first; a kept value is ignored. Built with the Sync page's fix, both in
-  GNOME's Preferences.
 
 
 **From EV3d (the calendar in Mail, merged 2026-12-31), small:** a list row is named when the list is read, so a calendar-store change renames it only at the next
@@ -99,8 +94,6 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 **From EV1b (the events flow's defects, merged 2026-12-30):**
 - **A zone in the sentence** ("call with Ann 15:00 New York", R8's last line): later, with a pick for a city name
   that is more than one place.
-- **Save Contacts In's chosen account winning over the account met** has no core test yet (unit tests cover the
-  order); `FakeProton::with_user` (S1) now gives each fake its own user id, so one can be written.
 - **The event's card in Day, to check on the VM** (found with Linux batch 5, 2026-12-31, which fixed the new event's
   card closing for want of room, `placeholder::point`): for an event that spans the grid the card opens below, and for
   a mid-day event in an 800 px tall window there may be room neither below nor above for its height, so GTK would
@@ -136,9 +129,7 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **From MV (New Viewer Window and tabs on the Mac, merged 2027-01-01, wire protocol 44):** the search field, Go To's
   card and the place menus' sheets are the app's, not a window's, so their results show in the front window; Forward
   as Attachment is not handled in a viewer's Message menu.
-- **From MP (the system's contacts and the local DAV server on the Mac, merged 2027-01-01):** GNOME's Contacts from
-  the System still runs its own sync (`linux/cera/src/system_contacts.rs`); it should run on the core's
-  `system_contacts::Runner`, as the Mac does (the state and words are shared already). On a Mac VM: Contacts from the
+- **From MP (the system's contacts and the local DAV server on the Mac, merged 2027-01-01):** On a Mac VM: Contacts from the
   System syncing a test card made in On My Mac into lab account A (made, changed, deleted), then the copy of the VM
   user's own card deleted through Cera Contacts; Contacts.app's CardDAV account against the local server. The build
   Mac: a Dev build's nested apps come back in Launch Services seconds after `ci/mac.sh audit --clean`.
@@ -236,7 +227,6 @@ the package that touches that window. How many run at once follows the week's pa
 
 | ID | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
-| FP | **GNOME's Preferences and the contacts area** | The Sync page's sections once, each account a row or area inside, and the "both ways" tag out of the description (approved 2027-01-01); Window at Launch goes (approved 2027-01-01); GNOME drawing the core's `rules::copy` and `rules::places` forms (from MG3); GNOME's Contacts from the System on the core's `system_contacts::Runner` (from MP); GNOME's Calendars from the System on the core's `system_calendars::Runner` as the Mac's, in place of its own runner in `linux/cera/src/system_calendars.rs` (from MP2); Save Contacts In's chosen account winning, as a core test on `FakeProton::with_user` (from EV1b); the Contacts window as one account while copies are on (approved 2027-01-01, DESIGN.md, "Accounts", One contacts area): no account line on rows or the card, one Groups section, New Contact and New Group… in the main account, "Only in Work (3)" in the sidebar for a follower's own contacts with Bring In and Delete, "Copied to Work" at the sidebar's foot opening Sync; the rule in the core's contact reads | `linux/cera/src/preferences/`, `linux/cera/src/system_contacts.rs`, `linux/cera/src/system_calendars.rs`, `linux/cera/src/contacts/`, the core's `settings_page`, `settings_rows`, `contacts::area` and contacts tests | none | L | Sonnet, high |
 | FC | **The composer and its drafts** | Insert ▸ Free Times… (DESIGN.md, "Calendar into a message"; the core's rule first, GNOME drawing it); "Sent from Proton Mail." shown as Proton's web app shows the free plan's footer, not as signature text (from 2.4.0's use); a draft's recipient key lookup asking `core/v4/keys/all` twice an address, guarded; the SDK drafts' key lookups and saves counted, so the quiet wait goes from the drafts' tests too, and the sign-out's trailing requests counted (from FR); New-mail notification buttons (D-0046, changed by the maintainer 2027-01-01): Mark as Read, Archive, Trash, in that order, Reply dropped, no setting; in the core's notice, so GNOME, Plasma and the Mac follow; DESIGN.md's Built notes and docs/parity.md's row "New-mail notification: Archive, Mark as Read, Reply" updated with it. Flatpak impact: none; Request Read Receipt, Cera carrying the SDK patch (D-0031; the maintainer, 2026-12-28: a receipt flag on the draft into its save, read back as a draft opens) | `cera_core`'s composer and drafts, a free-times rule, `linux/cera/src/composer/`, the core's new-mail notice and GNOME's notification | none | M | Opus, medium |
 | FI | **Invitations, Join and the event's card** | What an update changed on Mail's invitation card and Reply with a Note there (from EV3c, 10G3; DESIGN.md's card has both); overlaps in the Invitations list; the answer notice naming the answer, and a list row renamed when the calendar store changes (from EV3d); Meeting links, every service ("After the basics", approved 2026-12-31; Webex, found 2026-12-31), GNOME's side with the core's `links`; GNOME's zone page calling `zone_moved` (from 10E3); the event's card in Day with no room above or below (from EV1b: look, then place it as the new event's card is); the dark print check (Package V, 15); `the_calendar_apps_window_asks…` into `requests.rs`, and the calendar-write tests onto `answers_sync_as_proton` (from FR) | `linux/cera/src/invitation_card.rs`, the Invitations popover, `cera_core::invitations` and `invite_names`, `cera_calendar::links`, GNOME's Join, zone page and card placement | none | M | Sonnet, high |
 | E6 | **Busy Times** (the events overhaul's last) | Busy Times behind the plan's flag, with its count (DESIGN.md); "Show others when I'm busy" once the plan's entitlements are read (next batch); the pane's person sub-page (from EV3a) | `cera_calendar`'s new card and pane, the account's entitlements in the core | FI (the same calendar files) | M | Opus, high |
@@ -244,7 +234,7 @@ the package that touches that window. How many run at once follows the week's pa
 | FM1 | **The Mac revamp's Cera Mail, and its Mail finished** | Cera Mail's revamp (D-0049) on FM3's design note and shared states; Show Mail from a person, the card and Contacts (`act:show-mail`, `Route::Search`; from MD, MI2, 10F2); No Results' Search All Mailboxes; triage, Reply and the pickers on a message opened from the suggestions, with the focus (from MD); Show Message beyond the Inbox (from MI); Go To's New Folder… and the Next event row on time (from MA); Reply All left out or dimmed, not refused (from MC); Forward as Attachment in a viewer (from MV); the invitation card keeping its place (from 10G3); undo after an automatic link and the signature drawn twice (from MF); the person inspector's lists from `person_lists` (from MI2); FC's Mac half (Insert Free Times, the footer); MK in Mail's windows (FM3's states, VoiceOver over the list and cards, focus rings, reduced motion); from MM (merged 2027-01-01, wire protocol 48): recipient tokens dragged between fields (AppKit's `NSFilePromiseReceiver.m:300` assertion cancels every drag that starts on a token), a list row dragged to the Desktop writing no file, Delete Forever greyed in Trash for a draft or a conversation, spring-loading the sidebar's disclosures (SwiftUI's outline shows no expansion state), New Message as a drop target once the window has that button, an inline picture dragged out; the Mail VM checks of MC, MD, MF, MB, MB2 and MV, and MM's attachment-card drag and ⌘ move; the new-mail notification's buttons (Mark as Read, Archive, Trash, D-0046) seen on the Mac once FC has them in the core's notice | `mac/Mail/`, `cera_core::mac_menus` | MM, FM3, FC | L | Opus, high |
 | FM2 | **The Mac revamp's Cera Calendar and Cera Contacts, and both finished** | Cera Calendar's and Cera Contacts' revamp (D-0049) on FM3's design note and shared states; An event's details in a popover on the Mac (D-0040, changed by the maintainer 2027-01-01): a popover by the event, as Apple's Calendar does, holding what the inspector holds now (time zone, Repeat, people, reminders, the Meet link); the inspector beside the grid goes, not kept on ⌥⌘I. Flatpak impact: none (the Mac only). The items below that name the inspector follow the popover; Open on found events and the zone picker's icon (from 10E3); the inspector's width and the empty time after a paste; "Invitees" in the alert, Email Attendees… and the popover, and `found::short_day` on `DateWords` (from MI); the booking page's Delete; ⌃⌘= on a US keyboard (from MH); `CalendarGrid.swift:750`'s main actor warning; Vivid, the Mac's choice (docs/parity.md); Contacts' row menu, the words still Swift's and "Not Now" keeping the import (from 10F2); the Contacts app as one account while copies are on, FP's Mac half (the sidebar's "Only in Work" and "Copied to Work", from the core's reads); from MM: the event card's popover closing when another app is active, so Contacts cannot drop on its Add People (the inspector's is the only target), the inspector keeping an undone invitee until the event is reselected, Month's bars as system drags, `.ics` files onto calendar rows, cards onto Contacts' groups and accounts, and the `.ics` drag out checked; FI's Mac half (what an update changed, overlaps, Meeting links and Join) and E6's if merged by then; MK in Calendar's and Contacts' windows; the Calendar and Contacts VM checks | `mac/Calendar/`, `mac/Contacts/`, the core's words for them | MM, FM3, FI | L | Opus, high |
 
-**Waves:** **F1**: FP, FC and FM3 (FB and FR merged 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047; the next free 0048). **F2**: FM1 and FM2 side by side once FM3 has merged (the revamp, high priority), FI beside them, E6 after FI. MK's row above is replaced by FM3,
+**Waves:** **F1**: FC, FM3 and FI (FB, FR and FP merged 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047; the next free 0048). **F2**: FM1 and FM2 side by side once FM3 has merged (the revamp, high priority), E6 after FI. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
 maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
 clear, from MN2, goes with MN4).
@@ -810,7 +800,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (reserved), FC 51 (reserved), FM3 52 (reserved); the next free is 53.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (reserved), FM3 52 (reserved), FI 53 (reserved); the next free is 54.
 
 **Designed on both platforms, built on neither:** Insert Free Times in the composer (FC, the core's rule first; the
 Mac's with FM1).
