@@ -45,6 +45,7 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
+- A preview line in Relaxed rows (D-0021, approved 2027-01-01): one line of the message's text where the store holds the body, filled in when it arrives, the row's height fixed; never a body fetched for it; GNOME and the Mac. Flatpak impact: none.
 - Busy Times, finished (D-0077, approved 2027-01-01): the new event's card's rows with the colour dot and Availability unknown; Show or Hide Busy Times per person in the row's menu and sub-page; the Mac's person page inside the popover. Flatpak impact: none.
 - Up Next (D-0072, approved 2027-01-01): today's events still to come, Join where there is a link, in the Calendar's sidebar, off by default, on from View and Settings, on GNOME and the Mac; one list reused by the Mac's menu bar redesign (D-0064). Flatpak impact: none.
 - A contact row's account as a short label at its end, not a third line (D-0072, approved 2027-01-01); and in the contact card's package (D-0062), two columns when wide, fields left and history right. Flatpak impact: none.
