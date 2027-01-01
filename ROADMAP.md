@@ -117,8 +117,7 @@ not found).
   label chip after Label As (MB2's VM check).
 - **From W21P2 (the composer on the Mac, merged 2027-01-01, wire protocol 65):** text typed at the edge of the kept
   footer block (a click below the text puts the caret at the footer line's end) joins the kept paragraph and is lost
-  from the document, so a mention typed there adds no one to To (`BodyText.lines()`); Backspace over a mention asks a
-  loose address check in Swift (`looks_like_an_address`), a rule to move to the core; the key chip's tooltip unseen (the VM's screenshots catch no tooltip; the core's `file_tip` test holds its text). With the next Mac composer work.
+  from the document, so a mention typed there adds no one to To (`BodyText.lines()`); the key chip's tooltip unseen (the VM's screenshots catch no tooltip; the core's `file_tip` test holds its text); the mention rows' pictures by DESIGN.md's rule (the contact's photo, else what the list drew, else initials), Backspace over a mention asked of the core's shortened instead of Swift's loose address check, and the mention panel checked with VoiceOver (W21P2's gaps, the maintainer, 2027-01-01, D-0096). Flatpak impact: none. With the next Mac composer work.
 - **From W21P6 (the Mac's Cera Mail, the rest, merged 2027-01-01, wire unchanged):** recipient tokens: the Option key's copy and a drop into another composer unseen, and a list
   row dropped on the Desktop (the VM shows no desktop icons); an inline picture dragged out; `one_list::needs` on the
   Mac (a wire field); VoiceOver and focus rings in Mail's windows; Safari's page title through Share; adding a toolbar
