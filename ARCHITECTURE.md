@@ -3794,7 +3794,7 @@ and drag and drop between the apps and out to others.
   Flatpak: no change.
 - **Making and changing events** (10E; wire protocol 18; `remote::calendar_edit`, `cera_core::calendar_edits`,
   `cera_core::calendar_pane`). One message, `ToCore::Calendar { ask, request }`, answered by `FromCore::Calendar`:
-  `Pane` (the event's card and inspector, `calendar_pane::pane`, the groups, sub-pages, held bar and header Delete of
+  `Pane` (the event's popover, `calendar_pane::pane`, the groups, sub-pages, held bar and header Delete of
   `cera_calendar::pane`, the menu's items marked served by `calendar_pane::MAC_DOES`), `Edit` (title, place, notes,
   times, calendar), `Leave` and `Discard` (a change kept for an event that repeats or has people goes when the card
   closes, as GNOME's popover keeps it), `Drag { days, minutes, end_only, copy }` (how far the pointer went, snapped by
@@ -3816,9 +3816,15 @@ and drag and drop between the apps and out to others.
   window asks (`the_calendar_apps_changes_ask_what_gnomes_window_asks`,
   `an_answer_from_the_calendar_app_asks_nothing_undone_and_what_gnome_asks_sent`): a card read nothing, a move one
   request, its Undo one, a new card typed nothing, a new event one, an answer undone nothing, a burst of move keys
-  one move, a Copy nothing (the store's), a Paste one (`the_calendar_apps_move_keys_copy_and_paste_ask_what_gnomes_window_asks`). On the Mac the card is
-  an `NSPopover` over the grid's event, the inspector SwiftUI's (⌥⌘I), the question a sheet, what is said a line at the
-  window's foot with Undo; Swift draws them and decides nothing. Flatpak: no change.
+  one move, a Copy nothing (the store's), a Paste one (`the_calendar_apps_move_keys_copy_and_paste_ask_what_gnomes_window_asks`). On the Mac the event's
+  popover (FM2, D-0040) is one `NSPopover` beside the event wherever the period draws it (a tile, an all-day bar, a
+  Month bar or dot row, each registering the view it is drawn in), `.semitransient` so it stays while another app is in
+  front; it holds every group, the time's four (`when`, `zone`, `repeat`, `reminders`) as one box whose closed lines are
+  the core's (`EventPane.time_lines`, `calendar_pane::time_lines`), and the control words Starts and Ends are the
+  core's (`calendar_window::control_words`). A click selects (`EventModel.paneKey`, the pane read so the Event menu acts
+  on it), a double click, Return, ⌘E or ⌘I shows the popover; its close sends `Leave`, the event staying selected. The
+  event's right-click menu is the pane's `menu`, only the items served. The question is an alert, what is said a line at
+  the window's foot with Undo; Swift draws them and decides nothing. Flatpak: no change.
 - **The calendars' sheets** (10E2; wire protocol 21; `remote::calendar_sheet`, `cera_core::calendar_sheets`). The same
   `ToCore::Calendar` message: `Sheet { sheet, calendar, text, languages }` opens New Calendar, Subscribe to Calendar,
   Add Holidays, a calendar's Settings or Import as a form the core holds by session (`calendar_sheets::Form`), filled
@@ -3841,8 +3847,8 @@ and drag and drop between the apps and out to others.
   `Invitations` (the toolbar's inbox, read from the store with no request, since the calendars are filled whole by
   their own step), `Note` (Reply with a Note's count and whether Send may go), `Mail { act }` (Show Invitation, Show
   Message, Email Attendees…, answered with `Show { app, route }`: Mail's message, or a composer by
-  `Route::NewMessageTo`), `Repeat` (Custom…'s page, answered with `RepeatPage`), `UpNext` (the inspector in Day with
-  nothing chosen: the event up next today, else `Words`), `Slot` (the empty time chosen by a click or the keys,
+  `Route::NewMessageTo`), `Repeat` (Custom…'s page, answered with `RepeatPage`; the Mac's `UpNext` and `Words` went with
+  its inspector, FM2, protocol 54), `Slot` (the empty time chosen by a click or the keys,
   stepped by the core as GNOME's grid steps it), `NewEventWith` (Go To's person level, the person popover, a
   contact's card: the new event's card in the account the person was met in, since protocol 24), `FromMessage` (New
   Event from Message…, protocol 24: the message read from the store by `event_from_message`, its subject's time by
@@ -3860,7 +3866,7 @@ and drag and drop between the apps and out to others.
   bar is made from the event as stored, so it names who is told. Each reads the store only or asks what GNOME asks
   (`the_calendar_apps_inspector_invitations_and_empty_time_ask_what_gnomes_window_asks`,
   `a_held_change_comes_back_drawn_on_the_card_asking_nothing`). On the Mac the Invitations button and popover, the
-  Share sheet, the Custom… sheet, the zone picker in Go To, the slot and the ghost drawn on the grid; Swift decides
+  Share sheet, Custom… as a page in the event's popover, the zone picker in Go To, the slot and the ghost drawn on the grid; Swift decides
   nothing. Flatpak: no change.
 - **Undo** is the command `undo`: a message on its way or a draft just discarded taken back first (the composer's
   flights, above), else the last mark the core did put back (`triage::Undo::Marks`), or the last move taken back to

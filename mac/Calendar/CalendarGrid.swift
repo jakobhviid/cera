@@ -3,12 +3,14 @@
 // NSView drawing the tiles side by side where they overlap, with an accessibility element for each; Month's weeks of
 // bars; Year's twelve months shaded by how busy each day is. Each place, each word and each state is the core's; this
 // file turns them into points. Past events are paler, an invitation not answered hatched, an event not yet at Proton
-// outlined with a 2 pt dash (DESIGN.md, "Grid"). In Day and Week a click opens an event's card, a drag moves it (above
-// the hours, into the all-day row), its top or bottom edge resizes it and ⌥ copies it (the core snaps each,
-// mac/Calendar/Event/); a drag or a double click over empty time opens the new event's card there. A click on empty time
-// chooses it, the arrows move it (Shift shorter or longer), Return makes an event there and Paste pastes there, as the
-// core steps it. An all-day bar and a bar in Month move by days when dragged. While the move keys move an event, its
-// ghost shows where it goes until the core makes the change.
+// outlined with a 2 pt dash (DESIGN.md, "Grid"); with Vivid, filled in the core's colour with its text colour. A click
+// selects an event (outlined in the accent), a double click or Return opens its popover (DESIGN.md, "The event's popover"); in Day
+// and Week a drag moves it (above the hours, into the all-day row), its top or bottom edge resizes it and ⌥ copies it
+// (the core snaps each, mac/Calendar/Event/); a drag or a double click over empty time opens the new event's card
+// there. A click on empty time chooses it, the arrows move it (Shift shorter or longer), Return makes an event there and
+// Paste pastes there, as the core steps it. An all-day bar and a bar in Month move by days when dragged, and out of the
+// window as a system drag, as a tile does. While the move keys move an event, its ghost shows where it goes until the
+// core makes the change.
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
@@ -44,10 +46,8 @@ struct DaysView: View {
                 let hour = total / 24
                 ScrollView(.vertical) {
                     TimeGrid(rows: calendar.rows, secondary: secondary, hourHeight: hour,
-                             ghost: EventModel.shared.ghost, slot: EventModel.shared.slot,
-                             pinch: { scale, y in pinched(scale, at: y - offset) }) { key, view, rect in
-                        CardPopover.show(key: key, from: view, at: rect)
-                    }
+                             ghost: EventModel.shared.ghost, slot: EventModel.shared.slot, selected: EventModel.shared.paneKey,
+                             pinch: { scale, y in pinched(scale, at: y - offset) })
                     .frame(height: total)
                 }
                 .scrollPosition($scrolled)
@@ -102,7 +102,7 @@ struct DaysView: View {
             ForEach(days, id: \.key) { day in
                 let today = day.states.contains("today")
                 Button { if let date = day.date { calendar.show(day: date, in: .day) } } label: {
-                    // A narrow column (the inspector showing) never wraps the heading ("We d 30"): the
+                    // A narrow column (seven days in a narrow window) never wraps the heading ("We d 30"): the
                     // weekday and the date on one line if they fit, else the date alone.
                     let number = Text(day.detail ?? "")
                         .foregroundStyle(today ? Color.white : Color.primary)
@@ -163,68 +163,111 @@ struct DaysView: View {
     }
 }
 
-/// A bar of an all-day event or of Month, its card shown by a click; dragged, it moves by the days it went (in Month a
-/// row down is a week), ⌥ copying it.
+/// A bar of an all-day event or of Month: a click selects it, a double click opens its popover; dragged, it moves by the
+/// days it went (in Month a row down is a week), ⌥ copying it, and out of the window it goes as a system drag.
 struct EventBar: View {
     let calendar: CalendarModel
     let row: PeriodRow
     /// A day's width, and in Month a week's height, for a drag's days.
     var dayWidth: CGFloat = 0
     var weekHeight: CGFloat = 0
-    @State private var open = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let tint = row.soft[safe: scheme == .dark ? 1 : 0]
+        let dark = scheme == .dark
+        let tint = row.soft[safe: dark ? 1 : 0]
+        let vivid = row.vivid[safe: dark ? 1 : 0]
         let colour = tint.map { calendarColour($0.edge) } ?? calendarColour(row.colour)
         let past = row.states.contains("past")
         let fill = Double((past ? tint?.pastFill : tint?.fill) ?? 220) / 1000
-        Button { open = true } label: {
-            HStack(spacing: 3) {
-                Text(row.title).strikethrough(row.states.contains("cancelled") || row.states.contains("declined")).lineLimit(1)
-                Spacer(minLength: 0)
-                if row.states.contains("waiting") { Image(systemName: "clock") }
-                if row.states.contains("refused") { Image(systemName: "exclamationmark.triangle") }
-                if row.states.contains("booked") { Image(systemName: "person.crop.circle.badge.plus") }
+        let selected = EventModel.shared.isSelected(row.key)
+        let ink: Color = vivid.map { Color(nsColor: vividInk($0.text)) } ?? .primary
+        HStack(spacing: 3) {
+            Text(row.title).strikethrough(row.states.contains("cancelled") || row.states.contains("declined")).lineLimit(1)
+            Spacer(minLength: 0)
+            if row.states.contains("waiting") { Image(systemName: "clock") }
+            if row.states.contains("refused") { Image(systemName: "exclamationmark.triangle") }
+            if row.states.contains("booked") { Image(systemName: "person.crop.circle.badge.plus") }
+        }
+        .font(.caption)
+        .foregroundStyle(ink)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 4)
+            if row.states.contains("invitation") {
+                shape.stroke(colour, lineWidth: 1)
+            } else if let vivid {
+                shape.fill(calendarColour(vivid.fill))
+            } else {
+                shape.fill(colour.opacity(fill))
             }
-            .font(.caption)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 4)
-                if row.states.contains("invitation") {
-                    shape.stroke(colour, lineWidth: 1)
-                } else {
-                    shape.fill(colour.opacity(fill))
-                }
-                if row.states.contains("sending") {
-                    shape.stroke(colour, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
-                }
+            if row.states.contains("sending") {
+                shape.stroke(vivid == nil ? colour : ink, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
             }
         }
-        .buttonStyle(.plain)
+        .overlay { if selected { SelectedRing() } }
+        .contentShape(Rectangle())
+        .background(CardAnchor(key: row.key))
+        .modifier(EventClicks(key: row.key))
         .modifier(DaysDrag(row: row, dayWidth: dayWidth, weekHeight: weekHeight))
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.spoken)
-        .popover(isPresented: $open) { EventCardView(inspector: false) }
-        .onChange(of: open) { _, shown in if shown { EventModel.shared.open(row.key) } else { EventModel.shared.leave(row.key) } }
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { EventModel.shared.open(row.key); CardPopover.show(key: row.key) }
     }
 }
 
+/// A click on an event selects it, a double click opens its popover (Calendar.app's).
+private struct EventClicks: ViewModifier {
+    let key: String
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(TapGesture(count: 2).onEnded {
+                EventModel.shared.open(key)
+                CardPopover.show(key: key)
+            })
+            .simultaneousGesture(TapGesture().onEnded { EventModel.shared.open(key) })
+    }
+}
+
+/// The event selected's ring: the accent, 2 points, a point outside its edge (DESIGN.md, "Grid"), whatever its colour.
+private struct SelectedRing: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 2).padding(-2).allowsHitTesting(false)
+    }
+}
+
+/// The text colour Vivid names (`white`, `black`).
+func vividInk(_ name: String) -> NSColor {
+    name == "black" ? .black : .white
+}
+
 /// A bar dragged by days: across a day's width, in Month down a week's height; the core snaps it and says what it did,
-/// ⌥ copying it. An invitation, which only its organiser moves, stays.
+/// ⌥ copying it. An invitation, which only its organiser moves, stays. Held past the window's edge, it goes out as a
+/// system drag: its `.ics` and its words to another app, Cera's item to a calendar's row or a composer, as a tile does
+/// (docs/design/drag-and-drop.md, section 5).
 private struct DaysDrag: ViewModifier {
     let row: PeriodRow
     let dayWidth: CGFloat
     let weekHeight: CGFloat
-    @State private var moved = CGSize.zero
+    @GestureState private var moved = CGSize.zero
+    @State private var out = false
 
     func body(content: Content) -> some View {
         content
-            .offset(moved)
-            .highPriorityGesture(DragGesture(minimumDistance: 5)
-                .onChanged { moved = $0.translation }
+            .offset(out ? .zero : moved)
+            .highPriorityGesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
+                .updating($moved) { drag, moved, _ in moved = drag.translation }
+                .onChanged { drag in
+                    guard !out, BarDragOut.leaves(at: drag.location) else { return }
+                    out = true
+                    BarDragOut.begin(row.key)
+                }
                 .onEnded { drag in
-                    moved = .zero
+                    defer { out = false }
+                    guard !out else { return }
                     let across = Int((drag.translation.width / dayWidth).rounded())
                     let down = weekHeight > 0 ? Int((drag.translation.height / weekHeight).rounded()) : 0
                     let days = across + down * 7
@@ -234,46 +277,178 @@ private struct DaysDrag: ViewModifier {
     }
 }
 
-/// The card of an event in the time grid, as an NSPopover from its tile: the core's card for it, left when it closes.
+/// A bar's drag out of the window: begun from the bar's own view (its `CardAnchor`) on the drag under way, with the
+/// core's item, `.ics` and words, as the time grid's tiles go.
+@MainActor
+enum BarDragOut {
+    private static let source = Source()
+
+    /// Whether a drag at `location` (in the window's content, from its top) has left the period: past the window's
+    /// content, or over the sidebar.
+    static func leaves(at location: CGPoint) -> Bool {
+        guard let window = NSApp.keyWindow, let content = window.contentView else { return false }
+        let size = content.bounds.size
+        return location.x < 0 || location.y < 0 || location.x > size.width || location.y > size.height
+            || (CalendarModel.shared.sidebarShown && location.x < sidebarWidth(in: content))
+    }
+
+    /// The sidebar's width: the split view's first column.
+    private static func sidebarWidth(in content: NSView) -> CGFloat {
+        func split(_ view: NSView) -> NSSplitView? {
+            if let split = view as? NSSplitView { return split }
+            for sub in view.subviews { if let found = split(sub) { return found } }
+            return nil
+        }
+        return split(content)?.arrangedSubviews.first?.frame.width ?? 0
+    }
+
+    static func begin(_ key: String) {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDragged,
+              let view = CardPopover.anchorView(for: key), let out = CeraDrag.out(.events, keys: [key]) else { return }
+        let rect = view.bounds
+        let image = NSImage(size: rect.size, flipped: false) { bounds in
+            NSColor.controlAccentColor.withAlphaComponent(0.6).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+            (out.title as NSString).draw(in: bounds.insetBy(dx: 4, dy: 2), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white])
+            return true
+        }
+        let writers = CeraDrag.writers(out)
+        CeraDrag.shared.writing = writers
+        let items = writers.map { writer -> NSDraggingItem in
+            let item = NSDraggingItem(pasteboardWriter: writer)
+            item.setDraggingFrame(rect, contents: image)
+            return item
+        }
+        view.beginDraggingSession(with: items, event: event, source: source)
+    }
+
+    private final class Source: NSObject, NSDraggingSource {
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            // Within Cera a calendar's row moves it, ⌥ copies; to another app it is a copy.
+            context == .withinApplication ? [.copy, .move] : .copy
+        }
+    }
+}
+
+/// The event's popover (DESIGN.md, "The event's popover"): one at a time, beside the event wherever the period shows it
+/// (a tile of the time grid, an all-day bar, a bar or dot row of Month), the core's words for the event selected. It
+/// stays while the person works in another app (so Contacts can be dropped on Add Invitees) and closes on a click
+/// elsewhere in the window, Escape, or another event opened; closing it sends what it kept.
 @MainActor
 enum CardPopover {
     private static var shown: NSPopover?
-    private static var closing: Closing?
+    private static var showing: String?
+    /// The bars' views by their rows' keys (`CardAnchor`), and the time grids, which find their tiles.
+    private static var anchors: [String: Weak] = [:]
+    private static var grids: [Weak] = []
+
+    private final class Weak {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
 
     static var isShown: Bool { shown != nil }
 
+    static func register(_ key: String, view: NSView) {
+        anchors = anchors.filter { $0.value.view != nil }
+        anchors[key] = Weak(view)
+    }
+
+    static func register(grid: TimeGridView) {
+        grids = grids.filter { $0.view != nil && $0.view !== grid }
+        grids.append(Weak(grid))
+    }
+
+    /// The event under a click `event` in its window: its row's key, and the view and point to show a menu at.
+    static func hit(_ event: NSEvent) -> (key: String, view: NSView, point: NSPoint)? {
+        guard let window = event.window else { return nil }
+        for grid in grids.compactMap({ $0.view as? TimeGridView }) where grid.window === window {
+            let point = grid.convert(event.locationInWindow, from: nil)
+            if grid.visibleRect.contains(point), let key = grid.tileKey(at: point) { return (key, grid, point) }
+        }
+        for (key, anchor) in anchors {
+            guard let view = anchor.view, view.window === window else { continue }
+            let point = view.convert(event.locationInWindow, from: nil)
+            if view.bounds.contains(point) { return (key, view, point) }
+        }
+        return nil
+    }
+
+    /// The view the event `key` is drawn in, a bar's own, for a drag out.
+    static func anchorView(for key: String) -> NSView? { anchors[key]?.view }
+
+    /// Where the event `key` is drawn: a tile of a time grid, else a bar's view.
+    private static func anchor(for key: String) -> (NSView, NSRect)? {
+        let model = CalendarModel.shared
+        let wanted = model.eventKey(key)
+        for grid in grids.compactMap({ $0.view as? TimeGridView }) where grid.window != nil {
+            if let rect = grid.tileRect(where: { $0 == key || model.eventKey($0) == wanted }) { return (grid, rect) }
+        }
+        if let view = anchors[key]?.view, view.window != nil { return (view, view.bounds) }
+        if let (_, found) = anchors.first(where: { model.eventKey($0.key) == wanted && $0.value.view?.window != nil }), let view = found.view {
+            return (view, view.bounds)
+        }
+        return nil
+    }
+
+    /// The popover of the event `key`, where the period shows it; soon after a route, once the grid has laid it out.
+    static func show(key: String, tries: Int = 3) {
+        guard let (view, rect) = anchor(for: key) else {
+            if tries > 0 { DispatchQueue.main.async { show(key: key, tries: tries - 1) } }
+            return
+        }
+        show(key: key, from: view, at: rect)
+    }
+
     static func show(key: String, from view: NSView, at rect: NSRect) {
-        guard CalendarModel.shared.rows.contains(where: { $0.key == key }) else { return }
+        let model = CalendarModel.shared
+        guard model.rows.contains(where: { $0.key == key }) || model.found.contains(where: { $0.key == key }) else { return }
+        if shown != nil, showing == key { return }
         shown?.close()
-        EventModel.shared.open(key)
-        CalendarModel.shared.opened = key
-        // With the inspector shown, a click shows the event there, as Calendar.app's does.
-        if EventModel.shared.inspectorShown { return }
+        if EventModel.shared.paneKey != key { EventModel.shared.open(key) }
         let popover = NSPopover()
-        popover.behavior = .transient
-        let closing = Closing(key: key)
-        self.closing = closing
+        // Not transient: another app made active keeps it (Contacts dropped on Add Invitees).
+        popover.behavior = .semitransient
+        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover.delegate = closing
-        popover.contentViewController = NSHostingController(rootView: EventCardView(inspector: false))
+        let hosting = NSHostingController(rootView: EventCardView())
+        hosting.sizingOptions = .preferredContentSize
+        popover.contentViewController = hosting
         popover.show(relativeTo: rect, of: view, preferredEdge: .maxX)
-        shown = popover
+        (shown, showing) = (popover, key)
     }
 
     static func close() {
         shown?.close()
     }
 
-    /// A card's close leaves its own event, never one opened since.
-    private final class Closing: NSObject, NSPopoverDelegate {
-        let key: String
-        init(key: String) { self.key = key }
+    private static let closing = Closing()
 
+    /// A popover's close sends what it kept; the event stays selected.
+    private final class Closing: NSObject, NSPopoverDelegate {
         func popoverDidClose(_ notification: Notification) {
             MainActor.assumeIsolated {
-                if CardPopover.shown === notification.object as? NSPopover { CardPopover.shown = nil }
+                guard CardPopover.shown === notification.object as? NSPopover else { return }
+                let key = CardPopover.showing
+                (CardPopover.shown, CardPopover.showing) = (nil, nil)
                 EventModel.shared.leave(key)
             }
         }
+    }
+}
+
+/// A bar's own view, which its popover points at and its drag out begins from.
+private struct CardAnchor: NSViewRepresentable {
+    let key: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        CardPopover.register(key, view: view)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        CardPopover.register(key, view: view)
     }
 }
 
@@ -284,28 +459,27 @@ private struct TimeGrid: NSViewRepresentable {
     let hourHeight: CGFloat
     let ghost: EventGhost?
     let slot: ChosenTime?
+    /// The event selected, ringed in the accent.
+    let selected: String?
     /// A pinch's scale since it began and where the pointer is (points down the grid): what is left of the scale.
     let pinch: @MainActor (Double, CGFloat) -> Double
-    let open: @MainActor (String, NSView, NSRect) -> Void
 
     func makeNSView(context: Context) -> TimeGridView {
         let view = TimeGridView()
-        view.open = open
         view.pinch = pinch
+        CardPopover.register(grid: view)
         return view
     }
 
     func updateNSView(_ view: TimeGridView, context: Context) {
-        view.open = open
         view.pinch = pinch
-        view.update(rows: rows, secondary: secondary, hourHeight: hourHeight, ghost: ghost, slot: slot)
+        view.update(rows: rows, secondary: secondary, hourHeight: hourHeight, ghost: ghost, slot: slot, selected: selected)
     }
 }
 
 /// Draws the hours, the day's hours untinted, the now line and the tiles where the core placed them, and gives each
 /// tile an accessibility element saying what the core says of it.
 final class TimeGridView: NSView, NSViewToolTipOwner {
-    var open: (@MainActor (String, NSView, NSRect) -> Void)?
     var pinch: (@MainActor (Double, CGFloat) -> Double)?
     /// The scale of a pinch (the product of its changes since it began) not yet counted as a step.
     private var pinching = 1.0
@@ -316,6 +490,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
     private var timer: Timer?
     private var ghost: EventGhost?
     private var slot: ChosenTime?
+    private var selected: String?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -328,7 +503,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
 
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    func update(rows: [PeriodRow], secondary: Bool, hourHeight: CGFloat, ghost: EventGhost?, slot: ChosenTime?) {
+    func update(rows: [PeriodRow], secondary: Bool, hourHeight: CGFloat, ghost: EventGhost?, slot: ChosenTime?, selected: String?) {
         if let ghost, ghost != self.ghost, !ghost.words.isEmpty {
             // Where the move keys take it, said as it goes.
             NSAccessibility.post(element: self, notification: .announcementRequested,
@@ -343,6 +518,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         self.hourHeight = hourHeight
         self.ghost = ghost
         self.slot = slot
+        self.selected = selected
         needsLayout = true
         needsDisplay = true
         if timer == nil {
@@ -402,12 +578,30 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { CalendarModel.shared.head?.spoken }
 
-    fileprivate func press(_ key: String) {
-        guard let tile = tiles.first(where: { $0.row.key == key }), tile.row.kind == "event" else { return }
-        open?(key, self, tile.rect)
+    /// The rectangle of the first tile whose key `matches`, for the popover to point at.
+    func tileRect(where matches: (String) -> Bool) -> NSRect? {
+        if needsLayout { layoutSubtreeIfNeeded() }
+        return tiles.first { $0.row.kind == "event" && matches($0.row.key) }?.rect
     }
 
-    // MARK: The pointer: a click opens a card; a drag moves, resizes or (⌥) copies an event, or chooses empty time for
+    /// The event of the tile at `point`, the one drawn on top.
+    func tileKey(at point: NSPoint) -> String? {
+        tiles.last { $0.rect.contains(point) && $0.row.kind == "event" }?.row.key
+    }
+
+    /// VoiceOver's press on a tile: the event selected and its popover open.
+    fileprivate func press(_ key: String) {
+        guard let tile = tiles.first(where: { $0.row.key == key }), tile.row.kind == "event" else { return }
+        EventModel.shared.open(key)
+        CardPopover.show(key: key, from: self, at: tile.rect)
+    }
+
+    private func isSelected(_ row: PeriodRow) -> Bool {
+        guard let selected else { return false }
+        return row.key == selected || CalendarModel.shared.eventKey(row.key) == CalendarModel.shared.eventKey(selected)
+    }
+
+    // MARK: The pointer: a click selects an event, a double click opens its popover; a drag moves, resizes or (⌥) copies an event, or chooses empty time for
     // a new one; a double click on empty time makes one there. How far it went is said to the core, which snaps it.
 
     private enum Edge {
@@ -461,6 +655,8 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         case 123: EventModel.shared.slotKey("left")
         case 124: EventModel.shared.slotKey("right")
         case 36, 76:
+            // Return on the event selected opens its popover; on the empty time chosen, the new event's card.
+            if EventModel.shared.slot == nil, EventModel.shared.paneKey != nil { return EventModel.shared.showPopover() }
             guard let slot = EventModel.shared.slot, EventModel.shared.newEventAtSlot() else { return super.keyDown(with: event) }
             if let rect = slotRect {
                 NewEventPopover.show(from: self, at: rect)
@@ -468,7 +664,13 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
                 NewEventPopover.show(from: self, at: NSRect(x: left + CGFloat(day) * dayWidth, y: visibleRect.minY, width: dayWidth, height: 4))
             }
         case 53:
-            if EventModel.shared.slot != nil { EventModel.shared.clearSlot() } else { super.keyDown(with: event) }
+            if EventModel.shared.slot != nil {
+                EventModel.shared.clearSlot()
+            } else if EventModel.shared.paneKey != nil {
+                EventModel.shared.deselect()
+            } else {
+                super.keyDown(with: event)
+            }
         default:
             super.keyDown(with: event)
         }
@@ -514,7 +716,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         needsDisplay = true
         // An event held past the window's edge goes out as a system drag: its `.ics` and its words to another app, Cera's
         // own item to a composer (docs/design/drag-and-drop.md, section 5, "On the Mac").
-        // Held over the sidebar or the inspector, beside the grid, it goes the same way: a calendar's row takes it there.
+        // Held over the sidebar, beside the grid, it goes the same way: a calendar's row takes it there.
         if case .tile(let row, _, edge: .none) = grab, let content = window?.contentView,
            !content.bounds.contains(content.convert(event.locationInWindow, from: nil))
             || now.map({ $0.x < bounds.minX - 6 || $0.x > bounds.maxX + 6 }) == true {
@@ -531,7 +733,8 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         switch grabbed {
         case .tile(let row, let rect, let edge):
             guard moved else {
-                open?(row.key, self, rect)
+                EventModel.shared.open(row.key)
+                if event.clickCount >= 2 { CardPopover.show(key: row.key, from: self, at: rect) }
                 return
             }
             let days = (dayAt(point.x) ?? 0) - (dayAt(down.x) ?? 0)
@@ -654,11 +857,18 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         // Soft's tint for the style shown: the edge (lifted in the dark) and its part in the window's ground.
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let tint = row.soft[safe: dark ? 1 : 0]
+        // Vivid's fill where the core gives one (Settings, Colours): the colour whole, its text white or black.
+        let vivid = row.vivid[safe: dark ? 1 : 0]
         let colour = tint.map { calendarNSColour($0.edge) } ?? calendarNSColour(row.colour)
         let past = row.states.contains("past")
         let fill = CGFloat((past ? tint?.pastFill : tint?.fill) ?? 220) / 1000
         let shape = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-        if row.states.contains("declined") {
+        var ink = NSColor.labelColor
+        if let vivid, !row.states.contains("declined"), !row.states.contains("invitation") {
+            calendarNSColour(vivid.fill).setFill()
+            shape.fill()
+            ink = vividInk(vivid.text)
+        } else if row.states.contains("declined") {
             // Outlined on the window's ground with its title struck through, never faded (fading drops the words under AA).
             NSColor.windowBackgroundColor.setFill()
             shape.fill()
@@ -696,14 +906,14 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
             NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.minY, width: 3, height: rect.height), xRadius: 1.5, yRadius: 1.5).fill()
         }
         if row.states.contains("sending") {
-            colour.setStroke()
+            // On a filled tile the dash is in its text's colour, so it shows on the colour.
+            (ink == .labelColor ? colour : ink).setStroke()
             shape.lineWidth = 2
             shape.setLineDash([4, 3], count: 2, phase: 0)
             shape.stroke()
         }
         // Its title, wrapping, and its time where there is room; one line has the time after the title.
         // The words are never faded: an ended event is quieter by its fill alone.
-        let ink = NSColor.labelColor
         let titleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
         var titleAttributes: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: ink]
         if row.states.contains("cancelled") || row.states.contains("declined") { titleAttributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -712,7 +922,8 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         // wrapped over `line` lines and the time on one of its own (`cera_wire::zoom::tile_lines`).
         let oneLine = row.line == 0
         let title = NSMutableAttributedString(string: row.title, attributes: titleAttributes)
-        let timeAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor]
+        let timeAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10),
+                                                             .foregroundColor: ink == .labelColor ? NSColor.secondaryLabelColor : ink.withAlphaComponent(0.85)]
         if oneLine {
             if let start = row.startWords { title.append(NSAttributedString(string: " · \(start)", attributes: timeAttributes)) }
             title.draw(with: inner, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
@@ -730,19 +941,27 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
                           options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             }
         }
+        // The event selected: the accent's ring, 2 points, a point outside its edge.
+        if isSelected(row) {
+            NSColor.controlAccentColor.setStroke()
+            let ring = NSBezierPath(roundedRect: rect.insetBy(dx: -2, dy: -2), xRadius: 6, yRadius: 6)
+            ring.lineWidth = 2
+            ring.stroke()
+        }
         // A change waiting to be sent, or refused.
         let badge = row.states.contains("refused") ? "exclamationmark.triangle" : (row.states.contains("waiting") ? "clock" : nil)
         if let badge, let image = NSImage(systemSymbolName: badge, accessibilityDescription: nil) {
-            image.draw(in: NSRect(x: rect.maxX - 14, y: rect.minY + 2, width: 11, height: 11))
+            let tinted = image.withSymbolConfiguration(.init(paletteColors: [ink])) ?? image
+            tinted.draw(in: NSRect(x: rect.maxX - 14, y: rect.minY + 2, width: 11, height: 11))
         }
     }
 }
 
-/// One tile, as a screen reader finds it: what the core says of it, and pressing it opens its card.
-@MainActor
+/// One tile, as a screen reader finds it: what the core says of it, and pressing it selects the event and opens its
+/// popover. AppKit asks on the main thread; the element itself is not the main actor's, so its press says so.
 private final class TileElement: NSAccessibilityElement {
     let key: String
-    weak var grid: TimeGridView?
+    private weak var grid: TimeGridView?
 
     init(key: String, grid: TimeGridView) {
         self.key = key
@@ -751,7 +970,9 @@ private final class TileElement: NSAccessibilityElement {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        grid?.press(key)
+        let key = key
+        let grid = grid
+        MainActor.assumeIsolated { grid?.press(key) }
         return true
     }
 }
@@ -791,14 +1012,24 @@ struct MonthView: View {
             .onKeyPress(.leftArrow) { EventModel.shared.slotKey("left"); return .handled }
             .onKeyPress(.rightArrow) { EventModel.shared.slotKey("right"); return .handled }
             .onKeyPress(.return) {
+                // Return on the event selected opens its popover; on the empty day chosen, the new event's card.
+                if EventModel.shared.slot == nil, EventModel.shared.paneKey != nil {
+                    EventModel.shared.showPopover()
+                    return .handled
+                }
                 guard EventModel.shared.newEventAtSlot() else { return .ignored }
                 // Month has no time to point at: the card shows from the toolbar's New Event.
                 EventModel.shared.newShown = true
                 return .handled
             }
             .onKeyPress(.escape) {
-                guard EventModel.shared.slot != nil else { return .ignored }
-                EventModel.shared.clearSlot()
+                if EventModel.shared.slot != nil {
+                    EventModel.shared.clearSlot()
+                } else if EventModel.shared.paneKey != nil {
+                    EventModel.shared.deselect()
+                } else {
+                    return .ignored
+                }
                 return .handled
             }
             .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { height in
@@ -896,43 +1127,44 @@ extension MonthView {
 
 /// A timed event in Month as a dot row: the calendar's dot (a ring once ended, a dashed ring while unanswered), its
 /// start light and small, its title semibold; no fill, the words never faded, a declined or cancelled title struck
-/// through. Its card shows on a click.
+/// through; ringed in the accent while selected. A click selects it, a double click opens its popover.
 private struct DotRow: View {
     let row: PeriodRow
-    @State private var open = false
 
     var body: some View {
         let colour = calendarColour(row.colour)
-        Button { open = true } label: {
-            HStack(spacing: 4) {
-                Group {
-                    if row.states.contains("invitation") {
-                        Circle().stroke(colour, style: StrokeStyle(lineWidth: 1.5, dash: [2, 1.5]))
-                    } else if row.states.contains("past") {
-                        Circle().stroke(colour, lineWidth: 1.5)
-                    } else {
-                        Circle().fill(colour)
-                    }
+        let selected = EventModel.shared.isSelected(row.key)
+        HStack(spacing: 4) {
+            Group {
+                if row.states.contains("invitation") {
+                    Circle().stroke(colour, style: StrokeStyle(lineWidth: 1.5, dash: [2, 1.5]))
+                } else if row.states.contains("past") {
+                    Circle().stroke(colour, lineWidth: 1.5)
+                } else {
+                    Circle().fill(colour)
                 }
-                .frame(width: 7, height: 7)
-                if let start = row.startWords {
-                    Text(start).font(.caption2).foregroundStyle(.secondary)
-                }
-                Text(row.title).font(.caption.weight(.semibold))
-                    .strikethrough(row.states.contains("cancelled") || row.states.contains("declined"))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if row.states.contains("waiting") { Image(systemName: "clock").font(.caption2) }
-                if row.states.contains("refused") { Image(systemName: "exclamationmark.triangle").font(.caption2) }
             }
-            .padding(.horizontal, 3)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .frame(width: 7, height: 7)
+            if let start = row.startWords {
+                Text(start).font(.caption2).foregroundStyle(.secondary)
+            }
+            Text(row.title).font(.caption.weight(.semibold))
+                .strikethrough(row.states.contains("cancelled") || row.states.contains("declined"))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if row.states.contains("waiting") { Image(systemName: "clock").font(.caption2) }
+            if row.states.contains("refused") { Image(systemName: "exclamationmark.triangle").font(.caption2) }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 3)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .overlay { if selected { SelectedRing() } }
+        .contentShape(Rectangle())
+        .background(CardAnchor(key: row.key))
+        .modifier(EventClicks(key: row.key))
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.spoken)
-        .popover(isPresented: $open) { EventCardView(inspector: false) }
-        .onChange(of: open) { _, shown in if shown { EventModel.shared.open(row.key) } else { EventModel.shared.leave(row.key) } }
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { EventModel.shared.open(row.key); CardPopover.show(key: row.key) }
     }
 }
 
@@ -1028,6 +1260,7 @@ extension TimeGridView: NSDraggingSource {
         (grab, now) = (nil, nil)
         needsDisplay = true
         guard let out = CeraDrag.out(.events, keys: [row.key]) else { return }
+        CardPopover.close()
         let rect = tiles.first { $0.row.key == row.key }?.rect ?? NSRect(origin: convert(event.locationInWindow, from: nil), size: NSSize(width: 120, height: 24))
         let image = NSImage(size: rect.size, flipped: false) { bounds in
             NSColor.controlAccentColor.withAlphaComponent(0.6).setFill()

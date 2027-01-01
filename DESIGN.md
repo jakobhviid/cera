@@ -70,7 +70,7 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
   Contacts**, **Add to Contacts…**, **Email Attendees…**, **Add Proton Meet Link**, **Groups**, **Refresh**.
 - Where Apple's app names a thing differently from Proton, Proton's word wins for Proton's features (Snooze, not
   Remind Me; Star, not Flag; Schedule Send, not Send Later; Groups, not Contacts.app's Lists), and Apple's word wins
-  for the Mac's own frame (Settings, Get Info, Quick Look, Invitees in the inspector as Calendar.app says it).
+  for the Mac's own frame (Settings, Get Info, Quick Look, Invitees in the event's popover as Calendar.app says it).
 - Custom times are **Custom…** everywhere (snooze, schedule send, expiry), as Proton's web app says it.
 
 ## The icon
@@ -1798,7 +1798,7 @@ dragging mail in.
   name in the label's colour on a quiet pill in Soft, and a pill of the colour with white or black text in Vivid. What
   was solid stays: the agenda's dot, the sidebar's check mark and its labels' dots, the mini month and the year's
   heat (the accent's, never a calendar's colour). Proton's colours stay data: Cera only chooses the text on them. The
-  choice is Cera's own and the Mac's to build the same way (M3). *Looked at (source read 2026-12-29):* Proton's
+  choice is Cera's own, and the Mac's Cera Calendar draws it the same way from the core's fills (FM2, 2027-01-01). *Looked at (source read 2026-12-29):* Proton's
   web calendar fills an event with the colour and always white text, with an edge 5% darker; an unanswered invitation is
   outlined and hatched on the window's ground, and a declined or cancelled one is outlined on the window's ground with
   the theme's text, struck through. GNOME Calendar fills an event with the calendar's colour and sets its text light or
@@ -1967,8 +1967,13 @@ dragging mail in.
 - **On GNOME:** `AdwOverlaySplitView`; Day, Week, Month, Year as an `AdwToggleGroup`, moving to a bottom bar at most
   1000sp; at most 700sp **Agenda** (a list of days) replaces Week, Month and Year, as GNOME Calendar does. The
   now-line in the accent colour. Invitations as a sidebar row under the mini month.
-- **On the Mac:** Calendar.app's toolbar (segmented control, ‹ Today ›, search field); Invitations as a toolbar button
-  (Calendar.app's inbox). The now-line red, as Calendar.app. No narrow layout.
+- **On the Mac:** Calendar.app's toolbar (FM2, 2027-01-01): the sidebar's button, Invitations (Calendar.app's inbox,
+  the tray symbol with the count) and New Event at the leading end, Day | Week | Month | Year in the centre, the search
+  field at the trailing end; the period's title large and bold at the top of the period, with ‹ Today › at the same
+  line's end, the window's title (the Window menu's) the period still but not drawn in the toolbar. The core's notice
+  over the period is a row of the window's bar; Search Events' "No Results" the system's empty state; the period and
+  the sidebar are the window's areas for Tab. Context menus show only what applies. The now-line red, as Calendar.app.
+  No narrow layout.
 - **Built on GNOME (2026-12-27), seeing the calendars:** the window opens by Ctrl+Alt+2, "Calendar" in the main menu's first
   section and Go To's "Go to Calendar", one window raised when asked for again ("Mail" and Ctrl+Alt+1 back). Every
   open account's calendars merged. The header (as "Header" above, reworked 2026-12-29): the period's title in the
@@ -2297,7 +2302,7 @@ dragging mail in.
   ("One list, everywhere") with the window's Edit…, Copy and Delete (`cera_core::one_list::event_menu`); each does what
   the popover's, Go To's or the key's does, and asks Proton nothing more.
 - **The event's pane** (the events plan's EV3a, maintainer, 2026-12-30: "the side pane replaces the form and Details…
-  entirely"; built on GNOME 2026-12-30; on the Mac the inspector, 10E): the event's card grown, at the window's end,
+  entirely"; built on GNOME 2026-12-30; on the Mac the event's popover holds it all, below): the event's card grown, at the window's end,
   360 wide, where every change to an event is made; there is no other form. **Where it is:** beside the grid while
   the window is wide (an `AdwOverlaySplitView`'s sidebar at the end), the left sidebar folding below 1360sp while it
   shows so the grid keeps its room; over the grid at 1000sp and below; under 600sp a bottom sheet in its place, the
@@ -2391,7 +2396,8 @@ dragging mail in.
   keeps are offered (`cera_calendar::zones::offered`); the zone data is local, so the picker asks Proton for nothing.
   The picker is a function of a row that holds a zone (`crate::zones::ZoneRow`) and gives the zone chosen to whatever
   asked, the event's pane's Time Zone page among them. On the Mac the picker is Go To's list on the same
-  rows, opened from the inspector's Time Zone link (built 2026-12-31, 10E3). Flatpak impact: none (the zone data is in the build, the clock the desktop's).
+  rows, each with the globe symbol, opened from the Time Zone row of the event popover's time box (built 2026-12-31,
+  10E3; the popover's, FM2). Flatpak impact: none (the zone data is in the build, the clock the desktop's).
 - **Repeating events** ask "Only This Event", "All Future Events", "All Events" (where Proton allows each), in a
   popover on the event, and **people are told with Undo**, never asked ("Telling people, with Undo").
 - **Join Meeting** on every event with a meeting link (Proton Meet, Zoom, Teams, Google Meet, Slack, Webex and the
@@ -2431,18 +2437,33 @@ dragging mail in.
   removed by Remove Meet Link.
 - **On GNOME:** the event's pane is an `AdwOverlaySplitView`'s end sidebar, its sub-pages an `AdwNavigationView`,
   under 600sp an `AdwDialog` bottom sheet; Ctrl+Alt+I; "Attendees" as GNOME Calendar names them on the card.
-- **On the Mac, decided:** an event's details open in a popover by the event, as Apple's Calendar does, with no side
-  panel, not on ⌥⌘I either; Cera Calendar on the Mac leans on Apple's Calendar, the modern way, with what Proton adds
-  (meetings and the rest) built into it (the maintainer, 2027-01-01, D-0040: "i generally want it to lean on mac
+- **On the Mac: the event's popover** (the maintainer, 2027-01-01, D-0040: "i generally want it to lean on mac
   calendar, but with the improvements and capabilities added in from it being proton (adding meetings etc) so so we
-  pick the apple calendar way, the moden way, not the old style panels"). As built, to change:
-- **On the Mac:** the pane is Calendar.app's inspector beside the grid (⌥⌘I, remembered per window); Calendar.app's
-  Get Info (⌘I: the inspector with an event open, else the sidebar's calendar's settings); "Invitees" as Calendar.app
-  names them. Its sub-pages are the Mac's own kinds (built 2026-12-31, 10E3): the time zone a link to Go To's zone
-  picker, Repeat a menu of the core's named choices with Custom… as a sheet, the people and reminders as rows with
-  remove buttons under Add People and Add Reminder; a held change shows on the card as it will be made, over the held
-  line. The toolbar's Invitations button (with the count) opens a popover of the core's rows, each answered there;
-  the new event's card's More… moves it into the inspector; the move keys draw a dashed ghost until they rest.
+  pick the apple calendar way, the moden way, not the old style panels"; built 2027-01-01, FM2,
+  docs/design/mac-revamp.md, "Cera Calendar"): an event's details open in a popover by the event, as Apple's Calendar
+  does, with no side panel and nothing on ⌥⌘I. **A click selects** an event (outlined in the accent, as "Grid" says),
+  and what acts on "the event" (Delete, the move keys, Copy, Duplicate, Join, the answers) acts on it; **a double
+  click, Return, ⌘E (Edit Event) or ⌘I (Get Info) opens its popover**, and so do Open in its menu, Go To's Open and a
+  find chosen in Search Events; a click on empty time or Escape lets the selection go. A right click selects it and
+  shows its menu (the event's one list above), only the items that apply. **What the popover holds**, as
+  Calendar.app's column of rounded boxes in the core's order: the title (the calendar's colour as a bar beside it and
+  the time); for a series with no one invited This Event | All Events above it; for an invitation the answers as one
+  segmented row, Reply with a Note under it; **the time**, the day in bold and the core's line under it, then the
+  reminders it has in words, or "Add Reminder, Repeat or Time Zone" where none of them is set and the event can
+  change; a click opens it into labelled rows, Starts and Ends (date pickers), Time Zone (Go To's zone picker), Repeat
+  (the core's named choices; Custom… opens in the popover in the event's place, with Cancel and Done) and Reminders
+  (each its time and kind and a remove button, Add Reminder, Use the Calendar's); the meeting's Join and the place;
+  the calendar as a pop-up with each calendar's dot; the invitees ("Invitees" as Calendar.app names them) with their
+  answers' marks, each name opening the person popover, a remove button where the person organises, Add Invitees
+  (contacts dropped there are invited); the notes. A change made offline or refused shows at the top, a held change
+  (Discard, Send Now) and the event's Delete (or Remove from Calendar), in words, at the foot. **It stays while
+  another app is in front** (so Contacts can be dropped on Add Invitees) and closes on a click elsewhere in the window,
+  Escape or another event opened; closing it sends what it held, the event staying selected. The series question
+  ("Only This Event", "All Future Events", "All Events") is an alert. The toolbar's Invitations (the tray symbol with
+  the count) opens a popover of the core's rows, each answered there, Open showing the event with its popover. "Up
+  next today" and the new event's card's More… went with the inspector (decided by the agent, 2027-01-01: the
+  popover shows one event, and Return on the card makes the event, whose popover then holds the rest). The move keys
+  draw a dashed ghost until they rest. Flatpak impact: none.
 - **Built on GNOME (2026-12-27):** a drag across empty time in Day or Week makes an event of the quarters it
   touches, its ghost in the default calendar's colour showing its time as it goes ("10:00 to 11:30"); across the
   all-day row or Month's days an all-day event; a double click on empty time an hour from the quarter clicked, in

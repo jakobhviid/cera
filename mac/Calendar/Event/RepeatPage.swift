@@ -1,13 +1,15 @@
 // Repeat's Custom… page in Cera Calendar (DESIGN.md, "The event's pane"): every how many days, weeks, months or years,
 // on which days of the week, on which day of the month, and when it ends, as the core holds the page
 // (CalendarRequest::Repeat, cera_core::calendar_repeat, GNOME's repeat page): each change goes to the core, which keeps it
-// to what the page allows and says the rule in words; Done gives the event that rule. Every word is the core's.
+// to what the page allows and says the rule in words; Done gives the event that rule, Cancel goes back to the event. It
+// shows in the event's popover, in the event's place (never a sheet over it: DESIGN.md, "The event's popover"). Every
+// word is the core's.
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
 import SwiftUI
 
-struct RepeatSheet: View {
+struct RepeatPageView: View {
     let page: RepeatPage
     let events: EventModel
 
@@ -19,7 +21,7 @@ struct RepeatSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(page.title).font(.headline)
+            Text(page.title).font(.headline).accessibilityAddTraits(.isHeader)
             HStack(spacing: 6) {
                 Text(page.every)
                 TextField("", value: Binding(get: { Int(page.chosen.interval) }, set: { typed in
@@ -31,7 +33,7 @@ struct RepeatSheet: View {
                 Stepper("", value: Binding(get: { Int(page.chosen.interval) }, set: { stepped in change { $0.interval = UInt32(stepped) } }),
                         in: 1...max(1, Int(page.intervalMax)))
                     .labelsHidden()
-                Picker("", selection: Binding(get: { page.chosen.frequency }, set: { chosen in change { $0.frequency = chosen } })) {
+                Picker(page.every, selection: Binding(get: { page.chosen.frequency }, set: { chosen in change { $0.frequency = chosen } })) {
                     ForEach(page.frequencies, id: \.value) { choice in Text(choice.words).tag(choice.value) }
                 }
                 .labelsHidden()
@@ -85,13 +87,13 @@ struct RepeatSheet: View {
             }
             Text(page.words).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
+                Button(page.cancel) { events.repeatBack() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(page.cancel) { events.repeatPage = nil }.keyboardShortcut(.cancelAction)
                 Button(page.done) { events.repeatDone() }.keyboardShortcut(.defaultAction)
             }
         }
-        .padding(18)
-        .frame(width: 400)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 #endif

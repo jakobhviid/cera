@@ -124,7 +124,7 @@ final class GoToModel {
         card?.openZones(text: "", purpose: SettingsZone.purpose(setting: setting, account: account), current: current)
     }
 
-    /// The inspector's time zone: Go To's zone picker for the event's `purpose` (`start`, `end`), its `current` zone
+    /// The event popover's time zone: Go To's zone picker for the event's `purpose` (`start`, `end`), its `current` zone
     /// first; the zone picked comes back as the act `zone`.
     func openZones(purpose: String, current: String?) {
         guard prepare(text: "") else { return }

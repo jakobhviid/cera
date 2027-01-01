@@ -361,7 +361,7 @@ struct GoToRowView: View {
         }
     }
 
-    /// The symbol for what the row is, by its id's kind (`place:`, `cmd:`, `set:`, `event:`, `act:`).
+    /// The symbol for what the row is, by its id's kind (`place:`, `cmd:`, `set:`, `event:`, `act:`, `zone:`).
     static func symbol(_ id: String) -> String {
         let kind = id.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
         switch kind {
@@ -371,6 +371,8 @@ struct GoToRowView: View {
         case "set": return "gearshape"
         case "search": return "text.magnifyingglass"
         case "act": return "arrow.right.circle"
+        // The time zone picker's cities.
+        case "zone": return "globe"
         // The search field's: a token's row, and a message on this computer or at Proton.
         case "token": return "line.3.horizontal.decrease.circle"
         case "message", "remote": return "envelope"

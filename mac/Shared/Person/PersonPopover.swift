@@ -1,5 +1,5 @@
 // The person popover on a name (DESIGN.md, "One person popover everywhere"; docs/design/mac.md, 3.5): a message's
-// sender and recipients in Mail, an event's organiser and attendees in Calendar's card and inspector. A click on the
+// sender and recipients in Mail, an event's organiser and invitees in Calendar's event popover. A click on the
 // name, or Return or Space with it focused (VoiceOver's action too), opens it: the person's card on top (the picture,
 // the name in full, the job and organisation, the address with the lock and Proton's badge where mail to it is end to
 // end encrypted, the account, the name given aside), then their actions, as GNOME's popover lists them. Its rows are

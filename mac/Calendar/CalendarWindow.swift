@@ -1,8 +1,9 @@
-// Cera Calendar's window (docs/design/mac.md, 3.3; DESIGN.md, "The Calendar window"): the sidebar with each account's
-// calendars and the mini month, the toolbar's Day | Week | Month | Year, ‹ Today › and the search field, and the period
-// the core lays out (View::CalendarPeriod) or Search Events' finds (View::CalendarSearch). Every word, every row and
-// every place is the core's (cera_core::calendar_window); this file draws them. An event's card, its inspector, the
-// new event's card and the foot line's Undo are mac/Calendar/Event/'s.
+// Cera Calendar's window (docs/design/mac.md, 3.3; DESIGN.md, "The Calendar window"; docs/design/mac-revamp.md, "Cera
+// Calendar"): the sidebar with each account's calendars and the mini month; the toolbar as Calendar.app's (the
+// sidebar's button and Invitations leading, New Event, Day | Week | Month | Year in the centre, search trailing); the
+// period's line (its title, ‹ Today ›) over the period the core lays out (View::CalendarPeriod) or Search Events' finds
+// (View::CalendarSearch). Every word, every row and every place is the core's (cera_core::calendar_window); this file
+// draws them. The event's popover, the new event's card and the foot line's Undo are mac/Calendar/Event/'s.
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
@@ -48,6 +49,8 @@ struct CalendarWindow: View {
             model.start()
             calendar.start()
             EventPasteboard.install()
+            EventMenu.install()
+            ZoomKey.install()
             calendar.take(model.place)
         }
         .onChange(of: model.place) { _, route in calendar.take(route) }
@@ -93,9 +96,14 @@ private struct CalendarSplit: View {
         } detail: {
             VStack(spacing: 0) {
                 if let note = calendar.note {
-                    Text(note.title).font(.callout).padding(6).frame(maxWidth: .infinity).background(.yellow.opacity(0.2))
+                    // The core's notice over the period, as a row of the window's bar (FM3's notice).
+                    ListNotice(kind: nil, words: note.title)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(.bar)
                         .accessibilityLabel(note.spoken)
                 }
+                PeriodLine(calendar: calendar)
                 if calendar.searching, !calendar.find.trimmingCharacters(in: .whitespaces).isEmpty {
                     SearchFinds(calendar: calendar)
                 } else {
@@ -106,17 +114,16 @@ private struct CalendarSplit: View {
                     }
                 }
             }
-            .inspector(isPresented: $events.inspectorShown) {
-                ScrollView {
-                    if events.newInInspector { NewEventCard(inInspector: true) } else { EventCardView(inspector: true) }
-                }
-                    .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
-                    .accessibilityLabel(CalendarWords.details)
-            }
+            // The period (or the finds) is the window's first area for Tab, the sidebar its second.
+            .area("period", order: 0)
         }
-        .sheet(item: $events.question) { question in SeriesQuestion(question: question, events: events) }
-        .sheet(isPresented: Binding(get: { events.repeatPage != nil }, set: { if !$0 { events.repeatPage = nil } })) {
-            if let page = events.repeatPage { RepeatSheet(page: page, events: events) }
+        // The core's question before a change to a series: an alert, its choices as its buttons, Cancel last.
+        .alert(events.question?.heading ?? "", isPresented: Binding(get: { events.question != nil }, set: { if !$0, let question = events.question { events.answer(question, with: nil) } }),
+               presenting: events.question) { question in
+            ForEach(Array(question.choices.enumerated()), id: \.offset) { _, choice in
+                Button(choice.title) { events.answer(question, with: choice) }
+            }
+            Button(CalendarWords.cancel, role: .cancel) { events.answer(question, with: nil) }
         }
         .sheet(item: Binding(get: { ShareModel.shared.sheet.map(ShareShown.init) }, set: { if $0 == nil { ShareModel.shared.close() } })) { shown in
             ShareSheetView(share: ShareModel.shared, sheet: shown.sheet)
@@ -133,10 +140,22 @@ private struct CalendarSplit: View {
         .sheet(item: Binding(get: { sheets.sheet == nil ? sheets.confirm : nil }, set: { sheets.confirm = $0 })) { confirming in
             CalendarConfirmView(sheets: sheets, confirming: confirming)
         }
+        // The window's title is the period (the Window menu reads it), drawn in the period's line, not the toolbar.
         .navigationTitle(calendar.head?.steps.first ?? "")
+        .toolbar(removing: .title)
         .searchable(text: $calendar.find, isPresented: $calendar.searching, placement: .toolbar,
                     prompt: Text(CalendarWords.searchPrompt))
         .toolbar {
+            // Leading, beside the sidebar's button: Invitations, then New Event (Calendar.app's order).
+            ToolbarItem(placement: .navigation) {
+                if let invitations = calendar.sidebar.first(where: { $0.kind == "invitations" }) { InvitationsButton(row: invitations) }
+            }
+            ToolbarItem(placement: .navigation) {
+                Button { events.newEvent() } label: { Image(systemName: "plus") }
+                    .help(CalendarWords.newEvent)
+                    .accessibilityLabel(CalendarWords.newEvent)
+                    .popover(isPresented: Binding(get: { events.newShown }, set: { if !$0 { events.dismissNew() } })) { NewEventCard() }
+            }
             ToolbarItem(placement: .principal) {
                 Picker("", selection: $calendar.view) {
                     ForEach([CalendarView.day, .week, .month, .year], id: \.self) { view in
@@ -152,16 +171,25 @@ private struct CalendarSplit: View {
                     calendar.view = views[index]
                 }
             }
-            ToolbarItem(placement: .navigation) {
-                Button { events.newEvent() } label: { Image(systemName: "plus") }
-                    .help(CalendarWords.newEvent)
-                    .accessibilityLabel(CalendarWords.newEvent)
-                    .popover(isPresented: Binding(get: { events.newShown && !events.newInInspector }, set: { if !$0, !events.newInInspector { events.dismissNew() } })) { NewEventCard() }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                if let invitations = calendar.sidebar.first(where: { $0.kind == "invitations" }) { InvitationsButton(row: invitations) }
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
+        }
+        .onExitCommand { if calendar.searching { calendar.closeSearch() } }
+    }
+}
+
+/// The period's line over the grid, as Calendar.app draws it: the core's title of the period, large and bold, at the
+/// leading end, and ‹ Today › at the trailing end.
+private struct PeriodLine: View {
+    let calendar: CalendarModel
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(calendar.head?.title ?? calendar.head?.steps.first ?? "")
+                .font(.title.weight(.bold))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityLabel(calendar.head?.spoken ?? "")
+            Spacer(minLength: 8)
+            ControlGroup {
                 Button { calendar.step(false) } label: { Image(systemName: "chevron.left") }
                     .help(CalendarWords.previous)
                     .accessibilityLabel(CalendarWords.previous)
@@ -173,8 +201,27 @@ private struct CalendarSplit: View {
                     .accessibilityLabel(CalendarWords.next)
                     .springLoaded { calendar.step(true) }
             }
+            .fixedSize()
         }
-        .onExitCommand { if calendar.searching { calendar.closeSearch() } }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+    }
+}
+
+/// Zoom In's ⌃⌘+ on a keyboard where + needs Shift (a US one, whose = key carries it): ⌃⌘= zooms in too, as GNOME takes
+/// Ctrl+equal beside Ctrl+plus (docs/shortcuts.md). A keyboard with + unshifted (a Danish one) gives + itself.
+@MainActor
+enum ZoomKey {
+    private static var monitor: Any?
+
+    static func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            guard held == [.command, .control], event.charactersIgnoringModifiers == "=" else { return event }
+            return MainActor.assumeIsolated { CalendarModel.shared.menuCommand("zoom-in") } ? nil : event
+        }
     }
 }
 
@@ -205,12 +252,22 @@ enum CalendarWords {
     static var tryAgain: String { word(11) }
     static var cancel: String { word(12) }
     static var newEvent: String { word(13) }
-    static var details: String { word(14) }
-    static var chooseEvent: String { word(15) }
-    static var more: String { word(16) }
+    static var starts: String { word(14) }
+    static var ends: String { word(15) }
 }
 
 // MARK: The sidebar
+
+/// A context menu's items as shown: those served, with no separator first, last or twice.
+func shownItems(_ items: [CalendarAct]) -> [CalendarAct] {
+    var shown: [CalendarAct] = []
+    for item in items where item.act == "separator" || item.served {
+        if item.act == "separator", shown.last.map({ $0.act == "separator" }) ?? true { continue }
+        shown.append(item)
+    }
+    if shown.last?.act == "separator" { shown.removeLast() }
+    return shown
+}
 
 private struct CalendarSidebar: View {
     @Bindable var calendar: CalendarModel
@@ -241,6 +298,7 @@ private struct CalendarSidebar: View {
                 }
             }
             .listStyle(.sidebar)
+            .area("sidebar", order: 1)
             if let mini = calendar.miniMonth {
                 Divider()
                 MiniMonth(calendar: calendar, mini: mini).padding(10)
@@ -293,23 +351,71 @@ private struct CalendarLine: View {
         .background {
             if targeted { RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: 2).padding(-2) }
         }
-        // An event dropped here moves to this calendar, ⌥ copies it (the core decides and words it).
-        .onDrop(of: [.ceraItems], delegate: CeraItemsDrop(onto: .calendar(calendar: line.calendar ?? ""), targeted: $targeted) { carried, modifier in
+        // An event dropped here moves to this calendar, ⌥ copies it (the core decides and words it); an `.ics` file is
+        // imported into it, Import… asking first.
+        .onDrop(of: [.ceraItems, .fileURL], delegate: CalendarRowDrop(items: CeraItemsDrop(onto: .calendar(calendar: line.calendar ?? ""), targeted: $targeted) { carried, modifier in
             if let target = line.calendar { EventModel.shared.dropped(carried, onto: target, modifier: modifier) }
-        })
+        }, calendar: line.calendar, targeted: $targeted))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(line.spoken)
         .accessibilityAddTraits(.isToggle)
         .accessibilityAction { calendar.toggle(line) }
+        // Only what applies: a context menu hides what the Event and File menus dim (Context menus).
         .contextMenu {
-            ForEach(Array(line.menu.enumerated()), id: \.offset) { _, item in
+            ForEach(Array(shownItems(line.menu).enumerated()), id: \.offset) { _, item in
                 if item.act == "separator" {
                     Divider()
                 } else {
-                    Button(item.title) { calendar.act(item.act, line) }.disabled(!item.served)
+                    Button(item.title) { calendar.act(item.act, line) }
                 }
             }
         }
+    }
+}
+
+/// A drop on a calendar's row: Cera's events as `CeraItemsDrop` takes them, else `.ics` files, imported into the calendar
+/// (what the core says of them shows while they hover).
+private struct CalendarRowDrop: DropDelegate {
+    let items: CeraItemsDrop
+    let calendar: String?
+    @Binding var targeted: Bool
+
+    private func carriesItems(_ info: DropInfo) -> Bool { info.hasItemsConforming(to: [.ceraItems]) }
+
+    func validateDrop(info: DropInfo) -> Bool { carriesItems(info) || (calendar != nil && info.hasItemsConforming(to: [.fileURL])) }
+
+    func dropEntered(info: DropInfo) {
+        if carriesItems(info) { return items.dropEntered(info: info) }
+        let files = info.itemProviders(for: [.fileURL])
+        let targeted = $targeted
+        Task { @MainActor in
+            let operation = CeraDrag.shared.files(await CeraDrag.fileNames(in: files), onto: .calendar)
+            targeted.wrappedValue = !operation.isEmpty
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        if carriesItems(info) { return items.dropUpdated(info: info) }
+        return DropProposal(operation: CeraDrag.shared.hint?.refused == false ? .copy : .forbidden)
+    }
+
+    func dropExited(info: DropInfo) {
+        if carriesItems(info) { return items.dropExited(info: info) }
+        targeted = false
+        CeraDrag.shared.left()
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        if carriesItems(info) { return items.performDrop(info: info) }
+        targeted = false
+        let refused = CeraDrag.shared.hint?.refused != false
+        CeraDrag.shared.left()
+        guard !refused, let calendar, let file = info.itemProviders(for: [.fileURL]).first else { return false }
+        _ = file.loadObject(ofClass: NSURL.self) { object, _ in
+            guard let url = (object as? NSURL) as URL? else { return }
+            Task { @MainActor in CalendarSheets.shared.importOpened(url, into: calendar) }
+        }
+        return true
     }
 }
 
@@ -360,8 +466,12 @@ private struct BookingLine: View {
         .accessibilityAction { if let copy { calendar.act(copy.act, line) } }
         .help(copy?.title ?? "")
         .contextMenu {
-            ForEach(Array(line.menu.enumerated()), id: \.offset) { _, item in
-                Button(item.title) { calendar.act(item.act, line) }.disabled(!item.served)
+            ForEach(Array(shownItems(line.menu).enumerated()), id: \.offset) { _, item in
+                if item.act == "separator" {
+                    Divider()
+                } else {
+                    Button(item.title) { calendar.act(item.act, line) }
+                }
             }
         }
     }
@@ -430,13 +540,7 @@ private struct SearchFinds: View {
     var body: some View {
         let rows = calendar.found
         if rows.count <= 1, let note = rows.first, note.kind == "note" {
-            VStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.largeTitle).foregroundStyle(.secondary)
-                Text(note.title).font(.title2)
-                if let detail = note.detail { Text(detail).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420) }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .combine)
+            EmptyState(title: note.title, symbol: "magnifyingglass", words: note.detail)
         } else {
             List {
                 ForEach(rows, id: \.key) { row in
@@ -446,6 +550,7 @@ private struct SearchFinds: View {
                         Text(row.title).font(.headline).foregroundStyle(row.states.contains("today") ? Color.red : Color.primary)
                             .accessibilityAddTraits(.isHeader)
                     case "event":
+                        // A find chosen: its day shown, the event selected with its popover open there.
                         Button { calendar.choose(found: row) } label: {
                             HStack(spacing: 8) {
                                 Circle().fill(calendarColour(row.colour)).frame(width: 8, height: 8)

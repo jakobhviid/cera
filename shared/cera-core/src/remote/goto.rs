@@ -57,6 +57,8 @@ pub(super) struct Event {
     calendar: String,
     link: Option<String>,
     user_id: String,
+    /// Where Open takes it: Cera Calendar's window on its day, its popover open (`Route::Event`).
+    route: Route,
     /// The organiser, shown only for an event the person was invited to (else it is the person), and the attendees,
     /// as `(name, address)`.
     organiser: Option<(String, String)>,
@@ -77,18 +79,22 @@ impl Event {
         self.organiser.iter().chain(&self.attendees).any(|(_, email)| email.eq_ignore_ascii_case(address))
     }
 
-    /// What its actions are decided over. Only Join Meeting is done on the Mac now (`mac_menus::go_to_serves`), so
-    /// the rest of the facts wait for the Calendar's window.
+    /// What its actions are decided over. Open and Join Meeting are done from Go To's level on the Mac
+    /// (`mac_menus::go_to_serves`, and Open here), so the rest of the facts wait for the Calendar's window.
     fn facts(&self) -> EventFacts {
         EventFacts { link: self.link.is_some(), ..EventFacts::default() }
     }
 
+    /// Its level: Open (the event in Cera Calendar, its popover open), Join Meeting where it has a link, its people.
     fn level(&self) -> List {
         let mut level = one_list::event_level(&self.title, &self.when, &self.calendar, self.facts(), self.people());
-        level.rows.retain(|row| crate::mac_menus::go_to_serves(&row.id));
+        level.rows.retain(|row| row.id == OPEN_EVENT || crate::mac_menus::go_to_serves(&row.id));
         level
     }
 }
+
+/// An event's Open, which Go To's event level does itself on every app's Go To: the Calendar window shows it.
+const OPEN_EVENT: &str = "act:open-event";
 
 /// What a level is about, for what Enter on its rows does.
 #[derive(Clone)]
@@ -805,6 +811,9 @@ impl Session {
                 };
             }
             About::Event(key) => {
+                if row.id == OPEN_EVENT {
+                    return self.event(key).map_or(Picked::Gone, |event| show(App::Calendar, event.route));
+                }
                 if row.id == "act:join" {
                     let link = self.event(key).and_then(|event| event.link);
                     return link.map_or(Picked::Gone, |link| Picked::Done(Some(GoToThen::Act { act: "open-link".to_owned(), value: link, said: None })));
@@ -1671,12 +1680,25 @@ async fn read_events(accounts: Vec<(Served, bool)>, data: Option<std::path::Path
             let when = &occurrence.occurrence.when;
             let laid = cera_calendar::view::event_of(when, &zone);
             let person = |person: &crate::invitations::Person| (person.name.clone().unwrap_or_default(), person.email.clone());
+            let (start, all_day) = match when {
+                cera_calendar::recurrence::When::Timed { start, .. } => (start.timestamp().as_second(), false),
+                cera_calendar::recurrence::When::AllDay { first, .. } => {
+                    (first.to_zoned(zone.clone()).map(|day| day.timestamp().as_second()).unwrap_or_default(), true)
+                }
+            };
             let event = Event {
                 title: found::title_words(&occurrence.summary),
                 when: found::when_words(when, &zone, &at, names),
                 calendar: found::calendar_words(&calendar.name, whose),
                 link: occurrence.link.clone(),
                 user_id: user_id.clone(),
+                route: Route::Event {
+                    account: user_id.clone(),
+                    calendar: occurrence.calendar_id.clone(),
+                    event: occurrence.event_id.clone(),
+                    start,
+                    all_day,
+                },
                 organiser: occurrence.organizer.as_ref().filter(|_| occurrence.invited.is_some()).map(person),
                 attendees: occurrence.attendees.iter().map(|attendee| person(&attendee.person)).collect(),
                 own: served.account.address.clone().into_iter().collect(),
@@ -1773,22 +1795,26 @@ mod tests {
         assert_eq!(place_rows(&rows, true)[0].id, "place:all:inbox");
     }
 
+    /// A found event's level opens it first (in Cera Calendar, its popover open), then Join Meeting and its people.
     #[test]
-    fn an_event_with_nothing_the_mac_does_yet_has_an_empty_level() {
+    fn an_event_found_opens_from_its_level() {
+        let route = Route::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 1_800_000_000, all_day: false };
         let event = Event {
             title: "Lunch".into(),
             when: "Fri 8 Jan, 12:30 to 13:30".into(),
             calendar: "Work".into(),
             link: None,
             user_id: "u1".into(),
+            route,
             organiser: None,
             attendees: Vec::new(),
             own: Vec::new(),
         };
-        assert!(event.level().rows.is_empty(), "left out of Go To");
+        let ids: Vec<String> = event.level().rows.into_iter().map(|row| row.id).collect();
+        assert_eq!(ids, [OPEN_EVENT]);
         let meeting = Event { link: Some("https://meet.example.org/a".into()), attendees: vec![("Anna".into(), "anna@example.org".into())], ..event };
         let titles: Vec<String> = meeting.level().rows.into_iter().map(|row| row.title).collect();
-        assert_eq!(titles, ["Join Meeting", "Anna"]);
+        assert_eq!(titles, ["Open", "Join Meeting", "Anna"]);
         assert_eq!(meeting.level().header, Some(("Lunch".to_owned(), "Fri 8 Jan, 12:30 to 13:30 · Work".to_owned())));
     }
 }

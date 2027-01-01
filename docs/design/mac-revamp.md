@@ -296,7 +296,8 @@ strip; Search Events' "No Results" its own drawing; a context menu dimmed what d
   Today › at the trailing end of the same line, as Calendar.app draws them; the window's title stays the period (the
   Window menu reads it) but is not drawn again in the toolbar.
 - **A click selects, a double click opens** (Calendar.app's; docs/design/mac.md, 3.3: "double click, Return, or
-  ⌘E"): a click on an event selects it, drawn lit in the accent as the selected event is now, and what acts on "the
+  ⌘E"): a click on an event selects it, ringed in the accent (DESIGN.md, "Grid": 2 points, a point outside its edge,
+  whatever its colour, so its words keep AA), and what acts on "the
   event" (Delete, the move keys, Copy, Duplicate, Join, the answers, Get Info) acts on it; a double click, Return, ⌘E
   (Edit Event) or ⌘I (Get Info) opens its popover. A click elsewhere lets the selection go.
 - **One popover, no inspector** (D-0040, the maintainer, 2027-01-01): the popover holds everything the inspector held,
@@ -327,7 +328,7 @@ strip; Search Events' "No Results" its own drawing; a context menu dimmed what d
   Go To's zone picker (so Contacts can be dropped on Add Invitees, MM), and closes on a click elsewhere in the window,
   Escape, or another event opened (Popovers: one at a time). What was typed is kept when it closes (the core's held
   change goes then, as the inspector's did when it left the event); nothing is thrown away but by Discard. Custom
-  Repeat opens **in the popover**, a page with Back and Done, never a sheet over it; the series question ("Only This
+  Repeat opens **in the popover**, a page with the core's Cancel and Done, never a sheet over it; the series question ("Only This
   Event", "All Future Events", "All Events") is an **alert**, the one thing the guidelines allow over a popover.
 - **Context menus hide** what does not apply, rather than dimming it (Context menus, 2023-12-05), on events, calendars
   and booking pages; the Event menu keeps every item and dims (The menu bar).

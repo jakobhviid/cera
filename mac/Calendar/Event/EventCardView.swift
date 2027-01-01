@@ -1,9 +1,10 @@
-// An event's card (the popover from its tile or bar) and its inspector (⌥⌘I), as the core makes them
-// (cera_core::calendar_pane, from cera_calendar::pane): its groups in their order, each line's words, which can be
-// changed and how, the answers and Reply with a Note, the meeting's Join, the time zone (Go To's zone picker), Repeat's
-// choices and Custom…, the people with their answers, added and removed, the reminders, the held bar of a change kept
-// until the card is left, the Delete icon in the header, and "Up next today" in Day with nothing chosen. A field is sent to the core when it is left or Return is
-// pressed; the core says what happened and gives the card again. This file draws; it decides nothing.
+// The event's popover (DESIGN.md, "The event's popover"; D-0040), as the core makes it (cera_core::calendar_pane, from
+// cera_calendar::pane): Calendar.app's column of rounded boxes in the core's order, each a part of the event: the
+// title, the answers and Reply with a Note, the time (opening into starts, ends, time zone, Repeat and reminders), the
+// meeting's Join and the place, the calendar, the invitees added and removed, the notes; a change made offline at the
+// top, a change kept until the popover closes and the event's Delete at the foot. Repeat's Custom… opens in the
+// popover in the event's place. A field is sent to the core when it is left or Return is pressed; the core says what
+// happened and gives the popover again. This file draws; it decides nothing.
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
@@ -11,89 +12,257 @@ import SwiftUI
 
 struct EventCardView: View {
     @Bindable var events = EventModel.shared
-    /// The inspector's, which shows every group; the card shows those the core marks for it.
-    let inspector: Bool
 
     var body: some View {
-        if let pane = events.pane {
-            VStack(alignment: .leading, spacing: 10) {
-                if inspector, let heading = events.upNextHeading {
-                    Text(heading).font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
-                }
-                header(pane)
-                if inspector, !pane.scope.isEmpty {
-                    Picker(pane.scopeSaid, selection: Binding(get: { events.scope ?? "" }, set: { events.scope = $0 })) {
-                        ForEach(pane.scope, id: \.act) { choice in Text(choice.title).tag(choice.act) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                if let why = pane.whyNot {
-                    Text(why).font(.caption).foregroundStyle(.secondary)
-                }
-                if let mark = pane.mark { MarkLine(mark: mark, events: events) }
-                if let booked = pane.booked {
-                    Label(booked, systemImage: "person.crop.circle.badge.plus").font(.caption).foregroundStyle(.secondary)
-                        .accessibilityLabel(booked)
-                }
-                ForEach(pane.groups.filter { inspector || $0.card }, id: \.group) { group in
-                    if group.group != "title" { GroupLine(group: group, events: events) }
-                }
-                if let held = pane.held { HeldLine(held: held, events: events) }
+        Group {
+            if let page = events.repeatPage {
+                RepeatPageView(page: page, events: events)
+            } else if let pane = events.pane {
+                EventBoxes(pane: pane, events: events)
+            } else {
+                ProgressView().controlSize(.small).padding(20).frame(maxWidth: .infinity)
             }
-            .padding(14)
-            .frame(width: inspector ? nil : 320, alignment: .leading)
-            .frame(maxWidth: inspector ? .infinity : nil, alignment: .leading)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(pane.spoken)
-            // An event's card being open holds a restart for an update until it is left; the inspector, a panel kept
-            // open beside the grid, does not (ToCore::Editing).
-            .editingHoldsRestart(!inspector)
-        } else if inspector, events.paneKey == nil {
-            // Nothing chosen: the inspector says so in the core's words, never a spinner; in Day on today, the event
-            // up next, else "Nothing more today".
-            let calendar = CalendarModel.shared
-            Text(events.emptyWords ?? CalendarWords.chooseEvent)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(20)
-                .task(id: "\(calendar.view == .day) \(calendar.date)") {
-                    events.lookUpNext(on: calendar.view == .day ? calendar.date : nil)
-                }
-        } else {
-            ProgressView().controlSize(.small).padding(20)
+        }
+        .frame(width: 340)
+        // The popover being open holds a restart for an update until it closes (ToCore::Editing).
+        .editingHoldsRestart()
+    }
+}
+
+/// The popover's boxes: the core's groups in their order, the time's and the meeting's parts each drawn as one box.
+private struct EventBoxes: View {
+    let pane: EventPane
+    let events: EventModel
+
+    /// The parts of the time box, and of the meeting's.
+    private static let time: Set<String> = ["when", "zone", "repeat", "reminders"]
+    private static let meeting: Set<String> = ["meeting", "place"]
+
+    private enum Part: Identifiable {
+        case title(PaneGroup)
+        case time([PaneGroup])
+        case meeting([PaneGroup])
+        case one(PaneGroup)
+
+        var id: String {
+            switch self {
+            case .title: "title"
+            case .time: "time"
+            case .meeting: "meeting"
+            case .one(let group): group.group
+            }
         }
     }
 
-    @ViewBuilder
-    private func header(_ pane: EventPane) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Circle().fill(calendarColour(pane.colour)).frame(width: 10, height: 10)
-            if let title = pane.groups.first(where: { $0.group == "title" }), !title.edit.isEmpty {
-                FieldLine(value: title.value, prompt: title.text, font: .headline) { events.edit(.title(text: $0)) }
+    private var parts: [Part] {
+        var parts: [Part] = []
+        var time: [PaneGroup] = [], meeting: [PaneGroup] = []
+        for group in pane.groups {
+            if group.group == "title" {
+                parts.append(.title(group))
+            } else if Self.time.contains(group.group) {
+                if time.isEmpty { parts.append(.time([])) }
+                time.append(group)
+            } else if Self.meeting.contains(group.group) {
+                if meeting.isEmpty { parts.append(.meeting([])) }
+                meeting.append(group)
             } else {
-                Text(pane.title).font(.headline).textSelection(.enabled)
+                parts.append(.one(group))
             }
-            Spacer(minLength: 4)
+        }
+        return parts.map { part in
+            switch part {
+            case .time: .time(time)
+            case .meeting: .meeting(meeting)
+            default: part
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let mark = pane.mark { MarkLine(mark: mark, events: events) }
+            if !pane.scope.isEmpty {
+                // Which events of the series a change is for, where Calendar.app keeps its Event | Reminder switch.
+                Picker(pane.scopeSaid, selection: Binding(get: { events.scope ?? "" }, set: { events.scope = $0 })) {
+                    ForEach(pane.scope, id: \.act) { choice in Text(choice.title).tag(choice.act) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel(pane.scopeSaid)
+                .frame(maxWidth: .infinity)
+            }
+            if !pane.groups.contains(where: { $0.group == "title" }) {
+                EventBox(colour: pane.colour) { Text(pane.title).font(.title3.weight(.semibold)).textSelection(.enabled) }
+            }
+            ForEach(parts) { part in
+                switch part {
+                case .title(let group):
+                    EventBox(colour: pane.colour) {
+                        if !group.edit.isEmpty {
+                            FieldLine(value: group.value, prompt: group.text, font: .title3.weight(.semibold)) { events.edit(.title(text: $0)) }
+                        } else {
+                            Text(pane.title).font(.title3.weight(.semibold)).textSelection(.enabled)
+                        }
+                    }
+                case .time(let groups):
+                    TimeBox(groups: groups, lines: pane.timeLines, colour: pane.colour, events: events)
+                case .meeting(let groups):
+                    EventBox {
+                        ForEach(Array(groups.enumerated()), id: \.element.group) { at, group in
+                            if at > 0 { Divider() }
+                            GroupLine(group: group, events: events)
+                        }
+                    }
+                case .one(let group):
+                    EventBox { GroupLine(group: group, events: events) }
+                }
+            }
+            if let why = pane.whyNot {
+                Text(why).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let booked = pane.booked {
+                Label(booked, systemImage: "person.crop.circle.badge.plus").font(.caption).foregroundStyle(.secondary)
+                    .accessibilityLabel(booked)
+            }
+            if let held = pane.held { HeldLine(held: held, events: events) }
             if let delete = pane.delete {
-                Button { events.act(delete.act) } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless)
-                    .help(delete.title)
+                // The event's Delete (or Remove from Calendar) at the foot's leading end, in words, as Calendar.app's.
+                Button(delete.title, role: .destructive) { events.act(delete.act) }
+                    .controlSize(.small)
                     .accessibilityLabel(delete.title)
             }
-            Menu {
-                ForEach(Array(pane.menu.enumerated()), id: \.offset) { at, group in
-                    if at > 0 { Divider() }
-                    ForEach(group, id: \.act) { item in
-                        Button(item.title) { events.act(item.act) }.disabled(!item.served)
+        }
+        .padding(12)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(pane.spoken)
+    }
+}
+
+/// One of the popover's rounded boxes, with the calendar's colour as a bar along its leading edge where given.
+private struct EventBox<Content: View>: View {
+    var colour: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if let colour {
+                RoundedRectangle(cornerRadius: 2).fill(calendarColour(colour)).frame(width: 4).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 6) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The time box: the day in bold and the core's line under it, then what is set or can be added; where any of it can
+/// change, a click opens it into labelled rows: starts, ends, time zone, Repeat, reminders.
+private struct TimeBox: View {
+    let groups: [PaneGroup]
+    let lines: [String]
+    let colour: String?
+    @Bindable var events: EventModel
+
+    private func group(_ name: String) -> PaneGroup? { groups.first { $0.group == name } }
+    private var changes: Bool { groups.contains { !$0.edit.isEmpty } }
+
+    var body: some View {
+        EventBox(colour: colour) {
+            if events.timeOpen, changes {
+                rows
+            } else {
+                closed
+            }
+        }
+    }
+
+    private var closed: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let when = group("when") {
+                Text(when.text).font(.callout.weight(.semibold))
+                if let under = when.under, !under.isEmpty { Text(under).font(.callout) }
+            }
+            ForEach(lines, id: \.self) { line in
+                Text(line).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { if changes { events.timeOpen = true } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(changes ? .isButton : [])
+        .accessibilityAction { if changes { events.timeOpen = true } }
+    }
+
+    private var rows: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 6) {
+            if let when = group("when") {
+                if when.edit == "when" {
+                    GridRow {
+                        label(CalendarWords.starts)
+                        WhenPicker(group: when, side: \.start, events: events)
+                    }
+                    GridRow {
+                        label(CalendarWords.ends)
+                        WhenPicker(group: when, side: \.end, events: events)
+                    }
+                } else {
+                    GridRow {
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                        VStack(alignment: .leading) {
+                            Text(when.text).font(.callout.weight(.semibold))
+                            if let under = when.under { Text(under).font(.callout) }
+                        }
                     }
                 }
-            } label: {
-                Image(systemName: "ellipsis.circle")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            ForEach(groups.filter { $0.group != "when" && !$0.edit.isEmpty }, id: \.group) { group in
+                GridRow(alignment: .firstTextBaseline) {
+                    label(group.heading)
+                    VStack(alignment: .leading, spacing: 3) { GroupLine(group: group, events: events, headed: false) }
+                }
+            }
         }
+    }
+
+    private func label(_ words: String) -> some View {
+        Text(words).font(.callout).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+    }
+}
+
+/// The start or the end of an event that can change, as a date picker (the date alone for all day).
+private struct WhenPicker: View {
+    let group: PaneGroup
+    let side: KeyPath<PaneGroup, String>
+    let events: EventModel
+
+    var body: some View {
+        DatePicker("", selection: binding, displayedComponents: group.allDay ? [.date] : [.date, .hourAndMinute])
+            .labelsHidden()
+            .accessibilityLabel(side == \PaneGroup.start ? CalendarWords.starts : CalendarWords.ends)
+    }
+
+    private var binding: Binding<Date> {
+        Binding(
+            get: { EventTimes.date(group[keyPath: side], allDay: group.allDay) ?? Date() },
+            set: { chosen in
+                var start = group.start, end = group.end
+                let text = EventTimes.text(chosen, allDay: group.allDay)
+                if side == \PaneGroup.start {
+                    // The start moved: the end keeps the event's length, as a drag does.
+                    if let was = EventTimes.date(start, allDay: group.allDay), let ended = EventTimes.date(end, allDay: group.allDay) {
+                        end = EventTimes.text(chosen.addingTimeInterval(ended.timeIntervalSince(was)), allDay: group.allDay)
+                    }
+                    start = text
+                } else {
+                    end = text
+                }
+                events.edit(.when(allDay: group.allDay, start: start, end: end))
+            })
     }
 }
 
@@ -124,14 +293,16 @@ private struct FieldLine: View {
     }
 }
 
-/// One of the card's groups: its heading, its words and what can be done there, as the core says.
+/// One of the popover's groups: its heading, its words and what can be done there, as the core says.
 private struct GroupLine: View {
     let group: PaneGroup
     let events: EventModel
+    /// Its heading over it (the time box's rows put it beside, as a label).
+    var headed = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if !group.heading.isEmpty {
+            if headed, !group.heading.isEmpty {
                 Text(group.heading).font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
             }
             content
@@ -154,16 +325,13 @@ private struct GroupLine: View {
         switch (group.group, group.edit) {
         case (_, "answer"):
             Text(group.text).font(.callout)
-            HStack(spacing: 6) {
-                ForEach(group.choices, id: \.act) { choice in
-                    Button(choice.title) { events.act(choice.act) }
-                        .buttonStyle(.bordered)
-                        .tint(choice.on ? .accentColor : nil)
-                        .accessibilityAddTraits(choice.on ? .isSelected : [])
-                }
+            // Accept, Maybe and Decline as one segmented row, the answer given chosen.
+            Picker(group.text, selection: Binding(get: { group.choices.first(where: \.on)?.act ?? "" }, set: { events.act($0) })) {
+                ForEach(group.choices, id: \.act) { choice in Text(choice.title).tag(choice.act) }
             }
-        case (_, "when"):
-            WhenLine(group: group, events: events)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel(group.spoken.isEmpty ? group.text : group.spoken)
         case ("place", "text"):
             FieldLine(value: group.value, prompt: group.value.isEmpty ? group.text : "") { events.edit(.place(text: $0)) }
         case (_, "notes"):
@@ -177,6 +345,7 @@ private struct GroupLine: View {
                 }
             }
             .labelsHidden()
+            .fixedSize()
             .accessibilityLabel(group.spoken)
         case ("meeting", _):
             HStack {
@@ -221,44 +390,6 @@ private struct GroupLine: View {
                     .accessibilityLabel(group.spoken.isEmpty ? group.text : group.spoken)
             }
         }
-    }
-}
-
-/// The time an event takes: its words, and pickers for the start and end where it can change (all day as days).
-private struct WhenLine: View {
-    let group: PaneGroup
-    let events: EventModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(group.text).font(.callout)
-            HStack(spacing: 6) {
-                DatePicker("", selection: binding(\.start), displayedComponents: group.allDay ? [.date] : [.date, .hourAndMinute])
-                    .labelsHidden()
-                Text("–").foregroundStyle(.secondary)
-                DatePicker("", selection: binding(\.end), displayedComponents: group.allDay ? [.date] : [.date, .hourAndMinute])
-                    .labelsHidden()
-            }
-        }
-    }
-
-    private func binding(_ side: KeyPath<PaneGroup, String>) -> Binding<Date> {
-        Binding(
-            get: { EventTimes.date(group[keyPath: side], allDay: group.allDay) ?? Date() },
-            set: { chosen in
-                var start = group.start, end = group.end
-                let text = EventTimes.text(chosen, allDay: group.allDay)
-                if side == \PaneGroup.start {
-                    // The start moved: the end keeps the event's length, as a drag does.
-                    if let was = EventTimes.date(start, allDay: group.allDay), let ended = EventTimes.date(end, allDay: group.allDay) {
-                        end = EventTimes.text(chosen.addingTimeInterval(ended.timeIntervalSince(was)), allDay: group.allDay)
-                    }
-                    start = text
-                } else {
-                    end = text
-                }
-                events.edit(.when(allDay: group.allDay, start: start, end: end))
-            })
     }
 }
 
@@ -410,7 +541,7 @@ private struct NoteLine: View {
     }
 }
 
-/// A change kept until the card is left (an event that repeats or tells people): what it is, who will be told, and its
+/// A change kept until the popover closes (an event that repeats or tells people): what it is, who will be told, and its
 /// two buttons.
 private struct HeldLine: View {
     let held: HeldBar
@@ -453,28 +584,6 @@ private struct MarkLine: View {
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 6).fill((mark.kind == "refused" ? Color.orange : Color.secondary).opacity(0.1)))
         .accessibilityElement(children: .contain)
-    }
-}
-
-/// The core's question before a change to a series: which events, or Cancel, its choices one under another as a
-/// macOS alert with three buttons has them.
-struct SeriesQuestion: View {
-    let question: EventModel.Question
-    let events: EventModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(question.heading).font(.headline).fixedSize(horizontal: false, vertical: true)
-            ForEach(Array(question.choices.enumerated()), id: \.offset) { at, choice in
-                let button = Button { events.answer(question, with: choice) } label: { Text(choice.title).frame(maxWidth: .infinity) }
-                if at == 0 { button.keyboardShortcut(.defaultAction) } else { button }
-            }
-            Button(role: .cancel) { events.answer(question, with: nil) } label: { Text(CalendarWords.cancel).frame(maxWidth: .infinity) }
-                .keyboardShortcut(.cancelAction)
-        }
-        .controlSize(.large)
-        .padding(18)
-        .frame(width: 300)
     }
 }
 

@@ -15,7 +15,7 @@ struct InvitationsButton: View {
 
     var body: some View {
         Button { events.invitationsShown.toggle() } label: {
-            Image(systemName: row.count > 0 ? "envelope.badge" : "envelope")
+            Image(systemName: row.count > 0 ? "tray.full" : "tray")
                 .overlay(alignment: .topTrailing) {
                     if row.count > 0 {
                         Text("\(row.count)").font(.caption2.monospacedDigit().weight(.semibold))

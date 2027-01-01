@@ -1,5 +1,5 @@
 // Making and changing events in Cera Calendar (docs/design/mac.md, 3.3; DESIGN.md, "Making and changing events",
-// "Telling people, with Undo"): the card and the inspector of the event open, the new event's card, a drag's move,
+// "Telling people, with Undo"): the event selected and its popover, the new event's card, a drag's move,
 // resize and copy, the series question, the answers, Delete, Duplicate, Join and Undo. Each goes to the core as a
 // CalendarRequest (remote::calendar_edit), which reads and changes the event as GNOME's window does and gives back the
 // card, the words to say and whether Undo has something; this model keeps what the core last said and sends what the
@@ -15,24 +15,12 @@ import SwiftUI
 final class EventModel {
     static let shared = EventModel()
 
-    /// The card or inspector of the event open, as the core last said it.
+    /// The event selected, as the core last said it: what its popover shows, and what the Event menu's commands act
+    /// on while no popover is open.
     private(set) var pane: EventPane?
-    /// The occurrence the card is open on (`account/calendar/event/minute`), or the row that opened it.
+    /// The event selected (a period row's key, or the occurrence's `account/calendar/event/minute`): a click selects,
+    /// a double click, Return, ⌘E or ⌘I opens its popover (DESIGN.md, "The event's popover").
     private(set) var paneKey: String?
-    /// The inspector beside the grid (⌥⌘I), on the event open, else the last one opened; hidden, the event is left
-    /// unless its card is open.
-    var inspectorShown = false {
-        didSet {
-            guard inspectorShown != oldValue else { return }
-            if inspectorShown, paneKey == nil, !newInInspector, let lastKey { open(lastKey) }
-            // The inspector takes the card's place.
-            if inspectorShown { CardPopover.close() }
-            if !inspectorShown, newInInspector { dismissNew() }
-            if !inspectorShown, !CardPopover.isShown { leave() }
-        }
-    }
-    /// The event last opened, which the inspector shows when it opens with none open.
-    private var lastKey: String?
     /// The core's question before a change (which events of a series): its heading, its choices, and the request
     /// that asks again with the one chosen.
     var question: Question?
@@ -48,8 +36,6 @@ final class EventModel {
     }
     /// The new event's card is open, over the time chosen (`newTimes`) or from the toolbar.
     var newShown = false
-    /// The new event's card moved into the inspector by its More…, as GNOME's card moves into the pane.
-    private(set) var newInInspector = false
     private var newTimes = Times(allDay: false, start: "", end: "")
     /// What the new event's card began from besides the sentence (New Event With…, New Event from Message…), as the
     /// core gave it: sent back with each reading of the card and with Add.
@@ -61,12 +47,10 @@ final class EventModel {
     var invitationsShown = false
     /// Reply with a Note's count and whether its Send may go, for the note typed now.
     private(set) var noteState: NoteState?
-    /// Repeat's Custom… page while its sheet shows.
+    /// Repeat's Custom… page while the popover shows it in place of the event.
     var repeatPage: RepeatPage?
-    /// The inspector with nothing chosen: the core's words for it ("Choose an event", "Nothing more today").
-    private(set) var emptyWords: String?
-    /// The event "Up next today" is, and the heading over it while the inspector shows it.
-    private(set) var upNext: (key: String, heading: String)?
+    /// The popover's time box opened into its rows (starts, ends, time zone, repeat, reminders).
+    var timeOpen = false
     /// The empty time the keyboard chose in the grid, as the core keeps it.
     private(set) var slot: ChosenTime?
     /// Where the move keys have taken an event before the core makes the change.
@@ -130,7 +114,6 @@ final class EventModel {
                 // The event is no longer shown (deleted, moved to another time): its card closes, nothing said.
                 pane = nil
                 paneKey = nil
-                lastKey = nil
                 CardPopover.close()
                 return
             }
@@ -145,8 +128,6 @@ final class EventModel {
             if let kind = Kind(rawValue: app) { ClientModel.shared.show(kind, route: route) }
         case .repeat(let page):
             repeatPage = page
-        case .words(let words):
-            emptyWords = words
         case .slot(let chosen):
             slot = chosen
         case .nothing, .sheet, .confirm, .job, .file, .share, .copied:
@@ -195,19 +176,21 @@ final class EventModel {
         refreshPane()
     }
 
-    // MARK: The card and the inspector
+    // MARK: The event selected and its popover
 
-    /// The card of the event `key` (a period row's key or the occurrence's), read from the store.
-    func open(_ key: String) {
-        if newInInspector { dismissNew() }
+    /// The event `key` (a period row's key or the occurrence's) selected, its popover's words read from the store;
+    /// `then` has them once the core answers (the event's context menu waits for them).
+    func open(_ key: String, then: ((EventPane) -> Void)? = nil) {
         // An event chosen: the empty time chosen before is no longer what the keys act on.
         slot = nil
-        if let paneKey, paneKey != key { leave() }
-        if paneKey != key { scopeChosen = nil }
+        if let paneKey, paneKey != key { leave(); CardPopover.close() }
+        if paneKey != key { scopeChosen = nil; timeOpen = false; repeatPage = nil }
         paneKey = key
-        lastKey = key
+        CalendarModel.shared.opened = key
         if pane.map({ CalendarModel.shared.eventKey(key) != $0.key }) ?? false { pane = nil }
-        ask(.pane(key: key))
+        ask(.pane(key: key)) { answer in
+            if case .pane(let shown) = answer { then?(shown) }
+        }
     }
 
     /// The period laid out again: a card whose event it no longer holds (deleted, its Undo's wait begun, moved by a
@@ -218,7 +201,6 @@ final class EventModel {
         if !rows.contains(where: { $0.kind == "event" && model.eventKey($0.key) == shown }) {
             pane = nil
             paneKey = nil
-            lastKey = nil
             CardPopover.close()
         }
     }
@@ -228,17 +210,39 @@ final class EventModel {
         ask(.pane(key: paneKey))
     }
 
-    /// The card or inspector left: what it kept of an event that repeats or has people goes as one change.
+    /// The popover closed or the event let go: what it kept of an event that repeats or has people goes as one change,
+    /// the event staying selected.
     func leave(_ which: String? = nil) {
         guard let key = paneKey, which == nil || which == key else { return }
+        repeatPage = nil
         ask(.leave(key: key, scope: scopeChosen)) { [weak self] _ in
-            // The inspector stays on the event; the card alone lets it go.
-            if self?.inspectorShown == true { self?.refreshPane() }
+            if self?.paneKey == key { self?.refreshPane() }
         }
-        guard !inspectorShown else { return }
+    }
+
+    /// The selection let go (a click on empty time, Escape): what it kept goes first.
+    func deselect() {
+        guard paneKey != nil else { return }
+        CardPopover.close()
+        leave()
         paneKey = nil
         pane = nil
         scopeChosen = nil
+        timeOpen = false
+        CalendarModel.shared.opened = nil
+    }
+
+    /// The row `key` is the event selected (the same occurrence, wherever the period draws it).
+    func isSelected(_ key: String) -> Bool {
+        guard let paneKey else { return false }
+        let calendar = CalendarModel.shared
+        return key == paneKey || calendar.eventKey(key) == calendar.eventKey(paneKey)
+    }
+
+    /// The popover of the event selected, from wherever the period shows it (Return, ⌘E, ⌘I, a double click).
+    func showPopover() {
+        guard let paneKey else { return }
+        CardPopover.show(key: paneKey)
     }
 
     /// The card closed with its kept changes let go.
@@ -253,13 +257,13 @@ final class EventModel {
         ask(.dismiss(key: key))
     }
 
-    /// A field of the card changed, in the inspector for the events of a series its first control says.
+    /// A field of the popover changed, for the events of a series its first control says.
     func edit(_ edit: EventEdit) {
         guard let key = paneKey else { return }
         ask(.edit(key: key, edit: edit, scope: scope))
     }
 
-    /// The inspector's first control, which events of a series its changes are for: the person's choice, else the
+    /// The popover's first control, which events of a series its changes are for: the person's choice, else the
     /// core's.
     var scope: String? {
         get { scopeChosen ?? pane?.scope.first(where: \.on)?.act }
@@ -282,7 +286,7 @@ final class EventModel {
         case "remove", "remove-cancelled": close(); ask(.remove(key: key))
         case "duplicate": close(); ask(.duplicate(key: key))
         case "copy": ask(.copy(key: key))
-        case "edit", "open-event": inspectorShown = true
+        case "edit", "open-event": showPopover()
         case "show-invitation", "show-message", "email-attendees": ask(.mail(key: key, act: act))
         case "join": join()
         default: ClientModel.shared.note("an event act this build does not do yet: \(act)")
@@ -295,7 +299,7 @@ final class EventModel {
         ClientModel.shared.openLink(link)
     }
 
-    // MARK: The inspector's other pages
+    // MARK: The popover's other pages
 
     /// Reply with a Note's field typed: its count and whether Send may go with the answer chosen.
     func noteTyped(_ note: String, answer: String?) {
@@ -326,6 +330,11 @@ final class EventModel {
         ask(.repeat(key: key, chosen: chosen))
     }
 
+    /// The Custom… page's Back: the popover's event again, nothing changed.
+    func repeatBack() {
+        repeatPage = nil
+    }
+
     /// The Custom… page's Done: its rule for the event.
     func repeatDone() {
         guard let chosen = repeatPage?.chosen else { return }
@@ -346,26 +355,6 @@ final class EventModel {
         edit(parts[0] == "end" ? .zone(start: "", end: parts[1]) : .zone(start: parts[1], end: ""))
     }
 
-    /// The inspector with nothing chosen on `date` in Day: the event up next today, else the core's words.
-    func lookUpNext(on date: String?) {
-        guard paneKey == nil else { return }
-        guard let date else {
-            emptyWords = nil
-            return
-        }
-        ask(.upNext(date: date)) { [weak self] answer in
-            guard let self, case .pane(let shown) = answer, let heading = shown.upNext else { return }
-            self.upNext = (shown.key, heading)
-            self.open(shown.key)
-        }
-    }
-
-    /// The heading over the event in the inspector, where it is the one up next.
-    var upNextHeading: String? {
-        guard let upNext, let shown = pane?.key, shown == upNext.key else { return nil }
-        return upNext.heading
-    }
-
     // MARK: The keyboard's empty time
 
     /// An arrow (`up`, `down`, `left`, `right`, with Shift `shorter`, `longer`) over the grid with no event open: the
@@ -375,8 +364,10 @@ final class EventModel {
         ask(.slot(view: calendar.view, date: calendar.date, chosen: slot, at: nil, by: by))
     }
 
-    /// A click on empty time (`YYYY-MM-DDTHH:MM`, or a day in Month and the all-day row): it is chosen.
+    /// A click on empty time (`YYYY-MM-DDTHH:MM`, or a day in Month and the all-day row): it is chosen, and the event
+    /// selected is let go.
     func slotClicked(_ at: String) {
+        deselect()
         let calendar = CalendarModel.shared
         ask(.slot(view: calendar.view, date: calendar.date, chosen: nil, at: at, by: "click"))
     }
@@ -446,9 +437,9 @@ final class EventModel {
         case "accept", "maybe", "decline": answerInvitation(key, answer: act)
         case "show-invitation", "show-message", "email-attendees": ask(.mail(key: key, act: act))
         case "open-event":
+            // The day shown, and the event's popover once the period lays it out.
             if let row = invitations?.rows.first(where: { $0.key == key }) { CalendarModel.shared.show(day: row.date, in: nil) }
-            open(key)
-            inspectorShown = true
+            CalendarModel.shared.openWhenShown(key)
         default: ClientModel.shared.note("an invitation act this build does not do yet: \(act)")
         }
     }
@@ -458,7 +449,7 @@ final class EventModel {
         self.ghost = ghost
     }
 
-    /// The card's popover closes (Delete, Duplicate and Remove close it first, as GNOME's card does).
+    /// The popover closes (Delete, Duplicate and Remove close it first, as GNOME's card does).
     private func close() {
         CardPopover.close()
     }
@@ -501,6 +492,8 @@ final class EventModel {
     func pasteEvent() {
         let calendar = CalendarModel.shared
         let at = slot.map { $0.start.count == 10 ? $0.start + "T00:00" : $0.start }
+        // The empty time is taken by the event pasted there: no longer drawn as chosen.
+        slot = nil
         ask(.paste(view: calendar.view, date: calendar.date, slot: at))
     }
 
@@ -542,7 +535,6 @@ final class EventModel {
         let request = CalendarRequest.make(
             text: newText, allDay: newTimes.allDay, start: newTimes.start, end: newTimes.end, seed: newSeed)
         newShown = false
-        newInInspector = false
         newCard = nil
         NewEventPopover.close()
         ask(request)
@@ -551,16 +543,8 @@ final class EventModel {
     /// Escape or a click elsewhere: nothing is made.
     func dismissNew() {
         newShown = false
-        newInInspector = false
         newCard = nil
         NewEventPopover.close()
-    }
-
-    /// The card's More…: the new event's card, as typed, in the inspector beside the grid.
-    func moreNew() {
-        newInInspector = true
-        NewEventPopover.close()
-        inspectorShown = true
     }
 
     // MARK: Undo and the menus
@@ -574,8 +558,7 @@ final class EventModel {
         switch name {
         case "new-event": newEvent()
         case "undo": undo()
-        case "pane": inspectorShown.toggle()
-        case "edit-event": if paneKey != nil { inspectorShown = true }
+        case "edit-event": showPopover()
         case "duplicate-event": act("duplicate")
         case "join-meeting": join()
         case "delete-event": if let delete = pane?.delete { act(delete.act) }
@@ -587,8 +570,8 @@ final class EventModel {
         case "decline-invitation": act("decline")
         case "show-invitation": act("show-invitation")
         case "get-info":
-            // ⌘I: the event open's inspector, else the calendar chosen's Calendar Settings.
-            if paneKey != nil { inspectorShown = true } else { CalendarSheets.shared.open("calendar-settings") }
+            // ⌘I: the event selected's popover, else the calendar chosen's Calendar Settings.
+            if paneKey != nil { showPopover() } else { CalendarSheets.shared.open("calendar-settings") }
         default: return false
         }
         return true
@@ -599,7 +582,7 @@ final class EventModel {
         pane?.menu.contains { $0.contains { $0.act == act } } == true
     }
 
-    /// Whether an Event menu item can be chosen now: the event's own commands need an event open.
+    /// Whether an Event menu item can be chosen now: the event's own commands need an event selected.
     func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
         guard let command = item.command else { return nil }
         switch command {

@@ -19,6 +19,8 @@ pub const NEW: &str = "New Booking Page…";
 pub const COPY_LINK: &str = "Copy Booking Link";
 pub const EDIT: &str = "Edit Booking Page…";
 pub const DELETE: &str = "Delete Booking Page…";
+/// The page's Delete, its row's menu's act and the edit sheet's field of kind `delete`.
+pub const DELETE_ACT: &str = "delete-booking-page";
 pub const LINK_COPIED: &str = "Link copied to clipboard";
 pub const UNVERIFIED: &str = "Its signatures could not be verified";
 pub const NEEDS_CALENDAR: &str = "A booking page needs a calendar of your own";
@@ -127,7 +129,7 @@ pub struct AccountPages {
 }
 
 /// A page's act in its row's menu, as the sidebar says it.
-pub const ACTS: [(&str, &str); 3] = [("copy-booking-link", COPY_LINK), ("edit-booking-page", EDIT), ("delete-booking-page", DELETE)];
+pub const ACTS: [(&str, &str); 3] = [("copy-booking-link", COPY_LINK), ("edit-booking-page", EDIT), (DELETE_ACT, DELETE)];
 
 /// The sidebar's rows for the booking pages, under the calendars: for each account that has pages or may make one a
 /// heading (with New Booking Page… where it may) and a row for each page, in its calendar's colour; where the
@@ -506,6 +508,11 @@ impl Form {
         for (calendar, on) in &self.candidates {
             fields.push(switch(&format!("conflict:{}", calendar.id), &calendar.name, "", *on));
         }
+        if self.editing.is_some() {
+            // Delete Booking Page… in the dialog, as GNOME's dialog has it at its foot: the app asks first, as the
+            // row's menu does (`delete_question`).
+            fields.push(SheetField { key: DELETE_ACT.into(), kind: "delete".into(), title: DELETE.into(), enabled: true, ..SheetField::default() });
+        }
         let heading = self.editing.as_ref().map_or_else(|| NEW_TITLE.to_owned(), |details| details.page.name().to_owned());
         let unsigned = self.editing.as_ref().is_some_and(|details| !details.page.verified || !details.slots_verified);
         CalendarSheet {
@@ -727,7 +734,7 @@ mod tests {
         let keys = |sheet: &CalendarSheet| sheet.fields.iter().filter(|field| field.kind != "section").map(|field| field.key.clone()).collect::<Vec<_>>();
         let sheet = form.sheet(3, &names, &clock);
         assert_eq!((sheet.title.as_str(), sheet.action.as_str(), sheet.session), ("New Booking Page", "Create", 3));
-        assert_eq!(keys(&sheet), ["title", "description", "meet", "calendar", "length", "notice", "times", "conflict:mine", "conflict:shared", "conflict:feed"]);
+        assert_eq!(keys(&sheet), ["title", "description", "meet", "calendar", "length", "notice", "times", "conflict:mine", "conflict:shared", "conflict:feed"], "a new page has no Delete");
         form.set("meet", "false");
         assert!(keys(&form.sheet(3, &names, &clock)).contains(&"location".to_owned()));
         let times = form.sheet(3, &names, &clock).fields.into_iter().find(|field| field.kind == "times").and_then(|field| field.times).expect("times");

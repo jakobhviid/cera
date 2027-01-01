@@ -18,6 +18,8 @@ final class CalendarSheets {
 
     /// The sheet open, as the core last gave it.
     var sheet: CalendarSheet?
+    /// The booking page Edit Booking Page… is open on (`<account>/<page>`), for its Delete.
+    private var editingPage: String?
     /// The action's request is on its way.
     private(set) var working = false
     /// A question before the action goes on (an import's, Delete Calendar…'s).
@@ -84,6 +86,7 @@ final class CalendarSheets {
     /// `calendar`, or the one chosen in the sidebar; `text` an address to subscribe to.
     func open(_ name: String, calendar: String? = nil, text: String? = nil, then: (() -> Void)? = nil) {
         guard sheet == nil, job == nil else { return }
+        editingPage = name == "edit-booking-page" ? calendar : nil
         asked = 0
         let request = CalendarRequest.sheet(sheet: name, calendar: calendar ?? CalendarModel.shared.chosenCalendar, text: text,
                                             languages: Locale.preferredLanguages)
@@ -163,9 +166,10 @@ final class CalendarSheets {
         ask(.sheetFile(session: session, file: file), tail: tail) { [self] answer, _ in told(answer) }
     }
 
-    /// `.ics` files opened with Cera Calendar: Import… on the first, which asks the calendar before anything is added.
-    func importOpened(_ url: URL) {
-        open("import") { [self] in
+    /// Import… on the file `url` (opened with Cera Calendar, or dropped on the grid or a calendar's row, `into` that
+    /// calendar, `<account>/<calendar>`, chosen in the sheet).
+    func importOpened(_ url: URL, into calendar: String? = nil) {
+        open("import", calendar: calendar) { [self] in
             if sheet != nil { file(url) }
         }
     }
@@ -179,6 +183,14 @@ final class CalendarSheets {
     }
 
     // MARK: Booking pages
+
+    /// A sheet's Delete (`delete-booking-page` in Edit Booking Page…): the sheet closes, and the page's Delete asks
+    /// first, as its row's menu does.
+    func deleteFromSheet(_ act: String) {
+        guard let page = editingPage else { return }
+        close()
+        booking(page, act: act)
+    }
 
     /// An act of a booking page's row (`copy-booking-link`, `delete-booking-page`): the link goes on the pasteboard
     /// as the core words it; a delete asks first, and goes on once answered yes.

@@ -26,7 +26,7 @@ struct CalendarSheetView: View {
                     .accessibilityAddTraits(.isStaticText)
             }
             Form {
-                ForEach(groups(sheet.fields), id: \.first?.key) { group in
+                ForEach(groups(sheet.fields.filter { $0.kind != "delete" }), id: \.first?.key) { group in
                     Section {
                         ForEach(group.filter { $0.kind != "section" }, id: \.key) { field in
                             SheetFieldView(sheets: sheets, field: field)
@@ -45,6 +45,12 @@ struct CalendarSheetView: View {
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
             HStack {
+                // A sheet's Delete (a booking page's, the core's field of kind `delete`) at the foot's leading end; it
+                // asks first, as the row's menu does.
+                if let delete = sheet.fields.first(where: { $0.kind == "delete" }) {
+                    Button(delete.title, role: .destructive) { sheets.deleteFromSheet(delete.key) }
+                        .disabled(sheets.working)
+                }
                 Spacer()
                 Button(sheet.cancel, role: .cancel) { sheets.close() }
                     .keyboardShortcut(.cancelAction)

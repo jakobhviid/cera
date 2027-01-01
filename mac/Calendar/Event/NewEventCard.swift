@@ -9,8 +9,6 @@ import SwiftUI
 
 struct NewEventCard: View {
     @Bindable var events = EventModel.shared
-    /// In the inspector, moved there by More…; in a popover, More… moves it.
-    var inInspector = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -33,7 +31,6 @@ struct NewEventCard: View {
                     NewLine(line: line)
                 }
                 HStack {
-                    if !inInspector { Button(CalendarWords.more) { events.moreNew() } }
                     Spacer()
                     Button(card.button) { events.make() }
                         .keyboardShortcut(.defaultAction)
@@ -43,8 +40,7 @@ struct NewEventCard: View {
             }
         }
         .padding(14)
-        .frame(width: inInspector ? nil : 340, alignment: .leading)
-        .frame(maxWidth: inInspector ? .infinity : nil, alignment: .leading)
+        .frame(width: 340, alignment: .leading)
         .onAppear { focused = true }
         .onExitCommand { events.dismissNew() }
         .editingHoldsRestart()

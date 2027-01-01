@@ -61,7 +61,7 @@ final class CalendarModel {
     var sidebarShown = true
     /// The search field is shown (⌘F, Search Events for “…”).
     var searching = false
-    /// The event whose card is open, by its row's key.
+    /// The event selected, by its row's key (EventModel keeps it).
     var opened: String?
     /// The calendar last chosen in the sidebar (its check or its menu), whose account a new calendar goes to.
     private(set) var chosenCalendar: String?
@@ -200,13 +200,20 @@ final class CalendarModel {
         return String(format: "%04d-%02d-%02d", parts.year ?? 2026, parts.month ?? 1, parts.day ?? 1)
     }
 
-    /// The event a route or a find asked for, once the period lays it out: its card opened.
+    /// The event a route or a find asked for, once the period lays it out: selected, its popover open beside it.
     private func openIfShown() {
         guard let toOpen else { return }
         if let row = rows.first(where: { $0.kind == "event" && eventKey($0.key).hasPrefix(toOpen) }) {
-            opened = row.key
             self.toOpen = nil
+            EventModel.shared.open(row.key)
+            CardPopover.show(key: row.key)
         }
+    }
+
+    /// The event `key` (an occurrence's `account/calendar/event/minute`) opened once the period shows it.
+    func openWhenShown(_ key: String) {
+        toOpen = key.split(separator: "/").dropLast().joined(separator: "/") + "/"
+        openIfShown()
     }
 
     /// An event row's occurrence key (`account/calendar/event/minute`), after the area and place the period gives it.

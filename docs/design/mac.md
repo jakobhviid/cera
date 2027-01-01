@@ -118,7 +118,7 @@ files being the core's on both leaves carrying them over possible later, and pro
 | Mail viewer | Sidebar, list, message | `WindowGroup(id: "mail")` with `NavigationSplitView` (three columns) | Mail has several viewer windows (File > New Viewer Window) |
 | Message window | One conversation, no sidebar | `WindowGroup(for: ConversationID.self)` | Mail opens a message in its own window on a double click |
 | Composer | One draft | `WindowGroup(for: DraftID.self)`, `NSTextView` inside | Mail's composer is a window; drafts survive a closed window |
-| Calendar | Sidebar, grid, optional inspector | `Window(id: "calendar")` | Calendar.app has one main window; ARCHITECTURE.md fixes one |
+| Calendar | Sidebar, grid, the event's popover | `Window(id: "calendar")` | Calendar.app has one main window; ARCHITECTURE.md fixes one |
 | Contacts | Sidebar, list, card | `Window(id: "contacts")`, `NavigationSplitView` | Contacts.app has one window |
 | Settings | A sidebar of pages and the page, as System Settings (D-0050) | `Settings` scene, `NavigationSplitView` | HIG, Settings, Sidebars; ⌘, |
 | Menu bar item | A menu | `MenuBarExtra(style: .menu)`, in the core process | As Vox and Verso: answers the keyboard and VoiceOver as menus do |
@@ -160,7 +160,7 @@ Contacts window Cera Contacts'; each app has its own Settings scene; the menu ba
 | Need | Use | Notes |
 |---|---|---|
 | Three panes | `NavigationSplitView` | Mail and Contacts: sidebar, list, detail. Calendar: sidebar and detail |
-| Details beside content | `.inspector` | Mail's person inspector, Calendar's event inspector; ⌥⌘I (Finder's and Keynote's key, as Vox) |
+| Details beside content | `.inspector` | Mail's person inspector; ⌥⌘I (Finder's and Keynote's key, as Vox). Calendar's event details are its popover (D-0040) |
 | Lists | `List` with selection, `contextMenu(forSelectionType:primaryAction:)` | Double click as the primary action opens in a window |
 | Swipes | `swipeActions` on Mail rows | Trackpad two-finger swipe, as Mail; configurable in Settings |
 | Search | `searchable(text:tokens:)` in the toolbar | Mail's place; tokens for From, To, Subject, Label, Date |
@@ -204,7 +204,7 @@ menu holds an invitation's Accept, Maybe, Decline, Join Meeting and Show in Cale
 | **File** | New Message (Mail: ⌘N) · New Event (Calendar: ⌘N) · New Card (Contacts: ⌘N) · New Viewer Window (Mail: ⌥⌘N) · New Calendar… (Calendar: ⌥⌘N) · New Calendar Subscription… (⌥⌘S) · Add Holidays Calendar… · New Group (Contacts: ⇧⌘N) · Open in New Window · Close (⌘W) · Save As… (⇧⌘S) · Save Attachments… · Quick Look Attachments (⌘Y) · Import… (⌘O; `.ics`, `.vcf`) · Export (Calendar as `.ics`, Cards as vCard) · Print… (⌘P) |
 | **Edit** | Undo (⌘Z) · Redo (⇧⌘Z) · Cut, Copy, Paste, Paste and Match Style (⌥⇧⌘V) · Delete · Select All (⌘A) · Find (Search ⌥⌘F, Find in Message ⌘F, Find Next ⌘G, Find Previous ⇧⌘G, Use Selection for Find ⌘E) · Spelling and Grammar · Substitutions · Transformations · Speech · AutoFill, Start Dictation, Emoji & Symbols (the system's) |
 | **Format** | Show Fonts (⌘T) · Bold (⌘B) · Italic (⌘I) · Underline (⌘U) · Add Link… (⌘K, while composing) · Lists (Bulleted, Numbered) · Indentation (Increase ⌘], Decrease ⌘[) · Quote Level · Make Plain Text (⇧⌘T) |
-| **View** | *Mail:* Show Sidebar (⌃⌘S) · Show Person Inspector (⌥⌘I) · Organize by Conversation · Sort By · Show Categories · Accounts (All, or one) · Message (Raw Source ⌥⌘U, All Headers ⇧⌘H) · Make Text Bigger (⌘+) · Smaller (⌘−) · Normal Size (⌥⌘0). *Calendar:* Go To… (⌘K) · Day (⌘1) · Week (⌘2) · Month (⌘3) · Year (⌘4) · Go to Today (⌘T) · Go to Date… (⇧⌘T) · Previous (⌘←) · Next (⌘→) · Show Calendar List (⌃⌘S) · Show Inspector (⌥⌘I) · Show Secondary Time Zone · Show Declined Events · Accounts. *Contacts:* Go To… (⌘K) · Show Groups (⌃⌘S) · Sort By. *All:* Show Toolbar · Customize Toolbar… · Enter Full Screen (Globe-F) |
+| **View** | *Mail:* Show Sidebar (⌃⌘S) · Show Person Inspector (⌥⌘I) · Organize by Conversation · Sort By · Show Categories · Accounts (All, or one) · Message (Raw Source ⌥⌘U, All Headers ⇧⌘H) · Make Text Bigger (⌘+) · Smaller (⌘−) · Normal Size (⌥⌘0). *Calendar:* Go To… (⌘K) · Day (⌘1) · Week (⌘2) · Month (⌘3) · Year (⌘4) · Go to Today (⌘T) · Go to Date… (⇧⌘T) · Previous (⌘←) · Next (⌘→) · Show Calendar List (⌃⌘S) · Show Secondary Time Zone · Show Declined Events · Accounts. *Contacts:* Go To… (⌘K) · Show Groups (⌃⌘S) · Sort By. *All:* Show Toolbar · Customize Toolbar… · Enter Full Screen (Globe-F) |
 | **Mailbox** | Get New Mail (⇧⌘N) · Go to Favorite Mailbox (⌘1 to ⌘9) · Go To… (⌘K) · Mark All as Read (⌥⇧⌘C) · New Folder… · New Label… · Edit Folder or Label… · Delete… · Empty Trash · Empty Spam · Use Categories |
 | **Message** | Send (⇧⌘D, ⌘Return) · Schedule Send… · Reply (⌘R) · Reply All (⇧⌘R) · Forward (⇧⌘F) · Mark as Read or Unread (⇧⌘U) · Star (⇧⌘L) · Snooze ▸ · Move To… (⌃⌘M) · Move to Favorite Mailbox (⌃⌘1 to ⌃⌘9) · Label As… (⌃⌘L) · Archive (⌃⌘A) · Move to Spam (⇧⌘J) · Not Spam · Report Phishing… · Block Sender… · Unsubscribe… · Load Remote Content · Encryption Details · Attach Files… (⇧⌘A) · Protect with Password… · Expire After ▸ · Sign · Attach Public Key · Open in New Window · Delete (⌘⌫) |
 | **Event** | New Event from Text… · Edit Event (⌘E) · Duplicate (⌘D) · Accept · Maybe · Decline · Join Meeting (⌘J) · Add Proton Meet Link · Email Attendees… · Show Invitation in Mail · Invitations… · Delete (⌫) |
@@ -675,7 +675,7 @@ through data detectors and "Siri Found" suggestions. Cera's way, from that:
 | Mail loads remote content by default (with Privacy Protection) | Blocked until allowed, then through Proton's proxy | PRINCIPLES.md, 5; Proton's default |
 | Calendar.app has no Event menu | An Event menu | Accept, Join and Email Attendees need a home in the menu bar (principle 2) |
 | Calendar.app has no secondary zone ruler | A second ruler | Proton has the setting; Notion Calendar shows it works |
-| Calendar.app edits only in popovers | Popover, plus an optional inspector | Many invitees and long notes fit poorly in a popover |
+| Calendar.app edits only in popovers | Popover only (D-0040; the inspector went with FM2) | Many invitees and long notes fit poorly in a popover |
 | Contacts.app's card ends at the fields | Encryption, Recent Mail and Upcoming Events on the card | Proton keys belong to the person; context is what Contacts lacks |
 | Contacts.app merges across accounts as linked cards | Never merges across accounts | Each card is Proton's in one account; a silent merge would hide where a change goes |
 | Mail, Calendar and Contacts each keep their accounts | The three apps share one core process, signed in once | Proton's session is one per account, and one owner keeps requests to the person's own use (mac-process-model.md) |
