@@ -619,10 +619,12 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   maintainer) is 88 high** with a **48 picture**: 20 above, the sender's line 20, 6, the subject's line 20, 20 below,
   the two lines centred beside the picture, 16 at the start, 16 to the text and 12 at the end; with label chips (as in
   Comfortable, a line under the subject) a line of 20 after a gap of 6 makes it **112**. The numbers are the same on
-  the Mac in points. **To decide: a preview line** of the message's text under the subject in Relaxed. It is left out:
-  the list's rows carry no snippet, since bodies are end-to-end encrypted, and only a store that holds the body could
-  give one, never for every row, so Relaxed would show a preview on some rows and none on others, or fetch bodies for
-  it, which AGENTS.md's request rule forbids. The verified mark grows with the picture (14 at 48, 12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
+  the Mac in points. **A preview line in Relaxed, planned** (the maintainer, 2027-01-01, D-0021: "i agree, and as far
+  as i remember, inbox items are prioritized for fetching, so it should go fast anywy."): one line of the message's
+  text under the subject where the store holds its body, filled in the moment the body arrives, the row's height the
+  same with or without it, so nothing moves; never a body fetched for it (the SDK's prefetch of a list's first page and
+  of new mail, and content search newest first, fill it). Proton's list carries no snippet, bodies being end-to-end
+  encrypted, so this is Cera's own. The verified mark grows with the picture (14 at 48, 12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
   bold, at full colour when unread and at 75 % when read, so the eye has a step between the two lines. On the first
   line **the sender has priority for the width**: the time keeps what it needs, the sender takes what it wants of the
   rest, and the account's label gets what is left, at most 14 characters, ellipsized at its end, in the dim text (the
