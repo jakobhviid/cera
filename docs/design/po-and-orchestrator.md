@@ -464,6 +464,10 @@ register and `git log`:
     after.
 11. Wrong-door messages, and whether any was acted on before its record was settled.
 
+The measures are counted by `tools/agents/decisions.sh trial`; measures a script cannot see are written down as they
+happen with `decisions.sh trial note N "..." --by orchestrator|po`, into the register's `trial.md`; merges are counted
+from `merged.log` in the agents' state folder, which `merge.sh` writes.
+
 **Keep the split if** 1 and 2 are none, merged packages per day are within the week's usual spread, and the
 maintainer finds it less work, not more. Otherwise go back one stage (section 7).
 

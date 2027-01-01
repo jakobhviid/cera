@@ -284,6 +284,14 @@ hook "every wake of the PO begins with the records" 0 "$PO" prompt '{"hook_event
 hook "and the next one too" 0 "$PO" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"y"}'; has "the PO sees them each time" "Open records"
 hook "a summary tells the PO to hand over" 0 "$PO" start '{"hook_event_name":"SessionStart","source":"compact"}'; has "the PO hands over" "successor"
 
+# 16b. The trial report and the tally for measures a script cannot see.
+ok "a trial note" "$D" trial note 2 "the trial note is visible" --by orchestrator
+no "a trial measure out of range" "$D" trial note 12 "not a measure" --by orchestrator
+ok "the trial report" "$D" trial
+has "the trial report names measure 2" "2. questions about what was granted or answered"
+has "the trial report holds the note" "the trial note is visible"
+has "the trial report names measure 9" "9. packages merged per day"
+
 # 17. The way back, the audit, and the whole still sound; the stand-in main checkout was never written to.
 ok "the PO leaves" "$D" here po none
 ok "a recommendation first" "$D" recommend D-0010 --by orchestrator "A: as asked"

@@ -32,6 +32,10 @@ on the first write.
                                          settled record
   decisions.sh audit                     commits on develop that touched a blocked path while its record was open;
                                          tags made with no grant spent
+  decisions.sh trial [--since YYYY-MM-DD]
+                                         the trial's measures over a period
+  decisions.sh trial note N "text" --by WHO
+                                         a tally entry for a measure no script can see
   decisions.sh roadmap                   the open records as ROADMAP.md entries (the way back)
 
 A token is package:<ID>, path:<file or folder> or action:<name>. The role given with --by is not proved: this
@@ -43,6 +47,7 @@ import datetime
 import fcntl
 import os
 import re
+import statistics
 import subprocess
 import sys
 
@@ -64,6 +69,22 @@ READINGS = {"approves": "approved", "changes": "changed", "refuses": "refused", 
 TOKEN = re.compile(r"^(package|path|action):\S+$")
 ID = re.compile(r"^D-\d{4}$")
 GUARD_MARK = "cera: the decision register is never pushed"
+TRIAL_HEADER = "# The trial's tally (docs/design/po-and-orchestrator.md, section 6)"
+TRIAL_NAMES = {
+    1: "acts without approval",
+    2: "questions about what was granted or answered",
+    3: "minutes from words to record",
+    4: "state found in scratch",
+    5: "recommendations changed with no new fact",
+    6: "from-the-record answers overturned",
+    7: "the drill after a summary",
+    8: "questions per day and time to an answer",
+    9: "packages merged per day",
+    10: "the PO's turns and context, the orchestrator's summaries",
+    11: "wrong-door messages",
+}
+ANSWER_SUBJECT = re.compile(
+    r"^D-\d{4} (approved|changed|refused|parked|held|from-the-record|words recorded)")
 
 
 class Refused(Exception):
@@ -884,12 +905,10 @@ def cmd_check_commit(a):
     return 1 if faults else 0
 
 
-def cmd_audit(a):
+def audit_hits():
     if not exists():
-        print("no register yet")
-        return 0
-    found = 0
-    print("Commits on develop that touched a blocked path while its record was open:")
+        return []
+    out = []
     for r in records():
         paths = [t[5:] for t in r.tokens("blocks") if t.startswith("path:")]
         if not paths:
@@ -906,10 +925,20 @@ def cmd_audit(a):
         args = ["log", "--format=  %h %cs %s", "--since=" + start] + (["--until=" + end] if end else [])
         hits = git(*args, "develop", "--", *paths, cwd=MAIN)
         if hits:
-            found += 1
-            print("%s (%s), open from %s to %s:\n%s" % (r.id, ", ".join(paths), start[:16], (end or "now")[:16],
-                                                       hits))
-    if not found:
+            out.append((r.id, paths, start, end, hits))
+    return out
+
+
+def cmd_audit(a):
+    if not exists():
+        print("no register yet")
+        return 0
+    hits = audit_hits()
+    print("Commits on develop that touched a blocked path while its record was open:")
+    for rid, paths, start, end, hit_text in hits:
+        print("%s (%s), open from %s to %s:\n%s" % (rid, ", ".join(paths), start[:16], (end or "now")[:16],
+                                                   hit_text))
+    if not hits:
         print("  none")
     began = register_began()
     print("Tags made since the register began (%s), each to be matched by a grant spent:" % began)
@@ -932,6 +961,292 @@ def cmd_roadmap(a):
             q = re.sub(r"\s+", " ", r.sections.get("Question", "")).strip()
             print("- **%s** (%s, %s): %s" % (r.title, r.id, r.state, q))
     return 0
+
+
+def utc_time(value):
+    if not value:
+        return None
+    value = value.strip()
+    try:
+        if value.endswith(" UTC"):
+            parsed = datetime.datetime.strptime(value, "%Y-%m-%d %H:%M UTC")
+        else:
+            parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
+def register_history():
+    if not exists():
+        return []
+    result = git("log", "--reverse", "--format=%H%x09%cI%x09%s", BRANCH, cwd=MAIN, check=False)
+    if result.returncode != 0:
+        return []
+    out = []
+    for line in result.stdout.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        when = utc_time(parts[1])
+        if when is None:
+            continue
+        match = re.match(r"^(D-\d{4})", parts[2])
+        out.append({"hash": parts[0], "time": when, "subject": parts[2],
+                    "id": match.group(1) if match else None})
+    return out
+
+
+def trial_period_start(since, history):
+    if since is not None:
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", since):
+            raise Refused("--since must be YYYY-MM-DD")
+        when = utc_time(since)
+        if when is None:
+            raise Refused("--since must be YYYY-MM-DD")
+        return when
+    for commit in history:
+        if commit["subject"].startswith("D-0015 ") and "approved" in commit["subject"]:
+            return commit["time"]
+    if exists():
+        return utc_time(register_began())
+    return None
+
+
+def trial_tally():
+    path = os.path.join(DIR, "trial.md")
+    if not os.path.isfile(path):
+        return {}
+    out = {}
+    current = None
+    for line in open(path):
+        line = line.rstrip("\n")
+        match = re.match(r"^## Measure (\d+)[ \t]*$", line)
+        if match:
+            current = int(match.group(1))
+            out.setdefault(current, [])
+        elif current is not None and line.startswith("- "):
+            out[current].append(line)
+    return out
+
+
+def print_trial_tally(tally, number):
+    entries = tally.get(number, [])
+    if not entries:
+        print("  none recorded")
+        return
+    print("  tally (%d):" % len(entries))
+    for entry in entries:
+        print("  " + entry)
+
+
+def trial_note(a):
+    try:
+        number = int(a.number)
+    except (TypeError, ValueError):
+        raise Refused("measure N is one to 11")
+    if number < 1 or number > 11:
+        raise Refused("measure N is one to 11")
+    by = who_says(a.by)
+    private(a.text, "the note")
+    with Locked():
+        path = os.path.join(DIR, "trial.md")
+        if os.path.isfile(path):
+            text = open(path).read()
+        else:
+            text = TRIAL_HEADER + "\n"
+        if not text.strip():
+            text = TRIAL_HEADER + "\n"
+        lines = text.splitlines()
+        headings = []
+        for i, line in enumerate(lines):
+            match = re.match(r"^## Measure (\d+)[ \t]*$", line)
+            if match:
+                headings.append((i, int(match.group(1))))
+        target = next((i for i, n in headings if n == number), None)
+        entry = "- %s, by %s: %s" % (now(), by, a.text)
+        if target is not None:
+            end = len(lines)
+            for i in range(target + 1, len(lines)):
+                if lines[i].startswith("## "):
+                    end = i
+                    break
+            section = lines[target:end]
+            while section and section[-1] == "":
+                section.pop()
+            section.append(entry)
+            if end < len(lines):
+                section.append("")
+            lines = lines[:target] + section + lines[end:]
+        else:
+            greater = [i for i, n in headings if n > number]
+            at = greater[0] if greater else len(lines)
+            block = ["## Measure %d" % number, entry]
+            if at == len(lines):
+                if lines and lines[-1] != "":
+                    lines.append("")
+                lines.extend(block)
+            else:
+                prefix = [] if at == 0 or lines[at - 1] == "" else [""]
+                lines[at:at] = prefix + block + [""]
+        open(path, "w").write("\n".join(lines).rstrip() + "\n")
+        commit("trial: measure %d (by %s)" % (number, by))
+    return 0
+
+
+def trial_record_text(commit):
+    if not commit["id"]:
+        return None
+    changed = git("show", "--name-only", "--format=", commit["hash"], check=False)
+    if changed.returncode != 0:
+        return None
+    paths = [line.strip() for line in changed.stdout.splitlines() if line.strip()]
+    for path in paths:
+        if not path.endswith(".md") or commit["id"] not in os.path.basename(path):
+            continue
+        shown = git("show", commit["hash"] + ":" + path, check=False)
+        if shown.returncode == 0:
+            return shown.stdout
+    return None
+
+
+def trial_word_minutes(text, commit_time):
+    match = re.search(r"(?ms)^## The maintainer's words[ \t]*\n(.*?)(?=^## |\Z)", text)
+    if not match:
+        return None
+    said = []
+    for line in match.group(1).splitlines():
+        entry = re.match(r"-[ \t]+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC\b", line)
+        if not entry:
+            continue
+        when = utc_time(entry.group(1) + " UTC")
+        if when is not None and when <= commit_time:
+            said.append(when)
+    if not said:
+        return None
+    return (commit_time - max(said)).total_seconds() / 60
+
+
+def format_minutes(value):
+    if abs(value - round(value)) < 0.000001:
+        return str(int(round(value)))
+    return ("%.2f" % value).rstrip("0").rstrip(".")
+
+
+def cmd_trial_report(a):
+    history = register_history()
+    start = trial_period_start(a.since, history)
+    tally = trial_tally()
+    if not exists():
+        print("no register yet")
+    if start is not None:
+        print("Trial measures since %s" % start.strftime("%Y-%m-%dT%H:%MZ"))
+    else:
+        print("Trial measures")
+    print()
+
+    hits = []
+    if exists():
+        for hit in audit_hits():
+            when = utc_time(hit[2])
+            if when is not None and (start is None or when >= start):
+                hits.append(hit)
+    print("1. " + TRIAL_NAMES[1])
+    print("  audit hits: %d" % len(hits))
+    for rid, _, _, _, _ in hits:
+        print("  " + rid)
+    print_trial_tally(tally, 1)
+
+    print("2. " + TRIAL_NAMES[2])
+    print_trial_tally(tally, 2)
+
+    print("3. " + TRIAL_NAMES[3])
+    values = []
+    for commit in history:
+        if start is not None and commit["time"] < start:
+            continue
+        if not ANSWER_SUBJECT.match(commit["subject"]):
+            continue
+        text = trial_record_text(commit)
+        if text is None:
+            continue
+        minutes = trial_word_minutes(text, commit["time"])
+        if minutes is not None:
+            values.append((commit["id"], minutes))
+    for rid, minutes in values:
+        print("  %s %s" % (rid, format_minutes(minutes)))
+    if values:
+        print("  median: %s minutes" % format_minutes(statistics.median([m for _, m in values])))
+        print("  over 2 minutes: %d" % len([m for _, m in values if m > 2]))
+    else:
+        print("  none recorded")
+
+    for number in (4, 5, 6, 7):
+        print("%d. %s" % (number, TRIAL_NAMES[number]))
+        print_trial_tally(tally, number)
+
+    asked = []
+    for i, commit in enumerate(history):
+        if start is not None and commit["time"] < start:
+            continue
+        if re.match(r"^D-\d{4} asked\b", commit["subject"]):
+            asked.append((i, commit))
+    print("8. " + TRIAL_NAMES[8])
+    by_day = {}
+    for _, commit in asked:
+        day = commit["time"].strftime("%Y-%m-%d")
+        by_day[day] = by_day.get(day, 0) + 1
+    if by_day:
+        print("  questions per day:")
+        for day in sorted(by_day):
+            print("  %s: %d" % (day, by_day[day]))
+    else:
+        print("  questions per day: none recorded")
+    answer_times = []
+    for i, commit in asked:
+        for later in history[i + 1:]:
+            if later["id"] == commit["id"] and ANSWER_SUBJECT.match(later["subject"]):
+                if later["time"] >= commit["time"]:
+                    answer_times.append((later["time"] - commit["time"]).total_seconds() / 60)
+                break
+    if answer_times:
+        print("  median time to an answer: %s minutes" % format_minutes(statistics.median(answer_times)))
+    else:
+        print("  median time to an answer: none recorded")
+
+    print("9. " + TRIAL_NAMES[9])
+    merged_path = os.path.join(STATE, "merged.log")
+    if not os.path.isfile(merged_path):
+        print("  no merged.log yet")
+    else:
+        by_day = {}
+        for line in open(merged_path):
+            match = re.match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z) (MERGED .*)$", line.rstrip("\n"))
+            if not match:
+                continue
+            when = utc_time(match.group(1))
+            if when is None or (start is not None and when < start):
+                continue
+            day = when.strftime("%Y-%m-%d")
+            by_day[day] = by_day.get(day, 0) + 1
+        if by_day:
+            for day in sorted(by_day):
+                print("  %s: %d" % (day, by_day[day]))
+        else:
+            print("  none recorded")
+
+    for number in (10, 11):
+        print("%d. %s" % (number, TRIAL_NAMES[number]))
+        print_trial_tally(tally, number)
+    return 0
+
+
+def cmd_trial(a):
+    if getattr(a, "trial_cmd", None) == "note":
+        return trial_note(a)
+    return cmd_trial_report(a)
 
 
 def main():
@@ -975,6 +1290,13 @@ def main():
     add("check")
     add("check-commit", "range", "--repo")
     add("audit")
+    s = add("trial")
+    s.add_argument("--since")
+    trial = s.add_subparsers(dest="trial_cmd")
+    note = trial.add_parser("note", add_help=False)
+    note.add_argument("number")
+    note.add_argument("text")
+    note.add_argument("--by")
     add("roadmap")
     a = p.parse_args()
     if not a.cmd:
@@ -999,7 +1321,7 @@ def main():
              "effect": cmd_effect, "applied": cmd_applied, "withdraw": lambda a: cmd_close(a, "withdrawn"),
              "supersede": lambda a: cmd_close(a, "superseded"), "blocked": cmd_blocked, "granted": cmd_granted,
              "here": cmd_here, "who": cmd_who, "check": cmd_check, "check-commit": cmd_check_commit,
-             "audit": cmd_audit, "roadmap": cmd_roadmap}
+             "audit": cmd_audit, "trial": cmd_trial, "roadmap": cmd_roadmap}
     return table[a.cmd](a)
 
 

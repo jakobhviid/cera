@@ -26,7 +26,7 @@ GREEN=$STATE/green-trees
 mkdir -p "$QUEUE"
 
 # The result of the merge of worktree $1, the line $2, kept for the run that asked for it.
-result() { echo "$2" >> "$QUEUE/result-$(basename "$1")"; echo "$2"; }
+result() { echo "$2" >> "$QUEUE/result-$(basename "$1")"; case $2 in MERGED\ *) printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$2" >> "$STATE/merged.log" ;; esac; echo "$2"; }
 
 # The checks before a worktree is touched: on the branch asked for, nothing uncommitted.
 ready() {
