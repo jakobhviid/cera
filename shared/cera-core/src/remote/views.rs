@@ -440,13 +440,16 @@ pub(super) fn sidebar_rows(rows: Vec<PlaceRow>, favorites: &crate::favorites::Fa
     let mut out = Vec::new();
     // The heading is always there, so a place can be dragged onto it to pin the first one; its tooltip says so while
     // none is pinned.
-    out.push(PlaceRow {
-        key: crate::favorites::SECTION.to_owned(),
-        kind: crate::favorites::SECTION.to_owned(),
-        name: crate::place_menus::spelled(Platform::Mac, crate::favorites::TITLE),
-        tip: listed.is_empty().then(|| crate::favorites::EMPTY_TIP.to_owned()),
-        ..PlaceRow::default()
-    });
+    // (With no places at all, as in a held start, there is nothing to pin to, and no heading.)
+    if !rows.is_empty() {
+        out.push(PlaceRow {
+            key: crate::favorites::SECTION.to_owned(),
+            kind: crate::favorites::SECTION.to_owned(),
+            name: crate::place_menus::spelled(Platform::Mac, crate::favorites::TITLE),
+            tip: listed.is_empty().then(|| crate::favorites::EMPTY_TIP.to_owned()),
+            ..PlaceRow::default()
+        });
+    }
     {
         for (at, key) in listed.iter().enumerate() {
             let Some(row) = rows.iter().find(|row| row.key == *key) else { continue };
