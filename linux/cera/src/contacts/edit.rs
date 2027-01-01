@@ -148,17 +148,19 @@ impl ContactsWindow {
         if held.is_empty() {
             return;
         }
-        let accounts: Vec<(String, String)> = held.iter().map(|held| (held.account.user_id.clone(), label(&held.account))).collect();
+        drop(held);
+        // Made in an account that holds no copies of another's (while copies are on, the main account, asked of no one).
+        let accounts = self.makes_in();
         // The account chosen in Save Contacts In, when it is open; else the one asked for (the one a message came to),
         // else the group shown's, else the card shown's (`cera_core::save_in::default_index`).
         let hint = account.map(str::to_owned).or_else(|| match &*inner.filter.borrow() {
             super::Filter::Group { user_id, .. } => Some(user_id.clone()),
             super::Filter::All => self.selected_entry().map(|entry| entry.user_id),
+            super::Filter::Only { .. } => None,
         });
         let save_in = crate::settings::get().save_contacts_in;
-        let first = cera_core::save_in::default_index(held.iter().map(|held| held.account.user_id.as_str()), save_in.as_deref(), hint.as_deref());
-        let user_id = held[first].account.user_id.clone();
-        drop(held);
+        let first = cera_core::save_in::default_index(accounts.iter().map(|(user_id, _)| user_id.as_str()), save_in.as_deref(), hint.as_deref());
+        let user_id = accounts[first].0.clone();
         let (name, address) = prefill.unwrap_or_default();
         // The name a message gave ("Prof. Jane Doe, PhD") in its parts, which a new contact is saved with.
         let mut fields = ContactFields {

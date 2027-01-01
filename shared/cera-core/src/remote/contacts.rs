@@ -47,7 +47,7 @@ pub(super) struct Data {
 
 impl Data {
     fn new(held: Vec<Held>) -> Self {
-        let sources: Vec<Source> = held.iter().map(|held| Source { user_id: held.user_id.clone(), label: held.label.clone(), rows: held.rows.clone() }).collect();
+        let sources: Vec<Source> = held.iter().map(|held| Source { user_id: held.user_id.clone(), label: held.label.clone(), rows: held.rows.clone(), follows: None }).collect();
         Self { book: Book::new(crate::contacts::merge(&sources)), held }
     }
 
@@ -131,7 +131,7 @@ impl Data {
     }
 
     fn accounts(&self) -> Vec<sidebar::Account<'_>> {
-        self.held.iter().map(|held| sidebar::Account { user_id: &held.user_id, label: &held.label, paid: held.paid, groups: &held.groups }).collect()
+        self.held.iter().map(|held| sidebar::Account { user_id: &held.user_id, label: &held.label, paid: held.paid, groups: &held.groups, follows: None, own: 0, copying: false }).collect()
     }
 }
 
@@ -268,6 +268,11 @@ fn sidebar_rows(data: &Data) -> Vec<SidebarRow> {
             sidebar::Line::NewGroup(user_id) => {
                 SidebarRow { key: format!("new-group:{user_id}"), kind: "new-group".into(), name: "New Group…".into(), count: None, account: Some(user_id), colour: None }
             }
+            // Only while copies are on, which this process does not yet tell the list of (`Source::follows` is none).
+            sidebar::Line::OnlyIn { key, text, user_id, count } => {
+                SidebarRow { key, kind: "only-in".into(), name: text, count: Some(count as u64), account: Some(user_id), colour: None }
+            }
+            sidebar::Line::Copies(name) => SidebarRow { key: format!("copies:{at}"), kind: "copies".into(), name, count: None, account: None, colour: None },
         })
         .collect()
 }

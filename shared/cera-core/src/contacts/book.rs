@@ -18,6 +18,10 @@ pub struct Source {
     /// The account's label, shown on each of its contacts when two accounts or more are open.
     pub label: String,
     pub rows: Vec<ContactRow>,
+    /// The main account this one holds copies of while copies are on ([`OpenAccount::in_area_of`]): then its `rows` are
+    /// its own contacts alone (the copies are left out of the read), shown apart from the main account's, which is the
+    /// one address book the window looks like (DESIGN.md, "Accounts", the bond).
+    pub follows: Option<String>,
 }
 
 /// One contact in the merged list.
@@ -29,7 +33,8 @@ pub struct Entry {
     /// The name as the card keeps it; empty for a contact with only an address.
     pub name: String,
     pub emails: Vec<String>,
-    /// The account's label, with two accounts or more.
+    /// The account's label, with two accounts or more; with copies on, with two address books or more (a follower's
+    /// contacts belong to none of them).
     pub whose: Option<String>,
 }
 
@@ -125,21 +130,31 @@ impl Entry {
 }
 
 /// The contacts of `sources` in one list, in the sources' order; each knows its account's label when there are two
-/// accounts or more.
+/// accounts or more. While a source follows another (copies are on) the window looks like one account: the accounts
+/// that follow none are the address books, labelled only if there are several, and a follower's contacts are its own,
+/// unlabelled, and listed apart ([`apart`]: never under All Contacts).
 pub fn merge(sources: &[Source]) -> Vec<Entry> {
-    let several = sources.len() > 1;
+    let books = sources.iter().filter(|source| source.follows.is_none()).count();
+    let several = if books < sources.len() { books > 1 } else { sources.len() > 1 };
     sources
         .iter()
         .flat_map(|source| {
+            let labelled = several && source.follows.is_none();
             source.rows.iter().map(move |row| Entry {
                 user_id: source.user_id.clone(),
                 id: row.id,
                 name: row.name.clone(),
                 emails: row.emails.clone(),
-                whose: several.then(|| source.label.clone()),
+                whose: labelled.then(|| source.label.clone()),
             })
         })
         .collect()
+}
+
+/// The accounts whose contacts are listed apart from All Contacts, by user ID: the followers while copies are on
+/// (each is "Only in Work"). All Contacts lists every other entry of [`merge`].
+pub fn apart(sources: &[Source]) -> Vec<String> {
+    sources.iter().filter(|source| source.follows.is_some()).map(|source| source.user_id.clone()).collect()
 }
 
 /// One letter heading and its contacts.
@@ -425,7 +440,7 @@ mod tests {
     }
 
     fn source(user: &str, rows: Vec<ContactRow>) -> Source {
-        Source { user_id: user.to_owned(), label: format!("{user}'s"), rows }
+        Source { user_id: user.to_owned(), label: format!("{user}'s"), rows, follows: None }
     }
 
     fn names(sections: &[Section]) -> Vec<(String, Vec<String>)> {
@@ -454,6 +469,24 @@ mod tests {
         assert_eq!(merged[0].whose.as_deref(), Some("a's"));
         assert_eq!(merged[1].key(), "b/1", "the same local ID in two accounts is two contacts");
         assert_eq!(merge(&[a])[0].whose, None, "one account: no label");
+    }
+
+    /// While Work holds copies of Private's contacts the list looks like one account: no label on a row, and Work's own
+    /// contacts are listed apart. With two address books besides the follower, the books keep their labels.
+    #[test]
+    fn with_copies_on_the_list_looks_like_one_account_and_a_followers_own_contacts_are_apart() {
+        let private = source("private", vec![row(1, "Anna Berg", &["anna@example.org"])]);
+        let work = Source { follows: Some("private".to_owned()), ..source("work", vec![row(1, "Bo Christensen", &[]), row(2, "Cy Dam", &[])]) };
+        let merged = merge(&[private.clone(), work.clone()]);
+        assert!(merged.iter().all(|entry| entry.whose.is_none()), "no account on any row: {merged:?}");
+        assert_eq!(merged.len(), 3, "a follower's own contacts are in the list, to be shown apart");
+        assert_eq!(apart(&[private.clone(), work.clone()]), ["work"]);
+        let home = source("home", vec![row(1, "Di Eg", &[])]);
+        let three = merge(&[private.clone(), home.clone(), work.clone()]);
+        assert_eq!(three[0].whose.as_deref(), Some("private's"), "two address books: labelled");
+        assert_eq!(three[2].whose, None, "the follower's own, never labelled");
+        assert!(apart(&[private.clone(), home]).is_empty(), "no copies: nothing apart");
+        assert_eq!(merge(&[private, source("work", vec![row(1, "Bo Christensen", &[])])])[1].whose.as_deref(), Some("work's"), "no copies: as ever");
     }
 
     #[test]

@@ -208,7 +208,7 @@ async fn twenty_thousand_contacts_read_and_search_within_their_bounds() {
     let read = started.elapsed();
     assert_eq!(rows.len(), 20_000);
     let started = Instant::now();
-    let book = Book::new(merge(&[Source { user_id: "a".into(), label: "a".into(), rows }]));
+    let book = Book::new(merge(&[Source { user_id: "a".into(), label: "a".into(), rows, follows: None }]));
     let made = started.elapsed();
     // The first keystroke in an order sorts it; the rest only filter.
     let started = Instant::now();
@@ -250,7 +250,7 @@ async fn a_large_address_book_is_measured() {
     }
     let rows = account.contacts().await.expect("the contacts");
     let started = Instant::now();
-    let book = Book::new(merge(&[Source { user_id: "a".into(), label: "a".into(), rows }]));
+    let book = Book::new(merge(&[Source { user_id: "a".into(), label: "a".into(), rows, follows: None }]));
     eprintln!("MEASURE book made: {:?}", started.elapsed());
     let started = Instant::now();
     book.sections(Order::FirstName, "", |_| true);

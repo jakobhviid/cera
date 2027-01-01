@@ -125,6 +125,17 @@ pub fn delete_heading(label: &str, count: usize) -> String {
 /// Under the delete question's heading.
 pub const DELETE_BODY: &str = "A backup of them is kept first, with Backups below.";
 
+/// Under the same question in the Contacts window, where no Backups list is below it.
+pub const DELETE_BODY_HERE: &str = "A backup of them is kept first, in Preferences, Sync, Backups.";
+
+/// The Contacts window's "Only in Work": the button that moves the contacts selected into the main account (the act of
+/// Move to the main account), and the line above the list.
+pub const BRING_IN: &str = "Bring In";
+
+pub fn only_in_note(main: &str, follower: &str) -> String {
+    format!("Only in {follower}, not in {main}. Bring In moves what you select into {main}, which copies it back.")
+}
+
 /// The reason the backup of what is deleted says it was made for.
 pub const DELETE_WHY: &str = "added outside Cera";
 

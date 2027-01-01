@@ -800,6 +800,66 @@ async fn contacts_again_ask_nothing() {
     again.checked();
 }
 
+/// The Contacts window as one account while Work holds copies of Private's contacts (DESIGN.md, "Accounts"): its read
+/// of both accounts' contacts, groups and standing is the stores' alone, and Bring In and Delete… of what is only in Work
+/// are the bond's own writes, each counted and named. Bring In writes the contacts into Private (matched by address) and
+/// then deletes them from Work after a backup; Delete… deletes them, after the same backup, in one request.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_window_as_one_account_reads_the_stores_and_bring_in_and_delete_are_counted_writes() {
+    use cera_core::contacts::{area, bond::{self, OwnContacts}};
+    use crate::bond::{PRIVATE, WORK, backed_up, make, options, run_through, two};
+    let two = two(false).await;
+    make(&two.main, "Friend", 2).await;
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+    run_through(&two, &options()).await;
+    // Work's own, added in its web interface after the copy.
+    make(&two.follower, "Newcomer", 3).await;
+
+    // The window's read: the area, each account's contacts and groups and where the follower stands, from the stores.
+    let (private_before, work_before) = (two.private.settled_exactly().await, two.work.settled_exactly().await);
+    let area = area::settle(&[&two.main, &two.follower]).await;
+    assert_eq!(area.main_of(WORK), Some(PRIVATE));
+    for account in [&two.main, &two.follower] {
+        account.contacts().await.expect("the contacts");
+        account.contact_groups().await.expect("the groups");
+        account.can_edit_contact_groups().await.expect("the plan");
+        bond::standing(account).await.expect("where it stands");
+    }
+    assert_eq!(two.follower.contacts().await.expect("Work's own").len(), 3, "the copies are left out: only what is in Work alone");
+    assert_eq!(two.private.settled_exactly().await - private_before, 0, "{:#?}", two.private.requests_after(private_before).await);
+    assert_eq!(two.work.settled_exactly().await - work_before, 0, "{:#?}", two.work.requests_after(work_before).await);
+
+    // Bring In of two of them: Private has none of them by address, so both are made there (the cards' properties are
+    // in Work's store already), then both are deleted from Work after a backup (a file, no request).
+    let own: Vec<u64> = two.follower.contacts().await.expect("Work's own").into_iter().map(|row| row.id).collect();
+    let (private_before, work_before) = (two.private.settled_exactly().await, two.work.settled_exactly().await);
+    let moved = bond::move_to_main(&two.main, &two.follower, &own[..2], &options()).await.expect("brought in");
+    assert_eq!((moved.brought, moved.deleted), (2, 2), "{moved:?}");
+    let (private_asked, work_asked) = (two.private.requests_after(private_before).await, two.work.requests_after(work_before).await);
+    assert_eq!(two.private.settled_exactly().await - private_before, private_asked.len(), "{private_asked:#?}");
+    assert_eq!(two.work.settled_exactly().await - work_before, work_asked.len(), "{work_asked:#?}");
+    assert_eq!((private_asked.len(), work_asked.len()), BRING_IN_REQUESTS, "Private: {private_asked:#?}\nWork: {work_asked:#?}");
+    assert_eq!(private_asked[0], "POST /api/contacts/v4/contacts", "both made in Private in one request: {private_asked:#?}");
+    assert_eq!(work_asked[0], "PUT /api/contacts/v4/contacts/delete", "both deleted from Work in one request: {work_asked:#?}");
+
+    // Delete… of the last: a backup (a file), then one request to Work.
+    let (private_before, work_before) = (two.private.settled_exactly().await, two.work.settled_exactly().await);
+    let deleted = bond::delete_outside(&two.follower, bond::say::DELETE_WHY, &own[2..]).await.expect("deleted");
+    assert_eq!(deleted.deleted, 1);
+    let (private_asked, work_asked) = (two.private.requests_after(private_before).await, two.work.requests_after(work_before).await);
+    assert_eq!(two.work.settled_exactly().await - work_before, work_asked.len(), "{work_asked:#?}");
+    assert!(private_asked.is_empty(), "Private is not asked: {private_asked:#?}");
+    assert_eq!(work_asked.len(), DELETE_OWN_REQUESTS, "{work_asked:#?}");
+    assert_eq!(work_asked[0], "PUT /api/contacts/v4/contacts/delete", "Work's one deletion: {work_asked:#?}");
+}
+
+/// Requests of Bring In for two contacts, as `(Private, Work)`.
+const BRING_IN_REQUESTS: (usize, usize) = (1, 1);
+
+/// Requests of Delete… for one contact made in Work.
+const DELETE_OWN_REQUESTS: usize = 1;
+
 /// The calendar's fill over two calendars, as a start makes it (docs/design/caching.md): the warm-up (the list, the
 /// settings, each calendar's bootstrap and change log's start, the mini month's weeks and the invitations' half year),
 /// then the wider range, three months back and twelve ahead, four kinds of event for each 62-day part the store lacks;

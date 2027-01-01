@@ -19,6 +19,7 @@ mod import;
 mod keys;
 mod line;
 mod merging;
+mod only_in;
 pub(crate) mod photo;
 mod share;
 
@@ -107,6 +108,10 @@ enum SideLine {
     Group { key: String, name: String, color: String },
     /// "New Group…" under a paid account's groups, by the account.
     NewGroup(String),
+    /// "Only in Work (3)": a follower's own contacts, while copies are on.
+    OnlyIn { key: String, text: String },
+    /// The dim line at the foot while copies are on ("Copied to Work"), which opens Preferences, Sync.
+    Copies(String),
 }
 
 /// What the sidebar was built from, and the parts of it that change in place.
@@ -124,6 +129,8 @@ enum Filter {
     #[default]
     All,
     Group { user_id: String, id: String, members: HashSet<u64> },
+    /// A follower's own contacts, while copies are on ("Only in Work").
+    Only { user_id: String },
 }
 
 /// One account's contacts and groups as the window holds them.
@@ -135,6 +142,11 @@ struct Held {
     groups: Vec<ContactGroupRow>,
     /// The plan allows contact groups (Proton's web app: a paid Mail plan).
     paid: bool,
+    /// The main account this one holds copies of while that one is open beside it: the window then looks like one
+    /// account, and this one's `rows` are its own contacts alone, shown apart (`cera_core::contacts::sidebar`).
+    follows: Option<String>,
+    /// Its first copy is under way (the foot says "Copying to Work…").
+    copying: bool,
 }
 
 /// The contact the window follows across the store's changes: the one selected, by Proton's ID as well as the local
@@ -233,6 +245,8 @@ pub struct Inner {
     line_banner: crate::states::NoticeBanner,
     /// "Possible duplicates" atop All Contacts, with Review… (`merging.rs`).
     duplicates_banner: adw::Banner,
+    /// Above "Only in Work": what it is and Bring In and Delete… for the contacts selected (`only_in.rs`).
+    only_in: only_in::Bar,
     line_check: RefCell<Option<glib::SourceId>>,
     was_offline: Cell<bool>,
     /// The header bar's buttons of the card, which editing turns around.
@@ -460,6 +474,7 @@ impl ContactsWindow {
             undo_toast: RefCell::default(),
             line_banner: line::banner(),
             duplicates_banner: adw::Banner::builder().button_label("Review…").action_name("win.look-for-duplicates").build(),
+            only_in: only_in::Bar::new(),
             line_check: RefCell::default(),
             was_offline: Cell::new(false),
             buttons: edit::Buttons::new(),
@@ -603,6 +618,11 @@ impl ContactsWindow {
         self.place_search_button();
         list_toolbar.add_top_bar(inner.line_banner.widget());
         list_toolbar.add_top_bar(&inner.duplicates_banner);
+        list_toolbar.add_top_bar(inner.only_in.widget());
+        {
+            let this = self.clone();
+            inner.only_in.connect(move |act| this.only_in_act(act));
+        }
         {
             let weak = Rc::downgrade(&self.0);
             inner.line_banner.follow(move || {
@@ -1132,7 +1152,7 @@ impl ContactsWindow {
         let this = self.clone();
         let group = match &*self.inner().filter.borrow() {
             Filter::Group { user_id, id, .. } => Some((user_id.clone(), id.clone())),
-            Filter::All => None,
+            Filter::All | Filter::Only { .. } => None,
         };
         let follow = self.inner().followed.borrow().clone();
         let mut kept: HashMap<String, (Vec<ContactRow>, Vec<ContactGroupRow>, bool)> = match &rung {
@@ -1167,7 +1187,14 @@ impl ContactsWindow {
                             let now = open.contact_standing(followed.id, &followed.remote_id).await;
                             standing = Some((followed, now));
                         }
-                        (Held { account, open, rows, groups, paid }, members, standing)
+                        // Whether copies are on (from the store), and whether the first is under way.
+                        let follows = open.in_area_of();
+                        let copying = follows.is_some()
+                            && matches!(
+                                cera_core::contacts::bond::standing(&open).await,
+                                Ok(cera_core::contacts::bond::Standing::Follows { phase, .. }) if phase != cera_core::contacts::bond::Phase::Following
+                            );
+                        (Held { account, open, rows, groups, paid, follows, copying }, members, standing)
                     }
                 });
                 let mut held = Vec::new();
@@ -1177,8 +1204,10 @@ impl ContactsWindow {
                     members = members.or(its_members);
                     standing = standing.or(its_standing);
                 }
-                let sources: Vec<Source> =
-                    held.iter().map(|held| Source { user_id: held.account.user_id.clone(), label: label(&held.account), rows: held.rows.clone() }).collect();
+                let sources: Vec<Source> = held
+                    .iter()
+                    .map(|held| Source { user_id: held.account.user_id.clone(), label: label(&held.account), rows: held.rows.clone(), follows: held.follows.clone() })
+                    .collect();
                 let book = Book::new(cera_core::contacts::merge(&sources));
                 (held, book, members, standing)
             },
@@ -1206,7 +1235,7 @@ impl ContactsWindow {
                 .iter()
                 .find(|held| held.account.user_id == *user_id)
                 .and_then(|held| held.groups.iter().find(|group| group.id == *id).map(|group| group.name.clone())),
-            Filter::All => None,
+            Filter::All | Filter::Only { .. } => None,
         };
         // Each picture kept is shown as it is and checked once, when its row is next bound: the store may have a new one.
         PHOTOS.with(|photos| photos.borrow_mut().values_mut().for_each(|photo| photo.fresh = false));
@@ -1229,6 +1258,16 @@ impl ContactsWindow {
                             self.toast(&format!("The group “{name}” was deleted on another device"));
                         }
                     }
+                }
+            }
+        }
+        // "Only in Work" goes once Work has none of its own (or copies are off).
+        {
+            let mut filter = inner.filter.borrow_mut();
+            if let Filter::Only { user_id } = &*filter {
+                let left = inner.held.borrow().iter().any(|held| held.account.user_id == *user_id && held.follows.is_some() && !held.rows.is_empty());
+                if !left {
+                    *filter = Filter::All;
                 }
             }
         }
@@ -1279,7 +1318,15 @@ impl ContactsWindow {
         let accounts: Vec<sidebar::Account<'_>> = held
             .iter()
             .zip(&labels)
-            .map(|(held, label)| sidebar::Account { user_id: &held.account.user_id, label, paid: held.paid, groups: &held.groups })
+            .map(|(held, label)| sidebar::Account {
+                user_id: &held.account.user_id,
+                label,
+                paid: held.paid,
+                groups: &held.groups,
+                follows: held.follows.as_deref(),
+                own: held.rows.len(),
+                copying: held.copying,
+            })
             .collect();
         let mut counts: Vec<(String, String)> = Vec::new();
         let lines: Vec<SideLine> = sidebar::lines(&accounts)
@@ -1294,6 +1341,8 @@ impl ContactsWindow {
                     SideLine::Group { key, name, color }
                 }
                 sidebar::Line::NewGroup(user_id) => SideLine::NewGroup(user_id),
+                sidebar::Line::OnlyIn { key, text, .. } => SideLine::OnlyIn { key, text },
+                sidebar::Line::Copies(text) => SideLine::Copies(text),
             })
             .collect();
         drop(held);
@@ -1320,6 +1369,7 @@ impl ContactsWindow {
         // The row chosen: the group shown if it is still listed, else All Contacts.
         let wanted = match &*inner.filter.borrow() {
             Filter::Group { user_id, id, .. } => format!("group:{user_id}/{id}"),
+            Filter::Only { user_id } => cera_core::contacts::sidebar::only_key(user_id),
             Filter::All => "all".to_owned(),
         };
         let sidebar = inner.sidebar.borrow();
@@ -1389,6 +1439,24 @@ impl ContactsWindow {
                     row.set_widget_name(&format!("new-group:{user_id}"));
                     row
                 }
+                SideLine::OnlyIn { key, text } => {
+                    let line = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(4).margin_end(4).build();
+                    line.append(&gtk::Image::from_icon_name("avatar-default-symbolic"));
+                    // Wrapped, not cut: a long account name must not hide the count after it.
+                    line.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).wrap(true).build());
+                    let row = gtk::ListBoxRow::builder().child(&line).build();
+                    row.set_widget_name(key);
+                    sidebar.rows.insert(key.clone(), row.clone());
+                    row
+                }
+                SideLine::Copies(text) => {
+                    // A dim line at the foot that opens Preferences, Sync, where the copies are made and left.
+                    let label = gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["caption", "dimmed"]).margin_top(12).margin_bottom(6).margin_start(8).margin_end(8).build();
+                    let row = gtk::ListBoxRow::builder().child(&label).selectable(false).activatable(true).build();
+                    row.set_widget_name("copies");
+                    row.set_tooltip_text(Some("Open Sync in Preferences"));
+                    row
+                }
             };
             inner.groups.append(&row);
         }
@@ -1398,6 +1466,15 @@ impl ContactsWindow {
     /// The sidebar's row `name` chosen: the list shows all contacts, or one group's.
     fn choose_filter(&self, name: &str) {
         let inner = self.inner();
+        if let Some(user_id) = name.strip_prefix("only:") {
+            inner.filter.replace(Filter::Only { user_id: user_id.to_owned() });
+            self.refresh();
+            self.keep_place();
+            if inner.split.is_collapsed() {
+                self.place_sidebar(false);
+            }
+            return;
+        }
         let Some(rest) = name.strip_prefix("group:") else {
             inner.filter.replace(Filter::All);
             self.refresh();
@@ -1423,9 +1500,12 @@ impl ContactsWindow {
     fn refresh(&self) {
         let inner = self.inner();
         let query = inner.search.text().to_string();
+        // A follower's own contacts are listed apart ("Only in Work"), never under All Contacts.
+        let apart: HashSet<String> = inner.held.borrow().iter().filter(|held| held.follows.is_some()).map(|held| held.account.user_id.clone()).collect();
         let sections = inner.entries.borrow().sections(inner.order.get(), &query, |entry| match &*inner.filter.borrow() {
-            Filter::All => true,
+            Filter::All => !apart.contains(&entry.user_id),
             Filter::Group { user_id, members, .. } => entry.user_id == *user_id && members.contains(&entry.id),
+            Filter::Only { user_id } => entry.user_id == *user_id,
         });
         let style = inner.style.get();
         // The objects of the list, by key: one that is drawn the same keeps its object (and so its row, its picture
@@ -1499,7 +1579,12 @@ impl ContactsWindow {
             inner.selection.set_selection(&bits, &gtk::Bitset::new_range(0, inner.selection.n_items()));
         }
         inner.quiet.set(false);
-        let total = inner.entries.borrow().len();
+        // All Contacts is without a follower's own contacts, which "Only in Work" lists apart.
+        let total = match &*inner.filter.borrow() {
+            Filter::All => inner.held.borrow().iter().filter(|held| held.follows.is_none()).map(|held| held.rows.len()).sum(),
+            Filter::Only { user_id } => inner.held.borrow().iter().filter(|held| held.account.user_id == *user_id).map(|held| held.rows.len()).sum(),
+            Filter::Group { .. } => inner.entries.borrow().len(),
+        };
         let title = match (count, total) {
             (0, 0) => "Contacts".to_owned(),
             (shown, total) if shown == total => format!("Contacts ({total})"),
@@ -1544,6 +1629,7 @@ impl ContactsWindow {
                 total => format!("{total} contacts"),
             });
         }
+        self.update_only_in();
     }
 
     /// What is selected, by key: one makes the card, several the list of them, none the empty page.
@@ -1707,6 +1793,7 @@ impl ContactsWindow {
             }
         }
         self.choose(entries.iter().map(Entry::key).collect());
+        self.update_only_in();
         match entries.as_slice() {
             [entry] => {
                 self.enable_card_actions(!entry.emails.is_empty());
@@ -2135,7 +2222,7 @@ impl ContactsWindow {
         }
         let group = match &*inner.filter.borrow() {
             Filter::Group { user_id, id, .. } => Some(cera_core::windows::GroupAt { account: user_id.clone(), id: id.clone() }),
-            Filter::All => None,
+            Filter::All | Filter::Only { .. } => None,
         };
         let contact = self.selected_entry().map(|entry| cera_core::windows::ContactAt {
             account: entry.user_id.clone(),

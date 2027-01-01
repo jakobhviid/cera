@@ -15,7 +15,6 @@ use gtk::{gio, glib};
 
 use super::edit::{Undo, retry_helps};
 use super::{ContactsWindow, Filter};
-use crate::model::label;
 use crate::tasks;
 
 /// The contacts in one or more files, and what could not be read.
@@ -128,20 +127,20 @@ impl ContactsWindow {
         let hint = match &*inner.filter.borrow() {
             Filter::Group { user_id, .. } => Some(user_id.clone()),
             Filter::All => self.selected_entry().map(|entry| entry.user_id),
+            Filter::Only { .. } => None,
         };
         let save_in = crate::settings::get().save_contacts_in;
-        cera_core::save_in::default_index(inner.held.borrow().iter().map(|held| held.account.user_id.as_str()), save_in.as_deref(), hint.as_deref())
+        cera_core::save_in::default_index(self.makes_in().iter().map(|(user_id, _)| user_id.as_str()), save_in.as_deref(), hint.as_deref())
     }
 
     /// Asks before anything is made: how many contacts, in which account, and what cannot be made one.
     fn confirm_import(&self, read: Read) {
-        let inner = self.inner();
         if read.cards.is_empty() {
             let (heading, body) = words::nothing_to_import(&read.left);
             tell(self.window(), heading, &body);
             return;
         }
-        let accounts: Vec<(String, String)> = inner.held.borrow().iter().map(|held| (held.account.user_id.clone(), label(&held.account))).collect();
+        let accounts = self.makes_in();
         let fixed = INTO.with(|into| into.borrow().clone());
         let (heading, body) = words::import_question(&read.cards, &read.left, fixed.as_ref().and_then(|(_, group)| group.as_ref()).map(|group| group.name.as_str()));
         let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();

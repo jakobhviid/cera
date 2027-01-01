@@ -59,7 +59,7 @@ impl ContactsWindow {
                 .find(|held| held.account.user_id == *user_id && held.paid)
                 .and_then(|held| held.groups.iter().find(|group| group.id == *id))
                 .map(|group| (user_id.clone(), id.clone(), group.name.clone())),
-            Filter::All => None,
+            Filter::All | Filter::Only { .. } => None,
         };
         Grouping {
             can_group: one_account.as_deref().is_some_and(paid_with_groups),
@@ -94,6 +94,9 @@ impl ContactsWindow {
         inner.groups.connect_row_activated(move |_, row| {
             if let Some(user_id) = row.widget_name().strip_prefix("new-group:") {
                 this.group_editor_in(Some(user_id.to_owned()), None);
+            } else if row.widget_name() == "copies" {
+                // The dim line at the foot: the copies are made and left in Preferences, Sync.
+                crate::preferences::show_row(cera_core::settings_rows::SettingId::CopyContactsTo, None);
             }
         });
         let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
@@ -228,6 +231,7 @@ impl ContactsWindow {
                 let shown = match &*inner.filter.borrow() {
                     Filter::Group { user_id, .. } => Some(user_id.clone()),
                     Filter::All => inner.selected.borrow().as_ref().and_then(|key| self.entry(key)).map(|entry| entry.user_id),
+                    Filter::Only { .. } => None,
                 };
                 self.group_editor_in(shown, None);
             }
