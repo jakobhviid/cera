@@ -378,6 +378,11 @@ private struct CalendarSidebar: View {
             }
             .listStyle(.sidebar)
             .area("sidebar", order: 1)
+            if let head = calendar.upNext {
+                // Up Next above the mini month, where D-0072 puts it, while the person shows it.
+                Divider().padding(.horizontal, 12)
+                UpNext(calendar: calendar, head: head, events: calendar.upNextEvents).padding(.horizontal, 10).padding(.vertical, 8)
+            }
             if let mini = calendar.miniMonth {
                 // A divider above the mini month, as Apple's sidebar has.
                 Divider().padding(.horizontal, 12)
@@ -559,6 +564,70 @@ private struct BookingLine: View {
 /// The mini month, as Apple's sidebar has it (D-0081): its month centred between its arrows, the weekdays' letters, the
 /// weeks' numbers in a column with a thin rule after it where week numbers show, 42 days as wide as the sidebar, today
 /// red and the day shown in Day ringed; no dots and no band. Its arrows move it alone; a click shows the day.
+/// Up Next: today's events still to come, as the core lists and words them (`calendar_up_next`), each opening its event
+/// and a meeting's Join under it, prominent from shortly before it starts.
+private struct UpNext: View {
+    let calendar: CalendarModel
+    let head: PeriodRow
+    let events: [PeriodRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(head.title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if head.count > 0 { Text(verbatim: "\(head.count)").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true) }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(head.spoken)
+            if let nothing = head.detail {
+                Text(nothing).font(.callout).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            // A long day scrolls within its room, the mini month staying in view.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(events, id: \.key) { row in UpNextLine(calendar: calendar, row: row) }
+                }
+            }
+            .frame(maxHeight: events.count > 3 ? 190 : nil)
+            .fixedSize(horizontal: false, vertical: events.count <= 3)
+        }
+    }
+}
+
+private struct UpNextLine: View {
+    let calendar: CalendarModel
+    let row: PeriodRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { calendar.open(upNext: row) } label: {
+                HStack(alignment: .top, spacing: 7) {
+                    RoundedRectangle(cornerRadius: 1.5).fill(calendarColour(row.colour)).frame(width: 3)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(row.title).font(.callout.weight(.medium)).lineLimit(1)
+                        if let when = row.detail { Text(when).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                        if let place = row.lines.first { Text(place).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(row.spoken)
+            if let join = row.join {
+                joinButton(join).controlSize(.small).padding(.leading, 10)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func joinButton(_ join: PeriodJoin) -> some View {
+        let button = Button(join.title) { ClientModel.shared.openLink(join.link) }
+        if join.prominent { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
+    }
+}
+
 private struct MiniMonth: View {
     let calendar: CalendarModel
     let mini: PeriodRow

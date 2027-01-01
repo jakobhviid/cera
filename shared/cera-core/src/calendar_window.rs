@@ -633,7 +633,7 @@ fn head_row(look: &Look<'_>) -> PeriodRow {
         end: i32::from(look.day_hours.1) * 60,
         count: u32::try_from(crate::calendar_zoom::snap(look.hours)).unwrap_or(12),
         labels: steps,
-        lines: zoom_words(look),
+        lines: menu_words(look),
         parts: title_parts(shown, look.names),
         ..PeriodRow::default()
     }
@@ -653,17 +653,26 @@ pub fn title_parts(shown: &Period, names: &DateNames) -> Vec<String> {
     }
 }
 
-/// The View menu's three zoom items as the table words them for the hours shown ("Zoom In to 10 Hours", "Zoom Out to
-/// 16 Hours", "Reset Zoom to 12 Hours"), in that order; an item that would do nothing (the fewest hours shown, the
-/// whole day, the first choice) or a view with no hours is left empty, and its menu item dimmed.
-fn zoom_words(look: &Look<'_>) -> Vec<String> {
+/// The View menu's items titled by the window's state, as the table words them (`MENU_COMMANDS`): the three zoom items
+/// for the hours shown ("Zoom In to 10 Hours", "Zoom Out to 16 Hours", "Reset Zoom to 12 Hours"), an item that would do
+/// nothing (the fewest hours shown, the whole day, the first choice) or a view with no hours left empty and its menu
+/// item dimmed; then Show or Hide Up Next, by whether the sidebar lists it (D-0072).
+fn menu_words(look: &Look<'_>) -> Vec<String> {
     let hours = matches!(look.period.view, View::Day | View::Week).then(|| crate::calendar_zoom::snap(look.hours));
-    let context = crate::calendar_commands::Context { view: look.period.view, hours, ..crate::calendar_commands::Context::default() };
-    ZOOM_COMMANDS.iter().map(|name| crate::calendar_commands::definition(name).and_then(|definition| (definition.title)(&context)).unwrap_or_default()).collect()
+    let context = crate::calendar_commands::Context {
+        view: look.period.view,
+        hours,
+        up_next: Some(look.up_next.is_some()),
+        ..crate::calendar_commands::Context::default()
+    };
+    MENU_COMMANDS.iter().map(|name| crate::calendar_commands::definition(name).and_then(|definition| (definition.title)(&context)).unwrap_or_default()).collect()
 }
 
-/// The commands that zoom the hours, in the order the head's `lines` word them.
+/// The commands that zoom the hours.
 pub const ZOOM_COMMANDS: [&str; 3] = ["zoom-in", "zoom-out", "zoom-reset"];
+
+/// The View menu's commands whose words the head's `lines` carry, in that order: the zoom commands, then Up Next's.
+pub const MENU_COMMANDS: [&str; 4] = [ZOOM_COMMANDS[0], ZOOM_COMMANDS[1], ZOOM_COMMANDS[2], "show-up-next"];
 
 /// The mini month: its title, weekday letters and 42 days, the day shown in Day ringed.
 fn mini_row(look: &Look<'_>) -> PeriodRow {
@@ -1511,13 +1520,13 @@ mod tests {
         let names = DateNames::default();
         let monday = date(2026, 12, 28);
         let mut week = look(View::Week, monday, &zone, &names);
-        assert_eq!(period_rows(&week, &[])[0].lines, ["Zoom In to 10 Hours", "Zoom Out to 16 Hours", ""]);
+        assert_eq!(period_rows(&week, &[])[0].lines, ["Zoom In to 10 Hours", "Zoom Out to 16 Hours", "", "Show Up Next"]);
         week.hours = 24;
-        assert_eq!(period_rows(&week, &[])[0].lines, ["Zoom In to 20 Hours", "", "Reset Zoom to 12 Hours"], "the whole day: nothing further out");
+        assert_eq!(period_rows(&week, &[])[0].lines, ["Zoom In to 20 Hours", "", "Reset Zoom to 12 Hours", "Show Up Next"], "the whole day: nothing further out");
         week.hours = 4;
-        assert_eq!(period_rows(&week, &[])[0].lines, ["", "Zoom Out to 5 Hours", "Reset Zoom to 12 Hours"]);
+        assert_eq!(period_rows(&week, &[])[0].lines, ["", "Zoom Out to 5 Hours", "Reset Zoom to 12 Hours", "Show Up Next"]);
         for view in [View::Month, View::Year] {
-            assert_eq!(period_rows(&look(view, monday, &zone, &names), &[])[0].lines, ["", "", ""], "{view:?} has no hours");
+            assert_eq!(period_rows(&look(view, monday, &zone, &names), &[])[0].lines, ["", "", "", "Show Up Next"], "{view:?} has no hours");
         }
     }
 
@@ -1644,6 +1653,9 @@ mod tests {
         assert!(row.key.starts_with("e:up-next:0:") && item_key(&row.key) == items[1].key(&zone), "a key an event's commands take");
         let join = row.join.as_ref().expect("a meeting link, a Join");
         assert_eq!((join.title.as_str(), join.link.as_str(), join.prominent), ("Join Proton Meet", "https://meet.proton.me/join/id", false));
+        // The Mac's View menu words its item from the head, by whether the list shows.
+        assert_eq!(rows[0].lines.last().map(String::as_str), Some("Hide Up Next"));
+        assert_eq!(off[0].lines.last().map(String::as_str), Some("Show Up Next"));
         // Nothing more today: the head says so.
         let late: jiff::Zoned = "2026-12-30T20:00:00[UTC]".parse().expect("a time");
         let done = Look { up_next: Some((up_next_candidates(&items, &zone), late)), ..look(View::Week, wednesday, &zone, &names) };

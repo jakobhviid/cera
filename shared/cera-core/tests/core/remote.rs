@@ -1637,7 +1637,7 @@ async fn the_calendar_apps_zoom_and_its_dates_in_the_platforms_words_are_the_cor
     let mut week = calendar.open(period(CalendarView::Week)).await.expect("open");
     let rows = until(&mut week, hours(12)).await;
     let first = head(&rows).expect("the head");
-    assert_eq!(first.lines, ["Zoom In to 10 Hours", "Zoom Out to 16 Hours", ""], "the first choice has nothing to reset");
+    assert_eq!(first.lines, ["Zoom In to 10 Hours", "Zoom Out to 16 Hours", "", "Show Up Next"], "the first choice has nothing to reset");
     assert!(first.title.starts_with("december 2026 and"), "the platform's month name: {}", first.title);
     let Rows::CalendarPeriod(all) = &rows else { panic!("not the period") };
     let monday = all.iter().find(|row| row.kind == "day" && row.date.as_deref() == Some("2026-12-28")).expect("Monday");
@@ -1648,7 +1648,7 @@ async fn the_calendar_apps_zoom_and_its_dates_in_the_platforms_words_are_the_cor
     let (_, outcome) = calendar.command(zoom("zoom-in")).await.expect("answered");
     assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
     let rows = until(&mut week, hours(10)).await;
-    assert_eq!(head(&rows).expect("the head").lines, ["Zoom In to 8 Hours", "Zoom Out to 12 Hours", "Reset Zoom to 12 Hours"]);
+    assert_eq!(head(&rows).expect("the head").lines, ["Zoom In to 8 Hours", "Zoom Out to 12 Hours", "Reset Zoom to 12 Hours", "Show Up Next"]);
     // Kept on this computer and shown at once to every app: another app's window opens at it.
     let (other, _events) = app(&process, App::Calendar).await;
     let mut second = other.open(period(CalendarView::Week)).await.expect("open");
@@ -1658,19 +1658,19 @@ async fn the_calendar_apps_zoom_and_its_dates_in_the_platforms_words_are_the_cor
         calendar.command(zoom("zoom-in")).await.expect("answered");
     }
     let rows = until(&mut week, hours(4)).await;
-    assert_eq!(head(&rows).expect("the head").lines, ["", "Zoom Out to 5 Hours", "Reset Zoom to 12 Hours"]);
+    assert_eq!(head(&rows).expect("the head").lines, ["", "Zoom Out to 5 Hours", "Reset Zoom to 12 Hours", "Show Up Next"]);
     let (_, outcome) = calendar.command(zoom("zoom-in")).await.expect("answered");
     assert_eq!(outcome, Outcome::Done { changed: Vec::new() }, "a step that does nothing is done, and does nothing");
     calendar.command(zoom("zoom-out")).await.expect("answered");
     until(&mut week, hours(5)).await;
     calendar.command(zoom("zoom-reset")).await.expect("answered");
     let rows = until(&mut week, hours(12)).await;
-    assert_eq!(head(&rows).expect("the head").lines, ["Zoom In to 10 Hours", "Zoom Out to 16 Hours", ""]);
+    assert_eq!(head(&rows).expect("the head").lines, ["Zoom In to 10 Hours", "Zoom Out to 16 Hours", "", "Show Up Next"]);
     until(&mut second, hours(12)).await;
     // Month shows no hours, so no zoom item says anything.
     let mut month = calendar.open(period(CalendarView::Month)).await.expect("open");
     let rows = until(&mut month, |rows| head(rows).is_some()).await;
-    assert_eq!(head(&rows).expect("the head").lines, ["", "", ""]);
+    assert_eq!(head(&rows).expect("the head").lines, ["", "", "", "Show Up Next"]);
     process.quit();
 }
 

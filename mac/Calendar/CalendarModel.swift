@@ -123,6 +123,10 @@ final class CalendarModel {
     var head: PeriodRow? { rows.first { $0.kind == "head" } }
     var note: PeriodRow? { rows.first { $0.kind == "note" } }
     var miniMonth: PeriodRow? { rows.first { $0.kind == "mini" } }
+    /// Up Next's head (its title, count, and its words when nothing more is today), while the person shows it (D-0072).
+    var upNext: PeriodRow? { rows.first { $0.kind == "up-next" } }
+    /// Today's events still to come, in Up Next's order.
+    var upNextEvents: [PeriodRow] { rows.filter { $0.kind == "up-next-event" } }
     var hours: PeriodRow? { rows.first { $0.kind == "hours" } }
 
     /// The event whose card is open, while the period still lays it out.
@@ -257,6 +261,14 @@ final class CalendarModel {
             EventModel.shared.open(row.key)
             CardPopover.show(key: row.key)
         }
+    }
+
+    /// An Up Next event chosen: selected with its card open where the period shows it, today shown first where it does
+    /// not (Up Next lists today's events only).
+    func open(upNext row: PeriodRow) {
+        toOpen = eventKey(row.key)
+        openIfShown()
+        if toOpen != nil { go(Self.today(), first: nil) }
     }
 
     /// The event `key` (an occurrence's `account/calendar/event/minute`) opened once the period shows it.
@@ -452,6 +464,7 @@ final class CalendarModel {
         case "new-calendar", "subscribe-calendar", "add-holidays": CalendarSheets.shared.open(name)
         case "import-events": CalendarSheets.shared.open("import")
         case "zoom-in", "zoom-out", "zoom-reset": zoom(name)
+        case "show-up-next": calendarCommand("show-up-next")
         case "refresh": calendarCommand("refresh")
         default: return false
         }
@@ -460,24 +473,25 @@ final class CalendarModel {
 
     // MARK: The zoom of the hours
 
-    /// The View menu's zoom commands, in the order the core words them in the head's `lines` (`calendar_window::ZOOM_COMMANDS`).
-    private static let zoomCommands = ["zoom-in", "zoom-out", "zoom-reset"]
+    /// The View menu's commands titled by the window's state, in the order the core words them in the head's `lines`
+    /// (`calendar_window::MENU_COMMANDS`): the three zoom commands, then Show or Hide Up Next.
+    private static let menuCommands = ["zoom-in", "zoom-out", "zoom-reset", "show-up-next"]
 
-    /// What the core says a zoom item does now ("Zoom In to 10 Hours"), empty where it would do nothing.
-    private func zoomWords(_ command: String?) -> String? {
-        guard let command, let at = Self.zoomCommands.firstIndex(of: command) else { return nil }
+    /// What the core says such an item does now ("Zoom In to 10 Hours", "Hide Up Next"), empty where it would do nothing.
+    private func menuWords(_ command: String?) -> String? {
+        guard let command, let at = Self.menuCommands.firstIndex(of: command) else { return nil }
         let lines = head?.lines ?? []
         return lines.indices.contains(at) ? lines[at] : ""
     }
 
     /// A zoom item of the View menu is dimmed where the core says it would do nothing (Month and Year have no hours).
     func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
-        zoomWords(item.command).map { (true, !$0.isEmpty) }
+        menuWords(item.command).map { (true, !$0.isEmpty) }
     }
 
-    /// The zoom item's title as the core words it for the hours shown.
+    /// The item's title as the core words it for the hours shown and whether Up Next shows.
     func title(_ item: MenuItem) -> String? {
-        zoomWords(item.command).flatMap { $0.isEmpty ? nil : $0 }
+        menuWords(item.command).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// A zoom command sent to the core (kept on this computer, shown at once), the hour under `anchor` (points down the

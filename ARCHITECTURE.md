@@ -3896,7 +3896,9 @@ and drag and drop between the apps and out to others.
   time line ("09.30–11.25"); a day row `weekend`; the hours are padded on a 24-hour clock (`padded`). Busy Times' blocks
   are the core's for both platforms (`cera_calendar::busy::blocks`, each drawn person's spans in their lane), sent in
   `BusyPerson::blocks`, and `CalendarRequest::Busy` and `BusyNew` take the sideways week's `first`, so the busy times
-  asked are those of the seven shown. An invitation's row carries the organiser's initials (`initials`).
+  asked are those of the seven shown. An invitation's row carries the organiser's initials (`initials`). The head's
+  `lines` word the View menu's items titled by the window's state (`MENU_COMMANDS`): the three zoom items, then Show or
+  Hide Up Next by whether the period carries Up Next's rows, which the Mac's sidebar draws above the mini month.
   Flatpak: no change.
 - **Making and changing events** (10E; wire protocol 18; `remote::calendar_edit`, `cera_core::calendar_edits`,
   `cera_core::calendar_pane`). One message, `ToCore::Calendar { ask, request }`, answered by `FromCore::Calendar`:

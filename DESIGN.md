@@ -1863,10 +1863,13 @@ dragging mail in.
   rows for it (`cera_core::calendar_up_next`, every word and order) are also what the Mac's Calendar receives as its
   period's `up-next` and `up-next-event` rows (`cera_wire::calendar::PeriodRow`), today's whatever period is shown, read
   from the store, present only while the setting is on, with Join's words, link and prominence on each row and the
-  event's key as any event row's (so opening one is an event's); the Mac's Calendar draws them in its sidebar above the
-  mini month (with the Calendar's revamp, W21P7). Its Show Up Next is in Settings, Calendar, View already, and the core
-  serves the `show-up-next` command (it turns the setting over, for every window at once) for the View menu to offer as
-  "Show Up Next" or "Hide Up Next" once the window says which. Flatpak impact: none.
+  event's key as any event row's (so opening one is an event's). The Mac's Calendar draws them in its sidebar above the
+  mini month (W21P7): the heading with the count at its trailing end, each event a bar of its calendar's colour, the
+  title, the time and the place, Join under it as a small button, filled where the core says prominent; a click selects
+  the event with its card open, today shown first where the period does not show it. Its Show Up Next is in Settings,
+  Calendar, View, and the View menu's **Show Up Next** or **Hide Up Next**, worded by the core from the period's head
+  (`calendar_window::MENU_COMMANDS`, after the zoom items' words), sends the `show-up-next` command (it turns the
+  setting over, for every window at once). Flatpak impact: none.
 - **Reminders, planned** (the maintainer, 2027-01-01, D-0082: "The reminders stuff is approved"): the Calendar window
   shows this computer's reminders as Apple's Calendar shows Apple's: on the Mac Apple's Reminders (EventKit, asked
   for when the person turns it on), on GNOME Evolution Data Server's task lists. Only reminders with a date, at their
@@ -2149,8 +2152,8 @@ dragging mail in.
   step seven days from the first day shown. Busy Times' blocks are drawn on the grid as GNOME draws them (D-0085):
   each person drawn has their lane of blocks (`BusyPerson::blocks`, the core's `cera_calendar::busy::blocks`, which
   GNOME's grid now takes too), a light fill and a stronger edge in their colour. The sidebar shown or hidden, and which
-  of the pair it shows, are kept on this computer between runs (D-0085, "the Calendar's layout kept"). Left: Up Next
-  in the sidebar (W21P3's core), Busy Times' rows on the new event's card and Show or Hide per person (W21P4),
+  of the pair it shows, are kept on this computer between runs (D-0085, "the Calendar's layout kept"). Up Next is drawn
+  above the mini month (see Up Next above). Left: Busy Times' rows on the new event's card and Show or Hide per person (W21P4),
   Invitations' Replied list beside New (the core keeps no list of invitations answered), the organiser's contact
   picture in place of initials, and a count of changes on a shared calendar's row (the core counts none).
   **Decided by W21P7, to confirm:** a week's title is the month of the day it holds, as Apple's titles the week of 28
@@ -3695,7 +3698,7 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
      colour as a dot, the time ("14:00", "All Day") in a fixed column, the title and a small Join where the event has a
      link; then "Invitations (2)…" and, dimmed, "Not updated since 14:05". The box and these rows are one list,
      `cera_calendar::up_next` (which events are still to come, their order, the next, each Join), which the Calendar's
-     sidebar's Up Next (planned, D-0072) draws too.
+     sidebar's Up Next (D-0072) draws too, on both platforms.
   4. **Inbox** with "12 Unread" at the trailing end, then the three newest unread messages over every open account,
      each two lines: the sender in bold with the time at the trailing end ("14:05", "Yesterday", "28 Dec"), the subject
      under it cut by the layout. **A row names its account (D-0038)** while two or more are open by the account's tint
