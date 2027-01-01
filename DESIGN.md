@@ -4305,7 +4305,7 @@ the Mac's through the wire's `SettingsSearch` view; docs/design/mac-revamp.md, "
 | Group | Settings |
 |---|---|
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders (its own page behind Mail Rules), Security (opens Proton's page), Sign Out… |
-| General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
+| General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) · Open Meet Links In (under Proton Meet: Default Browser, Cera (Beta), Proton Meet; "Proton Meet in Cera") |
 | Appearance | Style (Follow System, Light, Dark; maintainer, 2026-12-29) · Colours (Soft, Vivid; Cera's own, Soft; maintainer, 2026-12-29: "both") · App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 3 Seconds, the default since 2026-12-29 so a message passed over with the arrow keys stays unread, or Manually; an earlier After 2 Seconds reads as After 3, a kept When Opened stays) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Message Backgrounds (Automatic, Every Message Light, Every Message Dark: Standard on each message's switcher, "Message backgrounds") |
@@ -4549,7 +4549,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 
 **Decided (maintainer, 2026-12-31):**
 - **Meet inside Cera is an explicit opt-in, marked Beta wherever it shows, even in a stable release.** It is off until
-  the person turns it on, and with it off a Meet link goes where it went before: the browser.
+  the person chooses it, and until then a Meet link goes where it went before: the browser.
 - **A native Meet first.** A spike on joining Meet natively, on Vox Nubis's call engine (ROADMAP.md, "MT-native"),
   runs before any web window is built; the maintainer then decides per platform between a native call and Proton's
   own web client in a window of Cera's (the web route's findings: `docs/design/meet-spike.md`).
@@ -4557,18 +4557,46 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   close to Cera's own windows as it allows (a header like Cera's, the meeting's name as its title, closing it ends the
   meeting's session); it opens and closes as part of Cera, never as a second app in the dock or the app list.
 
-**The switch.** Settings, General, under Proton Meet on the Mac: **Open Proton Meet in Cera**, a switch, off, with a
-**Beta** capsule beside its title (the tint's outline and text, as a small mark, not a button), and its line: "Meet
-links are to open in a window of Cera's, signed in already. Until that window comes, they open in your browser, on or
-off". Go To finds it, its place saying "General · Proton Meet · Beta". GNOME's Preferences show the same row when
-GNOME's window comes. Every word is the core's (`settings_rows`), the mark too (`cera_core::meet::words::BETA`).
+**Open Meet Links In** (maintainer, 2026-12-31: "Let's have it on both platforms."). Settings, General, under Proton
+Meet on the Mac, and Preferences, General, under Proton Meet on GNOME: **Open Meet Links In**, a choice, its line "Where
+a Proton Meet link opens: your default browser, Cera's own window, signed in already, or Proton's Meet app where it is
+installed". Its choices, in this order: **Default Browser**, the default; **Cera (Beta)**, offered only where Cera's
+Meet window is built (GNOME's; the Mac's with its window), Beta in its title since a choice in a list has no capsule of
+its own; and **Proton Meet**, as the system names the app, offered only where the system has an app other than Cera
+that opens `proton-meet:` links (GNOME asks GIO which apps open the scheme, the Mac asks NSWorkspace), launched by
+name and never as the scheme's default, so a link never comes back to Cera. A choice no longer offered (the app
+removed) opens in the browser and stays chosen. Go To finds the row under "General · Proton Meet". Every word is the
+core's (`settings_rows`, `cera_core::meet::words`). Someone who had turned on the earlier switch, Open Proton Meet in
+Cera, finds Cera (Beta) chosen.
 
 **Every Meet link goes by one route.** Join on an event (the card, its menu, the pane, Go To, Ctrl+J or ⌘J), the
 menu bar item's or the tray's next event, a reminder's notification, the invitation card in Mail, a Meet link in a
-message's body, and `proton-meet:` from outside (Meet's own "Join from Proton Meet app") all go where the core's route
-says (`cera_core::meet::route`). Today that is the browser, with the switch on or off: a `proton-meet:` link opens as
-Meet's own `https` address. The window decided on after the spike is the route's second answer, taken with the switch
-on; nothing else changes where a link is clicked. A link in a message that asks first ("Open This Link?") still asks.
+message's body, and `proton-meet:` from outside (Meet's own "Join from Proton Meet app"; registered by the Mac's core
+process and by GNOME's launcher) all go where the core's route says (`cera_core::meet::route`): the browser, with a
+`proton-meet:` link opened as Meet's own `https` address; Cera's window; or Meet's app, given the `proton-meet:`
+address. Nothing else changes where a link is clicked. A link in a message that asks first ("Open This Link?") still
+asks.
+
+**GNOME's Meet window** (`linux/cera/src/meet_window.rs`), drawn from the core's rows (`cera_core::meeting::rows`) as
+Cera's other windows are: every word, what shows and in which order is the core's. It belongs to Cera's application,
+so it is never a second app in the dock, and its icon is Meet's (the tiles, in the look chosen under App Icon, "The
+icon"). Its header is Cera's: the meeting's name as the title with the **Beta** capsule beside it, **Leave** at the
+start, and **Chat** at the end once in the meeting. Its pages, one at a time:
+- **Opening:** "Opening the meeting…" with a spinner, while the core reads the meeting.
+- **The lobby:** the meeting's name, "Your meeting is end-to-end encrypted.", **Your Name** (the account's display
+  name, changeable), the Microphone and Camera switches, and **Join Meeting** ("Ask to Join" where the meeting has a
+  waiting room, saying so; "This meeting is locked." where it is locked).
+- **Waiting:** "Waiting for the host to let you in…", with Cancel.
+- **The meeting:** a grid of tiles, one per person, you first: each person's picture while their camera sends,
+  otherwise their initials' avatar, their name under it ("You" for you, "Host" marked), a muted microphone's mark
+  where they are muted, and an accent outline while they speak; asking to join shows as a line with **Admit** and
+  **Deny** for the host. Under the grid the microphone and camera buttons, their tooltips saying what they do
+  ("Mute Microphone", "Turn Camera Off"). **Chat** opens a side pane: the meeting's messages, each with its sender,
+  and "Message everyone" below; one being sent says "Sending…", one that failed "Not sent".
+- **Ended:** why it ended, in the core's words ("Meeting ended", or that the host ended it), with Close.
+Closing the window leaves the meeting. Microphone and speakers are the system's defaults (GStreamer's `autoaudiosrc`
+and `autoaudiosink`), the noise suppressed as Vox Nubis's calls do; the camera is the system's default, at 640 by 360
+and 15 frames a second, running only while it is on. No keyboard shortcuts of its own yet.
 
 ## Proton's features and where they live
 

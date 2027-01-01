@@ -1534,18 +1534,24 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   sent, after the question that asks before anyone is invited and says the link, never as a person is typed in, so a
   question cancelled leaves no meeting at Proton (maintainer, 2026-12-27).
 - **Where a Meet link goes** (`cera_core::meet`; DESIGN.md, "Proton Meet in Cera"): one route in the core decides for
-  every Meet link Cera opens (`meet::route`), so the window chosen after the native spike (ROADMAP.md, "MT-native")
-  is added in one place. Its inputs are the link and Cera's own settings alone (`Preferences::meet_in_cera`, the
-  opt-in marked Beta, off by default), so routing asks Proton nothing (`tests/core/guard.rs`,
-  `the_meet_switch_and_its_route_ask_proton_nothing`). Today every route is the browser; a `proton-meet:` link
-  (`proton-meet://meet.proton.me/join/…#pwd-…`) is read as the same meeting and opened as Meet's own `https` address.
-  The apps ask it over the wire for a link outside a message's body (`ToCore::Link`, an event's Join, Go To's Join
-  Meeting) and get `LinkOpening::Open` back; a link in a body that opens at once goes by it inside the core
-  (`remote::conversation`); the core process's own links (the menu bar item's Join, a reminder's Join, `proton-meet:`
-  from outside, which the core process's Info.plist registers) go by it in the bridge (`CoreProcess::link_address`);
-  GNOME's windows call it before `gtk::UriLauncher` (`linux/cera/src/meeting.rs`, `body_view`). A meeting's password
-  is in the link's fragment, so a `meet::Link` or a route is never logged with it. Flatpak impact: none (no new
-  permission; `proton-meet:` on GNOME comes with its window).
+  every Meet link Cera opens (`meet::route`). Its inputs are the link, Cera's own setting (`Preferences::meet_links`,
+  Open Meet Links In: the browser by default, Cera marked Beta, or Proton's Meet app; an earlier `meetInCera` that
+  was on is read as Cera) and what the platform offers (`meet::Offered`: Cera's window where it is built, the Meet
+  app the system says opens `proton-meet:`, Cera left out), so routing asks Proton nothing (`tests/core/requests.rs`,
+  `open_meet_links_in_and_its_route_ask_nothing`). A choice not offered goes to the browser. A `proton-meet:` link
+  (`proton-meet://meet.proton.me/join/…#pwd-…`) is read as the same meeting: opened in the browser as Meet's own
+  `https` address, given to Meet's app as its `proton-meet:` address (`Link::app_address`). The Mac's apps ask the
+  route over the wire for a link outside a message's body (`ToCore::Link`, an event's Join, Go To's Join Meeting) and
+  get `LinkOpening::Open`, or `LinkOpening::OpenWith` with the app to open it with (wire protocol 66); a link in a
+  body that opens at once goes by it inside the core (`remote::conversation`); the core process's own links (the menu
+  bar item's Join, a reminder's Join, `proton-meet:` from outside, which the core process's Info.plist registers) go
+  by it in the bridge (`CoreProcess::link_route`, the Meet app found by the platform's `meet_app`, NSWorkspace's
+  apps for the scheme). GNOME's windows call it before `gtk::UriLauncher` (`linux/cera/src/meeting.rs`, `body_view`):
+  Cera opens the meeting in its window, the Meet app is found among GIO's apps for `x-scheme-handler/proton-meet`
+  and launched with the link, and `proton-meet:` from outside (the launcher's MimeType) comes in as a launch and
+  goes the same way (`outside::Launch::meeting`). A meeting's password is in the link's fragment, so a `meet::Link`
+  or a route is never logged with it. Flatpak impact: the Meet app is not offered in the sandbox, where GIO sees none;
+  the Flatpak's exported launcher carries the scheme.
   Removing a link takes it out of the event and asks Proton nothing more, as the web calendar; Proton deletes the
   meeting itself (seen on the lab accounts, 2026-12-27). The password is never written to a log: a conference's
   `Debug` hides it, and the link shown leaves it out. Checked on a lab account with `cera-dev meet-check` (made, read
@@ -3073,8 +3079,10 @@ rules over SSH). Built 2026-12-28 on GNOME: the Read and Interface groups; actin
 ## Proton Meet natively
 
 Native Meet (ROADMAP.md, "Proton Meet inside Cera"; docs/design/meet-native-spike.md) is the meeting in Cera's
-core, which no window shows yet, and two crates whose Proton and WebRTC parts are behind features the gate builds on
-its own lines (AGENTS.md, "The green gate"), so the rest of Cera's builds and tests never wait for them:
+core, GNOME's Meet window that shows it (the Mac's is MN5's), and two crates whose Proton and WebRTC parts are behind
+features. GNOME's app turns them on by default (its feature `meet`), so every workspace build and the gate build them
+(AGENTS.md, "The green gate"); a build of `cera` with `--no-default-features` has no Meet window, and offers no Cera
+under Open Meet Links In:
 - **The meeting, the core's** (`cera_core::meeting`, built always): one meeting at a time, opened from a Meet link
   for an account (`Meetings::open`; the same link again is the same meeting, another while one is open is refused
   with its words), its state (`State`: the phase, Opening, Lobby, Joining, Waiting, In or Ended with how, the
@@ -3128,10 +3136,24 @@ its own lines (AGENTS.md, "The green gate"), so the rest of Cera's builds and te
     named (two rustls providers are linked once Meet's core is in); a publisher this client offers (its tracks
     announced first, its data channels) and one subscriber LiveKit offers and renegotiates, carrying every remote
     track, answered as the DTLS client; a keyframe asked of one remote track at most once a second.
+  - *Video* (feature `video`, Vox Nubis's `video` module on the system's libvpx): VP8 and VP9 encoders and decoders,
+    and `video::FrameDecoder`, which decodes the room's opened frames (`ReceivedFrame`) for one remote track: it
+    waits for a keyframe at the start and after a loss (the assembler marks a frame after a gap), says when it wants
+    one (`wants_keyframe`, for the room's keyframe request), and counts what it skipped.
   - *Not yet:* simulcast (one layer is valid LiveKit), the audio level header LiveKit reads speakers from, a resume
-    after a dropped socket, screen share (a second video track on the publisher, MN6), and video encoding and
-    decoding, which is Vox Nubis's `video` module (libvpx), copied but not built until Meet's window brings libvpx
-    into the toolbox.
+    after a dropped socket, and screen share (a second video track on the publisher, MN6).
+- **GNOME's window** (`linux/cera/src/meeting.rs`, `meet_window.rs`, `meet_media.rs`; DESIGN.md, "Proton Meet in
+  Cera"): `meeting.rs` keeps the one `Meetings` of the process, made with `MeetHost` on Meet's stores in the cache
+  folder (`meet/`) and `RoomCalls` with the media sink, and opens a link for the event's account (else the first
+  open one); `meet_window.rs` draws the core's rows (`meeting::rows`) whenever the meeting's state changes, one
+  window per meeting, and passes the person's acts back (`Act`); `meet_media.rs` is the sink: the microphone
+  (GStreamer's `autoaudiosrc`, 48 kHz mono in 10 ms frames) through RNNoise and Opus (`audio::CapturePipeline`) to
+  `Room::send_audio`, the muted microphone sending nothing; the speakers (`autoaudiosink`), each remote Opus track a
+  `PlaybackStream`, mixed every 10 ms; the camera (`autovideosrc`, I420 at 640 by 360 and 15 frames a second),
+  started and stopped with the person's Camera, through VP8 (a keyframe first and whenever LiveKit asks) to
+  `Room::send_video`, shown as the person's own tile; each remote video track through its `FrameDecoder` to an RGB
+  texture on that person's tile (BT.601). The media's threads hand the window what it shows over a channel to GTK's
+  main loop; nothing is polled.
 - **What a meeting asks** (`shared/cera-meet/tests/budget.rs`, on a fake Meet core whose requests are the live
   runs' shapes; `tests/core/guard.rs`, `a_meeting_forks_the_session_once_and_its_view_asks_nothing`): the fork, 1,
   from Cera's core; joining alone and leaving, 13 of Meet's core (taking the fork, the user and its addresses, the
@@ -3141,9 +3163,11 @@ its own lines (AGENTS.md, "The green gate"), so the rest of Cera's builds and te
   comes in; leaving from the lobby asks 8; another name at join 4 more; a meeting past its limits stops, refuses the
   next request and still ends its fork. The meeting's view on the wire asks nothing. Seen live (MN2's check,
   docs/design/meet-native-spike.md).
-- **Flatpak impact:** none yet (nothing is linked into the app). Once a window links the engine: no new permission
-  for the call itself (UDP and TCP to LiveKit's servers, the network Cera has), the camera, microphone and screen
-  through the portals MN6 adds, libopus built in, and libvpx from the GNOME runtime.
+- **Flatpak impact:** the window and the engine are in the Flatpak's build (the app's default feature), with no new
+  permission for the call itself (UDP and TCP to LiveKit's servers, the network Cera has); libopus is built in, and
+  libvpx and GStreamer come from the GNOME runtime. The camera, microphone and screen through the portals are MN6's:
+  until then the sandbox gives GStreamer's default sources what it gives (PulseAudio's socket; no camera). Open Meet
+  Links In offers Proton's Meet app only where GIO sees one, which in the sandbox it does not.
 
 ## Linux
 

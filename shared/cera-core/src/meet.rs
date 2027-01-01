@@ -12,7 +12,7 @@
 //! never handed back to Cera. What the platform has is its to say ([`Offered`]); the words, what is offered and where a
 //! link goes are decided here.
 //!
-//! Routing asks Proton nothing (`tests/core/guard.rs`, `the_meet_switch_and_its_route_ask_proton_nothing`).
+//! Routing asks Proton nothing (`tests/core/requests.rs`, `open_meet_links_in_and_its_route_ask_nothing`).
 
 use mail_muon::http::{HttpReq, HttpReqExt as _, Method};
 use secrecy::SecretString;
