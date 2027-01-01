@@ -1688,7 +1688,7 @@ dragging mail in.
   window's top-left corner, as Settings has its search (the toggle always shown, in the sidebar's header while that is
   open), New Event at the content header's start (the create rule), the stepping controls and the views in the header
   on a desktop-width window, the bottom bar kept for narrow widths.
-- **Views:** Day; Week (7 or 5 days); Month, its whole weeks sharing the window's height with today's in sight (built 2026-12-30; scrolling continuously from one month to the next is still to build); Year. Search results are a list (below). Year is built
+- **Views:** Day; Week (7 or 5 days); Month, its whole weeks sharing the window's height with today's in sight (built 2026-12-30; paged, ‹ › a month at a time); Year. Search results are a list (below). Year is built
   on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
 - **The calendar's colours (built 2026-12-29, maintainer, 2026-12-29: "both"):** Preferences, Appearance, **Colours**
   draws a calendar's colour Soft or Vivid, in both styles, and a label's with it. **Soft** (the default) is a 22% tint
@@ -1782,8 +1782,10 @@ dragging mail in.
   leave one dot row, and overflow into their own "N more". The rule is the core's, in the platform's own unit, so the
   Mac's Month takes it as it is: `cera_calendar::view::lay_out_month` (`MonthSizes`: what a week has under its number, a
   bar's row, a dot row; per day its dot rows' top, the events shown, the count). The room is counted in steps of 8
-  points, and a week is drawn again in place only when a step changes. **Not built:** the review's continuous scroll from
-  month to month (‹ › step by a month); the weeks already fit, so nothing is cut at the window's foot.
+  points, and a week is drawn again in place only when a step changes. **Paged, not scrolled** (maintainer, 2027-01-01): the
+  review asked for a continuous scroll from month to month; Month steps by a month (‹ ›) so today's week is always
+  whole in view, and the weeks already fit, so nothing is cut at the window's foot. Changed only if the maintainer
+  asks.
 - **The narrow window's Agenda and Today (built on GNOME 2026-12-30, the calendar review's finding 7):** Agenda opens with
   **today's heading at the top** and the month's earlier days folded into one row above it, **"Earlier this month: 3
   days"** (`cera_calendar::view::agenda_from`, `earlier_words`), reached by scrolling up, a press unfolding the days in

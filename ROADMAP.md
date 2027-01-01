@@ -3,33 +3,28 @@
 Only what is left: to build, to check, and waiting for the maintainer. Finished work leaves this file (git's history
 keeps it).
 
-## Where things stand, and what is next (2026-12-26)
+## Where things stand, and what is next (2027-01-01)
 
-**Built and checked on the GNOME VM:** the core (sign-in in the browser, several accounts, Mail, Calendar and
-Contacts reached through Proton's SDK, encrypted stores, the action queue, the fake-Proton test harness); the Mail
-window's first four steps (below, M2): the sidebar with merged places, the list (conversations, merged accounts,
-sender pictures with Proton's verified logo), reading (sandboxed bodies, links opening at once unless suspect,
-newest message at the top), triage (archive, trash, spam, read, star, delete, several selected, undo, the next
-selection), Move to… and Label As… as searchable pickers (a selection across accounts merged by name, a folder or
-label one account lacks made there first, New Folder and New Label), drag and drop in Mail (rows onto places,
-folders nested and reordered, Ask, rows into a composer) and finding (the search field with its suggestions, tokens and scope, Go To on `quickpick`, filter
-with To Me and Cera's own sorting over the store);
-the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
-spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply,
-attachments, Password, Expiration and Attach Public Key; Preferences (Accounts, Mail, Privacy and Security: Cera's own
-settings and each account's at Proton, found by name in Go To); the Calendar window's first two parts, seeing the
-calendars, making and changing events, and invitations, with week numbers and Preferences' Calendar page (below, M2); the Contacts window's first part on GNOME, seeing the contacts.
-Cera's icon is drawn and installed (the new icon, 2026-12-29: one dot of wax, Ivory by default; "Priority: the app icon"
-below has what is left of it). The
-Mac app, the Calendar window's settings, editing contacts and packaging beyond the Linux tarball are
-not built.
+**Built:** on GNOME, the whole app: the core (several accounts, Mail, Calendar and Contacts through Proton's SDK,
+encrypted stores, the action queue, the request guard, the fake-Proton test harness with exact request counts), the
+Mail, Calendar and Contacts windows, the composer, Preferences, Go To and the pickers, the tray, the system's
+calendars and contacts, drag and drop, and the events overhaul but Busy Times (E6). On the Mac, three apps (Cera Mail,
+Cera Calendar, Cera Contacts) over one core process (M3, `docs/design/mac-process-model.md`), Sparkle and the cask,
+catching up with GNOME package by package ("After the first release: the Mac catches up", under M3). docs/parity.md
+counts what each platform has.
 
-**Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
-and 202612261752, with the icon), each a pre-release with its tarball, and `jakobhviid/tap/cera@beta` on the newest.
-The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` once the maintainer says so; its notes
-come from the commit subjects (Conventional Commits from 0.1.0 on).
+**Released:** stable 2.4.0 (2026-12-30), GNOME's tarball and Flatpak; on beta 2.5.0 (build 202612312139,
+2026-12-31), the first with the Mac's notarised disk image beside GNOME's, from one build. The next release is
+`ci/release.sh build`, the VM checks, then `publish BUILD beta` once the maintainer says so (the `release` skill).
 
-**Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
+**Next, in order:**
+1. The Mac's catch-up packages under M3 ("After the first release"): MP2 and MM are being built, then MR2, and MK
+   last, since it touches every window.
+2. What is left of the request tests ("Request tests: what is left"), with the next core package.
+3. The found work's last package, E6 Busy Times ("The found work in waves"), and Insert Free Times on both platforms.
+4. The live checks with a beta ("For the maintainer to check live").
+
+**Left of the first steps** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **Every command has a place outside Go To** (maintainer, 2026-12-27): Go To is a shortcut to commands, never their
    only home. The table records each command's places (`cera_core::commands`) and a test fails a command with none,
    except its `KNOWN_GAPS`. To build: the sidebar's context menus; a calendar row's menu. Hover actions on rows
@@ -58,10 +53,6 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    it keeps its colours, seen 2026-12-29), and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
    and the tray's sign-in and offline lines live, with the amber disc from Cera itself (seen on Plasma through a stand-in
    item only, since a lab account is never signed out for a check).
-4. **The Mac** (M3: three apps over one core process, `docs/design/mac-process-model.md`; the waves under M3, from
-   what is assumed proved on a Mac, the wire's frame and one slice, to the windows, Sparkle and the cask). The Flatpak
-   is built beside the tarball (4D).
-
 **Found on the VM (2026-12-28), left:** a sent message moved to Trash stays listed in Sent (the web app and the SDK both take label 7, Sent, off
 on a move to Trash and keep 2, All Sent; Sent lists 2 when the account keeps moved messages in Sent, "Show Moved",
 else 7: to check which place Cera opened and the lab account's setting, then refresh or event if both match); a keyring that locks while Cera
@@ -136,9 +127,7 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   after Label As though the core had the label (seen once on test VM 2; MB's row height likely fixes it, to see on a VM with MB2); Reply All from Go To on a message
   with no one else on it is refused as "not served" rather than left out or dimmed; `snooze fri 14` typed whole in Go
   To and a viewer window's selection in Go To are built (MD), to see on a VM.
-- **From MG1 (the Mac's Settings and accounts, merged 2027-01-01, wire protocol 33):** the Mac's Sync page shows the
-  read-out and its two options only: turning Copy Contacts To on or off with its preview sheet, Restore and Remove a
-  backup, and moving or deleting what was added outside are left (MG3). On a VM: Sync with both lab accounts, ⌘Z
+- **From MG1 (the Mac's Settings and accounts, merged 2027-01-01, wire protocol 33):** on a VM: Sync with both lab accounts, ⌘Z
   after a move in Mail, Chosen Folders with real folders. Fixed with it: a new event made after 23:00 on GNOME lost its
   card, its time having no place in the grid shown.
 - **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** GNOME's `list_row` and `pictures` reading
@@ -166,13 +155,20 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   System syncing a test card made in On My Mac into lab account A (made, changed, deleted), then the copy of the VM
   user's own card deleted through Cera Contacts; Contacts.app's CardDAV account against the local server. The build
   Mac: a Dev build's nested apps come back in Launch Services seconds after `ci/mac.sh audit --clean`.
-- **From MB2 (Favorites and Colour on the Mac, merged 2027-01-01, wire protocol 39):** on GNOME, the key and Go To
-  rows for Move to Favorite 1 to 9 (the core command exists) and Favorites reordered by drag; a way to reorder
-  Favorites without dragging (Move Up and Move Down in the row's menu, as `docs/design/drag-and-drop.md` says); to
-  decide: the Mac draws the Favorites heading always (it is the drop target), or another empty state. On a Mac VM: a
+- **From MB2 (Favorites and Colour on the Mac, merged 2027-01-01, wire protocol 39):** to decide: the Mac draws the Favorites heading always (it is the drop target), or another empty state. On a Mac VM: a
   place dropped between two Favorites, a Favorite dragged within them, the Colour swatches on a folder or label row
-  (the lab accounts have none: make one, then delete it), ⌃⌘1 itself, the "N Selected" pane's buttons, and the
-  list's subtitle count following the sidebar.
+  (the lab accounts have none: make one, then delete it), ⌃⌘1 itself, the "N Selected" pane's buttons, the
+  list's subtitle count following the sidebar, Move Up and Move Down in a Favorite's row menu, Move to… with the
+  Favorites first, and the Favorites section and its heading's tooltip beside GNOME's (GF).
+- **From MG3 (Sync and Folders and Labels on the Mac, merged 2027-01-01):** the Settings window is about 350 points
+  high, so the Sync preview and the Folders list scroll in its sheets (make it taller, or size a sheet to its
+  content); after Main Contacts Account changes, the Copy Contacts To rows show only after the 30-second look (the
+  change should ring the page's read at once, seen on test VM 2); the "Just Now" result row stays until the next act
+  or the look; Inherit Color from Parent Folder is a note while folder colours are off where GNOME dims it; a new
+  place's colour offers "Automatic" beside Proton's twenty, which GNOME lacks; the Sync page lacks GNOME's drawing of
+  the accounts with arrows. GNOME's Preferences to draw the core's `rules::copy` and `rules::places` forms, so the
+  last duplicate layout goes. On a VM with both lab accounts: moving and deleting what was added outside, in Sync, and
+  the label editor in Folders and Labels.
 - **From MI2 (Recent Mail and Upcoming Events on the card, merged 2027-01-01, wire protocol 41):** the Mac's person
   inspector (ME) draws its Recent Mail and Upcoming Events from `cera_core::person_lists`, as DESIGN.md says; the
   Mac's Show All Mail waits on `show-mail` in `mac_menus::CARD_ACTS`; on test VM 2, the Mac card's lists read again
@@ -1438,8 +1434,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   recipients, a folder and label made from `cera-dev` showing within a poll and gone again when deleted, the
   selection falling back to the Inbox. Fixed on the way: a store observer dropped by an async block's partial
   capture (the views stopped following the store), a list loading above its rows opening part-way down.
-- Left of step 1: Favorites with Ctrl+1 to Ctrl+9 (a view kept on this computer, with the sections' open state
-  remembered across runs); the Categories switcher above the Inbox; folders' open state from Proton's
+- Left of step 1: the sections' open state remembered across runs; the Categories switcher above the Inbox; folders' open state from Proton's
   (`Sidebar::expand_folder`); Snoozed and Scheduled show only when Proton lists them (it leaves them out empty).
 - Step 2 built the same day: a row opens its conversation beside the list (`linux/cera/src/conversation.rs`), oldest
   first, each message a card that opens and folds (the last and the unread open, the view at the first unread),
@@ -1863,7 +1858,6 @@ the beta.
 | ID | Package | Rows (docs/parity.md) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
 | MA | **Mail's sidebar, completed** (merged 2026-12-31, wire protocol 27: `cera_core::place_menus` holding the sidebar's menus and words, GNOME reading them; `cera_core::favorites`, the rule and its file, with `go-to-favorite-1` to `9` on ⌘1 to ⌘9; the Next event row from the core; the Mac's row menus and sheets, Colour as GNOME's, the account's problem mark, foot lines with Undo; docs/parity.md's Mac column checked against the code, 273 rows) | | `mac/Mail/Viewer/` | none | yes | Sonnet |
-| MG3 | **Sync and Folders and Labels on the Mac** (left by MG1 and MG2; started 2027-01-01, built, merging after MP; no wire change) | The Sync page's Copy Contacts To on or off with its preview sheet, Restore and Remove a backup, and moving or deleting what was added outside (the core's `contacts::bond::page`, GNOME's `preferences/sync.rs`; MG2's `View::Rules` way can carry them); Folders and Labels on the Mac (GNOME's `preferences/folders.rs`) | `mac/Shared/Settings/` | MG2 | M | Sonnet, high |
 | MR2 | **The frame, the rest** (left by MR) | Go To from anywhere on the Mac (a global hotkey set in Settings, off by default, no key of Cera's own: docs/shortcuts.md); Cera in other apps' Share menu (a new target in `mac/project.yml`) and Services; Calendar's Dock date while the app is not running (a Dock tile plug-in); the restored Mail conversation's row selected in the list; which windows were open, restored | `mac/Core/CoreApp.swift`, `mac/Shared/Frame/`, `mac/project.yml`, a Settings row | MG3 | M | Sonnet, high |
 | MH | **Calendar's grid, completed** (merged 2026-12-31, wire protocol 28: the zoom of the hours served by the core, `cera_wire::zoom`, ⌃⌘+, ⌃⌘− and ⌃⌘0 and pinch; Refresh on ⌥⌘R as GNOME's; tiles' heights and lines from the core; the Maybe, unanswered, declined, waiting and refused marks; ⌥⌘-click Show Only; dates in the person's language, `DateWords`, GNOME following its locale too) | | `mac/Calendar/` | none | yes | Sonnet |
 | MP2 | **The system's calendars on the Mac** (left by MP, merged 2027-01-01; started 2027-01-01, wire protocol 49) | The mirror of Proton's events into a calendar of EventKit's local source ("On My Mac"), taken by its kind only, and Calendars from the System, with GNOME's 5E and 6H guards. MP's spike (docs/design/system-calendars.md, "On the Mac"): Swift gives EventKit's records, the bridge writes and reads iCalendar, a deleted occurrence is found by expanding the rule, the copy's mark kept in a mapping file | `mac/Core/SystemCalendars/`, `shared/cera-bridge/`; core `calendar::from_system`, `calendar::mirror` | MP | L | Opus, high |
@@ -1871,15 +1865,11 @@ the beta.
 
 | MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31; started 2027-01-01, wire protocol 48) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MP2 (MA, MH, MC, MG1 and MP merged); **P2** MG3 (merging), then MR2 (MI, MB, MD, MB2, MG2, MI2, MR and MV merged) (each after the P1 package that owns its files); **P3**
+Waves: **P1** MP2 (MA, MH, MC, MG1 and MP merged); **P2** MR2 (MI, MB, MD, MB2, MG2, MI2, MR, MV and MG3 merged) (each after the P1 package that owns its files); **P3**
 (ME and MF merged); **P4** MM (started); **P5** MK alone, since it touches every window.
 
-**The Mac's halves on GNOME:** GF, Favorites on GNOME (the core's `favorites` in GNOME's sidebar: pinning by drag
-and by menu, reordering by drag and by Move Up and Move Down, Ctrl+1 to Ctrl+9, Go To's rows; with About in the
-sign-in page's menu), started 2027-01-01, Sonnet high, no wire change.
-
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45, MP 46, MR2 47, MM 48, MP2 49 (reserved); the next free is 50.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (reserved); the next free is 50.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
 composer (out of 10G, 2026-12-31: the core's rule first). Recent Mail and Upcoming Events on the contact card are
@@ -2089,14 +2079,6 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
   sccache (measured and not taken: about a minute saved), cargo-hakari (unifies features but adds a generated crate to
   keep), time-based sweeping. Steps 1 and 3 only prevent rebuilds; step 2 costs one rebuild per worktree when it
   lands. What is measured goes into the `orchestrate` skill's "The machine".
-
-- **A change waiting to tell people is lost if Cera crashes** (EV3b, 2026-12-30): the wait is Cera's, in memory, so
-  nothing reached Proton and nothing is half done, but the change is gone. Keep it so, or keep waiting changes on
-  disk? And an account's Undo Send delay above 20 s, if Proton allows one, gives an equally long toast.
-
-- **Month scrolling continuously** from one month to the next (the calendar review's finding 5 asked for it): C3
-  kept Month paged, its weeks sharing the window's height so nothing is cut and today's week is always in view
-  (decided by the agent, 2026-12-30, in DESIGN.md). Is continuous scrolling wanted?
 
 - **Rust on the build Mac** (7A, 2026-12-30): rustup's stable there is 1.99.1 against the toolbox's 1.100.1, and
   clippy 1.99 flags `async_trait`'s code, so `mac/build-rust.sh clippy` uses Homebrew's newer Rust. Update rustup on

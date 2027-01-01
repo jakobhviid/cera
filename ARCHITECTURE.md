@@ -1401,7 +1401,10 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   them goes to Proton, and then go exactly as they went before the wait existed (`OpenAccount::hold`, `after_hold`).
   Proton's own Undo Send was not used: it holds a message, but a change to an event is a write and its mails together,
   and holding only the mails would write the event first, which an Undo would then have to write back, a second change
-  Proton and the invitees' devices would see. Meanwhile `occurrences_as` lays each waiting change over what the store
+  Proton and the invitees' devices would see. The wait is kept in memory only (maintainer, 2027-01-01): a crash
+  inside it, 5 to 20 seconds, loses the change before anything reached Proton, so nothing is half done and the
+  event shows as it was when Cera starts again; keeping it on disk would add a recovery at every start for a rare
+  case. The toast lasts the account's delay, whatever it is. Meanwhile `occurrences_as` lays each waiting change over what the store
   holds (`Shown`: the event's words and times, gone, the answer, a new event under `cera-held-…`), and the event is
   marked in `cera_calendar_sending` so the windows' watch rings, as for a change on its way. Undo inside the wait
   (`undo_hold`) ends it with no request, and takes the mark off; a second hold of the same event (an answer given
