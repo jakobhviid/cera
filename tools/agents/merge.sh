@@ -38,6 +38,14 @@ ready() {
     # an agent's next branch, half done).
     [ "$BR" = "$EXPECT" ] || { result "$W" "MERGE-REFUSED: $W is on $BR now, not $EXPECT as when this was asked"; return 1; }
     [ -z "$(git status --porcelain)" ] || { result "$W" "MERGE-REFUSED: $W has uncommitted changes"; return 1; }
+    # The orchestrator's own commits (ROADMAP.md, its skill, these scripts) pass the decision register: no path an
+    # open record blocks, no "approved" without a settled record (docs/design/po-and-orchestrator.md, section 2).
+    # A builder's branch is not checked: an open record never stops work in flight.
+    case $BR in orchestrator/*)
+        local why
+        why=$("$HERE/decisions.sh" check-commit "develop...$BR" --repo "$W" 2>&1) || {
+            echo "$why"; result "$W" "MERGE-REFUSED: $BR: $(echo "$why" | head -n 1)"; return 1; } ;;
+    esac
 }
 
 # Rebases the current directory's branch onto $1; resolves the conflicts with a rule. 0 when done, 2 when left aborted
@@ -95,6 +103,8 @@ gate_here() {
     elif [ -f "$GREEN" ] && { md_only "$before" "$after" || md_only "$(green_develop)" "$after"; }; then
         echo "GATING the docs only: the tree differs from a passed one in Markdown alone"
         python3 tools/parity-count.py --check >/dev/null && python3 tools/shortcuts-check.py --check || return 1
+        # The train's own scripts count as docs here, so their test runs here.
+        [ ! -f tools/agents/test.sh ] || bash tools/agents/test.sh || return 1
         echo "GATE-GREEN (docs only)"; echo "$after" >> "$GREEN"
     else
         "$GATE" "$(pwd)"

@@ -378,6 +378,15 @@ cmd_publish() {
     esac
   done
   case $channel in beta | stable) ;; *) die "the channel is beta or stable, not $channel" ;; esac
+  # An agent publishes only on the maintainer's grant for this one act, found in the decision register before
+  # anything is done and spent once the release is out (tools/agents/decisions.sh, docs/design/po-and-orchestrator.md).
+  # A person at their own shell is the maintainer and needs none; a dry run publishes nothing.
+  local grant=""
+  if [ "$dry" = 0 ] && [ -n "${PASEO_AGENT_ID:-}${CLAUDECODE:-}" ]; then
+    grant=$("$root/tools/agents/decisions.sh" granted "action:publish-$channel") || die "$grant"
+    echo "$grant" | head -n 1
+    grant=${grant#granted by }; grant=${grant%%:*}
+  fi
   local out version build commit
   out=$(build_dir "$wanted")
   version=$(manifest "$out" version)
@@ -538,6 +547,10 @@ PY
   step "the page"
   cmd_page || echo "the page was not published: run ci/release.sh page once the cause is fixed" >&2
   echo "Published $title on $channel."
+  if [ -n "$grant" ]; then
+    "$root/tools/agents/decisions.sh" applied "$grant" --by release --commit "$title on $channel" \
+      || echo "the grant $grant is spent and could not be marked so: tools/agents/decisions.sh applied $grant --by orchestrator --commit \"$title on $channel\"" >&2
+  fi
 }
 
 # Cera's page (site/build.py; DESIGN.md, "The website") from the published releases, pushed to the gh-pages branch,

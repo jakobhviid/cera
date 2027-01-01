@@ -19,6 +19,14 @@ release.
 
 `BUILD` is a build number, a build's folder name or `latest`; `ci/release.sh builds` lists them.
 
+**An agent publishes only on a grant.** `publish` (not its `--dry-run`) run by an agent first looks in the decision
+register for the maintainer's unspent grant for that one act, `action:publish-beta` or `action:publish-stable`
+(`tools/agents/decisions.sh granted action:publish-beta`), stops with the reason when there is none, and marks the
+grant spent when the release is out. The grant is a record of kind `grant` holding the maintainer's words for this
+build and channel; an earlier one for another build is not a grant, and beta's is not stable's. A tag or a GitHub
+release made by hand asks the same of the orchestrator (the project's hooks). The maintainer at their own shell
+needs none.
+
 **`build [REF] [--version X.Y.Z] [--vm] [--mac] [--no-gate]`** (default `develop`): a clean worktree of the commit
 (`~/.cache/cera-release/cera`), the version from `ci/version.sh` there (or `--version`; the first release has no tag
 to count from and needs it), the build number `date -u +%Y%m%d%H%M`, then, each step's log in `logs/`: the gate in

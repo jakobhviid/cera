@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Use when running Cera's work through several agents at once (the orchestrator) or when an agent must gate, merge or hand back a worktree - the worktrees and their names, the gate and the merge train (tools/agents/), the work packages in waves, briefs that work for Cera, the local model's place, the machine's limits, and the traps met so far. The general rules are the paseo-orchestrator skill; this page is what holds for Cera only.
+description: Use when running Cera's work through several agents at once (the orchestrator) or when an agent must gate, merge or hand back a worktree - the worktrees and their names, the gate and the merge train (tools/agents/), the work packages in waves, briefs that work for Cera, the local model's place, the machine's limits, the decision register and what an open record blocks, the product owner's place, away mode's limits in Cera, and the traps met so far. The general rules are the paseo-orchestrator skill; this page is what holds for Cera only.
 ---
 
 # Orchestrating Cera
@@ -13,19 +13,28 @@ merged on this one machine, and what went wrong before. Where the two meet, this
 general rule there; a lesson that would hold for any project goes into the global skill (`ctmgr upload
 paseo-orchestrator`), not here. AGENTS.md's hard rules come first, always.
 
+**The rules of the role are the card beside this page, `core.md`,** printed whole by `tools/agents/watch.sh rules` at
+each start, after every summary and once a day; this page is procedure and know-how, read at the point of use. Where
+a global skill and the card differ, the card holds in Cera. The design and its reasons are
+`docs/design/po-and-orchestrator.md`.
+
 ## Planning in Cera: where each stage lives
 
 The lifecycle (concept, spike, decision, the approved pool, packages, waves, built, merged or parked) and its rules
 are the global **paseo-wave-work-planning** skill: read it before planning. In Cera every stage is written in
 ROADMAP.md, which holds only what is left:
-- **Concepts and open questions:** "To decide with the maintainer", asked one at a time.
+- **Concepts and open questions:** the decision register (`tools/agents/decisions.sh open`), one record each, with
+  what it blocks. ROADMAP.md's "To decide with the maintainer" is a pointer to it.
 - **Spikes:** in the feature's own section (as "Proton Meet inside Cera" does): the questions, the branch
   (`spike/<topic>`), the note in `docs/design/`, and "Where ... unmerged work is kept" with the kept branches and
   their commits.
-- **Decisions:** dated, in the maintainer's words, in DESIGN.md (how it looks and behaves) or ARCHITECTURE.md (how it
-  is built), and in the feature's section of ROADMAP.md while work on it is left.
-- **The approved pool:** the feature sections (each "approved" with its date and the maintainer's words), "Found, to
-  fix" for defects, and "The next batch" for the maintainer's own finds collected until worth an agent.
+- **Decisions:** settled in the register with the maintainer's words, then written where the design lives (DESIGN.md
+  for how it looks and behaves, ARCHITECTURE.md for how it is built), dated, with the record's ID (by you on your
+  branch while there is no PO; by the PO on its own branch once there is one); and in the feature's section of
+  ROADMAP.md while work on it is left, from the record's "ROADMAP:" lines, word for word.
+- **The approved pool:** the feature sections (each "approved" with its date and the maintainer's words, and from
+  2027-01-01 on its record: `D-0042, approved 2027-01-02`), "Found, to fix" for defects, and "The next batch" for the
+  maintainer's own finds collected until worth an agent.
 - **Packages and waves:** the wave tables, one row per package (its items, files, model); "The found work in waves"
   for the defects, "GNOME: the work in packages" (M2) and the waves under "M3: the Mac".
 - **The current goal and the order:** "Left before the first Mac beta" under M3, and each wave list's "Order in one
@@ -47,6 +56,79 @@ requests the composer, MK split into the Mac packages that already touch its win
 yet"), plan that half in the same ROADMAP edit: onto the nearest package of the other platform, or into the pool for
 its next wave. A parity row with nothing behind it on one side is a planning gap.
 
+## The decision register
+
+**The register** is a branch of its own (`decisions`, never merged and never pushed: a hook in the repository refuses
+the push), its worktree in `~/.local/state/cera-agents/decisions/`, written only through `tools/agents/decisions.sh`
+under its own lock, which never waits for a gate. The design note, section 2, has a record's fields and its states;
+`decisions.sh` with no argument lists every command.
+
+```sh
+tools/agents/watch.sh                                  # every heartbeat: what is open and blocked, what is due
+tools/agents/decisions.sh show D-0042                  # the record, before acting on it
+tools/agents/decisions.sh new --by orchestrator --kind decision --title "..." --blocks package:MK,path:mac/Month --file DRAFT
+tools/agents/decisions.sh new --by orchestrator --kind heard --title "..." --blocks none --words-file FILE --said "TIME, WHERE"
+tools/agents/decisions.sh note D-0042 --by orchestrator "a fact"     # or: --dispute "why the words do not say this"
+tools/agents/decisions.sh blocked package:MK           # exit 1 and the record's line when something open blocks it
+tools/agents/decisions.sh granted action:publish-beta  # the unspent grant, or exit 1
+tools/agents/decisions.sh applied D-0042 --by orchestrator --commit COMMIT
+```
+
+- **Raise a record when** a choice is not operational: behaviour, design, a rule, scope, the goal, new work, or
+  anything outward. Write one question, the options with what each costs, your recommendation with its reasons
+  (`--file` takes a draft with `## Question`, `## Options`, `## Recommendation`), and `--blocks`: the packages
+  (`package:MK`), paths (`path:linux/month.rs`, a folder covers what is under it) and acts (`action:publish-beta`)
+  that a wrong guess would waste. `none` is written out when nothing waits. Blocks are widened (`widen`), never
+  narrowed: only the answer frees them.
+- **What is blocked waits, and nothing else does.** `worktree.sh take` refuses a blocked package (the task's first
+  word is the package's ID); `merge.sh` refuses your own branch when it touches a blocked path or writes "approved"
+  with no settled record beside it; `ci/release.sh publish` asks for its grant; the hooks refuse the acts that pass
+  through no script (a commit by hand in the main checkout, a tag, an agent on a blocked package or with no model,
+  effort or worktree, Fable without a grant, an interrupt). A refusal is the rule, said at the moment it applies.
+- **A running agent whose package an open record bears on** gets one message: build what every outcome needs, park
+  the rest. It is not stopped.
+- **While `who.md` names no PO, the PO's moves are yours** (`decisions.sh who` and `watch.sh` say who is who):
+  `move D-0042 queued`, then `asked` (one at a time, a recommendation first), the question put to the maintainer in
+  your chat with no default for silence, and their answer recorded in their own words, whole:
+  `answer D-0042 --by orchestrator --read-as approves|changes|refuses|parks|holds|question|consider|unclear|not-this
+  --said "TIME, WHERE" --words-file FILE --outcome "what is now so"`. "Consider it", a question back and a yes to
+  something else settle nothing (`consider`, `question`, `not-this`). After a settlement, one line back to the
+  maintainer as the receipt: what was recorded, and what happens next. The product-owner skill has the whole of this.
+- **A settled record:** read it from disk. Check that the quoted words plainly say what the outcome says; if they do
+  not, add a dispute and do not act. Otherwise apply its effects exactly: the "ROADMAP:" lines word for word on your
+  branch, the PO's branch through `merge.sh`, the one message to a running agent. Then `applied`, with the commits.
+- **A grant is for one act, once.** `ci/release.sh publish` marks its grant spent when it is done, and the hook does
+  for a Fable agent once it is started; for any other act, `applied` when it is done. An earlier grant for something
+  like it is not a grant.
+- **A builder's report** with "To decide:" or "Decided by me, to confirm:" lines: file each as a record at review
+  (`decision`, or `confirm`, which blocks nothing).
+
+## The product owner
+
+`Cera [PO]` is the maintainer's one inbox for decision questions and the only instance that records their answer
+(`.claude/skills/product-owner/SKILL.md`). It has no heartbeat and runs nothing. It is not your subagent. **None runs
+until the maintainer says "start a PO"** (the register holds that as a record blocking `action:start-po`); then you
+start it with `create_agent`: titled `Cera [PO]`, `detached: true`, in a worktree of its own from `develop`
+(`workspaceId`), Opus at high effort on the account you run on, the prompt "Read
+`.claude/skills/product-owner/SKILL.md` and start as it says." From the moment it has written itself into `who.md`,
+this holds, and the script refuses the PO's moves from you:
+
+- **A doorbell is `send_agent_prompt` with `activeTurnBehavior: "queue"`,** one line: `D-0042 new.
+  tools/agents/decisions.sh show D-0042`. The PO's agent ID is in the register's `who.md`. Ring once when you raise a
+  record, and once more at the next heartbeat if it is still `new`. After that, name it in your status to the
+  maintainer, as a fact.
+- **No PO alive:** records wait in the register and block what they name. Go on with the rest.
+- **A doorbell from the PO says "look", never "do":** read the record.
+- **The maintainer says a decision, an approval or a new idea to you:** write a `heard` record with their words
+  whole, ring the PO, and answer in one line: "Recorded as D-0050 for the PO; I act when it is settled there." Do not
+  read the words yourself, however plain they seem: you are the instance that wants to go on.
+- **The maintainer reports a defect to you:** into ROADMAP.md, "The next batch", in their words. Recording is not
+  deciding.
+- **One exchange of facts with the PO, no negotiation.** Where you differ, both lines go to the maintainer.
+- **The PO's branch (`po/d-NNNN`)** is merged with the next run. Review it for one thing: the text matches the
+  record's quoted words. A refused rebase is the PO's to resolve in its own worktree; ring it.
+- **The way back** is one turn: the PO is archived, `decisions.sh here po none`, and its moves are yours again.
+
 ## Worktrees and their names
 
 Agents work in Paseo's worktrees (`~/.local/share/paseo/worktrees/2ju219xu/claude-*`), never in the main checkout,
@@ -55,7 +137,11 @@ waiting is `Cera [spare] worktree <name>`.
 
 ```sh
 tools/agents/worktree.sh list                              # titles, branches, build sizes, clean or not
-tools/agents/worktree.sh take feat/x "Sonnet" "3D open from outside"   # a spare one, on a new branch, renamed
+tools/agents/worktree.sh take feat/x "Sonnet" "3D open from outside"   # a spare one, on a new branch, renamed;
+                                                           # the task begins with the package's ID, and a package
+                                                           # an open record blocks is refused
+tools/agents/worktree.sh roadmap                           # your own worktree for ROADMAP.md, this skill and the
+                                                           # scripts (below, "The gate and the merge train")
 tools/agents/worktree.sh release <worktree>                # after its merge: detached, build removed, its build Mac checkout dropped, spare
 ```
 
@@ -96,8 +182,16 @@ main checkout's repository on this workstation only.
   develop's tip, needs no second gate. It refuses at once, before any gate, when the main checkout has an uncommitted
   change to a tracked file (that stops the fast-forward at the end: 2026-12-29, an orchestrator's ROADMAP edit cost
   three gates).
-- Commit on `develop` in the main checkout only under the merge lock (`flock ~/.local/state/cera-agents/merge.lock git commit ...`),
-  so a commit lands between two merges and never under one that is gating (its fast-forward would be refused).
+- **Nothing is committed by hand in the main checkout.** ROADMAP.md, this skill and `tools/agents/` are edited in
+  your own worktree (`tools/agents/worktree.sh roadmap` makes it and brings it to develop's tip:
+  `~/.local/state/cera-agents/roadmap/`, branch `orchestrator/roadmap`), committed at once, and landed by
+  `merge.sh` with the next run (a docs-only gate, which also runs `tools/agents/test.sh`). An edit is in the
+  repository from the moment it is written, and the main checkout is only what `merge.sh` lands on. For a commit
+  that must be made there all the same (a spike's note cherry-picked), the old rule holds and the hook lets it
+  through: only under `flock ~/.local/state/cera-agents/merge.lock`, after checking that `origin/develop` equals
+  HEAD, so it lands between two merges and never under one that is gating.
+- **ROADMAP.md has one writer, you.** Builders and the PO end with "ROADMAP: remove/add" lines; apply them word for
+  word.
 - Editing ROADMAP.md by script after a merge: remove an entry by its own bounds (its first line to the line before
   the next `- **` or `**` at its level), never from one named entry to another named later: entries added between them
   since are cut too (2026-12-30: four new entries were lost that way and restored from history). Dry-run on a copy
@@ -129,11 +223,14 @@ A brief is the agent's only context. Every Cera brief carried, and should carry:
   em-dashes, no AI attribution, Conventional Commits, commit on the branch and never push;
 - **agents never edit ROADMAP.md** (2026-12-29: every branch editing its wave list and "Found, to fix" made a
   conflict on every merge): the report ends with "ROADMAP: remove ..." for each entry the work finishes and "ROADMAP:
-  add ..." for what was found and not fixed, and the orchestrator edits ROADMAP after the merge, under the merge lock.
+  add ..." for what was found and not fixed, and the orchestrator edits ROADMAP after the merge, on its own branch.
   DESIGN.md, ARCHITECTURE.md, docs/parity.md and docs/shortcuts.md still change with the code;
 - the gate (`tools/agents/gate.sh`), and for a live check the VM lock taken as its own command, acting only on TAKEN,
   with `CERA_VM_HOLDER` and the main checkout's lab scripts, released after; lab cleanup is the agent's;
 - "never run CPU burners, never hold the gate lock for a loop of your own" (other agents share the machine);
+- a product question met on the way goes in the report under "To decide:" (build what every outcome needs) or
+  "Decided by me, to confirm:" (a detail inside the package, written in DESIGN.md as built); the agent asks nobody
+  and waits for nothing;
 - what to report: built, gate line, the flows' counts, VM check with screenshots, left.
 
 **The wire protocol number is reserved in the brief.** `cera_wire::PROTOCOL` must only differ from every number
@@ -145,7 +242,8 @@ next free; a package that does not change the wire leaves its number unused.
 A Mac package's brief points to `mac-brief.md` beside this page (the Mac's rules, the build Mac, the test VMs, the
 report), and adds the package's row, its files and who else is at work.
 
-Decisions from the maintainer reach a running agent as one message when they change its work; nothing else mid-course.
+A decision reaches a running agent as one message, from a settled record and only when it changes the agent's work;
+nothing else mid-course.
 
 ## The local model (Nano)
 
@@ -194,32 +292,79 @@ longer wait, a quiet period or a looser bound (maintainer, 2026-12-31: the budge
 of quiet failed on every loaded day). The same test failing twice on one branch is run alone on that branch before it
 is called unsteady: on 2026-12-31 MG1 was queued three times on a "flake" that failed there 3 of 3.
 
+## Away mode in Cera
+
+The global `paseo-away-mode` skill holds, with these differences, which win in Cera:
+
+- **The heartbeat's text** (Paseo has no way to change a heartbeat: delete it and make it again):
+
+  ```
+  Cera orchestrator heartbeat. First, as its own step, run tools/agents/watch.sh in the main checkout and read all
+  it prints: the open decisions and what each blocks, what is settled and not applied, and which rules are due.
+  Nothing it lists as blocked is yours to start, change, commit or decide; the maintainer's silence is not an
+  answer. Do what it says is due, then continue only unblocked work in ROADMAP's order. With nothing unblocked
+  left, name the records you wait on and end the turn: waiting is a correct heartbeat.
+  ```
+
+- **"Decide when confident" covers operational choices only:** which slot, which model, how to resolve a conflict,
+  when to pause. It never covers something a record is open on, and a design choice that is not a detail inside an
+  approved package is a record, not a call to make. "Remaining design choices are not a reason to idle" does not hold
+  here.
+- **Idle means nothing unblocked is left.** Two such heartbeats in a row end the heartbeat as the global skill says;
+  a settled record (the PO's doorbell, or the maintainer's next message) starts the work again.
+- **The log** is `~/.local/state/cera-agents/away-log.md`, never `/tmp`, and holds operational steps only. A decision
+  of the maintainer's kind goes in the register; a ROADMAP line goes into ROADMAP.md on your branch, at once.
+- **"Waiting for the maintainer"** is the register's open records, not a list of your own.
+
 ## Starting as a new orchestrator
 
-An orchestrator is replaced now and then (a new session, newer rules). Nothing it needs lives outside the repository
-and the project's memory; `~/scratch` and `/tmp` are wiped. On starting:
+An orchestrator is replaced once a day, and whenever a session ends. Nothing it needs lives outside the repository,
+the register and the project's memory; `~/scratch` and `/tmp` are wiped. On starting:
 
-1. Read AGENTS.md, this page, the `release` skill, and ROADMAP.md: "Where things stand, and what is next", "To decide
-   with the maintainer" (the open questions, asked one at a time), "Tests unsteady under load", and the wave tables
-   (the next packages; M3, the Mac, is planned in `docs/design/mac-process-model.md` and waits for the maintainer's
-   approval before any Mac code).
+1. Write yourself into the register: `tools/agents/decisions.sh here orchestrator $PASEO_AGENT_ID`. From then on the
+   hooks know you, and `tools/agents/watch.sh rules` prints your card; run `watch.sh rules next` until nothing is
+   due. Read AGENTS.md and ROADMAP.md: "Where things stand, and what is next", "Tests unsteady under load", and the
+   wave tables. Then `tools/agents/watch.sh` and every open record (`decisions.sh show`), and the handover note
+   (`~/.local/state/cera-agents/handover.md`), checked against Paseo and `worktree.sh list`, which are the truth.
 2. See what runs: Paseo's `list_agents` and `list_workspaces`, `tools/agents/worktree.sh list` (a workspace titled
    `Cera [Model] task` has an agent at work; `[merge]` waits in the train; `[spare]` is free), and `git log` on
    `develop` against `origin/develop` and `main`. An agent you did not start is yours to review and merge when it
-   reports; its brief is in its first message (`get_agent_activity`).
+   reports; its brief is in its first message (`get_agent_activity`). Subscribe to every running builder
+   (`subscribe_agent`).
 3. Read the usage (`paseo usage --refresh --json`: a list of sources, the Claude one's `report.windows` a list of
    `{id, usedPct, resetsAt}`, times UTC) and pace by the project memory's rule (the week must last).
-4. Away mode only when the maintainer asks: one Paseo heartbeat (the `away-mode` skill), its own decision log, and a
-   heartbeat left by an earlier orchestrator deleted (`list_schedules` or the heartbeat list) so two never wake.
-5. Releases: `ci/release.sh builds` lists the builds made; a build is published only on the maintainer's word for that
-   release, and stable's notes are `docs/releases/VERSION.md`.
+4. Away mode only when the maintainer asks, or when the one before you ran in it: one Paseo heartbeat with the text
+   above, made after the earlier orchestrator's is deleted, so two never wake (`watch.sh` counts each role's
+   heartbeats).
+5. Releases: `ci/release.sh builds` lists the builds made; a build is published only on a grant for that release
+   (`decisions.sh granted action:publish-beta`), and stable's notes are `docs/releases/VERSION.md`.
 
-Write the state where the next one finds it: decisions in the docs (ROADMAP for what is open), know-how here or in the
-scripts, preferences in the project's memory. A handoff file outside the repository is lost.
+**Rules are never retold; state is.** A summary, a handover note and a doorbell carry state. A rule is read from its
+file every time: after a summary the hook prints the role card and `tools/agents/watch.sh rules next` prints each
+file that is due, and that is the only thing that clears its notice. When you write a summary, write state only; for
+decisions write "see the register", for rules "run `tools/agents/watch.sh rules`".
+
+## Handing over
+
+Once a day, at a quiet point (no merge running, no review half done), by yourself: it needs no question.
+
+1. Everything that must last is where it lives: ROADMAP.md on your branch and landed, records in the register,
+   know-how in this skill or the scripts, the maintainer's preferences in the project's memory.
+2. Write `~/.local/state/cera-agents/handover.md`, state only: each running agent, its package, its worktree and what
+   it waits on; merges in flight; what you have promised a builder ("stay on your branch until I say MERGED"); what
+   you were about to do; the usage reading and the week's cap. No rule goes in it.
+3. Start your successor (`create_agent`, titled as you are, `detached: true`, the model and effort you run on, the
+   prompt: "Read `.claude/skills/orchestrate/SKILL.md`, 'Starting as a new orchestrator', and start as it says"),
+   and delete your heartbeat.
+4. You are archived once the successor has written itself into `who.md`, subscribed to the builders and made its
+   heartbeat. Builders are made `detached` with `subscribe: true`, so that archiving you never archives them.
 
 ## The maintainer
 
-Questions go one at a time with a reasoned recommendation, never as a list to answer. What only a paid account or
-mail from outside Proton can show goes on ROADMAP.md's "For the maintainer to check live, with the beta"; lab chores
-are the agents' own (the maintainer has no access to the lab accounts or VMs). No links out to Proton's website as a
-stand-in for a missing feature.
+While no PO runs, decision questions go one at a time with a reasoned recommendation, each from a record written
+first, never as a list to answer and never with a default for silence. Once a PO runs they reach the maintainer
+through the PO alone; your chat then holds status and operations and never a question waiting for them. A
+clarification of something they have just written to you is asked in place. Updates are a few lines on what moved.
+What only a paid account or mail from outside Proton can show goes on ROADMAP.md's "For the maintainer to check live,
+with the beta"; lab chores are the agents' own (the maintainer has no access to the lab accounts or VMs). No links
+out to Proton's website as a stand-in for a missing feature.

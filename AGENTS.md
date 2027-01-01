@@ -66,6 +66,23 @@ lab).
   for the person (maintainer, 2026-12-25): a client with fewer errors comes first, within PRINCIPLES.md, 13; never
   more requests to Proton than the person's own use would make.
 
+## Long-running roles, and writing a summary
+
+- **The orchestrator and the product owner** (the instances the decision register's `who.md` names; a builder is
+  neither, and none of this is a builder's) run `tools/agents/watch.sh` before anything else at each start, on each
+  heartbeat and after every summary, and do what it says is due.
+- **Their rules are read from their card, never remembered:** `tools/agents/watch.sh rules` prints it
+  (`.claude/skills/orchestrate/core.md`, or `.claude/skills/product-owner/SKILL.md`) and each rule file that is due.
+  A new one registers first: `tools/agents/decisions.sh here orchestrator|po $PASEO_AGENT_ID`.
+- **The maintainer's decisions live in the decision register** (`tools/agents/decisions.sh open`): what an open
+  record blocks is not started, changed, committed or decided; silence is never an answer; only a record with the
+  maintainer's words settles anything. The project's hooks (`.claude/settings.json`, `tools/agents/hook.sh`) refuse
+  the acts that break this, for those two roles only.
+- **Whoever writes a summary of such a role's conversation** (when the context is compacted, or a handover note)
+  writes state only: what runs, what waits on what, what was about to be done. Never a rule: for rules write "run
+  `tools/agents/watch.sh rules`" and nothing else. For decisions, approvals, holds and grants write "see the register
+  (`tools/agents/decisions.sh open`)" and nothing else: a summary is never evidence of one.
+
 ## The docs
 
 The docs are load-bearing: a behaviour change ships with its doc change. When code and docs disagree, the code wins
@@ -81,8 +98,10 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [docs/parity.md](docs/parity.md) | Every user-facing feature on GNOME and the Mac, and why they differ. A change to one updates its row in the same commit |
 | [docs/shortcuts.md](docs/shortcuts.md) | Every keyboard shortcut on both platforms, its source and status. A key changes here first |
 | `docs/design/` | The design notes each platform's designer wrote, from which DESIGN.md is made, and `drag-and-drop.md`, every drag in, out and between the windows |
+| [docs/design/po-and-orchestrator.md](docs/design/po-and-orchestrator.md) | Who decides, who records and who runs among the long-running AI instances; the decision register, its checks and hooks, and why |
+| The decision register | The maintainer's open and settled decisions, holds and grants, each with their words: the local branch `decisions` (never merged, never pushed), read and written only with `tools/agents/decisions.sh` |
 | [third_party/](third_party/README.md) | Proton's SDK as copied, Cera's patches, and `upstream.toml`: what Cera takes from Proton, at which revision |
-| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `orchestrate` (several agents at once: worktrees, the gate and the merge train in `tools/agents/`), `release`, `release-notes` (the notes a stable release ships with) |
+| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `orchestrate` (several agents at once: worktrees, the gate and the merge train in `tools/agents/`, the decision register, and the orchestrator's role card `core.md`), `product-owner` (the one instance `Cera [PO]`), `release`, `release-notes` (the notes a stable release ships with) |
 
 After changing a row, run `python3 tools/parity-count.py --check`; it fails when the summary no longer matches. After
 changing a key or docs/shortcuts.md, run `python3 tools/shortcuts-check.py --check`; it fails when a key the doc

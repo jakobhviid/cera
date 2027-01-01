@@ -1,0 +1,50 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|NotebookEdit|mcp__paseo__create_agent|mcp__paseo__send_agent_prompt|mcp__paseo__update_agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$CLAUDE_PROJECT_DIR/tools/agents/hook.sh\"; [ -x \"$h\" ] || exit 0; exec \"$h\" pre",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__paseo__create_agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$CLAUDE_PROJECT_DIR/tools/agents/hook.sh\"; [ -x \"$h\" ] || exit 0; exec \"$h\" post",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$CLAUDE_PROJECT_DIR/tools/agents/hook.sh\"; [ -x \"$h\" ] || exit 0; exec \"$h\" start",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$CLAUDE_PROJECT_DIR/tools/agents/hook.sh\"; [ -x \"$h\" ] || exit 0; exec \"$h\" prompt",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

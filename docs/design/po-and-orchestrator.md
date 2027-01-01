@@ -1,9 +1,11 @@
 # The product owner and the orchestrator: who decides, who records, who runs
 
 How Cera's long-running AI instances divide their work, so that a decision of the maintainer's is never lost in a
-summary, never taken by the wrong instance and never read into silence. A proposal, written 2027-01-01 for the
-maintainer to settle (section 10); nothing here is in force. The skill text it needs is drafted beside it:
-`.claude/skills/product-owner/SKILL.md` and `.claude/skills/orchestrate/po-draft.md`. Flatpak impact: none, and no
+summary, never taken by the wrong instance and never read into silence. Written 2027-01-01 and built the same day:
+the register, its checks, the hooks and the role cards are in force with one long-running instance, the
+orchestrator (stage 1 of section 7). The product owner is built and not started: it starts when the maintainer says
+"start a PO" (section 10). The rules of the two roles are `.claude/skills/orchestrate/core.md` and
+`.claude/skills/product-owner/SKILL.md`; the scripts are in `tools/agents/` (section 9). Flatpak impact: none, and no
 request to Proton changes; nothing in the app changes.
 
 ## The short of it
@@ -103,9 +105,13 @@ pointer stays in its place.
 
 ### Where it lives
 
-On a branch of its own, `decisions`, never merged into `develop`, checked out once at
+On a branch of its own, `decisions`, never merged into `develop` and never pushed, checked out once at
 `~/.local/state/cera-agents/decisions/`, written only through `tools/agents/decisions.sh` under its own lock
-(`decisions.lock`, held for the length of one commit, never during a gate).
+(`decisions.lock`, held for the length of one commit, never during a gate). The script makes the branch (with no
+history shared with `develop`), the worktree, the lock and a `pre-push` hook in the repository on its first write;
+the hook refuses any push that names the branch (`--all` and `--mirror` too) and lets everything else through. The
+repository is public and the records hold the maintainer's words: the risk of one disk is the kept branches' risk
+already.
 
 The obvious home, ROADMAP.md or `docs/decisions/` on `develop`, is wrong for three reasons. A write to `develop`
 waits behind the merge lock, up to a whole gate, and a slow write is what sent decisions to scratch files. Every
@@ -116,7 +122,8 @@ still in the repository. What is settled reaches `develop` in its usual home (DE
 with the record's ID beside the date.
 
 The branch holds `open/D-NNNN-slug.md`, `closed/YYYY-MM/D-NNNN-slug.md`, `who.md` (the Paseo agent ID of the PO and
-of the orchestrator, each written by itself at its start) and a `README.md` with this section's format.
+of the orchestrator, each written by itself at its start with `decisions.sh here`; `po: none` while no PO runs) and
+a `README.md` with this section's format.
 
 ### A record
 
@@ -170,22 +177,23 @@ The fields, and why each is there:
 - **id:** `D-` and four digits, given by the script under the lock, never reused. It is what a doorbell, a ROADMAP
   line, a commit subject and a brief cite.
 - **kind:** `decision` (settles behaviour, design, a rule, scope or the goal); `grant` (permits one named act once:
-  publishing one build to one channel, a tag, moving `main`, one Fable instance, anything sent outside; `spent` when
-  used, so it is neither asked again nor used twice); `confirm` (built already as an agent chose, blocks nothing,
+  publishing one build to one channel, a tag, moving `main`, one Fable instance, anything sent outside; closed as
+  spent when used, so it is neither asked again nor used twice); `confirm` (built already as an agent chose, blocks nothing,
   asked when nothing blocking is open); `find` (a defect the maintainer reports: recorded, settled at once, its
   effect a ROADMAP line in their words); `heard` (the maintainer's words as another instance received them, not yet
   read by the PO).
 - **blocks:** what may not be started, changed or committed while the record is open, as tokens a script can match:
   `package:<ID>`, `path:<file or folder>`, `action:<name>`. Written by whoever raises the record, before asking. The
-  PO may widen it; nobody narrows it but the maintainer's answer. `[]` must be written out, so that "nothing" is a
-  choice and not an omission.
+  PO may widen it; nobody narrows it but the maintainer's answer. `[]` must be written out (`--blocks none`), so
+  that "nothing" is a choice and not an omission.
 - **releases:** what a settled answer permits, in the same tokens; for a grant, the one act.
 - **Question, Options, Recommendation:** one self-contained question the maintainer can answer with a word; each
   option with what it costs; the recommendation with its reasons, signed and dated, written before the question is
   put. A change to it is a new line with the new fact that caused it. If the two instances recommend differently,
   both lines stand.
 - **The maintainer's words:** every message that bears on the record, whole and unedited, with its time, where it was
-  said, and how it was read. Nothing is paraphrased here. Account names, addresses and secrets never enter a record.
+  said, and how it was read. Nothing is paraphrased here. Account names, addresses and secrets never enter a record
+  (the script refuses text holding a mail address).
 - **Outcome, Effects, Applied:** what is now so and what it rules out; the exact lines for the docs and for
   ROADMAP.md; the commits that carried them out.
 
@@ -209,10 +217,14 @@ any open state -> withdrawn | superseded
   gone; it approves nothing), `superseded` (by a named record).
 
 Who may move a record: anyone may write `new` and add a fact or a dispute. Only the PO moves a record between open
-states, settles it, withdraws or supersedes it. The orchestrator writes `applied`. The script takes the role from
-`--by` and refuses the rest: a settlement with no quoted words, a second `asked`, `from-the-record` with no file and
-quote. The role is not proved to the script; this guards against a slip, which is the failure on record, not against
-intent.
+states, settles it, withdraws or supersedes it. The orchestrator writes `applied`. **While `who.md` names no PO, the
+orchestrator makes the PO's moves;** from the moment a PO has written itself there, the script refuses them from the
+orchestrator and says what to do instead (write the words down as a `heard` record and ring the PO). The script
+takes the role from `--by`, refuses an agent that `who.md` names as one role writing as the other, and refuses the
+rest: a settlement with no quoted words or of a question never put, a second `asked`, `from-the-record` whose quote
+is not word for word in the file on `develop`, a recommendation changed with no new fact, `applied` on a disputed
+record. The role of an unregistered caller is not proved to the script; this guards against a slip, which is the
+failure on record, not against intent.
 
 `held` deserves its own line, because it is the second failure exactly: once the maintainer has been told "this waits
 for your answer", only their words release it: the answer, or "go ahead". Reconsidering is not a release.
@@ -221,15 +233,21 @@ for your answer", only their words release it: the answer, or "go ahead". Recons
 
 The orchestrator acts in three ways, and each passes a check:
 
-1. **Starting a package.** `tools/agents/worktree.sh take` is given the package's ID and refuses with the record's
-   line when `decisions.sh blocked package:<ID>` finds one. A package is otherwise free to start by ROADMAP's order.
-2. **Writing to `develop` itself.** The orchestrator's commits hold ROADMAP.md and its own skill and tools only
-   (section 3); the commit is refused when it touches a path an open record blocks, or writes an "approved" line whose
-   ID is not settled. The rule and design files are not the orchestrator's to edit at all, which is where both
-   unapproved commits of 2027-01-01 were made.
-3. **An outward act.** `ci/release.sh publish`, a tag, `main`, a Fable agent: refused unless
-   `decisions.sh granted action:<name>` finds an unspent grant. These are denied by default; packages and ROADMAP
-   edits are allowed by default and blocked by name.
+1. **Starting a package.** `tools/agents/worktree.sh take` reads the package's ID from the task's first word and
+   refuses with the record's line when `decisions.sh blocked package:<ID>` finds one; the hook refuses
+   `create_agent` the same way. A package is otherwise free to start by ROADMAP's order.
+2. **Writing to `develop` itself.** The orchestrator's commits hold ROADMAP.md and its own skill and tools only, on
+   its own branch (section 3). `merge.sh` runs `decisions.sh check-commit` on a branch named `orchestrator/*` and
+   refuses it when it touches a path an open record blocks, or adds a line to ROADMAP.md that says "approved" and
+   cites a record that is not settled, or cites none and carries no date from before the register began (the day it began counts as before). A
+   builder's branch is not checked: an open record never stops work in flight. The rule and design files, which is
+   where both unapproved commits of 2027-01-01 were made, are the PO's once one runs, and the hook then refuses the
+   orchestrator's edits to them.
+3. **An outward act.** `ci/release.sh publish`, run by an agent, looks for `decisions.sh granted
+   action:publish-<channel>` before anything is done and marks the grant spent when the release is out. A tag, a push
+   of `main`, a GitHub release made by hand and a Fable agent are refused by the hook without their grant
+   (`action:tag`, `action:move-main`, `action:start-fable`). These are denied by default; packages and ROADMAP edits
+   are allowed by default and blocked by name.
 
 Everything the open records do not name goes on. `decisions.sh open` ends with that sentence, because an instance
 that is told what waits also needs telling that the rest does not. A running builder is never stopped for an open
@@ -272,7 +290,7 @@ HEAD; builders never edit ROADMAP.md.
 | A builder | Its package | Its Paseo worktree, its branch | `merge.sh`, asked by the orchestrator after review |
 | The PO | Decision text in the design and rule files | Its own Paseo worktree, a branch `po/d-NNNN` | `merge.sh`, asked by the orchestrator with the next run (a docs-only gate) |
 | The PO and the orchestrator | Records | The `decisions` worktree, through `decisions.sh` under `decisions.lock` | Never: the branch is not merged |
-| The orchestrator | ROADMAP.md, its skill, `tools/agents/` | A worktree of its own, branch `orchestrator/roadmap` (recommended), or the main checkout under the merge lock as now | `merge.sh` (recommended), or the commit under the lock |
+| The orchestrator | ROADMAP.md, its skill, `tools/agents/` | A worktree of its own (`tools/agents/worktree.sh roadmap`: `~/.local/state/cera-agents/roadmap/`, branch `orchestrator/roadmap`) | `merge.sh`, with a docs-only gate |
 
 **The PO never enters the main checkout** and never runs `merge.sh`. So the question "what happens when both want to
 commit there" has no case: one instance commits there, as today. The PO's worktree is titled `Cera [PO]`, so
@@ -285,12 +303,13 @@ DESIGN.md), `merge.sh` leaves it aborted, the orchestrator rings the PO, and the
 the PO holds them. The orchestrator reviews a PO branch for one thing, that the text matches the record's quoted
 words, and disputes it on the record when it does not.
 
-**The orchestrator's ROADMAP edits on a branch of its own** are recommended and can be settled apart from the rest
-(decision 6). Today an edit waits for the merge lock before it exists anywhere durable, and an edit left in the main
-checkout's working tree makes `merge.sh` refuse. On a branch, the edit is a commit the moment it is written, in the
-repository; `merge.sh` lands it with a docs-only gate; nobody else writes ROADMAP.md, so it rebases cleanly; and the
-main checkout is then only the place `merge.sh` lands on, which cannot be left dirty. The lock rule is kept and
-simply has no user.
+**The orchestrator's ROADMAP edits are on a branch of its own.** An edit that waits for the merge lock exists
+nowhere durable until then, and an edit left in the main checkout's working tree makes `merge.sh` refuse. On a
+branch, the edit is a commit the moment it is written, in the repository; `merge.sh` lands it with a docs-only gate
+(which also runs `tools/agents/test.sh`); nobody else writes ROADMAP.md, so it rebases cleanly; and the main checkout
+is then only the place `merge.sh` lands on, which cannot be left dirty. The hook refuses a commit or a push by hand
+in the main checkout; the one way left for a commit that must be made there (a spike's note cherry-picked) is the old
+rule, under `flock` on the merge lock.
 
 **The register needs no care from the train.** Its branch, worktree and lock are its own; `merge.sh` touches only
 `develop`, the main checkout and the worktrees it is given. The shared parts of one repository still hold for both
@@ -390,8 +409,8 @@ the planning skill before a wave; the record itself, from disk, before acting on
 2. The orchestrator cannot settle a record: the script refuses its `--by`.
 3. The PO, which can, has no heartbeat.
 4. The heartbeat's own text no longer says only "continue". It orders `watch.sh` as the first step and says that
-   what is listed as blocked is not the instance's to touch and that silence is not an answer (the draft is in
-   `po-draft.md`).
+   what is listed as blocked is not the instance's to touch and that silence is not an answer (the text is in the
+   `orchestrate` skill, "Away mode in Cera").
 5. **Waiting is named a correct heartbeat.** The global away-mode skill calls stopping early the failure it exists to
    prevent, and tells the instance to make remaining design choices itself. In Cera that is narrowed: with everything
    unblocked running, "I wait on D-0042 and D-0047; nothing else is free" is a good heartbeat. The pressure to find
@@ -448,42 +467,39 @@ register and `git log`:
 **Keep the split if** 1 and 2 are none, merged packages per day are within the week's usual spread, and the
 maintainer finds it less work, not more. Otherwise go back one stage (section 7).
 
-## 7. Rollout, with builders running, and the way back
+## 7. The two stages, and the way back
 
-Nothing below touches a running builder: its brief, its branch, its report and the merge train stay as they are.
+Nothing here touches a running builder: its brief, its branch, its report and the merge train stay as they are, and
+the hooks do nothing for an agent `who.md` does not name.
 
-**Stage 1: the register, with one instance.** The orchestrator stays the only long-running instance and writes the
-PO's transitions itself for now.
+**Stage 1, in force: the register, with one instance.** The orchestrator is the only long-running instance and makes
+the PO's moves itself: it writes the record before it asks, asks one question at a time, records the answer in the
+maintainer's words and gives the receipt. Everything else in this note holds for it as written: the three checks,
+the hooks, the role card, the heartbeat's text, its own branch for ROADMAP.md. The register began with what was
+open: each entry of ROADMAP.md's "To decide with the maintainer" as a record, and that section is a pointer.
 
-1. The maintainer settles the decisions of section 10 that stage 1 needs (1, 2, 5, 6, 7, 10).
-2. One small package builds `decisions.sh`, `watch.sh`, the three checks and the hooks (section 9), through the train
-   like any other.
-3. The `decisions` branch and its worktree are made. The orchestrator files what is open: each entry of ROADMAP.md's
-   "To decide with the maintainer" as a `queued` record with its `blocks`, every question it has asked and not had
-   answered, and any grant given and not yet used. The section in ROADMAP.md becomes a pointer, in one commit.
-4. At the end of a turn, with no merge running, the orchestrator deletes its heartbeat and makes it again with the
-   new text (Paseo has no way to change one), and takes the changes of `po-draft.md` that do not name the PO into
-   its skill.
+**Stage 2, built and waiting: the PO.** It starts when the maintainer says "start a PO" to the orchestrator, or
+starts `Cera [PO]` themselves from the Paseo app. Until then a record holds the start (`action:start-po`), and the
+hook refuses the orchestrator a `create_agent` titled `Cera [PO]`.
 
-**Stage 2: the PO.** Two working days after stage 1 if the maintainer wants to see the PO's own effect apart from
-the register's; at once if not (decision 1).
-
-5. The maintainer starts `Cera [PO]` from the Paseo app in a new worktree from `develop`, or says yes to the
-   orchestrator starting it with `detached: true` (it is not the orchestrator's subagent, so archiving one never
-   archives the other). Its first prompt: read `.claude/skills/product-owner/SKILL.md` and start as it says.
-6. The PO registers itself, reads every open record, completes what the import left thin, and posts the queue once
-   and the first question.
-7. The orchestrator takes the rest of `po-draft.md`: it stops asking decision questions and stops settling records,
-   and tells the maintainer once that questions now come from `Cera [PO]`.
-8. New briefs gain the "To decide:" line. Running builders are told nothing.
+1. The orchestrator records the words on that record (`answer --read-as releases`), makes a worktree from `develop`
+   and starts `Cera [PO]` in it with `detached: true` (it is not the orchestrator's subagent, so archiving one never
+   archives the other), on Opus at high effort on the account the orchestrator runs on. Its first prompt: read
+   `.claude/skills/product-owner/SKILL.md` and start as it says.
+2. The PO writes itself into `who.md`, reads every open record, completes what the import left thin, and posts the
+   queue once and the first question.
+3. From that moment the script refuses the PO's moves from the orchestrator, which tells the maintainer once that
+   questions now come from `Cera [PO]`.
 
 **The way back,** each step undone in one turn:
 
-- **From stage 2 to stage 1:** archive the PO; the orchestrator takes the PO's transitions again. The register, the
-  checks and the heartbeat stay. Open records lose nothing.
-- **From stage 1 to today:** the open records are copied into ROADMAP.md's "To decide with the maintainer" in one
-  commit, the skill's change is reverted, the old heartbeat text is made again, and the hooks are taken out of the
-  settings. The `decisions` branch stays as history; nothing on `develop` depends on it, and no builder ever knew.
+- **From stage 2 to stage 1:** archive the PO and run `decisions.sh here po none`; the orchestrator makes the PO's
+  moves again. The register, the checks and the heartbeat stay. Open records lose nothing.
+- **From stage 1 to before:** `decisions.sh roadmap` prints the open records as entries for ROADMAP.md's "To decide
+  with the maintainer", which go back in one commit; `.claude/settings.json` is removed (the hooks) and the old
+  heartbeat text made again; the skill's and AGENTS.md's changes are reverted with the commit that brought them. With
+  no `who.md` naming an agent, the hooks do nothing even where the settings remain. The `decisions` branch stays as
+  history; nothing on `develop` depends on it, and no builder ever knew.
 
 ## 8. Keeping a long-running role to its rules
 
@@ -511,7 +527,7 @@ in memory, which the maintainer has had to invoke by hand several times.
 | Mechanism | What it holds well | Where it fails | Use |
 |---|---|---|---|
 | A script or hook that refuses the act | Every rule a script can decide: blocked work, grants, who commits where, never interrupting or re-modelling a running agent, naming, the model and effort being chosen | Rules of judgment; a command written so the pattern misses it | **First, for everything it can decide.** It needs no memory at all |
-| Text the harness delivers after a summary (a `SessionStart` hook) | The rules' own words, at the newest end of the context, at the moment they were lost | Rules that are present and not applied; unproved under Paseo | **Yes:** it prints the role card and the due skills |
+| Text the harness delivers after a summary (a `SessionStart` hook) | The rules' own words, at the newest end of the context, at the moment they were lost | Rules that are present and not applied; a hook's output is cut above about 10,000 characters | **Yes:** it prints the role card and orders the due skills read |
 | The heartbeat's text | Certain delivery every thirty minutes | The same words forty-eight times a day become wallpaper; it is long-running rules' worst carrier and facts' best | **A trigger, not a carrier:** it orders one command whose output is today's facts, and carries the two sentences that cost most when forgotten |
 | A short core file always in context, against long skills on demand | The dozen rules no script can check, with their reasons | A long file is skimmed; a rule far up a long context is outweighed by what is recent | **Yes, as a role card of about fifteen lines,** printed at known moments, with the skills read whole at the point of use |
 | Restarting fresh from written state | Everything: the new instance reads every rule verbatim and has no habits and no chain of summaries | Warm knowledge of work in flight, unless it is written; the maintainer's chat thread restarts | **Yes, daily for the orchestrator, at its first summary for the PO** |
@@ -520,14 +536,21 @@ in memory, which the maintainer has had to invoke by hand several times.
 
 **The design, in the order of what is trusted most:**
 
-1. **What a script can decide, a script decides.** The three checks of section 2, and a `PreToolUse` hook for the
-   acts that pass through no script of Cera's: a `git commit` or `git push` in the main checkout outside `merge.sh`;
-   `ci/release.sh publish` or a tag without a grant; Paseo's `create_agent` with no worktree, no model named, no
-   effort set, a title outside `Cera [Model] task`, a Fable model without a grant, or a package an open record
-   blocks; `send_agent_prompt` with `interrupt` to a builder; `update_agent` changing a running agent's model or
-   effort. The hook finds the role by looking up `PASEO_AGENT_ID` in the register's `who.md` and does nothing for an
-   agent with no role, so builders are not touched. A refusal prints the rule and its reason, which is also the best
-   moment to be reminded of it.
+1. **What a script can decide, a script decides.** The three checks of section 2, and a `PreToolUse` hook
+   (`.claude/settings.json`, `tools/agents/hook.sh` and `hook.py`) for the acts that pass through no script of
+   Cera's. For the orchestrator: a `git commit`, merge, rebase or push in the main checkout outside `merge.sh` and
+   not under the merge lock; a push of the register; `ci/release.sh publish`, a GitHub release, a tag or a push of
+   `main` without its grant; Paseo's `create_agent` with no worktree, no model named, no effort set, a title outside
+   `Cera [Model] task`, a Fable model without a grant, a package an open record blocks, a successor or a PO not
+   `detached`, or a PO while its start is held; `send_agent_prompt` with `interrupt`; `update_agent` changing
+   another agent's model or effort; an edit to a record's file; and, once a PO runs, an edit to DESIGN.md,
+   ARCHITECTURE.md, AGENTS.md or PRINCIPLES.md in the main checkout or its own worktree. For the PO: everything its
+   skill says it refuses (the main checkout, ROADMAP.md, the train, the gate, the lab, a release, any agent but its
+   successor, any message but a doorbell to the orchestrator). The hook finds the role by looking up
+   `PASEO_AGENT_ID` in the register's `who.md` and exits at once for an agent with no role, before any other work,
+   so builders are not touched. A refusal prints the rule and its reason, which is also the best moment to be
+   reminded of it; a fault in the hook itself lets the act through and is logged. A `PostToolUse` hook marks a Fable
+   grant spent once the agent is started.
 2. **Rules are never retold; state is.** This is the line that matters most. A summary, a handover note and a
    doorbell may carry state (what runs, what waits), because state changes and must be told. They never carry a rule:
    a rule is read from its file, every time. AGENTS.md gains a short section for whoever writes a summary: state
@@ -537,21 +560,25 @@ in memory, which the maintainer has had to invoke by hand several times.
    and their blocks, the settled and unapplied, the main checkout clean or not, `develop` against `origin/develop`,
    the free disk, the heartbeats that exist, workspaces whose title and state disagree, and **which rule files are
    due**: changed on disk since this instance read them (by their hash), or not read since the last summary or for
-   more than a day. `watch.sh rules` prints the role card and every due file whole, and records that it did: the only
-   way to clear the notice is to have the text put into the context. It is run by the heartbeat's text every thirty
-   minutes, by a `SessionStart` hook after each summary and at each start, and, if Paseo's prompts pass through it,
-   by a `UserPromptSubmit` hook so that the PO, which has no heartbeat, begins every wake with the open records.
-   Fixed words are delivered when they were lost; changing facts are delivered all the time. The second kind is read;
-   the first kind, repeated, is not.
+   more than a day. `watch.sh rules` prints the role card whole and lists the files that are due; `watch.sh rules
+   next` prints the next due file whole, a long one in parts, and records that it did: the only way to clear the
+   notice is to have the text put into the context. (One file at a time because a command's output is cut above
+   30,000 characters, and a hook's above about 10,000: a rule cut short would be the failure again.) A summary is
+   known two ways, either of which is enough: the `SessionStart` hook counts it, and `watch.sh` counts the marks in
+   the session's own transcript. `watch.sh` is run by the heartbeat's text every thirty minutes; after each summary
+   the `SessionStart` hook prints the card and orders `watch.sh rules next`; and a `UserPromptSubmit` hook prints the
+   open records on a prompt (for the orchestrator when the register changed or 25 minutes passed, for the PO, which
+   has no heartbeat, at every wake). Fixed words are delivered when they were lost; changing facts are delivered all
+   the time. The second kind is read; the first kind, repeated, is not.
 4. **One home per rule, and a short card per role.** AGENTS.md: the hard rules of every agent, and two lines that
    point a long-running role to its card. The role card (`.claude/skills/orchestrate/core.md`, and the top of the
    PO's skill): the rules no script can check, about fifteen, each in a line with its reason and the maintainer's
    words where they were given, and a list of "before this, read that". The skills: procedure and know-how, read
    whole at the point of use. The project's memory: the maintainer's preferences and facts about the environment
-   (the accounts, this week's cap); the feedback files that are rules of the role move into the card and the skills,
-   which are versioned, and their index lines stay until the hook is proved, since the index is loaded after every
-   summary today. Where a global skill and Cera disagree (away mode's "decide when confident"), the card says which
-   holds.
+   (the accounts, this week's cap, standing permissions); the feedback files that are rules of the role are in the
+   card and the skills, which are versioned, with the maintainer's words. Where a global skill and Cera disagree
+   (away mode's "decide when confident"), the card holds, and says so; the global skills themselves are not changed
+   by this design.
 5. **No instance works on a chain of summaries.** The orchestrator hands over once a day at a quiet point (no merge
    running, no review half done): it writes a handover note from a fixed form into
    `~/.local/state/cera-agents/handover.md` (state only: each running agent and what it waits on, merges in flight,
@@ -563,9 +590,9 @@ in memory, which the maintainer has had to invoke by hand several times.
    repository alone. With a PO, the orchestrator becomes cheap to replace, since the maintainer's thread of
    decisions is no longer in its chat.
 6. **A second context for the rules of judgment.** No script can tell whether a brief carried the expected answer or
-   whether words were an approval. The PO's record and the orchestrator's dispute cover the second. For the rest, an
-   audit is offered as an option (decision 14): once a day a fresh, cheap instance reads the orchestrator's last day
-   of activity against the role card and writes a short report of what it would question.
+   whether words were an approval. The PO's record and the orchestrator's dispute cover the second. For the rest, a
+   daily audit by a fresh instance (reading the orchestrator's last day of activity against the role card) is not
+   run: it is to be weighed again when the trial shows what the scripts leave uncaught (section 10, 14).
 
 **What to measure:**
 
@@ -582,65 +609,81 @@ in memory, which the maintainer has had to invoke by hand several times.
    that caused a double start or an orphaned builder.
 7. The cost of a handover (tokens read at a start) against the summaries it replaces.
 
-## 9. To build, and what changes elsewhere
+## 9. What is built, and where
 
-To build, as one small package through the train (no code is written by this note):
+- **`tools/agents/decisions.sh`** (`decisions.py`): the register. `open`, `show`, `new`, `note`, `recommend`,
+  `widen`, `move`, `answer`, `from-the-record`, `effect`, `applied`, `withdraw`, `supersede`, `blocked`, `granted`,
+  `here`, `who`, `check`, `check-commit`, `audit`, `roadmap`; with no argument it lists them. The branch, the
+  worktree, the lock and the guard against pushing are made on the first write.
+- **`tools/agents/watch.sh`:** the facts of section 8; `brief` (what the hooks print); `rules`, `rules next` and
+  `rules NAME` (print and record); `who`.
+- **The checks:** `worktree.sh take` (a blocked package), `merge.sh` (the orchestrator's branch, through
+  `decisions.sh check-commit`), `ci/release.sh publish` (its grant, found and spent). `worktree.sh roadmap` makes the
+  orchestrator's own worktree.
+- **The hooks:** `.claude/settings.json` calls `tools/agents/hook.sh` for `PreToolUse`, `PostToolUse`,
+  `SessionStart` and `UserPromptSubmit`; it exits at once for an agent with no role, and `hook.py` decides the rest.
+- **`tools/agents/test.sh`:** all of the above against a scratch repository and a state folder of its own, run by
+  the gate and by the train's docs-only gate.
+- **The rules:** `.claude/skills/orchestrate/core.md` (the orchestrator's card) and `SKILL.md` beside it;
+  `.claude/skills/product-owner/SKILL.md`; AGENTS.md, "Long-running roles, and writing a summary"; the release skill
+  names the grant.
 
-- `tools/agents/decisions.sh`: `open`, `show`, `new`, `note`, `move`, `answer`, `applied`, `blocked`, `granted`,
-  `here`, `check`, `audit`; the branch, the worktree and the lock made on first use.
-- `tools/agents/watch.sh`: the facts above; `rules` (print and record); `who` (the role of this agent).
-- The checks: `worktree.sh take` given the package's ID; the orchestrator's commit refused on a blocked path or an
-  unsettled "approved"; `ci/release.sh publish` asking for its grant.
-- `.claude/settings.json`: the `SessionStart`, `UserPromptSubmit` and `PreToolUse` hooks, each calling one script in
-  `tools/agents/` that returns at once for an agent with no role.
+The scripts keep their notes in `~/.local/state/cera-agents/`: which rule files each instance has had printed
+(`rules-read/`), each print (`rules.log`) and each refusal, summary and fault of the hooks (`hook.log`), from which
+section 8's measures are counted.
 
-When in force: AGENTS.md's table of docs gains this note, the `product-owner` skill and the register; AGENTS.md gains
-the two lines for long-running roles and the section for summaries; ROADMAP.md's "To decide with the maintainer"
-becomes a pointer; the `orchestrate` skill takes `po-draft.md`; the release skill names the grant.
+## 10. The maintainer's decisions on this design
 
-## 10. Decisions for the maintainer (listed 2027-01-01, none settled)
+Listed 2027-01-01 and answered that day in the orchestrator's chat with one message ("ok. well guess we should have
+fable implement it now."), which the orchestrator read as below and said back to the maintainer in a receipt. They
+were not put one at a time, and no PO read the answer: each is a record in the register with those words whole, how
+they were read and by whom, so that the reading can be corrected there.
 
-Listed for reference, in the order they would be asked, the most blocking first. Each is to be asked alone.
+| | The decision | As it stands |
+|---|---|---|
+| 1 | **The shape** | The register first, with one instance; the PO after it, as a trial. Approved, and the PO's start held: it is built and not started until the maintainer says "start a PO" (not after a fixed two days) |
+| 2 | **Where the register lives** | A branch `decisions`, never merged, kept on the workstation and not pushed |
+| 3 | **What the PO may settle** | Nothing of its own, and a case the record covers exactly, quoted |
+| 4 | **One inbox** | Every decision question through the PO, once one runs; until then one at a time from the orchestrator, each from a record |
+| 5 | **ROADMAP.md with one writer,** the orchestrator | "To decide with the maintainer" is the register |
+| 6 | **The orchestrator's ROADMAP edits on a branch of its own, through `merge.sh`** | Nothing is committed by hand in the main checkout |
+| 7 | **The tools before the trial** | Built as one package (section 9) |
+| 8 | **A receipt for every approval** | Given by whoever records the answer |
+| 9 | **The PO's model, effort and account** | Opus, high effort, on the account the orchestrator runs on |
+| 10 | **The hooks** | Project hooks in `.claude/settings.json` for the long-running roles, proved under Paseo as the last section says |
+| 11 | **Replacing instances** | The orchestrator hands over once a day, by itself; the PO is replaced at its first summary. Kept or made weekly by measure 5 of section 8 |
+| 12 | **The role card** | Beside the skills, with AGENTS.md pointing to it |
+| 13 | **The global skills** | They stay as they are. Cera narrows `paseo-away-mode` in its own card and skill only ("decide when confident", the log in `/tmp`) |
+| 14 | **A daily audit by a fresh instance** | None. To be weighed again when the trial shows what the scripts leave uncaught |
+| 15 | **The trial** | One quota week or thirty records, the measures of sections 6 and 8, and the rule for keeping the split |
 
-1. **The shape.** The register first with one instance, then the PO two working days later as a trial (recommended,
-   so that each one's effect can be seen); both at once; or the register alone.
-2. **Where the register lives.** A branch `decisions`, never merged, kept on the workstation and not pushed
-   (recommended: the repository is public and the register holds every question and answer in the maintainer's
-   words; the risk of one disk is the kept branches' risk today); the same branch pushed; or `docs/decisions/` on
-   `develop`.
-3. **What the PO may settle.** Nothing of its own, and a case the record covers exactly, quoted (recommended);
-   nothing at all, every case to the maintainer; or also reversible details, to confirm later (not recommended for
-   the trial: every failure on record was an act too many, not a wait too long).
-4. **One inbox.** Every decision question through the PO (recommended), or operational ones from the orchestrator
-   directly.
-5. **ROADMAP.md with one writer,** the orchestrator, and "To decide with the maintainer" moved to the register
-   (recommended).
-6. **The orchestrator's ROADMAP edits on a branch of its own, through `merge.sh`,** so that nothing is committed by
-   hand in the main checkout (recommended; separate from the PO), or as now under the merge lock.
-7. **The tools before the trial,** as one package (recommended), or the register kept by hand first.
-8. **A receipt for every approval** (recommended).
-9. **The PO's model, effort and account.** Opus, high effort (few turns, each one the point of the role), on the
-   account the orchestrator runs on (recommended).
-10. **The hooks.** Project hooks in `.claude/settings.json` for the long-running roles, once proved under Paseo
-    (recommended).
-11. **The daily handover of the orchestrator,** started by itself on a standing yes (recommended for the trial, then
-    kept or made weekly by measure 5 of section 8); and the PO replaced at its first summary (recommended).
-12. **The role card** beside the skills, with AGENTS.md pointing to it (recommended), or the card's lines in
-    AGENTS.md itself, at the cost of every builder reading rules that are not theirs.
-13. **The global skills.** `paseo-away-mode` tells an instance to decide when confident and keeps its decision log
-    in `/tmp`; Cera narrows both in its own skill (recommended). Whether the global skill changes too is for the
-    maintainer, since it serves every project.
-14. **A daily audit by a fresh instance** (section 8, point 6): wanted or not. Not recommended before the trial
-    shows what the scripts leave uncaught.
-15. **The trial:** one quota week or thirty records, the measures of sections 6 and 8, and the rule for keeping the
-    split.
+## What was proved before it was relied on, and what was not
 
-## To prove, before it is relied on
+Tried on 2027-01-01 with Paseo 0.23.2 and Claude Code 2.1.352, with a throwaway `.claude/settings.json` in a worktree
+whose hooks wrote to a log.
 
-- That Paseo's agent sessions run the project's hooks: `SessionStart` after a summary, `UserPromptSubmit` on a prompt
-  Paseo delivers (a heartbeat, a doorbell), and `PreToolUse` on Paseo's own tools. Until proved, the heartbeat's text
-  and AGENTS.md's two lines order the same command, and the PO's skill orders it as its first step.
-- That a section of AGENTS.md addressed to the writer of a summary changes what the summary holds.
-- That a successor can subscribe to its predecessor's builders, and that archiving the predecessor leaves them
-  running (or builders are made `detached` with `subscribe: true` from then on).
-- That `PASEO_AGENT_ID` is in the environment of a hook's command.
+- **A Claude Code session started by Paseo runs the project's hooks.** Paseo starts its agents with the user's, the
+  project's and the local settings, and turns hooks off only for its own internal agents (read in its code). In a
+  running Paseo agent's session, `PreToolUse` fired for `Bash` and for Paseo's own tools, `PostToolUse` fired, and
+  `UserPromptSubmit` fired for a prompt Paseo delivered from another turn, which is how a heartbeat and a doorbell
+  arrive. Each hook's environment held `PASEO_AGENT_ID` and `CLAUDE_PROJECT_DIR`.
+- **A session picks up a settings file written after it began,** within seconds. So the hooks reach a running
+  builder when its branch is rebased onto them, which is why the exit for an agent with no role comes before
+  anything else, and they reach the running orchestrator when `develop` moves in the main checkout.
+- **Exit code 2 refuses the tool and the model reads the reason;** what `SessionStart` and `UserPromptSubmit` print
+  reaches the model; a hook's output of 9,360 characters arrived whole, and 19,500 was replaced by a short preview.
+  Hence the hooks print at most 9,000, and `watch.sh rules` prints one file at a time.
+- **`SessionStart` says why it fired** (`startup`, `resume`, `compact`): seen with the same program and entry point
+  outside Paseo (`claude -p`, then `--resume`, then `/compact`), and a summary leaves a mark in the session's
+  transcript that `watch.sh` counts.
+
+Not proved, and what stands in for each:
+
+- **`SessionStart` after a summary inside a Paseo session** (a summary cannot be forced there). `watch.sh` finds a
+  summary from the transcript by itself, and the heartbeat's text orders `watch.sh` as its first step, so the rules
+  fall due within one heartbeat either way. The first summary of the orchestrator after this is in force shows it:
+  `hook.log` gains a `summary` line.
+- **That AGENTS.md's section for the writer of a summary changes what a summary holds.** Nothing depends on it: a
+  rule is due after a summary whatever the summary says.
+- **That a successor can subscribe to its predecessor's builders, and that archiving the predecessor leaves them
+  running.** Builders are made `detached` with `subscribe: true`, and the first handover shows the rest.

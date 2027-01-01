@@ -55,6 +55,8 @@ set -e
 python3 tools/parity-count.py --check >/dev/null
 python3 tools/shortcuts-check.py --check
 python3 tools/lock-sources-check.py
+# The decision register, its checks and the hooks, against a scratch repository (a tree from before them has none).
+[ ! -f tools/agents/test.sh ] || bash tools/agents/test.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
 # The core of Proton Meet, built once behind the feature meet of cera-meet: no window links it yet, so only this compiles it
