@@ -226,6 +226,7 @@ main checkout's repository on this workstation only.
   worktrees or files with `bash -c '...'`.
 - A gate that fails on a test no branch touched: rerun once; a test failing only under load goes on the flaky list
   (below), never `#[ignore]`, never a looser assertion.
+- `tools/agents/progress.sh` prints the standard progress tables (D-0078): `wave [W21]`, `packages`, `register [--all]`, or all three; read-only, from ROADMAP.md, `merged.log` and the register.
 
 ## Briefs that work here
 

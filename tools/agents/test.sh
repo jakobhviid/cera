@@ -373,6 +373,61 @@ ok "the Mac's cache rule holds at 1 TB by default" grep -q 'CERA_MAC_CACHE_GB:-1
 ok "sync brings the signing files on the Mac" grep -q '^  signing_files$' "$HERE/../../ci/mac.sh"
 ok "neither script deletes a build by hand" test -z "$(grep -n 'rm -rf "\$w/target"' "$HERE/worktree.sh")"
 
+# 18. Progress tables: waves, old packages, the register, and usage errors.
+cat > "$T/progress-roadmap.md" <<'EOF'
+# Progress fixture
+
+| ID | Place | Package | Items | Main files | After | Size | Model, effort |
+|---|---|---|---|---|---|---|---|
+| W21P1 | 1 of 3 | **First package** | one | one.rs | - | S | Sonnet, high |
+| W21P2 | 2 of 3 | **Second package** (building) | two | two.rs | - | M | Opus, high |
+| W21P3 | 3 of 3 | **Third package** | three | three.rs | - | L | Sonnet, medium |
+
+| ID | Package | Items | Main files | After | Size | Model, effort |
+|---|---|---|---|---|---|---|
+| FM1b | **Old package** | old | old.rs | FM1 | L | Sonnet, high |
+EOF
+cat > "$CERA_AGENTS_STATE/merged.log" <<'EOF'
+2027-01-01T17:24Z MERGED mac/w21p1-first at bddab572
+2027-01-02T10:00Z MERGED linux/w22p1-next at abc9876
+EOF
+ok "progress wave" "$HERE/progress.sh" wave W21 --roadmap "$T/progress-roadmap.md"
+has "progress wave heading" "## W21: 1 of 3 merged, 1 building, 1 planned"
+has "progress merged row" "| W21P1 | 1 of 3 | First package | merged |"
+has "progress building row" "| W21P2 | 2 of 3 | Second package | building |"
+has "progress planned row" "| W21P3 | 3 of 3 | Third package | planned |"
+has "progress place" "1 of 3"
+ok "progress latest wave" "$HERE/progress.sh" wave --roadmap "$T/progress-roadmap.md"
+has "progress latest wave heading" "## W22: 1 of 1 merged, 0 building, 0 planned"
+has "progress merged only topic" "| W22P1 | 1 of 1 | next | merged |"
+ok "progress old packages" "$HERE/progress.sh" packages --roadmap "$T/progress-roadmap.md"
+has "progress old package row" "| FM1b | Old package | planned | - | Sonnet, high |"
+hasnt "progress old packages omit waves" "| W21P1 |"
+old_id=$(env CERA_DECISIONS_NOW="2026-12-31 23:00 UTC" "$D" new --by orchestrator --kind decision --title "Old progress record" --blocks none --file "$T/draft.md")
+ok "an old progress record is made" test -n "$old_id"
+ok "the old progress record is settled" env CERA_DECISIONS_NOW="2026-12-31 23:01 UTC" "$D" answer "$old_id" --by orchestrator --read-as approves --said "2026-12-31 23:01 UTC, the chat" --words "yes" --outcome "Settled." --asked "put in the chat"
+ok "the old progress record is closed" env CERA_DECISIONS_NOW="2026-12-31 23:02 UTC" "$D" applied "$old_id" --by orchestrator --commit old123
+ok "progress register" "$HERE/progress.sh" register
+has "progress register open record" "D-0010"
+has "progress register open title" "Smart mailboxes"
+has "progress register says what it shows" "the last"
+closed_rows=$(grep -c "| applied\|| withdrawn\|| superseded" "$T/out")
+ok "progress register shows at most ten closed" test "$closed_rows" -le 10
+ok "progress register all" "$HERE/progress.sh" register --all
+has "progress register all closed" "D-0001"
+has "progress register all open" "D-0010"
+has "progress register all old record" "$old_id"
+expected_ids=$(grep -h '^id: D-' "$CERA_DECISIONS_DIR"/open/*.md "$CERA_DECISIONS_DIR"/closed/*/*.md | awk '{print $2}' | sort -u)
+actual_ids=$(awk -F'|' '/^\| D-/{gsub(/ /, "", $2); print $2}' "$T/out" | sort -u)
+ok "progress register all lists every record" test "$expected_ids" = "$actual_ids"
+ok "progress all tables" "$HERE/progress.sh" --roadmap "$T/progress-roadmap.md"
+has "progress all tables have a wave" "## W22:"
+has "progress all tables have packages" "| FM1b | Old package |"
+has "progress all tables have register" "## The register:"
+"$HERE/progress.sh" unknown >"$T/out" 2>&1; progress_status=$?
+has "unknown progress command usage" "usage:"
+ok "unknown progress command exits 2" test "$progress_status" -eq 2
+
 if [ ${#FAILED[@]} -gt 0 ]; then
     printf 'agents-test FAILED: %s\n' "${FAILED[@]}"
     echo "agents-test: ${#FAILED[@]} failed, $PASS passed"
