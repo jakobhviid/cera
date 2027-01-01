@@ -1,6 +1,7 @@
 //! Cera's calendar (ARCHITECTURE.md, "Calendar"): what Proton's public SDK lacks, built on its calendar pieces.
 
 pub mod alarms;
+pub mod busy;
 pub mod card;
 pub mod conference;
 pub mod custom;

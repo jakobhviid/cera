@@ -2158,3 +2158,191 @@ async fn what_an_invitation_overlaps_is_read_from_the_store_and_asks_nothing() {
         .await;
     again.checked();
 }
+
+/// Proton's entitlements of a plan for several people with Mail (Family, Duo, Visionary, a business plan with Mail),
+/// which has busy slots, or of one for one person (Mail Plus), which has none.
+async fn entitlements(fake: &FakeProton, busy_slots: bool) {
+    let names: &[&str] = if busy_slots { &["multi-user", "flags-inbox"] } else { &["flags-inbox"] };
+    let granted: Vec<serde_json::Value> =
+        names.iter().map(|name| json!({ "Name": name, "Type": "switch", "Quantity": 1, "Scope": "organization" })).collect();
+    Mock::given(method("GET"))
+        .and(path("/api/core/v5/entitlements"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "UserEntitlements": [], "MemberEntitlements": [],
+            "OrganizationEntitlements": granted })))
+        .mount(fake.server())
+        .await;
+}
+
+/// Proton's busy slots: one timed slot an hour after the range's start for each person asked (in the first kind's answer,
+/// the others empty), whose times are given, but
+/// `closed@example.com`'s, whose Proton cannot give (someone outside Proton, or who does not share them).
+async fn busy_schedules(fake: &FakeProton) {
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(r"^/api/calendar/v1/[^/]+/busy-schedule$"))
+        .respond_with(|request: &wiremock::Request| {
+            let closed = request.url.path().contains("closed");
+            let start: i64 = request.url.query_pairs().find(|(name, _)| name == "Start").and_then(|(_, value)| value.parse().ok()).unwrap_or(0);
+            let timed = request.url.query_pairs().any(|(name, value)| name == "Type" && value == "0");
+            let slots = if closed { json!(null) } else if timed { json!([{ "Start": start + 3600, "End": start + 7200 }]) } else { json!([]) };
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "BusySchedule": { "IsDataAccessible": !closed, "BusyTimeSlots": slots, "More": false } }))
+        })
+        .mount(fake.server())
+        .await;
+}
+
+/// Busy Times (DESIGN.md, "Busy Times"): the plan's entitlements read once, where a person's act needs them, and kept
+/// with the plan so a later start asks nothing; then each person's busy times for the days shown, four requests a
+/// person (one for each kind of slot, as the web calendar asks), kept for their days, so moving back to a week already
+/// asked, or opening the event again, asks nothing, and a person added asks only for them. A free plan asks nothing,
+/// ever, and a plan for one person (Mail Plus) asks only the entitlements, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn busy_times_ask_each_person_and_week_once_where_the_plan_has_them() {
+    use cera_core::calendar::BusyRange;
+    let week = |from: i64| BusyRange { from, to: from + 7 * 86_400, zone: "Europe/Copenhagen".into() };
+    let (first, next) = (week(1_799_000_000), week(1_799_000_000 + 7 * 86_400));
+    let people = |names: &[&str]| names.iter().map(|name| format!("{name}@example.com")).collect::<Vec<_>>();
+
+    let fake = FakeProton::new().await;
+    entitlements(&fake, true).await;
+    busy_schedules(&fake).await;
+    let (core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake);
+    again
+        // Read when Calendar Settings open or an event with people shows in the pane: core/v5/entitlements, once.
+        .flow("the plan's entitlements, where a person's act needs them", 1, 0, || async {
+            assert!(account.busy_slots_offered().await, "a plan for several people with Mail");
+        })
+        .await;
+    again
+        // Two people, one week: four requests each, one for each kind of slot.
+        .flow("two people's busy times for a week", 2 * 4, 0, || async {
+            let read = account.read_busy_times(&people(&["anna", "closed"]), &first).await;
+            assert_eq!(read.iter().map(|times| times.accessible).collect::<Vec<_>>(), [true, false], "{read:?}");
+            assert_eq!(read[0].slots, [cera_calendar::busy::Slot { start: first.from + 3600, end: first.from + 7200, all_day: false }], "{read:?}");
+        })
+        .await;
+    again
+        .flow("the next week", 2 * 4, 0, || async {
+            account.read_busy_times(&people(&["anna", "closed"]), &next).await;
+        })
+        .await;
+    again
+        .flow("back to the first week, and the pane drawn again from the store", 0, 0, || async {
+            assert_eq!(account.read_busy_times(&people(&["anna", "closed"]), &first).await.len(), 2);
+            assert_eq!(account.kept_busy_times(&people(&["anna", "closed"]), &first).len(), 2);
+        })
+        .await;
+    again
+        // A third person added asks for them alone.
+        .flow("a person added", 4, 0, || async {
+            assert_eq!(account.read_busy_times(&people(&["anna", "closed", "john"]), &first).await.len(), 3);
+        })
+        .await;
+    again
+        // An address Proton could not be asked about is unknown, asked nothing.
+        .flow("an address that cannot be asked about", 0, 0, || async {
+            let read = account.read_busy_times(&["not an address".to_owned()], &first).await;
+            assert_eq!(read.iter().map(|times| times.accessible).collect::<Vec<_>>(), [false]);
+        })
+        .await;
+    again.checked();
+    let (_core, account) = fake.restart_counted(core).await;
+    let before = fake.settled_exactly().await;
+    assert!(account.busy_slots_offered().await);
+    assert_eq!(fake.settled_exactly().await - before, 0, "kept with the plan: {:#?}", fake.requests_after(before).await);
+
+    // Mail Plus: the entitlements once, and no busy times.
+    let fake = FakeProton::new().await;
+    entitlements(&fake, false).await;
+    busy_schedules(&fake).await;
+    let (_core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake);
+    again
+        .flow("a plan for one person: its entitlements, and no busy times", 1, 0, || async {
+            assert!(!account.busy_slots_offered().await);
+            assert!(account.read_busy_times(&people(&["anna"]), &first).await.is_empty());
+        })
+        .await;
+    again.checked();
+
+    // A free plan: nothing, ever.
+    let mut free = mail_common::test_utils::message_body::message_body_test_params();
+    if let Some(user) = free.user_info.as_mut() {
+        user.subscribed = 0;
+    }
+    let fake = FakeProton::with(free).await;
+    entitlements(&fake, true).await;
+    busy_schedules(&fake).await;
+    let (_core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake);
+    again
+        .flow("a free plan: no entitlements asked, no busy times", 0, 0, || async {
+            assert_eq!(account.kept_busy_slots_offered().await, Some(false));
+            assert!(!account.busy_slots_offered().await);
+            assert!(account.read_busy_times(&people(&["anna"]), &first).await.is_empty());
+        })
+        .await;
+    again.checked();
+}
+
+/// "Show others when I'm busy" in Calendar Settings (DESIGN.md, "Get Info / Calendar Settings"), a write: with the
+/// settings' opening (the calendar's bootstrap and the plan's entitlements, each once), turning it on is one request,
+/// `PUT calendar/v1/{id}/settings` with `MakesUserBusy`, the same one the length and notifications go in; turning it to
+/// what it is asks nothing; on a plan without busy slots it is refused unsent.
+#[tokio::test(flavor = "multi_thread")]
+async fn show_others_when_im_busy_is_one_settings_write_where_the_plan_has_busy_slots() {
+    use cera_core::calendar::CalendarChange;
+    for busy_slots in [true, false] {
+        let fake = FakeProton::new().await;
+        entitlements(&fake, busy_slots).await;
+        let me = mail_common::test_utils::message_body::message_body_test_addresses()[0].email.clone();
+        let member = json!({ "ID": "m-first", "CalendarID": "first", "AddressID": "a1", "Email": me, "Name": "Work", "Color": "#273EB2",
+            "Description": "", "Display": 1, "Flags": 1, "Permissions": 127, "Priority": 1 });
+        Mock::given(method("GET"))
+            .and(path("/api/calendar/v1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [
+                { "ID": "first", "Type": 0, "CreateTime": 1, "Owner": { "Email": me }, "Members": [member] }] })))
+            .mount(fake.server())
+            .await;
+        let settings = |busy: u8| json!({ "ID": "s", "CalendarID": "first", "DefaultEventDuration": 30, "MakesUserBusy": busy,
+            "DefaultPartDayNotifications": [], "DefaultFullDayNotifications": [] });
+        let mut bootstrap_answer = serde_json::to_value(crate::calendar::bootstrap()).expect("JSON");
+        bootstrap_answer["Code"] = json!(1000);
+        bootstrap_answer["CalendarSettings"] = settings(0);
+        Mock::given(method("GET"))
+            .and(path("/api/calendar/v1/first/bootstrap"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(bootstrap_answer))
+            .mount(fake.server())
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/calendar/v1/first/settings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarSettings": settings(1) })))
+            .mount(fake.server())
+            .await;
+        let (_core, account) = fake.sign_in_counted().await;
+        account.calendars().await.expect("listed");
+        let before = fake.settled_exactly().await;
+        // Calendar Settings open: the calendar's settings and the plan's entitlements.
+        let details = account.calendar_details("first").await.expect("read");
+        assert_eq!(account.busy_slots_offered().await, busy_slots);
+        assert_eq!(details.shows_busy, Some(false));
+        assert_eq!(fake.settled_exactly().await - before, 2, "{:#?}", fake.requests_after(before).await);
+        let on = CalendarChange { shows_busy: Some(true), ..Default::default() };
+        let before = fake.settled_exactly().await;
+        let changed = account.change_calendar("first", &on).await;
+        let asked = fake.requests_after(before).await;
+        assert_eq!(fake.settled_exactly().await - before, usize::from(busy_slots), "{asked:#?}");
+        if busy_slots {
+            changed.expect("turned on");
+            assert!(asked[0].starts_with("PUT /api/calendar/v1/first/settings"), "{asked:#?}");
+            let body: serde_json::Value = serde_json::from_slice(&fake.requests("PUT", "/calendar/v1/first/settings").await[0].body).expect("JSON");
+            assert_eq!(body, json!({ "MakesUserBusy": 1 }));
+            assert_eq!(account.kept_calendar_details("first").await.and_then(|details| details.shows_busy), Some(true));
+            let before = fake.settled_exactly().await;
+            account.change_calendar("first", &on).await.expect("so already");
+            assert_eq!(fake.settled_exactly().await - before, 0, "turned to what it is asks nothing");
+        } else {
+            assert!(changed.is_err(), "refused unsent on a plan without busy slots");
+        }
+    }
+}

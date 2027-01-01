@@ -182,6 +182,8 @@ pub type MovedFn = dyn Fn(&Times, &str, bool);
 pub type OverlapsFn = dyn Fn(&Times) -> Option<String>;
 /// What the When line adds for times outside the period shown.
 pub type AwayFn = dyn Fn(&Times) -> Option<&'static str>;
+/// The people invited, by address.
+pub type InvitedFn = dyn Fn(&[String]);
 /// The account's contacts and groups, for Add People.
 pub type PeopleFn = dyn Fn() -> Rc<Vec<cera_core::recipients::Suggestion>>;
 
@@ -199,6 +201,9 @@ pub struct Hooks {
     pub away: Rc<AwayFn>,
     /// The account's contacts and groups, as the composer completes them.
     pub people: Rc<PeopleFn>,
+    /// The people invited, once the sentence's last word is settled or one is added or removed in the card: their busy
+    /// times are shown where the plan has them (`busy`).
+    pub invited: Rc<InvitedFn>,
     /// The account the event goes to, whose contacts' cards name people first.
     pub account: String,
     /// Proton's Add Proton Meet Links Automatically is on for the account.
@@ -644,6 +649,11 @@ impl Card {
         drop(state);
         self.show_people(&people);
         (inner.hooks.moved)(&when, &title, settled);
+        // Never as a word is typed: a name half typed may be someone else.
+        if settled {
+            let emails: Vec<String> = people.iter().map(|person| person.email.clone()).collect();
+            (inner.hooks.invited)(&emails);
+        }
     }
 
     /// The people's rows, made again only where they changed (so one with the focus keeps it).
@@ -1324,6 +1334,9 @@ fn away(window: &CalendarWindow, when: &Times) -> Option<&'static str> {
 /// What settles a new event's card as it leaves the pane: made, or not added.
 type Settle = Rc<dyn Fn()>;
 
+/// The new event's card as the event busy times are shown for (`busy`): it has no event of its own yet.
+pub const NEW_EVENT: &str = "new event";
+
 /// Shows the card over `first` (the time and calendar it opened on) saying `start`.
 fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Start) {
     // One at a time: another is settled first, as its card closing does.
@@ -1375,6 +1388,20 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
         people: {
             let user_id = user_id.clone();
             Rc::new(move || quick::suggestions_for(&user_id))
+        },
+        invited: {
+            let (window, user_id) = (window.clone(), user_id.clone());
+            // The card's rows say nothing of busy times: the grid behind it shows them.
+            let told: Rc<dyn Fn()> = Rc::new(|| {});
+            Rc::new(move |emails: &[String]| {
+                if emails.is_empty() {
+                    if super::busy::invites(&window, NEW_EVENT) {
+                        super::busy::stop(&window);
+                    }
+                } else {
+                    super::busy::invite(&window, &user_id, NEW_EVENT, emails.to_vec(), &told);
+                }
+            })
         },
         account: user_id.clone(),
         meet_automatically: window.calendar_settings_of(&user_id).is_some_and(|settings| settings.meet_links_automatically),
@@ -1507,6 +1534,9 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
             }
             card.close_editors();
             quick::on_contacts(None);
+            if super::busy::invites(&window, NEW_EVENT) {
+                super::busy::stop(&window);
+            }
             window.set_editing(false);
             ghost.remove();
             card_of.replace(None);
@@ -1638,6 +1668,7 @@ mod tests {
                 _ => None,
             }),
             people: Rc::new(Rc::default),
+            invited: Rc::new(|_| {}),
             account: "u".to_owned(),
             meet_automatically: automatic,
             on_return: {

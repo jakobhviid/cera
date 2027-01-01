@@ -51,6 +51,7 @@ pub mod contacts;
 pub mod drafts;
 pub mod dav;
 pub mod drag;
+pub mod entitlements;
 pub mod extras;
 pub mod favorites;
 pub mod files;

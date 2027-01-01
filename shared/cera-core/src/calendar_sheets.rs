@@ -819,7 +819,7 @@ mod tests {
             writable: false,
             disabled: false,
         };
-        let details = CalendarDetails { event_minutes: 30, timed_reminders: vec![], all_day_reminders: vec![Reminder { minutes_before: 900, by_email: false }] };
+        let details = CalendarDetails { event_minutes: 30, timed_reminders: vec![], all_day_reminders: vec![Reminder { minutes_before: 900, by_email: false }], shows_busy: None };
         let mut form = Form::new(Kind::Settings);
         form.fill_settings(calendar, Some(details));
         assert!(!form.changed());

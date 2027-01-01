@@ -4,7 +4,10 @@
 //! calendar offers what Proton's web calendar offers for it (`CalendarInfo::changeable`): all of them for the person's
 //! own; all but the length of new events for one shared with them (read-only access or not) or a subscription; the
 //! colour and the all-day notifications for a holiday calendar, whose name and description are shown but Proton's.
-//! A calendar not the person's own also says whose it is and what the person may do with it. Save (Ctrl+S,
+//! A calendar not the person's own also says whose it is and what the person may do with it. On a plan with Proton's
+//! busy slots every kind also has "Show others when I'm busy" (`MakesUserBusy`), as the web calendar offers it; the
+//! plan's entitlements are read with the calendar's settings as the dialog opens, once (`OpenAccount::busy_slots_offered`).
+//! Save (Ctrl+S,
 //! Ctrl+Return) writes through the core, which asks Proton only for what differs (`OpenAccount::change_calendar`);
 //! Cancel or Escape changes nothing.
 
@@ -22,8 +25,9 @@ use super::{CalendarWindow, edit};
 use crate::tasks;
 
 /// Opens the settings of the calendar `calendar_id` of account `user_id`: its defaults read first (one request, kept
-/// a few minutes by the core), so the dialog opens whole; a calendar that is not the person's own opens without them
-/// if Proton does not give them, its name and colour still the person's to change.
+/// a few minutes by the core) with whether the plan has busy slots (none on a free plan, else once, kept), so the
+/// dialog opens whole; a calendar that is not the person's own opens without them if Proton does not give them, its
+/// name and colour still the person's to change.
 pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: &str) {
     let Some(open) = edit::account(window, user_id) else { return };
     let Some(calendar) = window
@@ -36,11 +40,18 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: &str) {
     };
     let (window, user) = (window.clone(), user_id.to_owned());
     let (id, listed) = (calendar.id.clone(), calendar);
-    tasks::run(async move { open.calendar_details(&id).await }, move |read| match read {
-        Ok(details) => build(&window, &user, &listed, Some(details)),
-        Err(_) if listed.kind != CalendarKind::Mine => build(&window, &user, &listed, None),
-        Err(problem) => window.toast(&cera_core::calendar_sheets::settings_unread(&listed.name, &problem.to_string())),
-    });
+    tasks::run(
+        async move {
+            let details = open.calendar_details(&id).await;
+            let busy = details.is_ok() && open.busy_slots_offered().await;
+            (details, busy)
+        },
+        move |(read, busy)| match read {
+            Ok(details) => build(&window, &user, &listed, Some(details), busy),
+            Err(_) if listed.kind != CalendarKind::Mine => build(&window, &user, &listed, None, false),
+            Err(problem) => window.toast(&cera_core::calendar_sheets::settings_unread(&listed.name, &problem.to_string())),
+        },
+    );
 }
 
 /// A row of reminders: a group of rows, each its choice and kind, and Add Notification.
@@ -123,7 +134,7 @@ fn access(calendar: &CalendarInfo) -> &'static str {
     cera_core::calendar_sheets::access_words(calendar.writable)
 }
 
-fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, details: Option<CalendarDetails>) {
+fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, details: Option<CalendarDetails>, busy_slots: bool) {
     let may = calendar.changeable();
     let page = adw::PreferencesPage::new();
 
@@ -191,6 +202,18 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
             all_day = Some(all_day_rows);
         }
     }
+    // "Show others when I'm busy", only on a plan with busy slots: hidden, not greyed, on one without.
+    let shows_busy = details.as_ref().filter(|_| busy_slots).map(|details| {
+        let row = adw::SwitchRow::builder()
+            .title(cera_calendar::busy::SHOW_OTHERS)
+            .subtitle(cera_calendar::busy::SHOW_OTHERS_ABOUT)
+            .active(details.shows_busy.unwrap_or(false))
+            .build();
+        let group = adw::PreferencesGroup::new();
+        group.add(&row);
+        page.add(&group);
+        row
+    });
 
     let toolbar = adw::ToolbarView::new();
     let header = adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).build();
@@ -222,6 +245,7 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
     };
     let original = read(&name, &description, &chosen);
     let original_defaults = (details.as_ref().map(|details| details.event_minutes), timed.as_ref().map(shown), all_day.as_ref().map(shown));
+    let original_busy = shows_busy.as_ref().map(adw::SwitchRow::is_active);
     let saving = {
         let (window, dialog, user, id) = (window.clone(), dialog.clone(), user_id.to_owned(), calendar.id.clone());
         let (name, description, chosen) = (name.clone(), description.clone(), Rc::clone(&chosen));
@@ -242,11 +266,13 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
                 timed.as_ref().map(shown),
                 all_day.as_ref().map(shown),
             );
-            if change == original && defaults == original_defaults {
+            let busy = shows_busy.as_ref().map(adw::SwitchRow::is_active);
+            if change == original && defaults == original_defaults && busy == original_busy {
                 dialog.close();
                 return;
             }
             (change.event_minutes, change.timed_reminders, change.all_day_reminders) = defaults;
+            change.shows_busy = busy.filter(|now| Some(*now) != original_busy);
             dialog.close();
             let Some(open) = edit::account(&window, &user) else { return };
             let (this, id, said) = (window.clone(), id.clone(), words);

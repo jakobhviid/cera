@@ -267,6 +267,7 @@ fn show_nothing(window: &CalendarWindow) {
         .build();
     pane.set_content(&page);
     pane.showing.replace(Showing::Nothing);
+    super::busy::stop_unless(window, None);
 }
 
 /// Shows `item` in the pane, at `group` (its line focused) where given; `up_next`: shown by itself in Day, nothing
@@ -279,6 +280,8 @@ pub fn show_event(window: &CalendarWindow, item: &Item, group: Option<Group>, up
 /// the scope chosen at its top, This Event or All Events, stays as it was chosen.
 pub(super) fn show_event_with(window: &CalendarWindow, item: &Item, group: Option<Group>, up_next: bool, scope: Option<Occurrences>) {
     leave(window);
+    // Busy times shown for another event end; the same event shown again after a change keeps them.
+    super::busy::stop_unless(window, Some(&item.event_key()));
     let pane = window.pane();
     let pending: Pending = Rc::default();
     pending.scope.set(scope);
@@ -435,6 +438,7 @@ pub fn put_new(window: &CalendarWindow, content: &impl IsA<gtk::Widget>, leave_i
     let pane = window.pane();
     pane.set_content(content);
     pane.showing.replace(Showing::New { leave: Some(leave_it) });
+    super::busy::stop_unless(window, Some(super::placeholder::NEW_EVENT));
     let weak = window.downgrade();
     Rc::new(move || {
         let Some(window) = CalendarWindow::upgrade(&weak) else { return };
@@ -477,6 +481,7 @@ pub fn sheet(window: &CalendarWindow, item: &Item, group: Option<Group>) {
         let (window, item, lines) = (window.clone(), item.clone(), card.lines.clone());
         sheet.connect_closed(move |_| {
             lines.close_editors();
+            super::busy::stop(&window);
             let tile = following::stop(&window);
             window.card_closed();
             popover::leave(&window, &item, &pending);

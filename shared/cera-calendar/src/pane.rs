@@ -167,6 +167,30 @@ impl PersonRow {
     }
 }
 
+impl PersonRow {
+    /// Their answer alone, for their sub-page: "Organiser", or "Going", "Maybe", "Not going", "Not answered yet".
+    pub fn answer_words(&self) -> &'static str {
+        if self.organiser {
+            return "Organiser";
+        }
+        match self.answer {
+            Some(Answer::Going) => "Going",
+            Some(Answer::Maybe) => "Maybe",
+            Some(Answer::NotGoing) => "Not going",
+            None => "Not answered yet",
+        }
+    }
+}
+
+/// A person's sub-page (DESIGN.md, "The event's pane", People; E4a's drawing): pressing their row pushes it, with the
+/// person's card and actions (the person popover's, "Moving between the windows", 1) under what they are in this
+/// event: their answer and note, Optional (the organiser's to change), their busy times where shown, and Remove from
+/// Event.
+pub const IN_THIS_EVENT: &str = "In This Event";
+pub const OPTIONAL: &str = "Optional";
+pub const OPTIONAL_UNDER: &str = "Invited, but not needed for the event to go ahead";
+pub const REMOVE_FROM_EVENT: &str = "Remove from Event";
+
 /// The people in the order the pane lists them: the organiser first, then the attendees as the event has them.
 pub fn people_order(rows: &mut [PersonRow]) {
     rows.sort_by_key(|row| !row.organiser);

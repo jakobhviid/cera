@@ -2340,9 +2340,17 @@ dragging mail in.
   sub-page has a back arrow and Escape goes back. **People** are rows: the organiser first, "Organiser" under the name,
   then each invitee with their answer in words ("Going", "Maybe", "Not going", "Not answered yet", "Optional ·" first
   for one optional), the person themself with "(you)"; for the organiser each row has a menu (Make Optional or Make
-  Required, Remove: its ⋮, the Menu key and Shift+F10). **Pressing a row opens the person popover**, as a name does
-  everywhere ("Moving between the windows", 1), for the organiser's rows and an invitation's alike (built 2026-12-31;
-  a person sub-page, as E4a drew it, is not built). **Add People** under them is the composer's recipients field, completed from the account's
+  Required, Remove: its ⋮, the Menu key and Shift+F10). **Pressing a row pushes the person's sub-page** (E4a's drawing,
+  built on GNOME 2027-01-01, E6), for the organiser's rows and an invitation's alike, with its back arrow: the person's
+  card (the person popover's: picture, name, title, address with its lock and badge), then **In This Event**: their
+  answer in words with the note they sent under it ("Organiser" for the organiser), for the organiser's own event an
+  **Optional** switch ("Invited, but not needed for the event to go ahead"), and their busy times in the days shown
+  where Busy Times show ("Busy Times", below); then the person popover's actions in its order (Show Mail, New
+  Message, the contact's rows, New Event With…, Copy Address), so a name in the pane does what a name does everywhere
+  ("Moving between the windows", 1), on a page rather than a popover over the pane; and last, in a group of its own
+  and in the destructive colour, **Remove from Event** for the organiser, which goes back to the rows (decided by the
+  agent, 2027-01-01, to confirm). An invitation's sub-page reads only.
+  **Add People** under them is the composer's recipients field, completed from the account's
   contacts; contacts dropped from Contacts onto Add People are invited. An invitee's note with their answer is EV3c's.
   **Changes** are kept as each line is left, as the card's are: a one-off at once with Undo; one that repeats or has
   invitees holds them, said in the bar at the pane's foot ("Not sent yet: the time and the place", "Anna Berg is told
@@ -2379,6 +2387,40 @@ dragging mail in.
   Tuesday") or the last such weekday, and Ends Never, After so many times (49 at most, Proton's) or On a day (2037 at
   the latest), the rule said in words under it as it is chosen; Done gives it to Repeat, Back leaves it as it was; a
   rule beyond the choices is kept as it is until another is chosen.
+- **Busy Times** (the overhaul's Decision 5, built on GNOME 2027-01-01, E6; `cera_calendar::busy` holds the words,
+  colours and rules, `OpenAccount::read_busy_times` the asking): while the person invites, the people's busy times in
+  the days shown are drawn behind the events, as Proton's web calendar draws them, only where the account's plan has
+  Proton's busy slots (a plan for several people with Mail: Duo, Family, Visionary, the business plans with Mail;
+  ARCHITECTURE.md, "The plan's entitlements"), and hidden, not greyed, where it has none: a free plan never sees a
+  trace of them. **While the person invites** is: the event's pane showing an event they organise, once they go to
+  its people (the pane opened at People, the focus in a person's row or in Add People, someone added, a person's
+  sub-page opened), and the new event's card once the people its sentence names are settled (the last word typed
+  followed by a space or a comma, as the placeholder's time is) or one is added in the card; never an event merely
+  looked at (a click with the pane open, Up next in Day, an invitation), never as a word is typed, never in the
+  background. It ends as the pane or card leaves the event; the same event shown again after a change keeps them.
+  **Where:** Day and Week, beside the pane, as the web calendar shows them (not in Month, Year or Agenda, nor under
+  600sp, where the person's sub-page says "Shown on the grid in Day and Week"). **On the grid:** each busy time a
+  light block across its day in its person's colour, with an edge of the colour at its start, one edge's width
+  further in for each person, so two people busy at once show both; behind the events, never taking a column; an
+  all-day busy time covers its day; at most ten people drawn (the web calendar's ten), the first ten whose times
+  Proton can give. **Colours:** each person the first of Proton's calendar colours that none of the account's
+  calendars and no one before them has (the web calendar's rule), kept while the same event is invited to. **On the
+  rows:** in the pane each drawn person's row has a dot in their colour at its end; a person whose times Proton
+  cannot give (someone outside Proton, or one who does not share them) says "Availability unknown" after their
+  answer ("Going · Availability unknown"); the person's sub-page says their busy times in words, "Tue 09:00 to 10:30",
+  "Wed all day", at most eight lines, "Free in the days shown", "Asking Proton…" while asked, or "Availability
+  unknown". The new event's card's rows say nothing of them: the grid behind it shows them. No switch turns them off
+  and no "Find a Time" is offered (Proton has no such query; decided by the agent, 2027-01-01, to confirm: they show
+  only while inviting, so a switch would only hide what was asked for). **Requests:** the plan's entitlements once,
+  on a plan that may have busy slots (none on a free plan); then for each person and days shown four requests, one
+  for each kind of busy slot, as the web calendar asks (`tests/core/requests.rs`, "busy times"): two people, a week,
+  8; the same week again, or the event opened again within a quarter of an hour, 0; the next week 8, back 0; a person
+  added 4, for them alone; an address that could not be asked about, 0. Unlike the web calendar, which asks for
+  every person, Cera stops once ten it can draw are known. **Screen reader:** the blocks are drawing only; the
+  sub-page says each person's times in words. **Mac:** the same core (the Mac's half follows with its popover, FM2
+  or later). Flatpak impact: none (in-process requests to Proton, no file, port or permission). The lab accounts are
+  free plans, so Busy Times are checked live on a paid plan with the beta (ROADMAP.md, "For the maintainer to check
+  live").
 - **Time zones: one picker wherever a zone is chosen** (built on GNOME 2026-12-30; the second events review's D5, D6
   and R8): the event's pane (Time Zone, Start Time Zone, End Time Zone), the secondary time zone in Preferences and the
   auto-reply's Time Zone are a row whose value is the zone ("New York · UTC-05:00"; "UTC" for UTC) with a "›"; Enter or a
@@ -2718,8 +2760,12 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   not the person's own also shows This Calendar: a line on whose it is ("This calendar was shared with you by Anna.
   Its name, colour, description and notifications here are yours alone."), the kind, for a shared one the owner and
   what the person may do with its events (a subscription's owner at Proton is the person's own address, so it names
-  none, as the web calendar names none). "Show others when I'm busy" (`MakesUserBusy`), which the web calendar
-  offers only on a plan with busy slots, waits for Cera to read the plan's entitlements.
+  none, as the web calendar names none). **"Show others when I'm busy"** (`MakesUserBusy`; built on GNOME
+  2027-01-01, E6): a switch for every kind, as the web calendar offers it, only on a plan with busy slots ("Busy
+  Times") and hidden on one without, "Others in your organisation see when this calendar’s events make you busy,
+  never what they are." under it; Save sends it in the settings' one request with the length and notifications, and
+  nothing where it is as it was. The plan's entitlements are read with the calendar's settings as the dialog opens,
+  once (none on a free plan); Save refuses it unsent where the plan has no busy slots (`tests/core/requests.rs`).
 - **Share…,** in Proton's words: **People** (Proton users, each "See all event details" or "Edit", Remove, Invite)
   and **Links** (Full view or Limited view, Copy Link, Delete Link). **Built on GNOME (2026-12-28):** an `AdwDialog`
   from a calendar row's menu, for a calendar of the person's own, with the web calendar's two sections. "Share with

@@ -9,6 +9,7 @@
 
 pub mod answers;
 mod booking;
+mod busy;
 mod canvas;
 mod drag;
 pub(crate) mod drag_out;
@@ -163,6 +164,8 @@ pub struct Inner {
     cards: Cell<u32>,
     /// The event's pane at the content's end (`pane`).
     pane: pane::Pane,
+    /// The busy times of the people being invited, drawn behind the events (`busy`).
+    busy: busy::Busy,
     /// The account of the event a popover or the pane edits, and how to close it: closed with its account.
     editing_for: RefCell<Option<(String, Closer)>>,
     render_waiting: Cell<bool>,
@@ -413,6 +416,7 @@ impl CalendarWindow {
             editing: Cell::new(false),
             cards: Cell::new(0),
             pane: pane::Pane::new(),
+            busy: busy::Busy::default(),
             editing_for: RefCell::default(),
             render_waiting: Cell::new(false),
             shown_view: RefCell::default(),
@@ -867,6 +871,11 @@ impl CalendarWindow {
         &self.inner().pane
     }
 
+    /// The busy times of the people being invited (`busy`).
+    pub fn busy(&self) -> &busy::Busy {
+        &self.inner().busy
+    }
+
     /// The occurrence selected, where it shows.
     pub fn selected_item(&self) -> Option<Item> {
         let inner = self.inner();
@@ -1045,6 +1054,14 @@ impl CalendarWindow {
     /// Draws the events read again: the month's room changed.
     pub fn redraw(&self) {
         self.render();
+    }
+
+    /// Paints the time grid again with nothing laid out anew (its busy times changed, `busy`), even while a card holds
+    /// the view's drawing.
+    pub fn draw_grid_again(&self) {
+        if let Some(view) = self.shown_view().as_ref() {
+            view.paint_again();
+        }
     }
 
     /// Whether the view shown has hours to zoom (Day and Week).
@@ -1960,6 +1977,9 @@ impl CalendarWindow {
         }
         let period = self.period();
         self.render_header(&period);
+        // The people being invited: their busy times for the days now shown, read where these are other days (a store
+        // change draws the same days and asks nothing).
+        busy::follow(self);
         let items = inner.items.borrow().clone();
         let today = today(&inner.zone());
         // The mini month's dots: the days with an event.

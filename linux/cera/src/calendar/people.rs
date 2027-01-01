@@ -4,8 +4,14 @@
 //! from the account's contacts as the new event's card's is; each reminder a row in words, pressed to change its time or
 //! kind, with Remove, then Add Reminder and Use the Calendar's. Each change is kept as it is made, or held where the
 //! event has invitees or repeats (`popover::save`).
+//!
+//! Pressing a person's row pushes their sub-page: their card and the person popover's actions under what they are in
+//! this event. For an event the person organises, once they go to its people (the focus in a person's row or Add
+//! People, the pane opened there, someone added, a sub-page opened), the people's busy times are shown where the plan
+//! has them (`busy`): a dot in each drawn person's colour on their row, "Availability unknown" where Proton cannot give
+//! them, the blocks on the grid, the times in words on the sub-page.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -45,6 +51,13 @@ struct PeopleInner {
     add: Line,
     /// The note each person sent with their answer, by address in lower case (`invitee::CopyLines`).
     notes: RefCell<HashMap<String, String>>,
+    /// The person has gone to the people of an event they organise: their busy times are shown (`busy`), told through
+    /// `told`, each row's dot and words (its answer's words, before busy times add theirs) kept to be said again.
+    busy_wanted: Cell<bool>,
+    told: RefCell<Option<Rc<dyn Fn()>>>,
+    dots: RefCell<Vec<(String, gtk::Label, String)>>,
+    /// What an open sub-page says of its person's busy times, told as they change.
+    page_told: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 /// The people's rows in the pane.
@@ -95,9 +108,18 @@ impl People {
             rows: RefCell::default(),
             add,
             notes: RefCell::default(),
+            busy_wanted: Cell::new(false),
+            told: RefCell::default(),
+            dots: RefCell::default(),
+            page_told: RefCell::default(),
         }));
         this.show();
         this.add_editor();
+        this.goes_to_people(this.0.add.row().upcast_ref());
+        // Shown again after a change to the same event: its busy times stay shown.
+        if super::busy::invites(window, &item.event_key()) {
+            this.want_busy();
+        }
         Some(this)
     }
 
@@ -163,12 +185,86 @@ impl People {
         }
         words::people_order(&mut rows);
         let mut made = Vec::new();
+        inner.dots.borrow_mut().clear();
         for row in &rows {
             let line = self.row(row);
             inner.lines.insert_before(&line, &inner.add);
             made.push((row.email.clone(), line));
         }
         inner.rows.replace(made);
+        self.said_busy();
+    }
+
+    /// Going to the people (the focus entering `widget`, a person's row or Add People) shows their busy times.
+    fn goes_to_people(&self, widget: &gtk::Widget) {
+        let focus = gtk::EventControllerFocus::new();
+        let weak = Rc::downgrade(&self.0);
+        focus.connect_enter(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                People(inner).want_busy();
+            }
+        });
+        widget.add_controller(focus);
+    }
+
+    /// Shows the busy times of the event's people, for an event the person organises: asked for those the core does not
+    /// keep for the days shown, once the person has gone to its people.
+    pub fn want_busy(&self) {
+        let inner = &self.0;
+        if !inner.organizing || inner.item.occurrence.cancelled {
+            return;
+        }
+        inner.busy_wanted.set(true);
+        let told = inner
+            .told
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let weak = Rc::downgrade(&self.0);
+                Rc::new(move || {
+                    if let Some(inner) = weak.upgrade() {
+                        let this = People(inner);
+                        this.said_busy();
+                        if let Some(page) = this.0.page_told.borrow().clone() {
+                            page();
+                        }
+                    }
+                }) as Rc<dyn Fn()>
+            })
+            .clone();
+        let emails: Vec<String> = inner.people.borrow().iter().map(|invitee| invitee.email.clone()).collect();
+        super::busy::invite(&inner.window, &inner.item.user_id, &inner.item.event_key(), emails, &told);
+    }
+
+    /// Each invitee's row says what is known of their busy times: a dot in their colour where drawn, "Availability
+    /// unknown" under their answer where Proton cannot give them.
+    fn said_busy(&self) {
+        let inner = &self.0;
+        let rows = inner.rows.borrow();
+        for (email, dot, base) in inner.dots.borrow().iter() {
+            let said = super::busy::said(&inner.window, email);
+            let colour = match &said {
+                super::busy::Said::Known { colour: Some(colour), .. } => Some(colour.clone()),
+                _ => None,
+            };
+            for class in dot.css_classes() {
+                if class.starts_with("cera-cal-") {
+                    dot.remove_css_class(&class);
+                }
+            }
+            if let Some(colour) = &colour {
+                dot.add_css_class(&super::style::class(colour));
+            }
+            dot.set_visible(colour.is_some());
+            let under = match super::busy::row_words(&said) {
+                Some(words) => format!("{base} · {words}"),
+                None => base.clone(),
+            };
+            if let Some((_, line)) = rows.iter().find(|(each, _)| each.eq_ignore_ascii_case(email))
+                && line.secondary_text() != under
+            {
+                line.set_secondary(&under);
+            }
+        }
     }
 
     /// A person's row: their name, their answer under it, and for the organiser a menu (Make Optional or Required,
@@ -181,20 +277,27 @@ impl People {
         };
         let icon = if person.organiser { Icon::Named("avatar-default-symbolic", "Organiser") } else { Icon::Named("avatar-default-symbolic", "Invited") };
         let changes = self.0.organizing && !person.organiser;
-        // Pressing the row opens the person's popover, as a name does everywhere (DESIGN.md, "Moving between the
-        // windows", 1); the organiser's menu is the row's own button, the Menu key and Shift+F10.
-        let line = Line::new(icon, &primary, Some(&secondary), Does::Acts);
+        // Pressing the row pushes the person's sub-page, their card and the person popover's actions under what they
+        // are in this event (DESIGN.md, "The event's pane"); the organiser's menu is the row's own button, the Menu key
+        // and Shift+F10.
+        let line = Line::new(icon, &primary, Some(&secondary), Does::Opens);
         line.row().update_property(&[gtk::accessible::Property::Label(&format!("{primary}, {secondary}"))]);
         {
-            let inner = &self.0;
-            let host = crate::person_popover::Host::calendar(&inner.window);
-            let whom = crate::person_card::Whom {
-                name: person.name.clone(),
-                address: person.email.clone(),
-                user_id: Some(inner.item.user_id.clone()),
-                account_name: inner.item.whose.clone(),
-            };
-            line.on_press(move |line| crate::person_popover::open_person(line.row().upcast_ref(), &host, whom.clone()));
+            let (weak, person) = (Rc::downgrade(&self.0), person.clone());
+            line.on_press(move |line| {
+                if let Some(inner) = weak.upgrade() {
+                    People(inner).open_page(line, &person);
+                }
+            });
+        }
+        self.goes_to_people(line.row().upcast_ref());
+        if !person.organiser {
+            // The person's colour where their busy times are drawn (`said_busy`).
+            let dot = gtk::Label::builder().label("●").css_classes(["cera-glyph"]).valign(gtk::Align::Center).visible(false).build();
+            dot.set_tooltip_text(Some(cera_calendar::busy::BUSY_TIMES));
+            dot.update_property(&[gtk::accessible::Property::Label(cera_calendar::busy::BUSY_TIMES)]);
+            line.add_end(&dot);
+            self.0.dots.borrow_mut().push((person.email.clone(), dot, secondary.clone()));
         }
         if !changes {
             return line;
@@ -251,6 +354,136 @@ impl People {
         }
     }
 
+    /// Pushes `person`'s sub-page on the pane (or sheet) holding `line`: their card, what they are in this event, and the
+    /// person popover's actions; where `line` is in no pane, the person popover instead.
+    fn open_page(&self, line: &Line, person: &PersonRow) {
+        let inner = &self.0;
+        let host = crate::person_popover::Host::calendar(&inner.window);
+        let whom = crate::person_card::Whom {
+            name: person.name.clone(),
+            address: person.email.clone(),
+            user_id: Some(inner.item.user_id.clone()),
+            account_name: inner.item.whose.clone(),
+        };
+        if line.row().ancestor(adw::NavigationView::static_type()).is_none() {
+            crate::person_popover::open_person(line.row().upcast_ref(), &host, whom);
+            return;
+        }
+        self.want_busy();
+        let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_start(12).margin_end(12).margin_top(6).margin_bottom(12).build();
+        let card = crate::person_card::card(&whom);
+        content.append(&card.widget);
+
+        let group = adw::PreferencesGroup::builder().title(words::IN_THIS_EVENT).build();
+        let note = inner.notes.borrow().get(&person.email.to_lowercase()).cloned();
+        let answer = adw::ActionRow::builder().title(person.answer_words()).build();
+        if let Some(note) = &note {
+            answer.set_subtitle(&format!("“{note}”"));
+        }
+        group.add(&answer);
+        if self.0.organizing && !person.organiser {
+            let optional = adw::SwitchRow::builder().title(words::OPTIONAL).subtitle(words::OPTIONAL_UNDER).active(person.optional).build();
+            let (weak, email) = (Rc::downgrade(&self.0), person.email.clone());
+            optional.connect_active_notify(move |row| {
+                if let Some(inner) = weak.upgrade() {
+                    let act = if row.is_active() { Act::Optional } else { Act::Required };
+                    People(inner).act_quietly(&email, act);
+                }
+            });
+            group.add(&optional);
+        }
+        if !person.organiser {
+            // Their busy times in the days shown, where the plan has them: said again as they change.
+            let busy = adw::ActionRow::builder().title(cera_calendar::busy::BUSY_TIMES).subtitle_lines(0).visible(false).build();
+            busy.add_css_class("property");
+            let dot = gtk::Label::builder().label("●").css_classes(["cera-glyph"]).valign(gtk::Align::Center).visible(false).build();
+            busy.add_prefix(&dot);
+            group.add(&busy);
+            let (window, email, weak_row, weak_dot) = (inner.window.clone(), person.email.clone(), busy.downgrade(), dot.downgrade());
+            let told: Rc<dyn Fn()> = Rc::new(move || {
+                let (Some(busy), Some(dot)) = (weak_row.upgrade(), weak_dot.upgrade()) else { return };
+                let said = super::busy::said(&window, &email);
+                let words = super::busy::sub_page_words(&window, &said);
+                busy.set_visible(words.is_some());
+                busy.set_subtitle(words.as_deref().unwrap_or_default());
+                for class in dot.css_classes() {
+                    if class.starts_with("cera-cal-") {
+                        dot.remove_css_class(&class);
+                    }
+                }
+                match &said {
+                    super::busy::Said::Known { colour: Some(colour), .. } => {
+                        dot.add_css_class(&super::style::class(colour));
+                        dot.set_visible(true);
+                    }
+                    _ => dot.set_visible(false),
+                }
+            });
+            told();
+            inner.page_told.replace(Some(told));
+        }
+        content.append(&group);
+
+        // The person popover's actions, as a name has them everywhere, once the stores say whether they are a contact.
+        let actions = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        content.append(&actions);
+        {
+            let (card, actions, host_read, whom_read) = (card.clone(), actions.clone(), host.clone(), whom.clone());
+            crate::person_popover::read_facts(&host, &whom, move |facts| {
+                card.fill(&facts);
+                let (host, whom, anchor) = (host_read.clone(), whom_read.clone(), actions.downgrade());
+                let list = crate::person_popover::actions(&whom_read, facts.in_contacts(), move |id| {
+                    if let Some(anchor) = anchor.upgrade() {
+                        crate::person_popover::act_in(&host, anchor.upcast_ref(), id, &whom, None);
+                    }
+                });
+                actions.append(&list);
+            });
+        }
+        if self.0.organizing && !person.organiser && !inner.item.occurrence.cancelled {
+            // Destructive, so last and in a group of its own. The class is added, never set: setting the list would
+            // take away the row's own `button` class, and with it the look of a button row.
+            let remove = adw::ButtonRow::builder().title(words::REMOVE_FROM_EVENT).build();
+            remove.add_css_class("destructive-action");
+            let (weak, email) = (Rc::downgrade(&self.0), person.email.clone());
+            remove.connect_activated(move |row| {
+                let nav = row.ancestor(adw::NavigationView::static_type()).and_downcast::<adw::NavigationView>();
+                if let Some(inner) = weak.upgrade() {
+                    let this = People(inner);
+                    // Back first: the row it came from is made again without them.
+                    if let Some(nav) = nav {
+                        nav.pop();
+                    }
+                    let email = email.clone();
+                    glib::idle_add_local_once(move || this.act(&email, Act::Remove));
+                }
+            });
+            let foot = adw::PreferencesGroup::builder().margin_top(12).build();
+            foot.add(&remove);
+            content.append(&foot);
+        }
+        let title = person.words().0;
+        if let Some(page) = super::pane::push(line.row(), &title, &content) {
+            let weak = Rc::downgrade(&self.0);
+            page.connect_hidden(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.page_told.replace(None);
+                }
+            });
+        }
+    }
+
+    /// [`Self::act`] from a sub-page's switch: the rows said again, the focus left where it is.
+    fn act_quietly(&self, email: &str, act: Act) {
+        let mut now = self.0.people.borrow().clone();
+        for invitee in &mut now {
+            if invitee.email.eq_ignore_ascii_case(email) {
+                invitee.optional = matches!(act, Act::Optional);
+            }
+        }
+        self.change(now);
+    }
+
     /// The people changed to `now`: kept or held, the rows said again. The first people added to an event with none,
     /// where Proton's Add Proton Meet Links Automatically is on, give it a link with the change.
     fn change(&self, now: Vec<Invitee>) {
@@ -268,6 +501,10 @@ impl People {
         inner.pending.people_after.replace(Some(now.iter().map(|invitee| invitee.email.clone()).collect()));
         popover::save(&inner.window, &inner.item, &inner.pending, cera_calendar::pane::PEOPLE_CHANGED, said, move |fields| fields.attendees = now);
         self.show();
+        // Someone added is going to the people: busy times for them too.
+        if inner.busy_wanted.get() || inner.people.borrow().len() > before.len() {
+            self.want_busy();
+        }
     }
 
     /// People picked in Add People or dragged from Contacts: each invited, unless the event invites them already.

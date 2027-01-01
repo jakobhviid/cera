@@ -1173,6 +1173,51 @@ paths = [
     "packages/calendar/alarms/notificationDefaults.ts",
     "packages/calendar-settings/calendarModal/personalCalendarModal/calendarModalState.ts",
     "packages/calendar-settings/settings/CalendarEventDefaultsSection.tsx",
+    "packages/calendar-settings/calendarModal/BusySlotsCheckbox.tsx",
+    "packages/calendar-settings/calendarModal/personalCalendarModal/PersonalCalendarModal.tsx",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/entitlements.rs"
+source = "webclients"
+how = "follows"
+# Whether the account's plan has Proton's busy slots, as the web app's entitlement check says it (a plan for several
+# people with Mail): the entitlements' route, and the check's names and rule (a quantity of nothing is not granted).
+paths = [
+    "packages/calendar-settings/hooks/useBusySlotsAvailable.ts",
+    "packages/payments/core/entitlements/checks.ts",
+    "packages/payments/core/entitlements/helpers.ts",
+    "packages/payments/core/entitlements/resolver.ts",
+    "packages/payments/core/entitlements/interface.ts",
+    "packages/payments/core/api/api.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/busy.rs"
+source = "webclients"
+how = "ported"
+# Other people's busy times, asked as the web calendar asks them: the busy-schedule route, four kinds of slot a person
+# and range, whether Proton can give them, and the answer read as the web calendar reads it.
+paths = [
+    "packages/shared/lib/api/calendars.ts",
+    "packages/shared/lib/interfaces/calendar/Api.ts",
+    "applications/calendar/src/app/store/busySlots/busySlotsListener.helpers.ts",
+    "applications/calendar/src/app/store/busySlots/busySlotsListeners.ts",
+    "applications/calendar/src/app/hooks/useBusySlots.ts",
+]
+
+[[uses]]
+cera = "shared/cera-calendar/src/busy.rs"
+source = "webclients"
+how = "follows"
+# Busy Times' words, colours and rules: at most ten people drawn, each a colour the person's calendars do not have,
+# "Availability unknown", and "Show others when I'm busy" with its meaning.
+paths = [
+    "applications/calendar/src/app/store/busySlots/busySlotsListener.helpers.ts",
+    "applications/calendar/src/app/components/eventModal/inputs/ParticipantsInput.tsx",
+    "packages/shared/lib/calendar/constants.ts",
+    "packages/shared/lib/colors.ts",
+    "packages/calendar-settings/calendarModal/BusySlotsCheckbox.tsx",
 ]
 
 [[uses]]

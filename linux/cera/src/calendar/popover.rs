@@ -1857,6 +1857,42 @@ mod tests {
         });
     }
 
+    /// In the pane a person's row pushes their sub-page (E4a's drawing, from EV3a): their card, what they are in this
+    /// event (their answer; for the organiser's own event Optional and Remove from Event) and the person popover's
+    /// actions; with no plan read to have busy slots, no Busy Times line. An invitation's sub-page reads only.
+    #[test]
+    fn a_person_row_in_the_pane_pushes_their_sub_page() {
+        crate::gtk_test::run("a_person_row_in_the_pane_pushes_their_sub_page", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("person-page");
+            for invited in [false, true] {
+                let pending: Pending = Rc::default();
+                let card = Card::new(&window, &meeting(invited), &pending, Place::Pane, None);
+                let nav = adw::NavigationView::new();
+                nav.add(&adw::NavigationPage::builder().title("Details").tag("details").child(&card.content).build());
+                let shown = gtk::Window::builder().child(&nav).default_width(360).default_height(800).build();
+                shown.present();
+                crate::gtk_test::spin(std::time::Duration::from_millis(300));
+                let row = all::<gtk::ListBoxRow>(&card.content).into_iter().find(|row| all::<gtk::Label>(row).iter().any(|label| label.label() == "Anna Berg")).expect("Anna's row");
+                row.emit_by_name::<()>("activate", &[]);
+                spin();
+                let page = nav.visible_page().expect("a page");
+                assert_eq!(page.title(), "Anna Berg", "her sub-page (invited: {invited})");
+                let words: Vec<String> = all::<gtk::Label>(&page).iter().filter(|label| label.is_mapped()).map(|label| label.label().to_string()).collect();
+                assert!(words.iter().any(|words| words == cera_calendar::pane::IN_THIS_EVENT), "{words:?}");
+                assert!(words.iter().any(|words| words == "Going"), "her answer: {words:?}");
+                assert_eq!(words.iter().any(|words| words == cera_calendar::pane::OPTIONAL), !invited, "Optional is the organiser's: {words:?}");
+                assert_eq!(words.iter().any(|words| words == cera_calendar::pane::REMOVE_FROM_EVENT), !invited, "{words:?}");
+                assert!(!words.iter().any(|words| words == cera_calendar::busy::BUSY_TIMES), "no busy times without a plan that has them: {words:?}");
+                assert!(words.iter().any(|words| words == "Copy Address"), "the person popover's actions: {words:?}");
+                nav.pop();
+                spin();
+                shown.destroy();
+            }
+            window.window().close();
+        });
+    }
+
     /// The pane's held bar keeps its words wide at 360: Discard and Send Now are a row of their own under them, so the
     /// words are not squeezed to a few letters a line beside two buttons (seen on the VM, EV3b).
     #[test]

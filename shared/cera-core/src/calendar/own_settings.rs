@@ -41,6 +41,9 @@ pub struct CalendarDetails {
     pub timed_reminders: Vec<Reminder>,
     /// The reminders a new all-day event gets, soonest first.
     pub all_day_reminders: Vec<Reminder>,
+    /// "Show others when I'm busy" (`MakesUserBusy`): whether the calendar's events make the person busy to others in
+    /// their organisation; none where Proton's settings do not say.
+    pub shows_busy: Option<bool>,
 }
 
 /// What a person changes of a calendar of their own: `None` leaves it as it is.
@@ -53,6 +56,8 @@ pub struct CalendarChange {
     pub event_minutes: Option<u32>,
     pub timed_reminders: Option<Vec<Reminder>>,
     pub all_day_reminders: Option<Vec<Reminder>>,
+    /// "Show others when I'm busy", offered only on a plan with busy slots (`OpenAccount::busy_slots_offered`).
+    pub shows_busy: Option<bool>,
 }
 
 /// Reminders kept as the web calendar keeps them (`dedupeNotifications`, `sortNotificationsByAscendingTrigger`):
@@ -75,6 +80,7 @@ fn details_of(settings: &Value) -> CalendarDetails {
         event_minutes: settings["DefaultEventDuration"].as_u64().and_then(|minutes| u32::try_from(minutes).ok()).unwrap_or(DEFAULT_LENGTH),
         timed_reminders: reminders("DefaultPartDayNotifications"),
         all_day_reminders: reminders("DefaultFullDayNotifications"),
+        shows_busy: settings["MakesUserBusy"].as_u64().map(|busy| busy != 0),
     }
 }
 
@@ -93,8 +99,8 @@ fn refused(message: &str) -> MailError {
 /// for a shared one, read-only access or not); for a holiday calendar, its colour and the reminders of its days
 /// (`HolidaysCalendarModalWithDirectory`, whose name and description are Proton's).
 ///
-/// "Show others when I'm busy" (`MakesUserBusy`) is offered by the web calendar only on a plan with busy slots, which
-/// Cera does not read, so it is not among them.
+/// "Show others when I'm busy" (`MakesUserBusy`) is offered by the web calendar for every kind, but only on a plan with
+/// busy slots, which the plan's entitlements say (`OpenAccount::busy_slots_offered`), so it is not among these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Changeable {
     pub name: bool,
@@ -270,7 +276,7 @@ impl OpenAccount {
         let member_changed = new_name || new_description || new_color;
         // The calendar's own defaults are read (once) only when a change to them is asked for.
         let mut settings = serde_json::Map::new();
-        if change.event_minutes.is_some() || change.timed_reminders.is_some() || change.all_day_reminders.is_some() {
+        if change.event_minutes.is_some() || change.timed_reminders.is_some() || change.all_day_reminders.is_some() || change.shows_busy.is_some() {
             let now = self.calendar_details(calendar_id).await?;
             if let Some(minutes) = change.event_minutes.filter(|minutes| *minutes != now.event_minutes) {
                 settings.insert("DefaultEventDuration".to_owned(), json!(minutes));
@@ -281,8 +287,14 @@ impl OpenAccount {
             if let Some(reminders) = change.all_day_reminders.clone().map(tidy).filter(|reminders| *reminders != now.all_day_reminders) {
                 settings.insert("DefaultFullDayNotifications".to_owned(), reminders_json(&reminders));
             }
+            if let Some(busy) = change.shows_busy.filter(|busy| Some(*busy) != now.shows_busy) {
+                settings.insert("MakesUserBusy".to_owned(), json!(u8::from(busy)));
+            }
         }
+        // Offered on a plan with busy slots only, as the core already knows it from the settings' opening: never asked here.
+        let busy_offered = !settings.contains_key("MakesUserBusy") || self.kept_busy_slots_offered().await == Some(true);
         let offered = |setting: &str| match setting {
+            "MakesUserBusy" => busy_offered,
             "DefaultEventDuration" => may.event_length,
             "DefaultPartDayNotifications" => may.timed_reminders,
             _ => may.all_day_reminders,
@@ -357,7 +369,7 @@ mod tests {
     #[test]
     fn settings_proton_does_not_give_are_the_web_calendars_defaults() {
         let details = details_of(&Value::Null);
-        assert_eq!(details, CalendarDetails { event_minutes: 30, timed_reminders: vec![], all_day_reminders: vec![] });
+        assert_eq!(details, CalendarDetails { event_minutes: 30, timed_reminders: vec![], all_day_reminders: vec![], shows_busy: None });
     }
 
     #[test]

@@ -258,6 +258,13 @@ fn look(window: &CalendarWindow, item: &Item, area: AreaKind, compact: bool, tim
 }
 
 impl Built {
+    /// Paints the time grid again, nothing laid out anew (its busy times changed).
+    pub fn paint_again(&self) {
+        for canvas in &self.ticking {
+            canvas.queue_draw();
+        }
+    }
+
     /// The period drawn.
     pub fn period(&self) -> Period {
         self.period
@@ -1214,6 +1221,9 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     let first_minute = start_of(period.first);
     let first_day = period.first;
     let secondary_zone = secondary.map(|(_, zone)| zone);
+    // The busy times of the people being invited, behind the events, never taking a column (DESIGN.md, "Busy Times"):
+    // read as each frame is drawn, so they come while a card holds the grid's drawing (`busy::tell`).
+    let (busy_of, busy_period) = (window.downgrade(), *period);
     grid.set_draw(Box::new(move |widget, snapshot, width, height| {
         let line = line_colour(widget, 0.12);
         let text = line_colour(widget, 0.6);
@@ -1229,6 +1239,19 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             let tint = adw::StyleManager::default().accent_color_rgba();
             let tint = gdk::RGBA::new(tint.red(), tint.green(), tint.blue(), 0.05);
             snapshot.append_color(&tint, &graphene::Rect::new(gutter as f32 + (index as f64 * day) as f32, 0.0, day as f32, height as f32));
+        }
+        // Each busy time a light block across the day in its person's colour, with an edge of the colour at its start,
+        // one edge's width further in for each person, so two people busy at once show both.
+        let busy = CalendarWindow::upgrade(&busy_of).map(|window| super::busy::blocks(&window, &busy_period)).unwrap_or_default();
+        for block in &busy {
+            let Ok(colour) = gdk::RGBA::parse(&block.colour) else { continue };
+            let (index, lane) = (block.day, block.lane);
+            let x = gutter as f32 + (index as f64 * day) as f32;
+            let (top, bottom) = (block.start as f32 / 60.0 * hour, block.end as f32 / 60.0 * hour);
+            let light = gdk::RGBA::new(colour.red(), colour.green(), colour.blue(), 0.16);
+            snapshot.append_color(&light, &graphene::Rect::new(x + 1.0, top, day as f32 - 2.0, (bottom - top).max(2.0)));
+            let edge = gdk::RGBA::new(colour.red(), colour.green(), colour.blue(), 0.85);
+            snapshot.append_color(&edge, &graphene::Rect::new(x + 1.0 + lane as f32 * 3.0, top, 3.0, (bottom - top).max(2.0)));
         }
         for hour_number in 0..24 {
             let y = hour_number as f32 * hour;

@@ -574,6 +574,7 @@ stops it.
 | Proton Meet's core sends the name a person joins with in the clear (`DisplayName`) beside its sealed form (`EncryptedDisplayName`) when it asks for the call's token (`POST meet/v1/meetings/links/{link}/access-tokens`, `infra/http_client.rs`, `fetch_access_token`), in the public mirror's 1.3.11 | Not Cera's request to change: recorded for Proton (ROADMAP.md). The person chooses the name in the lobby, so Cera adds nothing to it beyond what they type |
 | LiveKit's Rust signalling crate, `livekit-signaling`, asks LiveKit Cloud for its regions and the server for `rtc/validate` by itself, requests the person's use never makes | `cera_call::Room` speaks LiveKit's protobuf (`livekit-protocol`) over one WebSocket of its own to the URL and token Meet's API gives: one request a room (`RoomStats::websockets`, tested against the fake LiveKit). A dropped socket ends the room (`RoomEvent::Left`); nothing reconnects by itself, so no loop can ask again |
 | LiveKit's frame encryption on webrtc-rs: MN1's try joined a remote video frame's packets by timestamp as they came, so a frame with a packet lost or late was opened broken and counted as one that failed to open (14 in two minutes with Proton's web client, none of them under a key the try lacked) | Frames are rebuilt by webrtc-rs's sample builder in sequence order before they are opened (`cera_call::assemble`): one missing a packet is never opened, and the next is told it follows a loss, so the sender is asked for a keyframe. What does not open is counted by why (`RoomStats`: `frames_lost`, `no_key` for a sender ahead in a key change, `failed`, `malformed`); each epoch's key stays for opening after the next comes (`frames::KeyRing`). Tested: `a_frame_missing_a_packet_is_lost_not_failed`, `a_frame_before_its_key_is_told_apart`, and a key change in the room against the fake LiveKit with no frame failing; live, 6186 of the web client's frames opened across its key change, none lost or failed (MN3's check, 2026-12-31) |
+| Busy slots are asked with the invitee's address in the path (`calendar/v1/{email}/busy-schedule`, as the web calendar asks them), and an address is what the person typed: muon splits a path at each `/`, and `api::get` refuses a path with `?`, `#` or `&` in it, so such an address would ask another path or fail | `calendar::busy::askable`: only an address with an `@` and none of whitespace, `/ ? # & % \` is asked about; any other is shown as Availability unknown with nothing asked. The guard folds the address to `{id}`, so no address is in a kind or a log (tested: `busy_times_ask_each_person_and_week_once_where_the_plan_has_them`, an address that cannot be asked about asks 0) |
 | A message's lock is built by the SDK from its body and the sender's keys (`DecryptedMessageBody::privacy_lock`), and the lookup of those keys (`address_keys_for_email`) asks Proton (`keys/all`) for a sender it has not cached; the SDK has no "trust this key" step (the web client's `ExtraPinKey` pins the key a lookup finds, with external senders' keys from WKD or KOO included, in the sender's contact) | `cera_core::lock`: `OpenAccount::message_lock` reads the lock once a body shows (never for a folded message) with the lookup on `AllowCachedFallback`, so a sender asks at most once per cache lifetime. `trust_sender_key` asks `InternalOnly=0` once, as the web client's Trust key does, and pins the key in the sender's contact (`change_encryption`), or for a sender with none makes the contact in one POST with the key in its first card (`contacts::keys::pinned_lines`: 3 requests where create-then-change took 6); `untrust_sender_key` deletes the contact Trust This Key made, or removes the key (1). The SDK's key types are not `Send`, so each is held in a block before the next await. Tested: `tests/core/lock.rs` against the fake Proton (an outside key published under WKD, pinned, taken back), budgets `LOCK_READ`, `KEY_TRUSTED`, `KEY_TRUSTED_TAKEN_BACK` |
 
 ### The request guard
@@ -700,7 +701,7 @@ On it, `tests/core/requests.rs` holds properties, each count exact (`FakeProton:
   scroller), a list of conversations the pages on either side of its top (2), and a search reopened asks its page and
   the page after a full one (2, as the web app). Mail (the account, the inbox, a message in each background, its files, headers and
   original), a body's pictures, conversations, a search, the Calendar window (its first look, a year, Preferences'
-  settings, the booking pages, a popover) and the Contacts window (its look, the address book, the cards filled and
+  settings, the booking pages, a popover, the plan's entitlements and the invitees' Busy Times, week by week) and the Contacts window (its look, the address book, the cards filled and
   each opened) are counted so.
 - **Idle is quiet:** a running core with nothing happening asks only the event loops' polls, three a tick.
 - **Whole scenarios, exact:** the first start (26), a start after a day away (90 for fifteen pages of mail and five of
@@ -1705,6 +1706,23 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   offer is refused unsent (tested with the budget, `guard.rs`). One lock per account
   serialises them with the other settings; the list of calendars kept by the core is updated from the write, so a
   window reading it again asks nothing. **Flatpak impact:** none (the requests go through the SDK's session).
+  "Show others when I'm busy" (`MakesUserBusy` in the calendar's settings) is offered, for every kind as the web
+  offers it, only where the plan has busy slots; on a plan without them a change to it is refused unsent.
+- **The plan's entitlements** (`entitlements.rs`): whether the account's plan offers busy slots, read as the web
+  calendar's `useBusySlotsAvailable` does (the features `multi-user` and `flags-inbox`, a quantity above 0). A free
+  user (the SDK's `has_paid_mail_plan()` false) asks nothing; otherwise one `GET core/v5/entitlements` when a window
+  first needs the answer, kept in the store (`cera_entitlements`) with the user's `Subscribed` and `Role`, so it is
+  asked again only when the plan changes. The organisation's list is read where there is one, else the user's own:
+  the web decides from the subscription and the plan catalogue, which would be two requests more for the same
+  answer. A failed read waits ten minutes before the next need asks again. **Flatpak impact:** none.
+- **Busy Times** (`calendar/busy.rs`, the drawing's rules in `cera_calendar::busy`): the busy slots of the people
+  invited to an event being made or edited, as the web's `busySlotsSlice` asks them: `GET
+  calendar/v1/{email}/busy-schedule` in its four kinds (part-day and all-day, inside the range and before it), for
+  the days the calendar shows. They are asked only when the person goes to the event's people in Day or Week and the
+  plan has busy slots, never on a store change or in the background; one person at a time, stopping at ten whose
+  times are shown (the web draws ten); each answer is kept for fifteen minutes for its person and range, so going
+  back to a week asks nothing. An address that cannot go in a path is not asked about (the table above). **Flatpak
+  impact:** none.
 - **Calendar settings in Preferences:** the calendar's `user-settings` (`CalendarSetting`: Show Week Numbers, Default
   Calendar, the secondary zone (which an account that never chose one has as `null`) and its toggle, Add Invitations Automatically, Add Proton Meet Links Automatically) are
   read once and kept as the list is, each change one request and none for a value the account has already

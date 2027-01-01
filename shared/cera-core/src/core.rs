@@ -103,6 +103,10 @@ pub struct OpenAccount {
     holds: crate::calendar::Holds,
     /// The account's booking pages, kept a few minutes (`booking`).
     bookings: crate::booking::Kept,
+    /// What the account's plan offers beyond the SDK's user, as read once (`entitlements`).
+    entitlements: crate::entitlements::Kept,
+    /// Other people's busy times, each kept for the days it was asked for (`calendar::busy`).
+    busy_times: crate::calendar::BusyKept,
     /// The account's content-search fill as this run holds it: paused or not (`content_search`).
     content: crate::content_search::Held,
     /// What Proton last said of this account that a window tells (`states`): never read from Proton.
@@ -184,6 +188,14 @@ impl OpenAccount {
 
     pub(crate) fn settings_lock(&self) -> &tokio::sync::Mutex<()> {
         &self.settings_lock
+    }
+
+    pub(crate) fn entitlements(&self) -> &crate::entitlements::Kept {
+        &self.entitlements
+    }
+
+    pub(crate) fn busy_times(&self) -> &crate::calendar::BusyKept {
+        &self.busy_times
     }
 
     pub(crate) fn calendar_list(&self) -> &crate::calendar::KeptList {
@@ -641,6 +653,8 @@ impl Core {
             meetings: Default::default(),
             holds: Default::default(),
             bookings: Default::default(),
+            entitlements: Default::default(),
+            busy_times: Default::default(),
             content: Default::default(),
             standing: Default::default(),
             filters: Default::default(),

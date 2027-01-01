@@ -24,6 +24,7 @@ use crate::mail::{MailError, sdk};
 
 mod background;
 mod adding;
+mod busy;
 mod changes;
 pub(crate) mod dav;
 mod day;
@@ -57,6 +58,8 @@ pub(crate) use edit::forget_earlier_copy;
 pub use edit::{Answered, EventFields, OwnCopy, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, Split, When};
 pub use background::{BRING_IN_AT_MOST, BRING_IN_GAP, Background, HeldBack, LOOK_AGAIN, Rounds, Wants};
 pub use cera_calendar::conference::Conference;
+pub(crate) use busy::BusyKept;
+pub use busy::{BUSY_KEPT, BusyRange, BusyTimes, askable};
 pub use exporting::{EXPORT_CANCELLED, ExportProgress, Exported};
 pub use importing::{IMPORT_ABOUT, ImportFile, ImportFileError, ImportProgress, Imported};
 pub use sharing::{Access, LABEL_LONGEST, LinkAccess, MOST_LINKS, MOST_PEOPLE, SharedLink, SharedWith, Sharing, Standing, UPGRADE_TO_SHARE};

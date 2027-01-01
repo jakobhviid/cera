@@ -2316,6 +2316,7 @@ async fn a_calendars_own_settings_are_read_once_and_written_once_each() {
         event_minutes: Some(30),
         timed_reminders: Some(details.timed_reminders.clone()),
         all_day_reminders: Some(details.all_day_reminders.clone()),
+        shows_busy: None,
     };
     account.change_calendar("first", &CalendarChange::default()).await.expect("nothing");
     account.change_calendar("first", &same).await.expect("the same");
