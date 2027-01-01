@@ -2451,8 +2451,8 @@ dragging mail in.
   unknown" once the people its sentence names are settled (`NewCard::people_settled`, `CalendarRequest::BusyNew`).
   The days are those the grid shows in Day and Week, and in Month, Year and Agenda the event's own day (decided by the
   agent, 2027-01-01, to confirm: the Mac does not draw the busy blocks on its grid yet, so the words carry them). The
-  Mac's Calendar Settings sheet has the **Show others when I'm busy** switch where the plan has busy slots (the core's
-  sheet field `busy`). Not built on the Mac: the blocks on the grid, and the Optional switch of the organiser's person
+  Mac's Calendar Settings sheet has the **Show others when I'm busy** switch where the plan has busy slots, as the store kept it (the core's
+  sheet field `busy`; opening the sheet asks Proton nothing more, the first Busy Times list opened reads the plan). Not built on the Mac: the blocks on the grid, and the Optional switch of the organiser's person
   page (the wire has no edit for it yet). Flatpak impact: none (in-process requests to Proton, no file, port or permission). The lab accounts are
   free plans, so Busy Times are checked live on a paid plan with the beta (ROADMAP.md, "For the maintainer to check
   live").

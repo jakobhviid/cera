@@ -289,9 +289,9 @@ async fn open_sheet(inner: &Arc<Inner>, sheet: &str, calendar: Option<&str>, tex
                 Err(problem) => return refused(words::settings_unread(&found.name, &problem.to_string())),
             };
             settings_user.clone_from(&account.user_id);
-            // The plan's busy slots, read with the settings as the dialog opens, once (none on a free plan): `Show others
-            // when I'm busy` is offered only on a plan that has them.
-            let busy = details.is_some() && account.open.busy_slots_offered().await;
+            // `Show others when I'm busy` is offered only on a plan that has busy slots, as the store kept it: opening
+            // the sheet asks nothing more (a Busy Times list opened in an event's popover reads the plan once).
+            let busy = details.is_some() && account.open.kept_busy_slots_offered().await == Some(true);
             form.fill_settings(found, details, busy);
         }
         Kind::Import => {

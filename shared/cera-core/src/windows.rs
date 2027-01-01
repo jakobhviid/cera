@@ -118,7 +118,7 @@ impl Column {
 }
 
 /// What the person set out in one window, kept beside its size: whether the sidebar shows and how wide the list is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Layout {
     /// What the person chose for the sidebar, shown or hidden; none until they do, when the window's own first
@@ -141,12 +141,6 @@ impl Layout {
     #[must_use]
     pub fn sidebar_or(self, first: bool) -> bool {
         self.sidebar.unwrap_or(first)
-    }
-}
-
-impl Default for Layout {
-    fn default() -> Self {
-        Layout { sidebar: None, list_width: None, day_pane: None, pane: None }
     }
 }
 

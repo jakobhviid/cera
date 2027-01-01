@@ -318,7 +318,7 @@ pub struct Form {
     /// Settings: the calendar and what it gives its new events, where they were read.
     pub calendar: Option<CalendarInfo>,
     pub details: Option<CalendarDetails>,
-    /// The plan has Proton's busy slots (`OpenAccount::busy_slots_offered`): Calendar Settings then offers "Show others
+    /// The plan has Proton's busy slots (`OpenAccount::kept_busy_slots_offered`, as kept): Calendar Settings then offers "Show others
     /// when I'm busy"; hidden, not greyed, on a plan without them.
     pub busy_offered: bool,
     /// "Show others when I'm busy" as it is chosen now.
