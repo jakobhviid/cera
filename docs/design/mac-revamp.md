@@ -327,6 +327,25 @@ made; its layout on macOS 26 and 27 is the one the pages above describe (Toolbar
 conversation's cards and their order; the composer's window (its tokens, Insert and footer are FC's and MM's items,
 built beside this).
 
+# Cera Mail, finished (W21P1)
+
+Written 2027-01-01 while building; DESIGN.md holds what was built.
+
+- **The toolbar is customizable** (D-0067): SwiftUI's `toolbar(id:)` with one `ToolbarItem` per default command and the
+  offered items `showsByDefault: false`, so View, Customize Toolbar… opens the system's palette with Star, Mark as
+  Unread, Move to Spam, Print and the steps. The offered list is the core's (`mac_menus`, "toolbar-offered"); Swift
+  draws it. SwiftUI leaves `allowsUserCustomization` off on this system, so a watcher sets it when the window has its
+  toolbar, and the View item is the core's own act, `customize-toolbar`, which sets it and opens the palette. The
+  toolbar's right-click menu does not offer the command on test VM 2 (only Icon and Text, Icon Only); the View item is
+  the way.
+- **The row's context menu** follows the Mac's order, frequent first, Snooze in it (`mail_window::MAC_ROW_MENU`);
+  GNOME's menu is unchanged.
+- **A message opened from the suggestions** has no list row, so the conversation acts on its own selection
+  (`ConversationModel.found`); Reply, the flags and the pickers work as on a row, and the conversation takes the focus.
+- **Forward as Attachment** opens as Forward does.
+- **The footer** (`KeptKind::Footer`) is drawn as its own, smaller block apart from the quote.
+- **An automatic link** is applied as an edit (`shouldChangeText`, `didChangeText`), so Undo takes it back.
+
 # Cera Calendar and Cera Contacts (FM2)
 
 The second part of the revamp on the same direction, for the two windows FM2 owns. Written 2027-01-01, before the
