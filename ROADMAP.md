@@ -1135,6 +1135,10 @@ develop is marked breaking (`feat!:`), so `ci/version.sh` gives 3.0.0, and nothi
   6. The Mac, with its Go To (9D).
 - **With it, when built:** docs/shortcuts.md (Tab and Shift+Tab in Go To), docs/parity.md, ARCHITECTURE.md (the
   channel, its Flatpak impact), the Flatpak manifest's `--talk-name`.
+- **Preferences gets a Go To section with it** (maintainer, 2027-01-01): the apps' switches ("Show Vox Nubis in Go
+  To") and the Go To Shortcut, moved from Shortcuts Outside Cera; Forget What Go To Has Learned stays in Privacy and
+  Security. Until then Go To's two settings stay with their kind, since a page of two rows would pull each from its
+  neighbours.
 - **To verify before building on it:**
   - What Tab does in Go To today, and that a screen reader still reaches the rows once Tab switches apps.
   - In a Flatpak: starting the other app from the sandbox, and reading its symbolic icon from the icon theme.
