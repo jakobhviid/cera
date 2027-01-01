@@ -934,7 +934,7 @@ pub(crate) async fn mount_conversation(fake: &FakeProton, conversation: &Convers
 /// A conversation of `count` messages in the inbox, each `unread` or not, listed once and Cera quit: the store holds
 /// the conversation's row but not its messages, as the core process finds it at its start. With the core and the
 /// account still open where `keep` (GNOME's pane, on the same store), and the conversation's mailbox key.
-async fn conversation_kept(count: u64, unread: bool, keep: bool) -> (FakeProton, String, Option<(cera_core::core::Core, cera_core::core::OpenAccount)>) {
+pub(crate) async fn conversation_kept(count: u64, unread: bool, keep: bool) -> (FakeProton, String, Option<(cera_core::core::Core, cera_core::core::OpenAccount)>) {
     let mut conversation = api_conversation("c-1", count, 1_700_000_300);
     if unread {
         conversation.num_unread = count;
@@ -972,7 +972,7 @@ async fn conversation_kept(count: u64, unread: bool, keep: bool) -> (FakeProton,
 }
 
 /// Every body of the conversation `view` asked for, each answered with its HTML.
-async fn bodies_read(app: &cera_client::Client, view: u64, messages: &[u64]) {
+pub(crate) async fn bodies_read(app: &cera_client::Client, view: u64, messages: &[u64]) {
     use cera_wire::messages::{BodyShowing, ReadingAnswer, ReadingRequest};
     let asking = messages.iter().map(|message| app.reading(ReadingRequest::Body { view, message: *message, showing: BodyShowing::default() }));
     for read in futures::future::join_all(asking).await {

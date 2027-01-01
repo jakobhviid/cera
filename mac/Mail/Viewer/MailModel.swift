@@ -7,10 +7,51 @@ import AppKit
 import CeraClientBridge
 import Observation
 
+/// Every Mail window on the screen, each with a `MailModel` of its own (the Mail window and any New Viewer Window): the
+/// one in front takes the menus' commands, a route the core carries, and the search's hooks; the first, the main
+/// window, is the one whose place is kept (DESIGN.md, "Viewer windows": another Mail window is not kept).
+@MainActor
+enum MailWindows {
+    private(set) static var all: [MailModel] = []
+    /// The Mail window last in front.
+    static weak var front: MailModel?
+
+    /// The scene a New Viewer Window opens (MailApp.swift).
+    static let viewerID = "mail-viewer"
+
+    static var primary: MailModel? { all.first(where: \.primary) }
+
+    /// Who takes what the core carries to "the" Mail window: the one in front, else the main window, else the first.
+    static var taker: MailModel? {
+        if let front, all.contains(where: { $0 === front }) { return front }
+        return primary ?? all.first
+    }
+
+    static func add(_ model: MailModel) {
+        if !all.contains(where: { $0 === model }) { all.append(model) }
+        if front == nil { front = model }
+    }
+
+    static func remove(_ model: MailModel) {
+        all.removeAll { $0 === model }
+        if front === model { front = primary ?? all.first }
+    }
+}
+
 @MainActor
 @Observable
 final class MailModel {
-    static let shared = MailModel()
+    /// Whether this is the main window (its place is kept), not a New Viewer Window.
+    let primary: Bool
+    /// What the window's own things (its drafts in the pane, its conversations' inline replies) are kept by.
+    let home = UUID().uuidString
+    /// The person pane of this window.
+    @ObservationIgnored let pane = PersonPane()
+    /// The window it is in, once it has one.
+    @ObservationIgnored private(set) weak var window: NSWindow?
+    @ObservationIgnored private var keyObserver: NSObjectProtocol?
+
+    init(primary: Bool = true) { self.primary = primary }
 
     /// The sidebar's rows, in the core's order: merged places, each account's row under them, the accounts'
     /// sections with their folders and labels.
@@ -63,18 +104,42 @@ final class MailModel {
         "previous-unread",
     ]
 
+    /// The window this model is in: it takes the front when the window becomes key, and joins the other Mail windows'
+    /// tabs where the system says "Prefer tabs" (every Mail window names the one tabbing group).
+    func attach(_ window: NSWindow) {
+        guard self.window !== window else { return }
+        self.window = window
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+        keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { MailWindows.front = self } }
+            }
+        window.tabbingIdentifier = "cera-mail"
+        window.tabbingMode = .automatic
+        // A window opened while the system prefers tabs goes into the main window's tabs.
+        if !primary, NSWindow.userTabbingPreference == .always, window.tabbedWindows == nil,
+           let main = MailWindows.primary?.window, main !== window, main.isVisible {
+            main.addTabbedWindow(window, ordered: .above)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
     /// The window opened: the places and the list of the place it shows.
     func open() {
+        MailWindows.add(self)
         guard let client = ClientModel.shared.client else { return }
-        let listening = self.listening ?? Listening()
+        let listening = self.listening ?? Listening(model: self)
         self.listening = listening
-        GoToModel.mailView = { MailModel.shared.list?.wire() }
+        GoToModel.mailView = { MailWindows.front?.list?.wire() }
         if placesView == nil { placesView = client.open(what: .places, listener: listening) }
         if list == nil { show(place) }
     }
 
     /// The window closed: nothing kept open for it.
     func close() {
+        MailWindows.remove(self)
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+        keyObserver = nil
         placesView?.close()
         placesView = nil
         list?.close()
@@ -84,7 +149,7 @@ final class MailModel {
         selection = nil
         read([])
         // The cards written in (inline replies, a draft of the pane) are closed, their drafts kept.
-        Composers.shared.closeCards()
+        Composers.shared.closeCards(home: home)
     }
 
     /// The list of the sidebar row `key`, its selection empty.
@@ -152,7 +217,7 @@ final class MailModel {
         // A draft under Drafts is written in the pane, in the card of an inline reply, where it is selected.
         let draft = key.flatMap(draftRow)
         paneDraft = draft
-        Composers.shared.pane(on: draft)
+        Composers.shared.pane(on: draft, home: home)
         guard draft == nil else {
             conversation?.stop()
             conversation = nil
@@ -160,7 +225,7 @@ final class MailModel {
         }
         guard conversation?.key != key else { return }
         conversation?.stop()
-        conversation = key.map { ConversationModel(key: $0, viewer: false) }
+        conversation = key.map(shownConversation)
         conversation?.start()
     }
 
@@ -229,8 +294,17 @@ final class MailModel {
         select([])
         paneDraft = nil
         conversation?.stop()
-        conversation = ConversationModel(key: key, viewer: false)
+        conversation = shownConversation(key)
         conversation?.start()
+    }
+
+    /// The conversation of the row `key` for this window's pane: its inline reply is this window's, and Back to the
+    /// List lets go of the selection.
+    private func shownConversation(_ key: String) -> ConversationModel {
+        let shown = ConversationModel(key: key, viewer: false)
+        shown.home = home
+        shown.leave = { [weak self] in self?.select([]) }
+        return shown
     }
 
     /// The list was scrolled to its end: the core's next page, where there is one.
@@ -335,6 +409,8 @@ final class MailModel {
     /// on or dimmed as the core said; an item the selection does not name as the core's menus say it.
     func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
         guard let command = item.command else { return nil }
+        // A second whole Mail window: the window's own, on as soon as the app can open one.
+        if command == "new-viewer-window" { return (true, ClientModel.shared.client != nil) }
         if let own = PlaceActions.shared.stands(item, in: self) { return own }
         guard let selection else { return named.contains(command) ? (true, false) : nil }
         if selection.hidden.contains(command) { return (false, false) }
@@ -345,6 +421,10 @@ final class MailModel {
 
     /// A menu's command chosen: the selection's, on its rows, where the selection names it.
     func choose(_ command: String) -> Bool {
+        if command == "new-viewer-window" {
+            ClientModel.shared.openWindow?(MailWindows.viewerID)
+            return true
+        }
         if PlaceActions.shared.choose(command, in: self) { return true }
         guard let selection, selection.on.contains(command) else { return false }
         run(command, on: selected)
@@ -354,8 +434,13 @@ final class MailModel {
 
 /// What cera-client says of the window's views, taken to the main actor in the order it came.
 private final class Listening: ViewListener {
-    func rows(rows: ViewRows) { onMain { MailModel.shared.told(rows) } }
-    func selected(selection: Selection) { onMain { MailModel.shared.told(selection) } }
-    func follow(key: String, select: Bool) { onMain { MailModel.shared.told(follow: key, select: select) } }
+    /// The window's model, which the window keeps: what the core says after the window went has nowhere to go.
+    private weak var model: MailModel?
+
+    init(model: MailModel) { self.model = model }
+
+    func rows(rows: ViewRows) { onMain { [model] in model?.told(rows) } }
+    func selected(selection: Selection) { onMain { [model] in model?.told(selection) } }
+    func follow(key: String, select: Bool) { onMain { [model] in model?.told(follow: key, select: select) } }
 }
 #endif

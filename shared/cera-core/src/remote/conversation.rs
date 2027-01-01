@@ -270,6 +270,41 @@ async fn read_details(open: &OpenAccount, state: &mut State) {
     }
 }
 
+/// What the one message a viewer shows (a conversation in a window of its own, no list) can have done to it, the
+/// viewer's commands on or off as GNOME's viewer sets them (`mail_window::commands_on`, less what
+/// `mail_window::allowed` leaves out of a viewer), said to an app that asks with `ToCore::Select` on its conversation's
+/// view. Read from the conversation as the store last gave it, so a mark read or a move out of a place is in the next
+/// answer; asks nothing of Proton. A conversation deleted, not read yet or not read at all has no row: every command off.
+pub(super) fn viewer_selection(state: &State, can_undo: bool) -> cera_wire::messages::Selection {
+    let rows = viewer_rows(state);
+    let context = crate::commands::Context {
+        selected: rows.len(),
+        unread: rows.iter().filter(|row| row.row.unread).count(),
+        starred: rows.iter().filter(|row| row.row.starred).count(),
+        place: state.kind,
+        can_undo,
+        threads: !rows.is_empty() && state.conversation,
+        conversation: !rows.is_empty(),
+        viewer: true,
+        ..crate::commands::Context::default()
+    };
+    super::mailbox::selection_over(&rows, state.kind, &context, true)
+}
+
+/// The row a viewer's commands act on: the conversation (or the message) as the store has it, a conversation unread
+/// where any of its messages is and starred where any is, as Proton marks it; none once it is gone.
+fn viewer_rows(state: &State) -> Vec<crate::views::feed::FeedRow> {
+    if state.gone || state.missing || state.failed.is_some() {
+        return Vec::new();
+    }
+    let Some(newest) = state.messages.last() else { return Vec::new() };
+    let mut row = newest.clone();
+    row.conversation = state.conversation;
+    row.unread = state.messages.iter().any(|message| message.unread);
+    row.starred = state.messages.iter().any(|message| message.starred);
+    vec![crate::views::feed::FeedRow { account: 0, row, found: None }]
+}
+
 /// The view's rows for an app: none until the store has answered or the spinner's moment has passed.
 pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> Option<Vec<ReadingRow>> {
     if !state.answered && !state.slow {

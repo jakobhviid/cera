@@ -18,7 +18,7 @@ struct ConversationToolbar: ToolbarContent {
         ForEach(Array(groups(items).enumerated()), id: \.offset) { _, group in
             ToolbarItemGroup(placement: .primaryAction) {
                 ForEach(group, id: \.title) { item in
-                    let stands = viewer.map { Self.stands(item, in: $0) } ?? MenuServing.stands?(item)
+                    let stands = viewer.map { $0.standing(item) } ?? MenuServing.stands?(item)
                     Button { choose(item) } label: {
                         Label(item.title, systemImage: Self.symbol(item.command))
                     }
@@ -40,12 +40,6 @@ struct ConversationToolbar: ToolbarContent {
         } else if item.served {
             viewer.run(command, onRow: viewer.key)
         }
-    }
-
-    /// In a viewer: the answers by its newest message, the rest as the core serves them.
-    private static func stands(_ item: MenuItem, in viewer: ConversationModel) -> (shown: Bool, enabled: Bool)? {
-        guard let command = item.command, ConversationModel.answers.contains(command) else { return nil }
-        return (true, viewer.answers(command))
     }
 
     /// The Mac's symbol for the core's command.
@@ -70,7 +64,11 @@ struct ConversationToolbar: ToolbarContent {
 struct ConversationWindow: View {
     @State private var model: ConversationModel
 
-    init(key: String) { _model = State(initialValue: ConversationModel(key: key, viewer: true)) }
+    init(key: String) {
+        let model = ConversationModel(key: key, viewer: true)
+        model.home = UUID().uuidString
+        _model = State(initialValue: model)
+    }
 
     var body: some View {
         ConversationView(model: model)
@@ -78,7 +76,11 @@ struct ConversationWindow: View {
             .navigationTitle(model.head?.title ?? "")
             .toolbar { ConversationToolbar(model: ClientModel.shared, viewer: model) }
             .onAppear { model.start() }
-            .onDisappear { model.stop() }
+            .onDisappear {
+                model.stop()
+                // Its inline reply goes with the window, the draft kept.
+                Composers.shared.closeCards(home: model.home)
+            }
     }
 }
 #endif

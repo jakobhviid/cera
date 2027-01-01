@@ -13,8 +13,6 @@ import SwiftUI
 @MainActor
 @Observable
 final class PersonPane {
-    static let shared = PersonPane()
-
     private static let kept = "personPaneOpen"
 
     /// Left open by the person, kept for the next launch; whether it shows also needs the room.

@@ -56,7 +56,9 @@ pub enum ToCore {
     /// store has no more and Proton has (a person's act, rule 4).
     More { view: ViewId },
     /// The rows selected in the mailbox `view`, by their keys, each time they change: the core answers with what the
-    /// selection's commands are ([`FromCore::Selected`]), and Go To acts on it. Asks nothing.
+    /// selection's commands are ([`FromCore::Selected`]), and Go To acts on it. Asks nothing. On a conversation's view
+    /// (a viewer, a conversation in a window of its own, which has no list) `rows` name nothing the core needs: the
+    /// answer is what the one message shown can have done to it, read again with each `Select`.
     Select { view: ViewId, rows: Vec<String> },
     /// How this app's windows stand, each time that changes and again on each connection: the core process paces
     /// Proton's event loop, the calendars' checks and the content fill by the most in use of its apps' (ARCHITECTURE.md,

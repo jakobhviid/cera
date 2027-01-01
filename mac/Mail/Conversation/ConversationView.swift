@@ -15,7 +15,7 @@ struct ConversationView: View {
 
     var body: some View {
         ScrollView {
-            let reply = model.viewer ? nil : Composers.shared.inlineReply(for: model.identity)
+            let reply = Composers.shared.inlineReply(for: model.replyKey)
             let top = ClientModel.shared.switchOn("newest-first") ?? true
             // The widest a column grows at the person's text size, the core's sum (GNOME's clamp).
             let column = messageColumnWidth(percentage: Int32(model.zoom))

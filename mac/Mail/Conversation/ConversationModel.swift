@@ -97,6 +97,22 @@ final class ConversationModel {
         self.viewer = viewer
     }
 
+    /// In a window of its own: what its one message can have done to it, as the core last said (`Select` on its view).
+    /// The Message menu and the toolbar follow it. None until the core has said, and in a Mail window's pane, whose
+    /// selection is the list's.
+    private(set) var selection: Selection?
+    /// What the selection was last asked for: the messages' marks, so it is asked again when one changes.
+    private var selectionFor = ""
+
+    /// The window it is shown in (a Mail window's, or the conversation window's own): its inline reply is kept by it
+    /// and the conversation, so a conversation shown in two windows has a reply in each.
+    var home = ""
+    /// Lets go of the conversation in a Mail window's pane (Back to the List): set by the window's model.
+    var leave: (() -> Void)?
+
+    /// What the inline reply of this conversation in this window is kept by (`Composers.replies`).
+    var replyKey: String { home + "|" + identity }
+
     /// The conversation or message it is, whatever place it is read in (`<account>/c<id>`): what its inline reply is
     /// kept by, so the reply is there when the same conversation is opened again from another place.
     var identity: String {
@@ -147,6 +163,8 @@ final class ConversationModel {
         for id in open { view?.showing(message: id, shown: false) }
         view?.close()
         view = nil
+        selection = nil
+        selectionFor = ""
         rows = []
         open = []
         bodies = [:]
@@ -161,7 +179,21 @@ final class ConversationModel {
 
     // MARK: What the core says
 
+    fileprivate func told(selection: Selection) { self.selection = selection }
+
+    /// A viewer asks the core again what its message can have done to it when a mark of its messages changed (read,
+    /// starred, a draft gone, the conversation deleted): the core reads the store, asks Proton nothing.
+    private func askSelection() {
+        guard viewer, let view else { return }
+        let marks = cards.map { "\($0.id)\($0.unread)\($0.starred)\($0.draft)" }.joined(separator: ",")
+            + "|" + rows.map(\.kind).joined(separator: ",")
+        guard marks != selectionFor else { return }
+        selectionFor = marks
+        view.select(rows: [key])
+    }
+
     fileprivate func told(_ rows: [ReadingRow]) {
+        defer { askSelection() }
         self.rows = rows
         if let head = rows.first(where: { $0.kind == "head" }) {
             if let zoom = head.zoom { self.zoom = Int(zoom) }
@@ -349,7 +381,7 @@ final class ConversationModel {
         case "unfold":
             for card in cards where row.unfolds.contains(card.key) { unfold(card.id) }
         case "back":
-            if viewer { NSApp.keyWindow?.performClose(nil) } else { MailModel.shared.select([]) }
+            if viewer { NSApp.keyWindow?.performClose(nil) } else { leave?() }
         default:
             if let command = offer.command { ClientModel.shared.command(command) }
         }
@@ -420,9 +452,21 @@ final class ConversationModel {
     /// Whether the conversation's newest message takes `command` (one of [`answers`]).
     func answers(_ command: String) -> Bool {
         // One reply per conversation: Reply again goes to the one begun.
-        if !viewer, Composers.shared.inlineReply(for: identity) != nil { return true }
+        if Composers.shared.inlineReply(for: replyKey) != nil { return true }
         guard let target = replyTarget else { return false }
         return command != "reply-all" || target.replyAllOff == nil
+    }
+
+    /// How a viewer's menu or toolbar item stands: as the core's selection for its one message says (on, dimmed, or
+    /// left out for the other way of a verb that turns), dimmed until the core has said; the answers also need a
+    /// message a reply may answer.
+    func standing(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
+        guard let command = item.command else { return nil }
+        guard let selection else { return (true, false) }
+        if selection.hidden.contains(command) { return (false, false) }
+        guard selection.on.contains(command) else { return (true, false) }
+        if Self.answers.contains(command) { return (true, answers(command)) }
+        return (true, item.served)
     }
 
     /// The core's command on the message of `card` alone, by its key.
@@ -617,7 +661,7 @@ private final class ConversationListening: ViewListener, @unchecked Sendable {
         onMain { [weak self] in self?.model?.told(rows) }
     }
 
-    func selected(selection: Selection) {}
+    func selected(selection: Selection) { onMain { [weak self] in self?.model?.told(selection: selection) } }
     func follow(key: String, select: Bool) {}
 }
 #endif

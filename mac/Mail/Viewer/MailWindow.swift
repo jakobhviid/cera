@@ -8,11 +8,18 @@ import UniformTypeIdentifiers
 
 struct MailWindow: View {
     let model: ClientModel
-    @State private var mail = MailModel.shared
-    @State private var pane = PersonPane.shared
+    /// This window's own model: the places, list, selection and conversation it shows (a New Viewer Window has its own).
+    @State private var mail: MailModel
+    @Environment(\.controlActiveState) private var active
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openSettings) private var openSettings
+
+    /// `primary`: the main window, whose place is kept; else a New Viewer Window.
+    init(model: ClientModel, primary: Bool) {
+        self.model = model
+        _mail = State(initialValue: MailModel(primary: primary))
+    }
 
     var body: some View {
         Connected(model: model) {
@@ -35,9 +42,10 @@ struct MailWindow: View {
             let settings = openSettings
             model.openSettings = { settings() }
             mail.openViewer = { open(id: "conversation", value: $0) }
-            SearchField.register(mail)
+            SearchField.register()
             model.start()
         }
+        .background(WindowCatcher { mail.attach($0) })
         .onDisappear { mail.close() }
     }
 
@@ -59,7 +67,7 @@ struct MailWindow: View {
         } detail: {
             Group {
                 if let draft = mail.paneDraft {
-                    PaneDraftView(draft: draft).id("\(draft.account)/\(draft.id)")
+                    PaneDraftView(draft: draft, home: mail.home).id("\(draft.account)/\(draft.id)")
                 } else if mail.selected.count > 1, let several = mail.selection?.several {
                     SeveralSelectedPane(mail: mail, several: several)
                 } else if let conversation = mail.conversation {
@@ -74,20 +82,22 @@ struct MailWindow: View {
             .toolbar {
                 ConversationToolbar(model: model)
                 SearchToolbarItem()
-                ToolbarItem(placement: .primaryAction) { PersonPaneButton(pane: pane) }
+                ToolbarItem(placement: .primaryAction) { PersonPaneButton(pane: mail.pane) }
             }
         }
-        // The search field's suggestions, under it at the window's trailing end.
-        .overlay(alignment: .topTrailing) { SearchSuggestions(model: FindModel.shared) }
+        // The search field's suggestions, under it at the window's trailing end: in the window in front, the field being
+        // one for the app.
+        .overlay(alignment: .topTrailing) { if active == .key { SearchSuggestions(model: FindModel.shared) } }
         .onAppear { mail.open() }
         // The person pane (mac/Mail/Conversation/PersonPane.swift): where four panes fit, beside the conversation.
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pane.width = $0 }
-        .inspector(isPresented: Binding(get: { pane.showing }, set: { pane.open = $0 })) {
-            PersonPaneView(pane: pane, conversation: mail.conversation)
-                .inspectorColumnWidth(CGFloat(pane.place.width))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mail.pane.width = $0 }
+        .inspector(isPresented: Binding(get: { mail.pane.showing }, set: { mail.pane.open = $0 })) {
+            PersonPaneView(pane: mail.pane, conversation: mail.conversation)
+                .inspectorColumnWidth(CGFloat(mail.pane.place.width))
         }
+        // A place the core carries is taken by the window in front (else the main window), never by two.
         .onChange(of: model.place, initial: true) { _, place in
-            guard let place, mail.take(place) else { return }
+            guard let place, MailWindows.taker.map({ $0 === mail }) ?? true, mail.take(place) else { return }
             model.place = nil
         }
     }
@@ -149,8 +159,13 @@ private struct Sidebar: View {
         .task(id: "\(mail.place)|\(mail.places.first { $0.key == mail.place }?.count ?? 0)|\(actions.generation)") {
             for key in actions.keysForMenu(in: mail) { await actions.load(key) }
         }
-        .sheet(item: $actions.naming) { sheet in NameSheetView(sheet: sheet, actions: actions) }
-        .sheet(item: $actions.picking) { sheet in ParentSheetView(sheet: sheet, actions: actions) }
+        // The sheets are the app's one (`PlaceActions`): the window in front shows them.
+        .sheet(item: Binding(get: { MailWindows.front === mail ? actions.naming : nil }, set: { actions.naming = $0 })) { sheet in
+            NameSheetView(sheet: sheet, actions: actions)
+        }
+        .sheet(item: Binding(get: { MailWindows.front === mail ? actions.picking : nil }, set: { actions.picking = $0 })) { sheet in
+            ParentSheetView(sheet: sheet, actions: actions)
+        }
     }
 
     /// A place dragged into Favorites at the line `index`: the core pins it there, or refuses with its words.
@@ -324,6 +339,34 @@ private struct SignedOutLine: View {
         .onTapGesture { ClientModel.shared.perform("sign-in-again", account: account.key) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Tells its model which window it is in.
+private struct WindowCatcher: NSViewRepresentable {
+    let found: @MainActor (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> Catcher { Catcher(found: found) }
+    func updateNSView(_ view: Catcher, context: Context) {}
+
+    final class Catcher: NSView {
+        let found: @MainActor (NSWindow) -> Void
+
+        init(found: @escaping @MainActor (NSWindow) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            let found = found
+            DispatchQueue.main.async { MainActor.assumeIsolated { found(window) } }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

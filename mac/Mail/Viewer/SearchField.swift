@@ -73,11 +73,13 @@ struct SearchSuggestions: View {
 /// What Mail's window does for the search: registered as the window opens.
 @MainActor
 enum SearchField {
-    static func register(_ mail: MailModel) {
-        MailPlace.current = { mail.place }
-        MailSearchHooks.show = { mail.showSearch($0) }
-        MailSearchHooks.open = { mail.openFound($0) }
-        MailSearchHooks.end = { mail.endSearch(at: $0) }
+    /// Mail's search field is one for the app (one session with the core): what it does lands in the Mail window in
+    /// front.
+    static func register() {
+        MailPlace.current = { MailWindows.front?.place }
+        MailSearchHooks.show = { MailWindows.front?.showSearch($0) }
+        MailSearchHooks.open = { MailWindows.front?.openFound($0) }
+        MailSearchHooks.end = { MailWindows.front?.endSearch(at: $0) }
         MailSearchHooks.focusList = { focusList() }
     }
 

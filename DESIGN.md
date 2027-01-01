@@ -882,6 +882,11 @@ address.
   list, selection and conversation, at the size viewers are kept at, any number, reading the store as the first does
   (no request more than the first window's own); it is not opened again at the next start. It is the Mail window's
   keys and menus in full, so a person can look at the Inbox in one and a folder in the other. Flatpak impact: none.
+  **On the Mac** (built 2027-01-01): Return on the one row selected opens it in a viewer window, as a double click
+  and ⌘O do (a draft's in its composer); the viewer's Reply, Reply All and Forward are the inline ones, as the
+  pane's, with Pop Out, and its Message menu and toolbar are on or dimmed as the core says for its one message
+  (`ToCore::Select` on its view). The search field is the app's one: its suggestions and results show in the Mail window
+  in front.
 - **The sender and the clock** (built on GNOME, 2026-12-27; Proton's requests, one each):
   - **Snooze…** (Ctrl+H, the alarm button, the menu, Go To) opens the picker on Go To's engine, "Snooze until":
     Proton's times as the day allows, each with its date ("Snooze Until Tomorrow", "Mon 28 December, 09:00"), and

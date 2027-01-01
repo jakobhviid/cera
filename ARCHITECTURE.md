@@ -3347,6 +3347,17 @@ and drag and drop between the apps and out to others.
   rows selected answers `follow` first, the row to select next as Settings' After Archiving or Deleting says
   (`triage::follows`). Opening it again, selecting and the rows' changes ask Proton nothing; `more` the next page
   only (`a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page`).
+  **A viewer's selection** (MV, protocol 44): a conversation in a window of its own has no list, so `ToCore::Select` on
+  its conversation's view is answered with what its one message can have done to it
+  (`remote::conversation::viewer_selection`, over `mailbox::selection_over`): the same commands on, off and left out as
+  the list's rows give, read from the conversation as the store last gave it (a conversation unread where any message
+  is, starred where any is, none once it is deleted: every command off), less what a viewer has no use for
+  (`mail_window::allowed`: no steps, filter or order, no Favorites, no other window, no context menu). The app asks
+  again when a mark of its messages changes; it asks Proton nothing (`remote::tests`,
+  `a_viewer_says_what_its_one_message_can_have_done_to_it_and_again_as_its_marks_change`). A second whole Mail window
+  (New Viewer Window) opens the same views again, each its own to the app: a mailbox and a conversation open in two
+  windows are one read in the core, so it asks nothing more than the first window did
+  (`requests::a_second_mail_window_and_a_viewer_ask_nothing_more`).
   **The list completed** (MB, protocol 36; the numbers are reserved a package each, so no two agents take one): the head
   note carries the filter and sort menu (`menu`, the core's `list_views::menu` over the kept shape and the open
   accounts: Show, Account where there are several, Sort By, Show All Messages, each with its check, GNOME's popover
@@ -3917,6 +3928,14 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   replaces all four as one build. Go To is served by the core and an act of another app is routed to it. Not a launchd
   agent: a bundle that is both a launchd job and an app that posts notifications meets Launch Services from two sides,
   and a job the system restarts could loop against Proton unseen.
+- **A Mail window has a model of its own** (MV): `MailModel` is one per window (the main window, and each New Viewer
+  Window, a `WindowGroup` of the same view tabbed by AppKit where the system says "Prefer tabs": every Mail window
+  names one tabbing group), with its own places, list, selection, conversation, person pane, reading pane's draft and
+  inline replies (kept by window and conversation). What is one for the app stays one: the search field (one session
+  with the core: its hooks and suggestions follow the Mail window in front), Go To's card and the sheets of the
+  sidebar's menus (shown over the window in front), and the place kept for the next start, which is the main
+  window's alone. The Message menu, a route the core carries and the search act on the window in front
+  (`MailWindows.front`). Flatpak impact: none.
 - **The conversation's tools are the core's over the wire** (ME, protocol 42): the lock, the shield, a message's
   background, Print, Save as File, Report Phishing and Block Sender are `ReadingRequest`s (`remote::conversation_more`),
   worded by the modules GNOME's window reads (`cera_core::lock`, `privacy`, `sender_actions`, `reading::print_head`), so

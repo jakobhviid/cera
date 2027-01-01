@@ -203,7 +203,7 @@ pub(crate) async fn recounts_the_inbox(fake: &FakeProton) {
 }
 
 /// The next event of `kind` the core sent the app, others let by.
-async fn next_event<T>(events: &mut UnboundedReceiver<Event>, pick: impl Fn(Event) -> Option<T>) -> T {
+pub(crate) async fn next_event<T>(events: &mut UnboundedReceiver<Event>, pick: impl Fn(Event) -> Option<T>) -> T {
     tokio::time::timeout(WAIT, async {
         loop {
             if let Some(found) = pick(events.recv().await.expect("an event")) {
@@ -805,6 +805,76 @@ async fn go_to_over_the_mail_window_acts_on_the_selection_and_a_hover_rows_picke
     for title in ["Move to…", "Label As…"] {
         assert!(menu.iter().any(|item| item.title == title && item.served), "{title}: {menu:?}");
     }
+    process.quit();
+}
+
+/// A viewer (a conversation in a window of its own, with no list) says what its one message can have done to it, as the
+/// Mail window's selection does for its rows (`cera_core::remote::conversation::viewer_selection`): the way of each verb
+/// that applies on, the other left out, what a viewer has no use for (a list's steps and filter, another window) off or
+/// absent, everything off for a message that is not there; said again as the message's marks change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_says_what_its_one_message_can_have_done_to_it_and_again_as_its_marks_change() {
+    let (fake, _) = kept_inbox(&["m-0", "m-1"]).await;
+    fake.proton.mock_put_messages_read(proton_ids(&["m-0"]), vec![]).await;
+    recounts_the_inbox(&fake).await;
+    let process = process(&fake).await;
+    let (mail, mut events) = app(&process, App::Mail).await;
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = until(&mut inbox, |rows| messages(rows).len() == 2).await;
+    let key = messages(&rows)[0].key.clone();
+
+    let mut viewer = mail.open(View::Conversation { key: key.clone(), whole: false }).await.expect("open");
+    until(&mut viewer, |rows| !cards(rows).is_empty()).await;
+    let view = viewer.view();
+    let said = async |events: &mut UnboundedReceiver<Event>| {
+        mail.select(view, vec![key.clone()]).await.expect("said");
+        next_event(events, |event| match event {
+            Event::Selected { view: from, selection } if from == view => Some(selection),
+            _ => None,
+        })
+        .await
+    };
+    let selection = said(&mut events).await;
+    for name in ["archive", "trash", "spam", "mark-read", "star", "move-to", "label-as", "reply", "reply-all", "forward"] {
+        assert!(selection.on.iter().any(|on| on == name), "{name} is on: {selection:?}");
+    }
+    assert!(selection.hidden.iter().any(|name| name == "mark-unread") && !selection.on.iter().any(|name| name == "mark-unread"), "{selection:?}");
+    for name in ["open-in-window", "delete-forever"] {
+        assert!(selection.off.iter().any(|off| off == name), "{name} is off in a viewer: {selection:?}");
+    }
+    for name in ["next-message", "previous-message", "sort-date", "filter"] {
+        assert!(!selection.on.iter().chain(&selection.off).any(|listed| listed == name), "{name} is a list's, not a viewer's: {selection:?}");
+    }
+    assert!(selection.menu.is_empty() && selection.several.is_none(), "a viewer has no context menu: {selection:?}");
+
+    // Marked read, it says so: Mark as Unread now, and Mark as Read left out.
+    let (_, outcome) = mail.command(Command { name: "mark-read".into(), rows: vec![key.clone()], ..Command::default() }).await.expect("answered");
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    let selection = tokio::time::timeout(WAIT, async {
+        loop {
+            let selection = said(&mut events).await;
+            if selection.on.iter().any(|name| name == "mark-unread") {
+                return selection;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the viewer's message reads as read");
+    assert!(selection.hidden.iter().any(|name| name == "mark-read"), "{selection:?}");
+
+    // A message that is not there: every command off, none on.
+    let gone = format!("{TEST_USER_ID}/0/m999999");
+    let mut nothing = mail.open(View::Conversation { key: gone.clone(), whole: false }).await.expect("open");
+    let _ = tokio::time::timeout(Duration::from_millis(300), nothing.until(|_| false)).await;
+    mail.select(nothing.view(), vec![gone]).await.expect("said");
+    let empty = next_event(&mut events, |event| match event {
+        Event::Selected { view, selection } if view == nothing.view() => Some(selection),
+        _ => None,
+    })
+    .await;
+    assert!(empty.on.is_empty(), "a message that is not there has nothing to do: {empty:?}");
+    assert!(empty.off.iter().any(|name| name == "archive") && empty.off.iter().any(|name| name == "reply"), "{empty:?}");
     process.quit();
 }
 

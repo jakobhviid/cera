@@ -659,22 +659,32 @@ pub(super) const ON_ROWS: [&str; 8] = ["archive", "trash", "spam", "not-spam", "
 /// an opposite by the way that applies), those a selection turns that are off now, the other way of each such verb
 /// left out, and the rows' context menu.
 pub(super) fn selection(state: &State, keys: &[String], can_undo: bool, favorites: usize) -> cera_wire::messages::Selection {
-    use cera_wire::views::MenuItem;
     let rows = rows_of(state, keys);
     let here = state.opening.kind;
     let mut context = context(state, &rows, can_undo);
     // The window alone knows how many Favorites the sidebar lists: Move to Favorite 1 to 9 apply to as many.
     context.favorites = favorites;
-    let menu = mail_window::triage_menu(&rows, here, &context, false, true);
+    selection_over(&rows, here, &context, false)
+}
+
+/// What `rows` in `here` can have done to them, as [`selection`] says it for a list's rows, or, for a viewer (one
+/// message in a window of its own, `remote::conversation::viewer_selection`), only what a viewer has: no steps, filter
+/// or order, no Favorites, no context menu, and not what `mail_window::allowed` leaves out of a viewer.
+pub(super) fn selection_over(rows: &[FeedRow], here: Option<Kind>, context: &crate::commands::Context, viewer: bool) -> cera_wire::messages::Selection {
+    use cera_wire::views::MenuItem;
+    let window = mail_window::Window { viewer, ..mail_window::Window::default() };
+    let menu = if viewer { Vec::new() } else { mail_window::triage_menu(rows, here, context, false, true) };
     // A verb that turns is on by the way that applies, its other way left out while rows are selected.
     let mut on: Vec<String> = Vec::new();
     let mut hidden: Vec<String> = Vec::new();
     let mut off: Vec<String> = Vec::new();
-    for (name, enabled) in mail_window::commands_on(&rows, here, &context) {
+    for (name, enabled) in mail_window::commands_on(rows, here, context) {
+        // A viewer has no list and no other window: what it leaves out is off.
+        let enabled = enabled && mail_window::allowed(name, window);
         let (way, other) = match name {
-            "read" => (mail_window::way_of("mark-read", &rows, here), Some(["mark-read", "mark-unread"])),
-            "star" => (mail_window::way_of("star", &rows, here), Some(["star", "unstar"])),
-            "spam" => (mail_window::way_of("spam", &rows, here), Some(["spam", "not-spam"])),
+            "read" => (mail_window::way_of("mark-read", rows, here), Some(["mark-read", "mark-unread"])),
+            "star" => (mail_window::way_of("star", rows, here), Some(["star", "unstar"])),
+            "spam" => (mail_window::way_of("spam", rows, here), Some(["spam", "not-spam"])),
             other => (other, None),
         };
         if enabled {
@@ -689,8 +699,10 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool, favorite
     // What acts on the list itself: its filter and order, and the steps between its rows, each on where it applies; and
     // Move to Favorite 1 to 9, on where the rows selected have a Favorite to go to.
     let to_favorites: Vec<String> = (1..=crate::favorites::KEYED).map(crate::favorites::move_command).collect();
-    for name in ON_THE_LIST.iter().copied().chain(to_favorites.iter().map(String::as_str)) {
-        let applies = crate::commands::definition(name).is_some_and(|definition| (definition.applies)(&context));
+    let list_commands: &[&str] = if viewer { &[] } else { &ON_THE_LIST };
+    let to_favorites: &[String] = if viewer { &[] } else { &to_favorites };
+    for name in list_commands.iter().copied().chain(to_favorites.iter().map(String::as_str)) {
+        let applies = crate::commands::definition(name).is_some_and(|definition| (definition.applies)(context));
         if applies {
             on.push(name.to_owned());
         } else {
@@ -716,7 +728,7 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool, favorite
     }
     // Several rows selected: the pane's title and the actions for all of them, as the core words them.
     let several = (rows.len() > 1).then(|| {
-        let several = mail_window::several_selected(&rows, here, &context);
+        let several = mail_window::several_selected(rows, here, context);
         let actions = several
             .actions
             .iter()

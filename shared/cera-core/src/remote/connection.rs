@@ -205,11 +205,19 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 inner.windows_of(open.connection, Some(windows), true);
             }
             ToCore::Select { view, rows } => {
-                let Some(state) = open.lists().state(view) else { continue };
                 let can_undo = inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner).has();
-                let favorites = super::goto::favorites_listed(&inner).await;
-                let selection = super::mailbox::selection(&state, &rows, can_undo, favorites);
-                open.lists().selections.insert(view, rows);
+                // A conversation's own window (a viewer) has no list: what its one message can have done to it, read
+                // from the conversation as the store last gave it (`conversation::viewer_selection`).
+                let viewed = open.conversations.get(&view).map(|conversation| Arc::clone(&conversation.current.borrow()));
+                let selection = if let Some(state) = viewed {
+                    super::conversation::viewer_selection(&state, can_undo)
+                } else {
+                    let Some(state) = open.lists().state(view) else { continue };
+                    let favorites = super::goto::favorites_listed(&inner).await;
+                    let selection = super::mailbox::selection(&state, &rows, can_undo, favorites);
+                    open.lists().selections.insert(view, rows);
+                    selection
+                };
                 if let Ok(frame) = Frame::of(&FromCore::Selected { view, selection }) {
                     let _ = out.send(frame).await;
                 }

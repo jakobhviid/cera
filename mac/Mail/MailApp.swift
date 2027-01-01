@@ -1,5 +1,6 @@
 // Cera Mail: its window (the sidebar and the list, mac/Mail/Viewer/), the sign-in window, and the menus and the Dock
 // menu the core makes (mac/Shared/Client/Menus.swift), the Message menu's items as the list's selection says.
+import CeraClientBridge
 import SwiftUI
 
 @main
@@ -13,14 +14,19 @@ struct MailApp: App {
         // The conversation in the key window answers first (its tools, the text size, the person pane), then a composer,
         // then the list's window.
         MenuServing.stands = {
-            ConversationCommands.stands($0) ?? Composers.shared.stands($0) ?? MailModel.shared.stands($0)
+            ConversationCommands.stands($0) ?? Composers.shared.stands($0) ?? MailWindows.front?.stands($0)
         }
         ClientModel.shared.windowCommand = {
-            ConversationCommands.choose($0) || Composers.shared.choose($0) || MailModel.shared.choose($0)
+            ConversationCommands.choose($0) || Composers.shared.choose($0) || MailWindows.front?.choose($0) == true
         }
-        Looking.shows = { _, seen in MailModel.shared.shows(seen: seen) }
-        // Where the window is, for the next opening (the list's place and the conversation shown).
-        KeptPlace.shared.follow { .mail(list: MailModel.shared.place, shown: MailModel.shared.conversation?.key) }
+        Looking.shows = { window, seen in
+            (MailWindows.all.first { $0.window === window } ?? MailWindows.front)?.shows(seen: seen) ?? [:]
+        }
+        // Where the main window is, for the next opening (the list's place and the conversation shown); a New Viewer
+        // Window and a viewer are not kept.
+        KeptPlace.shared.follow {
+            MailWindows.primary.map { KeptRequest.mail(list: $0.place, shown: $0.conversation?.key) }
+        }
         // A conversation's own window is a viewer, for an agent's look.
         let classify = Looking.classify
         Looking.classify = { window, app in
@@ -29,7 +35,9 @@ struct MailApp: App {
     }
 
     var body: some Scene {
-        SwiftUI.Window(Tree.current.name(of: .mail), id: "main") { MailWindow(model: model).goToCard().composerOpener() }
+        SwiftUI.Window(Tree.current.name(of: .mail), id: "main") {
+            MailWindow(model: model, primary: true).goToCard().composerOpener()
+        }
             .commands {
                 CoreMenus(model: model)
                 // A Window scene shows no File menu of its own: the core's, with New Message (as Contacts').
@@ -37,6 +45,13 @@ struct MailApp: App {
                 CoreMenu(model: model, key: "mailbox")
                 CoreMenu(model: model, key: "message")
             }
+        // A second whole Mail window on the same mailboxes (New Viewer Window, ⌥⌘N): its own places, list, selection and
+        // conversation, tabbed where the system says "Prefer tabs", never restored at launch.
+        WindowGroup(Tree.current.name(of: .mail), id: MailWindows.viewerID) {
+            MailWindow(model: model, primary: false).goToCard().composerOpener()
+        }
+        .restorationBehavior(.disabled)
+        .defaultSize(width: 1100, height: 720)
         // A composer per message being written (mac/Mail/Composer/), never restored at launch: a draft is in Drafts.
         WindowGroup("New Message", id: "composer", for: ComposerKey.self) { $key in
             if let key { ComposerWindow(key: key) }

@@ -24,8 +24,8 @@ struct MailList: NSViewRepresentable {
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.coordinator = context.coordinator
-        // A double click opens the row in a window of its own (Mail's), a draft in its composer; Return stays the way
-        // into the conversation.
+        // A double click, or Return on the row selected, opens it in a window of its own (Mail's), a draft in its
+        // composer.
         table.target = context.coordinator
         table.doubleAction = #selector(Coordinator.opened(_:))
         table.setAccessibilityLabel("Messages")
@@ -275,6 +275,15 @@ struct MailList: NSViewRepresentable {
             mail.run("open-in-window", on: [line.key])
         }
 
+        /// Return on the one row selected: the same as a double click on it. False where no one row is selected, and
+        /// the key is left to the table.
+        func openSelected() -> Bool {
+            guard let table, table.selectedRowIndexes.count == 1, shown.indices.contains(table.selectedRow),
+                  case .message(let line) = shown[table.selectedRow] else { return false }
+            mail.run("open-in-window", on: [line.key])
+            return true
+        }
+
         @objc private func chosen(_ sender: NSMenuItem) {
             guard let command = sender.representedObject as? String else { return }
             mail.run(command, on: mail.selected)
@@ -301,6 +310,13 @@ private final class ListTable: NSTableView, NSMenuItemValidation {
 
     /// Edit ▸ Undo (⌘Z) with the list in front: the core takes back what was last done (a mark, a move).
     @objc func undo(_ sender: Any?) { ClientModel.shared.command("undo") }
+
+    /// Return (or the keypad's Enter), with no other key held, on the row selected opens it in a window of its own.
+    override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.intersection(.deviceIndependentFlagsMask).isDisjoint(with: [.command, .option, .control, .shift])
+        if plain, event.keyCode == 36 || event.keyCode == 76, coordinator?.openSelected() == true { return }
+        super.keyDown(with: event)
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         item.action == #selector(undo(_:)) ? true : responds(to: item.action)

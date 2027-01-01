@@ -755,3 +755,59 @@ async fn a_large_move_asks_in_batches() {
 
 /// Requests for [`a_large_move_asks_in_batches`]: the move of 240 messages in two requests, the SDK's batches.
 const MOVE_REQUESTS: usize = 2;
+
+/// A second whole Mail window (the Mac's New Viewer Window) and a viewer over the wire: the places, the inbox's list and
+/// its message's conversation opened again in each, and the selection said for the list and for the viewer
+/// (`cera_core::remote::conversation::viewer_selection`), ask Proton nothing beyond what the first window asked. A window
+/// reads the store and never asks more than the person's own use (AGENTS.md, "Never more requests than the person's own
+/// use").
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_mail_window_and_a_viewer_ask_nothing_more() {
+    use cera_wire::hello::App;
+    use cera_wire::views::View;
+    let (fake, _) = crate::remote::kept_inbox(&["m-0", "m-1"]).await;
+    crate::remote::recounts_the_inbox(&fake).await;
+    let process = crate::remote::process(&fake).await;
+    let (mail, mut events) = crate::remote::app(&process, App::Mail).await;
+    fake.settled_exactly().await;
+
+    // The first window: the sidebar's places, the inbox listed, its row selected, the conversation read and its bodies.
+    let before = fake.settled_exactly().await;
+    let mut places = mail.open(View::Places).await.expect("open");
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = crate::remote::until(&mut inbox, |rows| !crate::remote::messages(rows).is_empty()).await;
+    let row = crate::remote::messages(&rows)[0].key.clone();
+    let key = row.clone();
+    mail.select(inbox.view(), vec![row.clone()]).await.expect("said");
+    let mut reading = mail.open(View::Conversation { key: key.clone(), whole: false }).await.expect("open");
+    crate::remote::until(&mut reading, |rows| crate::remote::cards(rows).len() == 1).await;
+    let first = fake.settled_exactly().await - before;
+    eprintln!("the first Mail window: {first} requests");
+    assert_eq!(first, FIRST_MAIL_WINDOW, "{:#?}", fake.requests_after(before).await);
+
+    // A second whole Mail window on the same mailboxes, and a viewer of the conversation: the same views opened again,
+    // the same row selected, its bodies read again, and the viewer's own selection said.
+    let after = fake.settled_exactly().await;
+    let mut places_again = mail.open(View::Places).await.expect("open");
+    let mut inbox_again = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    crate::remote::until(&mut inbox_again, |rows| !crate::remote::messages(rows).is_empty()).await;
+    mail.select(inbox_again.view(), vec![row]).await.expect("said");
+    let mut reading_again = mail.open(View::Conversation { key: key.clone(), whole: false }).await.expect("open");
+    crate::remote::until(&mut reading_again, |rows| crate::remote::cards(rows).len() == 1).await;
+    mail.select(reading_again.view(), vec![key]).await.expect("said");
+    let viewer = reading_again.view();
+    let selection = crate::remote::next_event(&mut events, |event| match event {
+        cera_client::Event::Selected { view, selection } if view == viewer => Some(selection),
+        _ => None,
+    })
+    .await;
+    assert!(selection.on.iter().any(|name| name == "mark-read"), "the viewer's unread message can be marked read: {selection:?}");
+    let asked = fake.settled_exactly().await - after;
+    assert_eq!(asked, 0, "a second window asks nothing more: {:#?}", fake.requests_after(after).await);
+    drop((places, places_again, inbox, inbox_again, reading, reading_again));
+    process.quit();
+}
+
+/// What the first Mail window asks the first time, started on an account kept: its list opened again after the start
+/// asks what a list reopened does ([`LIST_REOPENED`]); the places and the message's conversation are in the store.
+const FIRST_MAIL_WINDOW: usize = LIST_REOPENED;

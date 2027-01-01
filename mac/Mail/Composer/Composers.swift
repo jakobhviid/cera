@@ -48,14 +48,22 @@ final class Composers {
     /// The tokens whose composer is gone.
     private var finished: Set<UUID> = []
     private var listening = false
-    /// The inline replies being written, by their conversation's identity (`ConversationModel.identity`): one each,
+    /// The inline replies being written, by their window and conversation (`ConversationModel.replyKey`): one each,
     /// kept while another conversation shows.
     private(set) var replies: [String: UUID] = [:]
-    /// The draft the reading pane is on under Drafts, and the composer the pane has for it once the selection has
-    /// rested on it.
-    private(set) var paneTarget: PaneDraft?
-    private(set) var pane: ComposerModel?
-    private var settling: Task<Void, Never>?
+
+    /// What a Mail window's reading pane is on under Drafts: the draft, and the composer the pane has for it once the
+    /// selection has rested on it. One for each window (`MailModel.home`).
+    struct Pane {
+        var target: PaneDraft?
+        var model: ComposerModel?
+        var settling: Task<Void, Never>?
+    }
+
+    private(set) var panes: [String: Pane] = [:]
+
+    /// The composer the pane of the window `home` has.
+    func pane(in home: String) -> ComposerModel? { panes[home]?.model }
 
     /// Every Mail window's foot follows the flights from the first window on.
     func follow() {
@@ -88,26 +96,27 @@ final class Composers {
     /// inline reply, begun, or the one already begun taking the focus (one reply per conversation); in a window of its
     /// own where Reply in a New Window is on (the core's `reply_in_window`) or the conversation is a window's.
     func reply(_ how: String, account: String, id: UInt64, in conversation: ConversationModel) {
-        if conversation.viewer || ClientModel.shared.switchOn("reply-in-window") == true {
+        if ClientModel.shared.switchOn("reply-in-window") == true {
             open(.reply(account: account, id: id, how: how))
             return
         }
-        if let kept = inlineReply(for: conversation.identity) {
+        if let kept = inlineReply(for: conversation.replyKey) {
             kept.focus()
             return
         }
         ClientModel.shared.note("an inline reply opens")
         let key = ComposerKey(how: .reply(account: account, id: id, how: how))
-        let model = ComposerModel(key: key, host: .inline(conversation: conversation.identity))
+        let model = ComposerModel(key: key, host: .inline(conversation: conversation.replyKey))
         models[key.token] = model
-        replies[conversation.identity] = key.token
+        replies[conversation.replyKey] = key.token
         model.open()
         model.focus()
     }
 
-    /// The inline reply being written in the conversation `identity`, if there is one.
-    func inlineReply(for identity: String) -> ComposerModel? {
-        replies[identity].flatMap { models[$0] }
+    /// The inline reply being written in the conversation `replyKey` names (its window and its identity), if there is
+    /// one.
+    func inlineReply(for replyKey: String) -> ComposerModel? {
+        replies[replyKey].flatMap { models[$0] }
     }
 
     // MARK: Drafts
@@ -119,7 +128,7 @@ final class Composers {
             open(.draft(account: account, id: id))
             return
         }
-        if model === pane {
+        if panes.values.contains(where: { $0.model === model }) {
             model.popOut()
         } else if model.host == .window {
             openWindow?(model.key)
@@ -143,42 +152,47 @@ final class Composers {
         let id: UInt64
     }
 
-    func pane(on draft: PaneDraft?) {
-        guard draft != paneTarget else { return }
-        paneTarget = draft
-        leavePane()
-        settle()
+    func pane(on draft: PaneDraft?, home: String) {
+        guard draft != panes[home]?.target else { return }
+        panes[home, default: Pane()].target = draft
+        leavePane(home)
+        settle(home)
     }
 
-    private func settle() {
-        settling?.cancel()
-        guard let target = paneTarget, pane == nil, writing(target.account, target.id) == nil else { return }
-        settling = Task { [weak self] in
+    private func settle(_ home: String) {
+        panes[home]?.settling?.cancel()
+        guard let target = panes[home]?.target, panes[home]?.model == nil, writing(target.account, target.id) == nil else {
+            return
+        }
+        panes[home]?.settling = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled, let self, paneTarget == target, pane == nil,
+            guard !Task.isCancelled, let self, panes[home]?.target == target, panes[home]?.model == nil,
                   writing(target.account, target.id) == nil else { return }
             let key = ComposerKey(how: .draft(account: target.account, id: target.id))
             let model = ComposerModel(key: key, host: .pane)
             models[key.token] = model
-            pane = model
+            panes[home]?.model = model
             model.open()
         }
     }
 
-    /// The draft in the pane left (another row, nothing selected): saved if it changed, with nothing said.
-    private func leavePane() {
-        guard let model = pane else { return }
-        pane = nil
+    /// The draft in the window `home`'s pane left (another row, nothing selected): saved if it changed, with nothing
+    /// said.
+    private func leavePane(_ home: String) {
+        guard let model = panes[home]?.model else { return }
+        panes[home]?.model = nil
         model.closed(quiet: true)
     }
 
-    /// Every composer in a card closed, the Mail window going: their drafts kept.
-    func closeCards() {
-        settling?.cancel()
-        paneTarget = nil
-        leavePane()
-        for model in models.values where model.host != .window { model.closed() }
-        replies = [:]
+    /// Every composer in a card of the window `home` closed, the window going: their drafts kept.
+    func closeCards(home: String) {
+        panes[home]?.settling?.cancel()
+        panes[home]?.target = nil
+        leavePane(home)
+        panes[home] = nil
+        let mine = replies.filter { $0.key.hasPrefix(home + "|") }
+        for token in mine.values { models[token]?.closed() }
+        replies = replies.filter { !$0.key.hasPrefix(home + "|") }
     }
 
     // MARK: Pop Out and going
@@ -186,7 +200,7 @@ final class Composers {
     /// A card's composer moved to a window of its own, everything in it kept: the window shows the same model, and
     /// the session is not opened again.
     func popOut(_ model: ComposerModel) {
-        if pane === model { pane = nil }
+        for home in panes.keys where panes[home]?.model === model { panes[home]?.model = nil }
         replies = replies.filter { $0.value != model.key.token }
         model.movedToWindow()
         ClientModel.shared.note("a composer popped out")
@@ -218,9 +232,9 @@ final class Composers {
         models[token] = nil
         finished.insert(token)
         replies = replies.filter { $0.value != token }
-        if pane?.key.token == token { pane = nil }
+        for home in panes.keys where panes[home]?.model?.key.token == token { panes[home]?.model = nil }
         // A draft written in a window and closed: the pane under Drafts shows it again.
-        if was?.host == .window { settle() }
+        if was?.host == .window { for home in panes.keys { settle(home) } }
     }
 
     /// The commands of the menus a composer does (New Message; Reply, Reply All and Forward on a message selected in
@@ -240,7 +254,7 @@ final class Composers {
             return true
         }
         guard let answered = replying(command) else { return false }
-        if let shown = MailModel.shared.conversation {
+        if let shown = MailWindows.front?.conversation {
             reply(command, account: answered.account, id: answered.id, in: shown)
         } else {
             open(.reply(account: answered.account, id: answered.id, how: command))
@@ -251,7 +265,7 @@ final class Composers {
     /// The message that `command` answers, where the core says it is on for the one row selected: that message's row,
     /// or the newest message of the conversation shown for it (as GNOME's header bar's Reply).
     private func replying(_ command: String) -> (account: String, id: UInt64)? {
-        let mail = MailModel.shared
+        guard let mail = MailWindows.front else { return nil }
         guard mail.selection?.on.contains(command) == true, mail.selected.count == 1,
               let line = mail.messages.first(where: { $0.key == mail.selected[0] }) else { return nil }
         guard line.conversation else { return (line.account, line.id) }
@@ -287,10 +301,12 @@ private final class FlightsHeard: FlightsListener {
 /// inline reply), the core's page says so, with the way to the window.
 struct PaneDraftView: View {
     let draft: Composers.PaneDraft
+    /// The window whose pane it is (`MailModel.home`).
+    let home: String
     @State private var composers = Composers.shared
 
     var body: some View {
-        if let pane = composers.pane {
+        if let pane = composers.pane(in: home) {
             ScrollView { InlineReply(model: pane).padding(14) }
         } else if let writing = composers.writing(draft.account, draft.id) {
             let inReply = writing.host != .window && writing.host != .pane
