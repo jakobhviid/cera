@@ -3058,7 +3058,7 @@ so a dropped tile lives on, out of sight, that long; the Calendar window's popov
 menu, the sidebar's, the invitations' and booking pages', and Mail's: the sidebar's menus, the list's row menu, the
 person popover and the drop menu of a drag onto the list (LB4, 2026-12-31). Flatpak impact: none.
 
-**The app ID of each window (GNOME, KDE Plasma).** The process is one `GApplication`, `dev.hviid.Cera`, and GTK tells
+**The app ID of each window (GNOME, KDE Plasma).** The process is one `GApplication`, `dev.hviid.Cera` (the app ID, kept by the maintainer, 2027-01-01, D-0027), and GTK tells
 the desktop every window is that app, so GNOME Shell would draw one Cera however many windows there are. `dock.rs`
 gives the Calendar and Contacts windows the ID of their launchers' desktop files (`dev.hviid.Cera.Calendar`,
 `dev.hviid.Cera.Contacts`; the Dev build's begin `dev.hviid.Cera.Dev.`), once their surface exists and again as they map.
