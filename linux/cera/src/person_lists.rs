@@ -26,7 +26,7 @@ pub fn read(seeds: Vec<String>, then: impl FnOnce(Lists) + 'static) {
     crate::application::with_model(move |model| {
         let accounts = accounts(&model);
         crate::tasks::run(
-            async move { cera_core::person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::clock::clock_of_zoned).await },
+            async move { cera_core::person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::clock::clock_of_zoned, crate::calendar::date_names()).await },
             then,
         );
     });

@@ -2557,7 +2557,7 @@ async fn a_cards_recent_mail_and_upcoming_events_ask_nothing() {
     let _watch = person_lists::watch(&accounts);
 
     let look = || async {
-        let lists = person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::person_lists::clock).await;
+        let lists = person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::person_lists::clock, &cera_calendar::view::DateNames::default()).await;
         assert_eq!(lists.mail.len(), 2, "the two conversations held with her");
     };
     let before = settled_count(&fake).await;

@@ -797,7 +797,7 @@ pub(super) async fn card(inner: Arc<super::Inner>, view: ViewId, key: String, ou
             .filter_map(|served| served.open.clone().map(|open| (served.account.user_id.clone(), several.then(|| served.label.clone()), open)))
             .collect()
     };
-    let keeper = keep_card(account, id, key.clone(), &mut listed, sender, lists_from, Arc::clone(&inner.serving.clock));
+    let keeper = keep_card(account, id, key.clone(), &mut listed, sender, lists_from, (Arc::clone(&inner.serving.clock), Arc::clone(&inner.serving.names)));
     let sending = feed(view, current, |state: &CardState| (state.entry.is_some() || state.gone).then(|| card_rows(state)), Rows::Card, ViewChanges::Card, out);
     tokio::select! {
         () = keeper => {}
@@ -813,7 +813,8 @@ async fn keep_card(
     listed: &mut watch::Receiver<Arc<Data>>,
     sender: watch::Sender<CardState>,
     lists_from: Vec<crate::one_list::people::Labelled>,
-    clock: super::Clock,
+    // The person's clock and the platform's date names, which the lists' times are written in.
+    (clock, names): (super::Clock, Arc<cera_calendar::view::DateNames>),
 ) {
     let mut id = first;
     let remote = account.contact_remote_id(id).await;
@@ -843,7 +844,7 @@ async fn keep_card(
         // The two lists, from the stores alone: read again with the card, when a store they read changes, and once a minute
         // (an event's time passes with no change).
         let lists = match &entry {
-            Some(entry) if !gone => Some(crate::person_lists::read(&lists_from, &entry.emails, &jiff::Zoned::now(), &*clock).await),
+            Some(entry) if !gone => Some(crate::person_lists::read(&lists_from, &entry.emails, &jiff::Zoned::now(), &*clock, &names).await),
             _ => None,
         };
         let state = CardState { gone, entry, read: stored.clone(), extras, unreadable: unreadable.clone(), lists };

@@ -98,11 +98,11 @@ async fn recent_mail_is_the_three_newest_conversations_with_the_person() {
     let account = Arc::new(account);
     let accounts = [labelled("u1", None, &account)];
 
-    let one_address = person_lists::read(&accounts, &ann(), &now(), &clock).await;
+    let one_address = person_lists::read(&accounts, &ann(), &now(), &clock, &cera_calendar::view::DateNames::default()).await;
     assert_eq!(subjects(&one_address), ["Lunch?", "Re: Budget", "The oldest"], "her other address is not hers unless a card says so; a conversation once, at its newest");
 
     let both = vec!["ann@example.org".to_owned(), "ann.work@example.org".to_owned()];
-    let lists = person_lists::read(&accounts, &both, &now(), &clock).await;
+    let lists = person_lists::read(&accounts, &both, &now(), &clock, &cera_calendar::view::DateNames::default()).await;
     assert_eq!(subjects(&lists), ["Lunch?", "From her other address", "Re: Budget"], "newest first, three of them");
     assert_eq!(lists.mail[0].route, Route::Message { account: "u1".into(), id: rows.iter().find(|row| row.subject == "Lunch?").expect("the message").id });
     assert!(lists.mail[0].detail.starts_with("You \u{b7} "), "the account wrote it: {}", lists.mail[0].detail);
@@ -121,7 +121,7 @@ async fn both_accounts_are_read_and_merged_by_time() {
     let (w, h) = (Arc::new(w), Arc::new(h));
     let accounts = [labelled("work", Some("Work"), &w), labelled("home", Some("Home"), &h)];
 
-    let lists = person_lists::read(&accounts, &ann(), &now(), &clock).await;
+    let lists = person_lists::read(&accounts, &ann(), &now(), &clock, &cera_calendar::view::DateNames::default()).await;
     assert_eq!(subjects(&lists), ["Work, newest", "Home, middle", "Work, older"]);
     let owners: Vec<&str> = lists
         .mail
@@ -159,7 +159,7 @@ async fn a_contacts_other_addresses_are_the_persons_too() {
 
     let addresses = person_lists::addresses_of(&accounts, &["Ann@Example.org".to_owned()]).await;
     assert_eq!(addresses, ["ann@example.org", "ann.work@example.org"], "the seed, then the card's others, each once, in lowercase");
-    let lists = person_lists::read(&accounts, &["ann@example.org".to_owned()], &now(), &clock).await;
+    let lists = person_lists::read(&accounts, &["ann@example.org".to_owned()], &now(), &clock, &cera_calendar::view::DateNames::default()).await;
     assert_eq!(subjects(&lists), ["From her work address"], "mail from her other address is hers, since her card says so");
     let stranger = person_lists::addresses_of(&accounts, &["bob@example.org".to_owned()]).await;
     assert_eq!(stranger, ["bob@example.org"], "no card, no more addresses");
@@ -172,7 +172,7 @@ async fn a_person_nothing_is_held_of_has_empty_lists() {
     let (_core, account) = fake.sign_in().await;
     account.inbox(50, WAIT).await.expect("the inbox, kept");
     let account = Arc::new(account);
-    let lists = person_lists::read(&[labelled("u1", None, &account)], &ann(), &now(), &clock).await;
+    let lists = person_lists::read(&[labelled("u1", None, &account)], &ann(), &now(), &clock, &cera_calendar::view::DateNames::default()).await;
     assert_eq!(lists, Lists::default());
     let [mail, events] = lists.sections(false);
     assert_eq!((mail.lines.len(), events.lines.len()), (0, 0));
@@ -189,15 +189,15 @@ async fn a_change_of_the_store_rings_the_watch_and_the_next_read_has_it() {
     let mut watch = person_lists::watch(&accounts);
     // Let the watch take its place in the store before the store changes.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(person_lists::read(&accounts, &ann(), &now(), &clock).await, Lists::default(), "nothing held yet");
+    assert_eq!(person_lists::read(&accounts, &ann(), &now(), &clock, &cera_calendar::view::DateNames::default()).await, Lists::default(), "nothing held yet");
 
     account.inbox(1, WAIT).await.expect("the inbox, kept");
     assert!(tokio::time::timeout(WAIT, watch.next()).await.expect("the store rang"), "a watch that is still open");
-    let lists = person_lists::read(&accounts, &ann(), &now(), &clock).await;
+    let lists = person_lists::read(&accounts, &ann(), &now(), &clock, &cera_calendar::view::DateNames::default()).await;
     assert_eq!(subjects(&lists), ["Budget"]);
 
     // Nothing changes: the watch stays quiet (a read is not a change).
     while tokio::time::timeout(Duration::from_secs(2), watch.next()).await.is_ok() {}
-    person_lists::read(&accounts, &ann(), &now(), &clock).await;
+    person_lists::read(&accounts, &ann(), &now(), &clock, &cera_calendar::view::DateNames::default()).await;
     assert!(tokio::time::timeout(Duration::from_secs(2), watch.next()).await.is_err(), "reading the lists does not ring the watch");
 }

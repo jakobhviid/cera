@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use cera_calendar::recurrence::When;
+use cera_calendar::view::DateNames;
 pub use cera_wire::messages::Route;
 use jiff::{ToSpan as _, Zoned};
 use mail_common::datatypes::{MessageFlags, SystemLabelId as _};
@@ -327,10 +328,10 @@ fn mail_line(user_id: &str, place: usize, recent: &Recent, now: &Zoned, clock: &
 }
 
 /// An event's line: title, then when and which calendar (with its account's label where several are open).
-fn event_line(user_id: &str, label: Option<&str>, place: usize, event: &Upcoming, now: &Zoned, clock: &dyn Fn(&Zoned) -> String) -> Line {
+fn event_line(user_id: &str, label: Option<&str>, place: usize, event: &Upcoming, now: &Zoned, clock: &dyn Fn(&Zoned) -> String, names: &DateNames) -> Line {
     let zone = now.time_zone();
     let at = |time: jiff::civil::Time| clock(&now.date().at(time.hour(), time.minute(), time.second(), 0).to_zoned(zone.clone()).unwrap_or_else(|_| now.clone()));
-    let when = found::when_words(&event.when, zone, &at, &cera_calendar::view::DateNames::default());
+    let when = found::when_words(&event.when, zone, &at, names);
     let calendar = found::calendar_words(&event.calendar, label);
     Line {
         detail: format!("{when} \u{b7} {calendar}"),
@@ -351,7 +352,7 @@ fn event_line(user_id: &str, label: Option<&str>, place: usize, event: &Upcoming
 /// Reads both lists for the person whose addresses are `seeds` from the stores of `accounts` (an account's user ID,
 /// its label where several are open, the account): each account's own, merged by time, the words in the platform's
 /// `clock` (`now`'s zone). An account that cannot be read leaves the others. Asks Proton nothing.
-pub async fn read(accounts: &[Labelled], seeds: &[String], now: &Zoned, clock: &(dyn Fn(&Zoned) -> String + Sync)) -> Lists {
+pub async fn read(accounts: &[Labelled], seeds: &[String], now: &Zoned, clock: &(dyn Fn(&Zoned) -> String + Sync), names: &DateNames) -> Lists {
     let addresses = addresses_of(accounts, seeds).await;
     let mut mail: Vec<Line> = Vec::new();
     let mut events: Vec<Line> = Vec::new();
@@ -361,7 +362,7 @@ pub async fn read(accounts: &[Labelled], seeds: &[String], now: &Zoned, clock: &
             Err(error) => tracing::warn!(%error, account = %user_id, "an account's recent mail could not be read"),
         }
         match account.upcoming_with(&addresses, now).await {
-            Ok(found) => events.extend(found.iter().map(|event| event_line(user_id, label.as_deref(), place, event, now, clock))),
+            Ok(found) => events.extend(found.iter().map(|event| event_line(user_id, label.as_deref(), place, event, now, clock, names))),
             Err(error) => tracing::warn!(%error, account = %user_id, "an account's upcoming events could not be read"),
         }
     }
@@ -586,7 +587,7 @@ mod tests {
         let now = zoned(NOW);
         let clock = |at: &Zoned| at.strftime("%H:%M").to_string();
         let found = upcoming_of(&[calendar("cal", "Work")], vec![event("lunch", "2027-01-05T12:30:00+00:00[UTC]", "ann@example.org", &[])], &ann(), &now);
-        let line = event_line("u1", Some("Jane"), 0, &found[0], &now, &clock);
+        let line = event_line("u1", Some("Jane"), 0, &found[0], &now, &clock, &DateNames::default());
         assert_eq!(line.title, "Event lunch");
         assert_eq!(line.detail, "Tue 5 Jan, 12:30 to 13:30 \u{b7} Work \u{b7} Jane");
         assert_eq!(
