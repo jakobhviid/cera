@@ -685,7 +685,8 @@ Proton holds it in every core a test opens on it (`Core::hold_clock`, patch 0032
 opens and then only at `Core::tick`. Cera's own work that asks is counted in the same `BackgroundWork` (its `busy`
 count, `cera_core::settle::{Due, Dues}`): the core process's calendar reads for the Mac's apps, from a range asked or
 the kept list ringing until the read has asked, and each relist from the ring that causes it; a message's tracker
-pass (`cera_core::privacy`) until it has asked. A ring nobody listens for holds nothing. Cera's fills are awaited by
+pass (`cera_core::privacy`) until it has asked; a save or discard the Mac's composer starts (`remote::composer`),
+until the SDK's queue holds it. A ring nobody listens for holds nothing. Cera's fills are awaited by
 the test that starts them. The
 measurement hides nothing: a loop of the SDK's background work shows as a count, or as a core that never settles,
 which `settled` says with what was still going on. One thing it cannot see: a request cancelled on its way (a list

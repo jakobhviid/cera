@@ -364,9 +364,13 @@ impl Held {
         self.closed = true;
         let draft = Arc::clone(&self.draft);
         let user_id = self.user_id.clone();
+        // Counted as the core's work until the SDK's queue holds the discard or the save (`cera_core::settle`).
+        let busy = draft.context().core_context().background_work().busy();
         if self.began_here && self.nothing_written(&fields) {
             tokio::spawn(async move {
-                if let Ok(pending) = draft.discard().await {
+                let discarding = draft.discard().await;
+                drop(busy);
+                if let Ok(pending) = discarding {
                     let _ = pending.done(QUEUE_WAIT).await;
                 }
             });
@@ -377,7 +381,9 @@ impl Held {
             if let Err(error) = draft.detach_pictures_not_in(&fields.body).await {
                 tracing::warn!(%error, "the pictures taken out of the text stayed on the draft");
             }
-            if let Ok(pending) = draft.save(&fields).await {
+            let saving = draft.save(&fields).await;
+            drop(busy);
+            if let Ok(pending) = saving {
                 let _ = pending.done(QUEUE_WAIT).await;
             }
             // Closed by the person: every Mail window says it was kept, with Open (maintainer, 2026-12-30).
@@ -1323,8 +1329,13 @@ fn save(inner: &Arc<Inner>, session: &Arc<Session>, held: &mut Held) {
     let generation = held.generation;
     held.save = SaveState::Saving;
     let (draft, weak, serving) = (Arc::clone(&held.draft), Arc::downgrade(session), Arc::downgrade(inner));
+    // Counted as the core's work from here until the SDK's queue holds the save, which counts it from there
+    // (`cera_core::settle`): the task may start after a count has looked.
+    let busy = held.draft.context().core_context().background_work().busy();
     tokio::spawn(async move {
-        let said = match draft.save(&fields).await {
+        let saving = draft.save(&fields).await;
+        drop(busy);
+        let said = match saving {
             Err(error) => SaveState::Failed(error.to_string()),
             Ok(mut pending) => loop {
                 match pending.settled(PATIENCE).await {
