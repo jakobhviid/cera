@@ -227,6 +227,7 @@ impl Lines {
 async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut asked: mpsc::UnboundedReceiver<()>) {
     let bodies = BodyRing::of(&view);
     let mut lines = Lines { previews: crate::previews::Previews::default() };
+    let mut settle: Option<tokio::time::Instant> = None;
     lines.read(&view, false).await;
     publish(&view, &lines.previews, &shared, &wake, None);
     let mut look = tokio::time::interval(HELD_LOOK_EVERY);
@@ -256,8 +257,12 @@ async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut a
                 }
             },
             // A body was stored: the lines the rows lack are read again once the burst has settled, from the store.
+            // The wait is a deadline of the loop's own, never a sleep in it: the list's updates and its asks go on.
             () = bodies.rung.notified() => {
-                tokio::time::sleep(BODIES_SETTLE).await;
+                settle.get_or_insert_with(|| tokio::time::Instant::now() + BODIES_SETTLE);
+            },
+            () = async { tokio::time::sleep_until(settle.unwrap_or_else(tokio::time::Instant::now)).await }, if settle.is_some() => {
+                settle = None;
                 lines.read(&view, true).await;
                 publish(&view, &lines.previews, &shared, &wake, None);
             },
