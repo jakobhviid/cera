@@ -2138,7 +2138,9 @@ dragging mail in.
   alone; a day's head in Week, a day's number in Month and "3 more" open that day in Day. **Which calendars show
   (maintainer, 2026-12-27):** the checks are kept on this computer, a calendar not yet chosen showing as Proton's web
   calendar shows it (Proton's `Display`, which the web calendar's own checks write), so hiding one here leaves the
-  person's other devices as they were, as Calendar.app's checks do; Preferences, Calendar has the opposite as an
+  person's other devices as they were, as Calendar.app's checks do; the one choice for every list of events on this
+  computer: a hidden calendar stays out of Up Next, the tray, the Mac's menu bar panel and Go To's next event too, its
+  reminders still notify and its busy times still count (the maintainer, 2027-01-01, D-0099: "Approved."); Preferences, Calendar has the opposite as an
   option, **Show and Hide Calendars on Every Device** (off), which when on reads the checks from Proton's `Display`
   and writes each show and hide there, only a calendar Proton shows otherwise costing a request. **Week numbers**
   follow Proton's Show Week Numbers (its calendar settings' `DisplayWeekNumber`, whatever Proton has; on where any
