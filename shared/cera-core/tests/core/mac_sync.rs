@@ -200,3 +200,29 @@ async fn what_was_added_outside_is_moved_or_deleted_and_a_backup_is_restored_or_
     until(&mut page, |rows| settings(rows).iter().all(|row| !row.key.starts_with("set:bond-backup:"))).await;
     drop(held);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_contacts_to_follows_the_main_contacts_account_at_once() {
+    let held = started(3, 2).await;
+    // No main account chosen yet, as after a second account is added: Copy Contacts To has nothing to copy from.
+    let data = held._kept.0.paths().data;
+    Preferences::default().save(&data.join(cera_core::preferences::FILE)).expect("kept");
+    let mail = &held.mail;
+    let mut page = mail.open(View::Settings).await.expect("open");
+    let rows = until(&mut page, |rows| settings(rows).iter().any(|row| row.key == "set:save-contacts-in")).await;
+    let asked = (held._kept.0.settled_exactly().await, held._kept.1.settled_exactly().await);
+
+    // Work is made the main account: the page offers to copy to Private well before its next look (30 seconds), read
+    // from the stores alone.
+    let set = settings(&rows).iter().find(|row| row.key == "set:save-contacts-in").expect("Main Contacts Account").setting.clone();
+    assert!(matches!(answered(mail, &set, Value::Choice(WORK.to_owned())).await, Outcome::Done { .. }));
+    let copies = |rows: &Rows| -> Vec<Option<String>> {
+        settings(rows).iter().filter(|row| row.key == "set:copy-contacts-to").map(|row| row.slots[0].account.clone()).collect()
+    };
+    assert_ne!(copies(&rows), [Some(PRIVATE.to_owned())], "with no main account chosen, the page is not yet Work's");
+    let to_private = |rows: &Rows| copies(rows) == [Some(PRIVATE.to_owned())];
+    let rows = tokio::time::timeout(Duration::from_secs(10), page.until(to_private)).await.expect("before the next look").expect("the view open");
+    assert_eq!(copy_row(&rows).title, "Private");
+    assert_eq!((held._kept.0.settled_exactly().await, held._kept.1.settled_exactly().await), asked, "Proton was asked nothing");
+    drop(held);
+}

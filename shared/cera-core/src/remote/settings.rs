@@ -4,8 +4,9 @@
 //! - **Views.** [`View::Settings`](cera_wire::views::View::Settings) holds every page: Cera's own settings from
 //!   `settings.json`, each account's settings at Proton from the SDK's store (and the calendar's from what the core kept
 //!   of Proton's, asked at most once in a few minutes: GNOME's Preferences reads the same on opening), the accounts and
-//!   the AI agents' choices. It is read when it opens, when an account comes or goes, when a change is made and every
-//!   [`LOOK_EVERY`] (a setting changed on another device), never because the store rang. [`View::Preferences`](
+//!   the AI agents' choices. It is read when it opens, when an account comes or goes, when a change is made, every
+//!   [`LOOK_EVERY`] (a setting changed on another device) and, while content search downloads, every
+//!   [`WHILE_INDEXING`] (its progress, as GNOME's row), never because the store rang. [`View::Preferences`](
 //!   cera_wire::views::View::Preferences) is Cera's own settings alone, for what follows them outside the window; it
 //!   reads a file and asks nothing.
 //! - **A change** is kept by the core, on this computer or at Proton ([`change`]): one request for a Proton setting
@@ -40,6 +41,9 @@ pub(super) const LOOK_EVERY: Duration = Duration::from_secs(30);
 
 /// How often the Sync page is read again while a copy goes on.
 const WHILE_COPYING: Duration = Duration::from_secs(3);
+/// While an account's messages are being downloaded for content search, the page reads its progress from the store again
+/// at GNOME's pace (no request), so "Downloading messages: 4,210 of 10,000" moves as it does there.
+const WHILE_INDEXING: Duration = Duration::from_secs(2);
 
 /// How long a sign-out waits for what holds the account to let go.
 const SIGN_OUT_WAIT: Duration = Duration::from_secs(10);
@@ -113,6 +117,19 @@ impl Read {
             || self.sync.as_ref().and_then(|sync| sync.between.as_ref()).is_some_and(|between| {
                 between.followers.iter().any(|follower| matches!(&follower.state, State::On(on) if on.fraction.is_some()))
             })
+    }
+
+    /// Whether an account's content search is downloading: its progress row reads again every two seconds.
+    fn indexing(&self) -> bool {
+        self.held.values().any(|held| held.content.as_ref().is_some_and(|content| content.phase == crate::content_search::Phase::Downloading))
+    }
+
+    /// Reads the content search's progress again, and nothing else (its store alone, no request).
+    async fn progress(&mut self, served: &[Served]) {
+        for served in served {
+            let (Some(open), Some(held)) = (&served.open, self.held.get_mut(&served.account.user_id)) else { continue };
+            held.content = open.content_search().await.ok();
+        }
     }
 
     /// Reads the accounts' settings from the store, for `served` open accounts; those signed out have none.
@@ -242,15 +259,20 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
     let system = first.serving.system.clone();
     let mut system_told = system.as_ref().map(|system| system.told()).unwrap_or_default();
     drop(first);
-    let mut look = tokio::time::interval(LOOK_EVERY);
+    let mut look = after_one(LOOK_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // While a copy goes on or an act of the Sync page is under way, the page reads the stores again at this pace (no
     // request), as GNOME's does.
-    let mut quick = tokio::time::interval(WHILE_COPYING);
+    let mut quick = after_one(WHILE_COPYING);
     quick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut progress = after_one(WHILE_INDEXING);
+    progress.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut read = Read::default();
     let mut due = true;
     let mut system_due = true;
+    // A setting of this computer's changed: Copy Contacts To follows the Main Contacts Account at once (stores only).
+    let mut sync_due = false;
+    let mut progress_due = false;
     loop {
         let Some(inner) = inner.upgrade() else { return };
         // Seen before the rows are read, never after: a change kept while they are read rings again below, where one
@@ -262,7 +284,15 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
         if proton && due {
             let served = Arc::clone(&accounts.borrow_and_update());
             read.again(&served, &inner).await;
+        } else if proton && sync_due {
+            let served = Arc::clone(&accounts.borrow());
+            read.sync = sync_page(&served, &inner).await;
+        } else if proton && progress_due {
+            let served = Arc::clone(&accounts.borrow());
+            read.progress(&served).await;
         }
+        sync_due = false;
+        progress_due = false;
         if proton && (due || system_due)
             && let Some(system) = &system
         {
@@ -280,6 +310,7 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
             moved
         });
         let going = proton && read.copying(&inner);
+        let indexing = proton && read.indexing();
         drop(inner);
         let rang = async {
             if system_told.is_empty() {
@@ -290,10 +321,12 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
         };
         tokio::select! {
             _ = quick.tick(), if going => due = true,
+            _ = progress.tick(), if indexing => progress_due = true,
             changed = accounts.changed() => { if changed.is_err() { return } due = true }
             changed = revs.changed() => {
                 if changed.is_err() { return }
                 due = revs.borrow().proton != before.proton;
+                sync_due = revs.borrow().here != before.here;
                 system_due = true;
             }
             changed = agents.changed() => if changed.is_err() { return },
@@ -301,6 +334,11 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
             _ = look.tick() => due = true,
         }
     }
+}
+
+/// An interval whose first tick is one period away: tokio's first is at once, which read the page twice on opening.
+fn after_one(period: Duration) -> tokio::time::Interval {
+    tokio::time::interval_at(tokio::time::Instant::now() + period, period)
 }
 
 fn refused(words: impl Into<String>) -> Ran {
