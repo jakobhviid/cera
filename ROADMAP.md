@@ -458,8 +458,8 @@ Built on GNOME and the Mac, off until switched on (6F, 8C, 9A; ARCHITECTURE.md, 
 page). Left:
 - **To confirm with the maintainer** (decided by the orchestrator, 2026-12-28, reversible): which accounts an agent
   sees is chosen per account, a switch each under Allow AI Agents, all off at first; mail, calendar and contacts
-  tools all came together, since all three windows exist; a picture of a window is offered only while every open
-  account is seen.
+  tools all came together, since all three windows exist.
+- The agents' screenshot tool is refused while an account is hidden from agents; it is to work whenever agents are allowed (D-0036, the maintainer, 2027-01-01: "It's the users responsibility if it is enabled. We should not restrict functionality"): drop Needs::EveryAccount from screenshot, with its test.
 - **Act, as two modes (maintainer, 2026-12-30; low priority, planned in when it makes sense):** what an agent may do is
   one choice, **Read Only** (the default, and all there is today) or **Ask Before Each Change**: an agent may then ask
   to send, move, delete, answer or change anything, and each ask is shown in the app for the person to allow or
