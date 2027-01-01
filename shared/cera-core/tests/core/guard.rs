@@ -5426,6 +5426,78 @@ async fn go_to_over_the_mail_window_asks_nothing_to_open_and_one_request_a_move_
     process.quit();
 }
 
+/// Favorites on the Mac's sidebar and Move to Favorite 1 to 9 (`cera_core::favorites`, `remote::goto::move_to_favorite`):
+/// pinning a place by drag, reordering the favorites and the key that moves the rows selected read the store and the
+/// favorites file and ask Proton nothing; a move to a favorite that is a folder is the one request of any move (what
+/// Move to… asks), and a refusal ("Already in Inbox") asks nothing.
+const FAVORITES_DRAGGED_ASK_NOTHING: Budget = Budget { first: 0, again: 0 };
+const A_MOVE_TO_A_FAVORITE: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pinning_and_reordering_favorites_ask_nothing_and_move_to_a_favorite_asks_a_moves_one_request() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Command, Outcome};
+    use cera_wire::places::{PlaceAct, PlaceAnswer, PlaceRequest};
+    use cera_wire::views::{Rows, View};
+    use mail_core_api::services::proton::LabelType;
+    let fake = crate::pickers::threads_with(vec![crate::pickers::label("f-receipts", "Receipts", LabelType::Folder)]).await;
+    crate::pickers::proton_labels(&fake).await;
+    {
+        let (core, account) = fake.sign_in().await;
+        account.threads(10, WAIT).await.expect("the threads");
+        fake.settled_count().await;
+        drop(account);
+        drop(core);
+    }
+    let process = remote::process(&fake).await;
+    let (mail, _events) = remote::app(&process, App::Mail).await;
+    let mut places = mail.open(View::Places).await.expect("open");
+    let rows = remote::until(&mut places, |rows| matches!(rows, Rows::Places(rows) if rows.iter().any(|row| row.name == "Receipts"))).await;
+    let Rows::Places(rows) = rows else { panic!("the places") };
+    let receipts = rows.iter().find(|row| row.name == "Receipts").expect("Receipts").key.clone();
+    let inbox = rows.iter().find(|row| row.key.starts_with("all:inbox")).expect("the inbox").key.clone();
+    let mut list = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let listed = remote::until(&mut list, |rows| remote::messages(rows).len() == 2).await;
+    let second = remote::messages(&listed)[0].key.clone();
+    mail.select(list.view(), vec![second.clone()]).await.expect("said");
+
+    let act = async |key: &str, act: PlaceAct| {
+        let (answer, _) = mail.place(PlaceRequest::Do { key: key.to_owned(), act }).await.expect("answered");
+        assert!(matches!(answer, PlaceAnswer::Done { .. }), "{answer:?}");
+    };
+    let numbered = |rows: &Rows, key: &str| match rows {
+        Rows::Places(rows) => rows.iter().find(|row| row.key == format!("favorite:{key}")).and_then(|row| row.favorite),
+        _ => None,
+    };
+    let before = settled_count(&fake).await;
+    // Receipts dragged into Favorites (the end), then Inbox dragged in above it, then Receipts above Inbox again.
+    act(&receipts, PlaceAct::FavoriteAt { at: 0 }).await;
+    act(&inbox, PlaceAct::FavoriteAt { at: 0 }).await;
+    let rows = remote::until(&mut places, |rows| numbered(rows, &receipts) == Some(2) && numbered(rows, &inbox) == Some(1)).await;
+    assert_eq!((numbered(&rows, &inbox), numbered(&rows, &receipts)), (Some(1), Some(2)), "a drop puts it before the one there");
+    act(&format!("favorite:{receipts}"), PlaceAct::FavoriteAt { at: 0 }).await;
+    let rows = remote::until(&mut places, |rows| numbered(rows, &receipts) == Some(1)).await;
+    assert_eq!((numbered(&rows, &receipts), numbered(&rows, &inbox)), (Some(1), Some(2)), "a favorite dragged within them reorders");
+    act(&format!("favorite:{receipts}"), PlaceAct::FavoriteAt { at: 0 }).await;
+    act(&inbox, PlaceAct::FavoriteAt { at: 1 }).await;
+    assert_eq!(settled_count(&fake).await - before, FAVORITES_DRAGGED_ASK_NOTHING.first, "pinning and reordering ask Proton nothing");
+
+    let run = async |name: &str| mail.command(Command { name: name.into(), rows: vec![second.clone()], view: Some(list.view()), ..Command::default() }).await.expect("answered").1;
+    // Favorite 2 is the Inbox, where the row is: refused with the drop's reason, and nothing asked.
+    let refused = run("move-to-favorite-2").await;
+    assert!(matches!(&refused, Outcome::Refused { words } if words == "Already in Inbox"), "{refused:?}");
+    let none = run("move-to-favorite-5").await;
+    assert!(matches!(&none, Outcome::Refused { words } if words == "There is no such Favorite."), "{none:?}");
+    assert_eq!(settled_count(&fake).await - before, 0, "a refusal asks nothing");
+    // Favorite 1 is Receipts: the one request of any move.
+    let moved = run("move-to-favorite-1").await;
+    assert!(matches!(moved, Outcome::Done { .. }), "{moved:?}");
+    remote::until(&mut list, |rows| remote::messages(rows).len() == 1).await;
+    fake.waits_for_count("the move", 1, |request| request.url.path().ends_with("/mail/v4/messages/label")).await;
+    within("a move to a favorite", &A_MOVE_TO_A_FAVORITE, settled_count(&fake).await - before, 0);
+    process.quit();
+}
+
 /// A hover action is the key's act on one row (`cera_core::hover`): one archive from a row's button is the one request
 /// the key makes (`PUT mail/v4/conversations/label`), however the buttons were chosen and shown, and one snooze the one
 /// request of `snooze`. Choosing and showing the buttons asks nothing: it reads the row and the place in hand.

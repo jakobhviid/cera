@@ -91,6 +91,15 @@ pub const SERVED: &[&str] = &[
     "go-to-favorite-7",
     "go-to-favorite-8",
     "go-to-favorite-9",
+    "move-to-favorite-1",
+    "move-to-favorite-2",
+    "move-to-favorite-3",
+    "move-to-favorite-4",
+    "move-to-favorite-5",
+    "move-to-favorite-6",
+    "move-to-favorite-7",
+    "move-to-favorite-8",
+    "move-to-favorite-9",
     "show-unread",
     "show-starred",
     "show-attachments",
@@ -153,6 +162,15 @@ const ON_SELECTION: &[&str] = &[
     "go-to-favorite-7",
     "go-to-favorite-8",
     "go-to-favorite-9",
+    "move-to-favorite-1",
+    "move-to-favorite-2",
+    "move-to-favorite-3",
+    "move-to-favorite-4",
+    "move-to-favorite-5",
+    "move-to-favorite-6",
+    "move-to-favorite-7",
+    "move-to-favorite-8",
+    "move-to-favorite-9",
     "show-unread",
     "show-starred",
     "show-attachments",
@@ -411,6 +429,8 @@ fn mail_menus() -> Vec<MenuRow> {
             items.extend(group.iter().map(|name| command(Table::Mail, name)));
             items
         })
+        .chain(std::iter::once(separator()))
+        .chain((1..=crate::favorites::KEYED).map(|number| command(Table::Mail, &crate::favorites::move_command(number))))
         .collect();
     vec![
         app_menu(),

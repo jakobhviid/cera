@@ -9,6 +9,7 @@ import AppKit
 import CeraClientBridge
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
@@ -254,32 +255,134 @@ final class PlaceActions {
 
 // MARK: Drawing
 
-/// A row's context menu, as the core's sections say it.
-struct PlaceMenu: View {
+/// A row's context menu, as the core's sections say it, drawn as an `NSMenu`: SwiftUI's context menus draw no coloured
+/// images, and the Colour submenu shows each of Proton's colours as a swatch beside its name. The entries, their order,
+/// their words, the tick and the note are the core's; this only draws them and sends the choice back.
+@MainActor
+enum PlaceNSMenu {
+    /// The menu of the row `key` as the core last said it; none where it has none yet.
+    static func make(key: String, actions: PlaceActions) -> NSMenu? {
+        guard let sections = actions.menus[key], !sections.isEmpty else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (index, section) in sections.enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
+            for item in section {
+                if case .colours(let colours) = item.then {
+                    let parent = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+                    parent.isEnabled = item.enabled
+                    let sub = NSMenu(title: item.title)
+                    sub.autoenablesItems = false
+                    if let note = colours.note {
+                        let line = NSMenuItem(title: note, action: nil, keyEquivalent: "")
+                        line.isEnabled = false
+                        sub.addItem(line)
+                        sub.addItem(.separator())
+                    }
+                    for swatch in colours.swatches {
+                        let entry = ActionItem(title: swatch.name) { actions.perform(.colour(hex: swatch.hex), on: key) }
+                        // The colour now is ticked, as a menu ticks a choice.
+                        entry.state = swatch.current ? .on : .off
+                        entry.image = Self.swatch(swatch.hex)
+                        sub.addItem(entry)
+                    }
+                    parent.submenu = sub
+                    menu.addItem(parent)
+                } else {
+                    let entry = ActionItem(title: item.title) { actions.choose(item, on: key) }
+                    entry.isEnabled = item.enabled
+                    menu.addItem(entry)
+                }
+            }
+        }
+        return menu
+    }
+
+    /// A round swatch of the colour `hex`, drawn in its own colour (never a template image).
+    private static func swatch(_ hex: String) -> NSImage? {
+        guard let value = Color(hex: hex) else { return nil }
+        let colour = NSColor(value)
+        let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            colour.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            NSColor.black.withAlphaComponent(0.25).setStroke()
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1.5, dy: 1.5))
+            ring.lineWidth = 0.5
+            ring.stroke()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+}
+
+/// A menu item that runs a closure: its own target, kept alive by the menu that holds it.
+private final class ActionItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not from a nib") }
+
+    @objc private func fire() { handler() }
+}
+
+/// Lays over a sidebar row and takes only the secondary click (or Control-click) for the row's `NSMenu`, leaving every
+/// other mouse event to the row underneath (selection, drag).
+struct PlaceMenuCatcher: NSViewRepresentable {
     let key: String
     let actions: PlaceActions
 
-    var body: some View {
-        if let sections = actions.menus[key] {
-            ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
-                if index > 0 { Divider() }
-                ForEach(Array(section.enumerated()), id: \.offset) { _, item in
-                    if case .colours(let menu) = item.then {
-                        Menu(item.title) {
-                            if let note = menu.note { Text(note) }
-                            ForEach(menu.swatches, id: \.hex) { swatch in
-                                // The colour now is ticked, as a menu ticks a choice.
-                                Toggle(swatch.name, isOn: Binding(
-                                    get: { swatch.current },
-                                    set: { _ in actions.perform(.colour(hex: swatch.hex), on: key) }))
-                            }
-                        }
-                        .disabled(!item.enabled)
-                    } else {
-                        Button(item.title) { actions.choose(item, on: key) }.disabled(!item.enabled)
-                    }
-                }
-            }
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+
+    func updateNSView(_ view: Catcher, context: Context) {
+        view.build = { PlaceNSMenu.make(key: key, actions: actions) }
+    }
+
+    final class Catcher: NSView {
+        var build: (() -> NSMenu?)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent else { return nil }
+            let secondary = event.type == .rightMouseDown
+                || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            return secondary ? super.hitTest(point) : nil
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? { build?() }
+
+        /// VoiceOver's Show Menu.
+        override func accessibilityPerformShowMenu() -> Bool {
+            guard let menu = build?() else { return false }
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height), in: self)
+            return true
+        }
+    }
+}
+
+/// What a sidebar place carries when it is dragged: its key, in a type of Cera's own that stays in the app.
+enum PlaceDrag {
+    static let type = UTType(exportedAs: "dev.hviid.cera.place")
+
+    static func provider(_ key: String) -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .ownProcess) { done in
+            done(Data(key.utf8), nil)
+            return nil
+        }
+        return provider
+    }
+
+    /// The key the first provider that carries one holds, handed to `then` on the main actor.
+    static func first(_ providers: [NSItemProvider], then: @escaping @MainActor @Sendable (String) -> Void) {
+        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(type.identifier) }) else { return }
+        _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+            guard let data, let key = String(data: data, encoding: .utf8) else { return }
+            Task { @MainActor in then(key) }
         }
     }
 }

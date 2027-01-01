@@ -47,7 +47,7 @@ struct Row {
     held: Vec<Held>,
 }
 
-fn kind_of(name: &str) -> Option<Kind> {
+pub(super) fn kind_of(name: &str) -> Option<Kind> {
     Some(match name {
         "inbox" => Kind::Inbox,
         "drafts" => Kind::Drafts,
@@ -386,6 +386,19 @@ async fn run(inner: &Arc<Inner>, key: &str, act: PlaceAct) -> (PlaceAnswer, Wait
             }
             return (done(), Vec::new());
         }
+        PlaceAct::FavoriteAt { at } => {
+            let served = Arc::clone(&inner.accounts.borrow());
+            let present: Vec<String> = super::views::places_now(&served).await.into_iter().map(|row| row.key).filter(|key| crate::favorites::can_pin(key)).collect();
+            let mut next = (**inner.favorites.borrow()).clone();
+            let listed = next.listed(&present);
+            if !crate::favorites::can_pin(crate::favorites::place_of(key)) {
+                return (refused("Only a place, a folder or a label can be a Favorite."), Vec::new());
+            }
+            if next.place_at(key, at as usize, &listed) {
+                keep_favorites(inner, next);
+            }
+            return (done(), Vec::new());
+        }
         _ => {}
     }
     let Some(row) = Row::read(inner, key).await else { return (refused(GONE), Vec::new()) };
@@ -442,7 +455,7 @@ async fn run(inner: &Arc<Inner>, key: &str, act: PlaceAct) -> (PlaceAnswer, Wait
                 Err(error) => (refused(format!("Could not move the folder: {error}")), Vec::new()),
             }
         }
-        PlaceAct::Undo | PlaceAct::FolderColoursOff { .. } | PlaceAct::Favorite | PlaceAct::Unfavorite => (done(), Vec::new()),
+        PlaceAct::Undo | PlaceAct::FolderColoursOff { .. } | PlaceAct::Favorite | PlaceAct::Unfavorite | PlaceAct::FavoriteAt { .. } => (done(), Vec::new()),
     }
 }
 

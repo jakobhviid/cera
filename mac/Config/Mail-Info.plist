@@ -40,6 +40,17 @@
 				<string>public.data</string>
 			</array>
 		</dict>
+		<!-- A sidebar place dragged up into Favorites or within them (its key, visible to this app only). -->
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>dev.hviid.cera.place</string>
+			<key>UTTypeDescription</key>
+			<string>Cera place</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
 	</array>
 	<!-- What the frame reads at run time (mac/Shared/Frame/Tree.swift): which of the four this is, the identities'
 	     stem, the App Group, the core's Keychain group, the team the peers are held to, and the version. -->

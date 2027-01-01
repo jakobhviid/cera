@@ -207,7 +207,8 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             ToCore::Select { view, rows } => {
                 let Some(state) = open.lists().state(view) else { continue };
                 let can_undo = inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner).has();
-                let selection = super::mailbox::selection(&state, &rows, can_undo);
+                let favorites = super::goto::favorites_listed(&inner).await;
+                let selection = super::mailbox::selection(&state, &rows, can_undo, favorites);
                 open.lists().selections.insert(view, rows);
                 if let Ok(frame) = Frame::of(&FromCore::Selected { view, selection }) {
                     let _ = out.send(frame).await;
@@ -246,8 +247,13 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 }
                 // Selected rows leaving the list by this act: the row after them is selected first, as GNOME's list
                 // does before the move is made.
+                let follows = super::mailbox::MOVES.contains(&command.name.as_str())
+                    || match crate::favorites::move_number_of(&command.name) {
+                        Some(number) if !command.rows.is_empty() => super::goto::favorite_takes_rows_out(&inner, number).await,
+                        _ => false,
+                    };
                 let follow = match command.view {
-                    Some(view) if super::mailbox::MOVES.contains(&command.name.as_str()) => open.lists().follow(&inner, view, &command.rows),
+                    Some(view) if follows => open.lists().follow(&inner, view, &command.rows),
                     _ => None,
                 };
                 if let Some(frame) = follow {

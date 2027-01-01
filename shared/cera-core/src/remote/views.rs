@@ -438,13 +438,16 @@ pub(super) fn sidebar_rows(rows: Vec<PlaceRow>, favorites: &crate::favorites::Fa
     let listed = favorites.listed(&present);
     let several = rows.iter().filter(|row| row.kind == "account").count() > 1;
     let mut out = Vec::new();
-    if !listed.is_empty() {
-        out.push(PlaceRow {
-            key: crate::favorites::SECTION.to_owned(),
-            kind: crate::favorites::SECTION.to_owned(),
-            name: crate::place_menus::spelled(Platform::Mac, crate::favorites::TITLE),
-            ..PlaceRow::default()
-        });
+    // The heading is always there, so a place can be dragged onto it to pin the first one; its tooltip says so while
+    // none is pinned.
+    out.push(PlaceRow {
+        key: crate::favorites::SECTION.to_owned(),
+        kind: crate::favorites::SECTION.to_owned(),
+        name: crate::place_menus::spelled(Platform::Mac, crate::favorites::TITLE),
+        tip: listed.is_empty().then(|| crate::favorites::EMPTY_TIP.to_owned()),
+        ..PlaceRow::default()
+    });
+    {
         for (at, key) in listed.iter().enumerate() {
             let Some(row) = rows.iter().find(|row| row.key == *key) else { continue };
             // Which account's, where the name alone would not say: a folder "Receipts" of one of several accounts, or

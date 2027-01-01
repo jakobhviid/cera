@@ -4,6 +4,7 @@
 #if CERA_MAIL
 import CeraClientBridge
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MailWindow: View {
     let model: ClientModel
@@ -103,10 +104,26 @@ private struct Sidebar: View {
         List(selection: Binding<String?>(get: { mail.searching.map(\.highlight) ?? mail.place }, set: { open($0) })) {
             // Favorites, a section of its own that shows open; the places and the accounts' folders under them.
             if let heading = mail.places.first(where: { $0.kind == favorites }) {
-                Section(heading.name) {
-                    ForEach(mail.places.filter { $0.parent == favorites }, id: \.key) { row in
-                        PlaceLine(place: row, problem: nil, actions: actions).tag(row.key)
+                let pinned = mail.places.filter { $0.parent == favorites }
+                Section {
+                    ForEach(Array(pinned.enumerated()), id: \.element.key) { at, row in
+                        PlaceLine(place: row, problem: nil, actions: actions)
+                            .tag(row.key)
+                            // A place dragged onto the upper half pins above it, onto the lower half below it; a
+                            // favorite dragged the same way is reordered: the core's one rule (`Favorites::place_at`),
+                            // local, asking Proton nothing.
+                            .modifier(FavoriteDrop(index: at) { key, index in
+                                actions.perform(.favoriteAt(at: UInt32(index)), on: key)
+                            })
                     }
+                } header: {
+                    Text(heading.name)
+                        .help(heading.tip ?? "")
+                        // The heading is a place to drop on too: the first where none is pinned yet.
+                        .onDrop(of: [PlaceDrag.type], isTargeted: nil) { providers in
+                            pin(providers, at: 0)
+                            return true
+                        }
                 }
             }
             OutlineGroup(PlaceNode.tree(mail.places.filter(listed)), children: \.children) { node in
@@ -132,6 +149,12 @@ private struct Sidebar: View {
         }
         .sheet(item: $actions.naming) { sheet in NameSheetView(sheet: sheet, actions: actions) }
         .sheet(item: $actions.picking) { sheet in ParentSheetView(sheet: sheet, actions: actions) }
+    }
+
+    /// A place dragged into Favorites at the line `index`: the core pins it there, or refuses with its words.
+    private func pin(_ providers: [NSItemProvider], at index: Int) {
+        let actions = actions
+        PlaceDrag.first(providers) { key in actions.perform(.favoriteAt(at: UInt32(index)), on: key) }
     }
 
     /// The row chosen: its list, or the one a favorite opens; the Favorites heading is no place. While results show, a
@@ -185,6 +208,8 @@ private struct PlaceLine: View {
     let place: PlaceRow
     let problem: NoticeRow?
     let actions: PlaceActions
+    /// A place may be dragged up into Favorites, and a favorite within them.
+    var draggable = true
 
     var body: some View {
         Label {
@@ -197,7 +222,9 @@ private struct PlaceLine: View {
         }
         .badge(place.count > 0 ? Text("\(place.count)") : nil)
         .accessibilityElement(children: .combine)
-        .contextMenu { PlaceMenu(key: place.key, actions: actions) }
+        // The menu is an `NSMenu` (its Colour submenu shows swatches), the entries the core's.
+        .overlay { PlaceMenuCatcher(key: place.key, actions: actions) }
+        .modifier(PlaceDragSource(key: place.key, on: draggable))
         // The menu is the core's, asked as the row shows and again when the row or an act changes what it can do.
         .task(id: "\(place.key)|\(place.count)|\(place.colour ?? "")|\(place.favorite ?? 0)|\(actions.generation)") {
             await actions.load(place.key)
@@ -226,6 +253,57 @@ private struct PlaceLine: View {
     }
 
     private var colour: Color? { place.colour.flatMap(Color.init(hex:)) }
+}
+
+/// A favorite's row as a drop target: the line shows above or below it, and the drop says at which position of the
+/// favorites the place goes.
+private struct FavoriteDrop: ViewModifier {
+    let index: Int
+    let then: @MainActor (String, Int) -> Void
+    @State private var edge: Edge?
+    @State private var height: CGFloat = 32
+
+    func body(content: Content) -> some View {
+        content
+            .background(GeometryReader { proxy in Color.clear.onAppear { height = proxy.size.height } })
+            .overlay(alignment: edge == .top ? .top : .bottom) {
+                if edge != nil { Rectangle().fill(Color.accentColor).frame(height: 2) }
+            }
+            .onDrop(of: [PlaceDrag.type], delegate: Delegate(index: index, height: height, edge: $edge, then: then))
+    }
+
+    private struct Delegate: DropDelegate {
+        let index: Int
+        let height: CGFloat
+        @Binding var edge: Edge?
+        let then: @MainActor (String, Int) -> Void
+
+        func dropUpdated(info: DropInfo) -> DropProposal? {
+            edge = info.location.y < height / 2 ? .top : .bottom
+            return DropProposal(operation: .move)
+        }
+
+        func dropExited(info: DropInfo) { edge = nil }
+
+        func performDrop(info: DropInfo) -> Bool {
+            let at = info.location.y < height / 2 ? index : index + 1
+            edge = nil
+            let then = then
+            PlaceDrag.first(info.itemProviders(for: [PlaceDrag.type])) { key in then(key, at) }
+            return true
+        }
+    }
+}
+
+/// Makes a place draggable: up into Favorites, or within them.
+private struct PlaceDragSource: ViewModifier {
+    let key: String
+    let on: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if on { content.onDrag { PlaceDrag.provider(key) } } else { content }
+    }
 }
 
 /// An account Proton signed out, its words and the key that signs it in again.

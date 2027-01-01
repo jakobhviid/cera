@@ -419,7 +419,18 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Favorites:** any place, folder or label pinned to the top; the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in
   the Mail window). A view kept on this computer, never state. Which places, their order and the nine keys are the
   core's (`cera_core::favorites`, the commands `go-to-favorite-1` to `-9`), so GNOME draws the same later; the Mac
-  draws them (MA). Flatpak impact: the file is in Cera's own data folder; none otherwise.
+  draws them (MA). **Move to Favorite 1 to 9** (`move-to-favorite-1` to `-9`, ⌃⌘1 to ⌃⌘9 on the Mac, in the Message menu
+  and in Go To as command rows; GNOME's key waits for its Favorites) sends the rows selected where a drop of them on
+  that Favorite's row would go, by the drop's own rules (`cera_core::drag::answer`, so a key and a drag cannot differ):
+  a folder or Inbox, Archive, Spam or Trash moves them, each account's rows to its own place; a label adds the label
+  and keeps the others; Starred stars them; Drafts, Sent, Scheduled, Outbox, All Mail and Snoozed refuse, as does a
+  place the rows are in already ("Already in Inbox") and, for one account's own Favorite, a selection with another
+  account's rows, whole. It asks Proton what the same move or label asks, and nothing when refused. Its rows are
+  dimmed until as many Favorites are listed as the number. Pinning and reordering are local (no request). **A place
+  is pinned by dragging it up into Favorites**, at the line where it is dropped (a drop on the heading pins it first),
+  and **a favorite is reordered by dragging it within them**; one already pinned is moved, a favorite dragged out does
+  nothing. The Favorites heading is always drawn (its tooltip, while none is pinned, says to drag a place to it).
+  Flatpak impact: the file is in Cera's own data folder; none otherwise.
 - **Per account**, a section headed by its label, collapsible and remembered: **Folders** (nested; each folder's
   icon in its colour when Proton's Use Folder Colours is on, a subfolder in its top folder's colour with Inherit
   Colour from Parent Folder, as the web app draws them; 2026-12-28) and **Labels** (a dot in the label's colour). The heading is a section's
@@ -467,7 +478,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; on Starred it
   is starred; on Archive, Spam or Trash it goes there; on Snoozed or another account's place it is refused, with the
   reason shown while dragging. Folders nest and reorder by drag (at Proton; not built: until then a folder nests with
-  Move to Folder… and Folder Location in Preferences), Favorites reorder by drag (here). A
+  Move to Folder… and Folder Location in Preferences), Favorites reorder by drag (here; built on the Mac, MB2). A
   closed folder opens after a second's hover (the system's delay on the Mac).
   **Built on GNOME (2026-12-28),** the meaning of every drop the core's (`cera_core::drag`), the window only drawing
   it. A row, or the selection when the row is in it, drags with a card: its subject, a count badge past one, and under
@@ -511,12 +522,13 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **On the Mac:** the system sidebar; an account with a problem shows a symbol of its notice beside its name (the
   short words as its help, the line in a popover; a signed-out account is a row with a key and Sign In…). Favorites
   are a section above the places, open (a place's row stays where it is); Add to Favorites and Remove from Favorites
-  are in a row's menu, ⌘1 to ⌘9 in the Mailbox menu. Every row has the context menu the core words (Mark All as Read,
+  are in a row's menu, ⌘1 to ⌘9 in the Mailbox menu and Move to Favorite 1 to 9 on ⌃⌘1 to ⌃⌘9 in the Message menu. Every row has the context menu the core words (Mark All as Read,
   New Subfolder…, Rename…, Move to Folder…, Color, Delete…, Empty…), a name asked in a sheet that checks it as it is
   typed, the parent in a picker, Delete… and Empty… asking first. The sidebar's foot carries the passing lines:
   Mail's ("Sending 1 Message… Undo", "Offline"), what the last row act did ("4 messages marked as read", "Folder
-  colors turned on for Work", each with Undo, which ⌘Z also does) and, last, the Next event row. The colours of the
-  Color submenu are listed by name: SwiftUI's menus draw no coloured image (MA, 2026-12-31).
+  colors turned on for Work", each with Undo, which ⌘Z also does) and, last, the Next event row. The Color submenu
+  shows each of Proton's colours as a swatch beside its name, the one now ticked: a row's menu is an `NSMenu` (SwiftUI's
+  context menus draw no coloured image; MB2).
 
 ### The list
 

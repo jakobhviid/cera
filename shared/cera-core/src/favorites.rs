@@ -25,6 +25,9 @@ pub const KEYED: usize = 9;
 pub const SECTION: &str = "favorites";
 pub const TITLE: &str = "Favourites";
 
+/// What the heading says while no place is pinned (its tooltip).
+pub const EMPTY_TIP: &str = "Drag a place here to pin it";
+
 /// The key a favorite's row has in the sidebar: its place's, under this prefix.
 pub const ROW: &str = "favorite:";
 
@@ -100,6 +103,24 @@ impl Favorites {
         true
     }
 
+    /// A place dragged into the favorites, or a favorite dragged within them: pins `key` if it is not pinned and puts it
+    /// before the favorite at position `at` of `listed`, or last when `at` is past them. False where it cannot be pinned
+    /// or changes nothing (dropped on its own place).
+    pub fn place_at(&mut self, key: &str, at: usize, listed: &[String]) -> bool {
+        let key = place_of(key);
+        if !can_pin(key) {
+            return false;
+        }
+        let before = self.places.clone();
+        self.pin(key);
+        // Its own place, or the end where it is last already: nothing moves.
+        let target = listed.get(at).map(String::as_str);
+        if target != Some(key) && !(target.is_none() && listed.last().map(String::as_str) == Some(key)) {
+            self.move_to(key, at, listed);
+        }
+        self.places != before
+    }
+
     /// The favorites that are listed now, in their order: `present` is every row key the sidebar has.
     pub fn listed(&self, present: &[String]) -> Vec<String> {
         self.places.iter().filter(|place| present.contains(place)).cloned().collect()
@@ -119,6 +140,18 @@ pub fn command(number: usize) -> String {
 /// Which favorite a command names, if it is one of the nine.
 pub fn number_of(command: &str) -> Option<usize> {
     command.strip_prefix("go-to-favorite-")?.parse().ok().filter(|number| (1..=KEYED).contains(number))
+}
+
+/// The command that moves the rows selected to a favorite: `move-to-favorite-1` to `move-to-favorite-9` (⌃⌘1 to ⌃⌘9 on
+/// the Mac). What it does is decided where it is run (`remote::goto::move_to_favorite`): the drop's rules
+/// (`crate::drag::answer`) for the favorite's place, so a key and a drag can never differ.
+pub fn move_command(number: usize) -> String {
+    format!("move-to-favorite-{number}")
+}
+
+/// Which favorite a Move to Favorite command names, if it is one of the nine.
+pub fn move_number_of(command: &str) -> Option<usize> {
+    command.strip_prefix("move-to-favorite-")?.parse().ok().filter(|number| (1..=KEYED).contains(number))
 }
 
 #[cfg(test)]
@@ -162,6 +195,31 @@ mod tests {
         assert!(favorites.is_pinned("place:u1:7"), "it comes back with its place");
     }
 
+    /// Dragging a place into the favorites pins it before the one it is dropped on, a favorite dragged within them
+    /// reorders, and dropping a favorite on itself changes nothing (docs/design/drag-and-drop.md, section 1).
+    #[test]
+    fn a_place_dragged_in_pins_at_the_line_and_a_favorite_dragged_reorders() {
+        let mut favorites = Favorites::default();
+        assert!(favorites.pin("all:inbox") && favorites.pin("place:u1:7"));
+        let listed = keys(&["all:inbox", "place:u1:7"]);
+        assert!(favorites.place_at("all:sent", 1, &listed), "pinned between the two");
+        let listed = keys(&["all:inbox", "all:sent", "place:u1:7"]);
+        assert_eq!(favorites.listed(&listed), listed);
+        assert!(!favorites.place_at("all:sent", 1, &listed), "on its own place");
+        assert!(!favorites.place_at("all:sent", 2, &listed), "just after itself is where it is");
+        let mut favorites = Favorites::default();
+        favorites.pin("all:inbox");
+        favorites.pin("all:sent");
+        favorites.pin("place:u1:7");
+        let listed = keys(&["all:inbox", "all:sent", "place:u1:7"]);
+        assert!(favorites.place_at("favorite:place:u1:7", 0, &listed), "a favorite dragged to the top");
+        assert_eq!(favorites.listed(&listed), ["place:u1:7", "all:inbox", "all:sent"]);
+        assert!(favorites.place_at("all:inbox", 3, &listed), "past the last: after it");
+        assert_eq!(favorites.listed(&listed), ["place:u1:7", "all:sent", "all:inbox"]);
+        assert!(!favorites.place_at("account:u1", 0, &listed), "a section is no place");
+        assert!(!favorites.place_at("all:inbox", 3, &listed), "last already");
+    }
+
     #[test]
     fn a_favorite_moves_before_another_or_last() {
         let mut favorites = Favorites::default();
@@ -197,6 +255,10 @@ mod tests {
         assert_eq!(number_of("go-to-favorite-9"), Some(9));
         assert_eq!(number_of("go-to-favorite-10"), None);
         assert_eq!(number_of("go-to-favorite-0"), None);
+        assert_eq!(move_command(4), "move-to-favorite-4");
+        assert_eq!(move_number_of("move-to-favorite-9"), Some(9));
+        assert_eq!(move_number_of("move-to-favorite-10"), None);
+        assert_eq!(move_number_of("go-to-favorite-1"), None);
         assert_eq!(number_of("archive"), None);
     }
 }

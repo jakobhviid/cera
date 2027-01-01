@@ -713,6 +713,7 @@ pub enum PlaceAct {
     Move { parent: Option<u64> },
     Favorite,
     Unfavorite,
+    FavoriteAt { at: u32 },
     FolderColoursOff { account: String },
     Undo,
 }

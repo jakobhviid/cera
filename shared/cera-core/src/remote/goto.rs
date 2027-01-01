@@ -202,6 +202,49 @@ pub(super) struct MailHere {
     snooze: Option<Arc<Snoozing>>,
 }
 
+/// The rows `keys` of the Mail list as the verbs take them, read from the stores of the open accounts (no request but the
+/// labels' counts, which are a read of the store too): see `GoTo::picking`.
+pub(super) async fn picking_of(inner: &Inner, keys: &[String], view: Option<u64>, count: bool) -> Result<Picking, String> {
+    use crate::triage::Group;
+    if keys.is_empty() {
+        return Err("Nothing is selected.".to_owned());
+    }
+    let served: Vec<Served> = inner.accounts.borrow().iter().cloned().collect();
+    let open: Vec<(&Served, Arc<crate::core::OpenAccount>)> = served.iter().filter_map(|served| Some((served, Arc::clone(served.open.as_ref()?)))).collect();
+    let mut places = Vec::new();
+    for (_, account) in &open {
+        places.push(account.places().await.map_err(|error| error.to_string())?);
+    }
+    let names: Vec<String> = open.iter().map(|(served, _)| served.label.clone()).collect();
+    let users: Vec<String> = open.iter().map(|(served, _)| served.account.user_id.clone()).collect();
+    let mut by: std::collections::BTreeMap<(usize, bool, u64), Vec<u64>> = std::collections::BTreeMap::new();
+    for key in keys {
+        let Some((user, place, conversation, id)) = super::mailbox::read_key(key) else { return Err("Cera does not know that row.".to_owned()) };
+        let Some(at) = open.iter().position(|(served, _)| served.account.user_id == user) else {
+            let label = served.iter().find(|served| served.account.user_id == user).map(|served| served.label.clone());
+            return Err(label.map_or_else(|| "Cera has no such account.".to_owned(), |label| crate::tray::sign_in_words(&label)));
+        };
+        by.entry((at, conversation, place)).or_default().push(id);
+    }
+    let groups: Vec<Group> =
+        by.iter().map(|(&(at, threads, place), ids)| Group { account: Arc::clone(&open[at].1), place, threads, ids: ids.clone() }).collect();
+    let touched: Vec<Touched> = by.keys().map(|&(account, threads, shown_in)| Touched { account, shown_in, threads }).collect();
+    let threads = by.keys().all(|&(_, threads, _)| threads);
+    let labels = if count {
+        let reads = touched.iter().map(|touched| touched.account).zip(groups.iter().cloned()).collect();
+        match crate::triage::label_counts(reads).await {
+            Ok(counts) => Some(counts),
+            Err(problem) => {
+                tracing::warn!(%problem, "the labels of the rows could not be read");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    Ok(Picking { view, keys: keys.to_vec(), groups, touched, threads, places, names, labels, named: None, users })
+}
+
 /// Rows of the Mail list a verb is for: the selection, or a hover button's row (DESIGN.md, "Move to… and Label As…").
 pub(super) struct Picking {
     /// The list they are in, where they are a list's.
@@ -214,6 +257,8 @@ pub(super) struct Picking {
     /// Every open account's places and label, in the accounts' order.
     places: Vec<Places>,
     names: Vec<String>,
+    /// Each open account's user ID, in the same order.
+    users: Vec<String>,
     /// How many rows have each label, per account (`triage::label_counts`), where read.
     labels: Option<Vec<crate::triage::AccountCounts>>,
     /// The one row's subject, where the rows are not the list's selection: the list names what Enter acts on.
@@ -1055,43 +1100,9 @@ impl Session {
     /// open account's places read from the store, and their labels counted where `count` (a read of the store per
     /// group, no request). `view`, the list they are in.
     async fn picking(&self, keys: &[String], view: Option<u64>, count: bool) -> Result<Picking, String> {
-        use crate::triage::Group;
-        if keys.is_empty() {
-            return Err("Nothing is selected.".to_owned());
-        }
-        let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
-        let open: Vec<(&Served, Arc<crate::core::OpenAccount>)> = served.iter().filter_map(|served| Some((served, Arc::clone(served.open.as_ref()?)))).collect();
-        let mut places = Vec::new();
-        for (_, account) in &open {
-            places.push(account.places().await.map_err(|error| error.to_string())?);
-        }
-        let names: Vec<String> = open.iter().map(|(served, _)| served.label.clone()).collect();
-        let mut by: std::collections::BTreeMap<(usize, bool, u64), Vec<u64>> = std::collections::BTreeMap::new();
-        for key in keys {
-            let Some((user, place, conversation, id)) = super::mailbox::read_key(key) else { return Err("Cera does not know that row.".to_owned()) };
-            let Some(at) = open.iter().position(|(served, _)| served.account.user_id == user) else {
-                let label = served.iter().find(|served| served.account.user_id == user).map(|served| served.label.clone());
-                return Err(label.map_or_else(|| "Cera has no such account.".to_owned(), |label| crate::tray::sign_in_words(&label)));
-            };
-            by.entry((at, conversation, place)).or_default().push(id);
-        }
-        let groups: Vec<Group> =
-            by.iter().map(|(&(at, threads, place), ids)| Group { account: Arc::clone(&open[at].1), place, threads, ids: ids.clone() }).collect();
-        let touched: Vec<Touched> = by.keys().map(|&(account, threads, shown_in)| Touched { account, shown_in, threads }).collect();
-        let threads = by.keys().all(|&(_, threads, _)| threads);
-        let labels = if count {
-            let reads = touched.iter().map(|touched| touched.account).zip(groups.iter().cloned()).collect();
-            match crate::triage::label_counts(reads).await {
-                Ok(counts) => Some(counts),
-                Err(problem) => {
-                    tracing::warn!(%problem, "the labels of the rows could not be read");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        Ok(Picking { view, keys: keys.to_vec(), groups, touched, threads, places, names, labels, named: self.named(keys, view) })
+        let mut picking = picking_of(&self.inner, keys, view, count).await?;
+        picking.named = self.named(keys, view);
+        Ok(picking)
     }
 
     /// The subject of the one row `keys` names where it is not the selection of `view` (a hover button's, a message's
@@ -1191,6 +1202,18 @@ impl Session {
                     let picking = mail.picking.clone()?;
                     Some(self.on_rows(name, &picking.keys, mail.view).await)
                 }
+                name if crate::favorites::move_number_of(name).is_some() => {
+                    let picking = mail.picking.clone()?;
+                    let number = crate::favorites::move_number_of(name)?;
+                    self.follow_favorite(&picking, number).await;
+                    let (answer, pending) = move_to_favorite(&self.inner, &picking, number).await;
+                    self.pending.extend(pending);
+                    self.levels.clear();
+                    Some(match answer {
+                        Ok(words) => said(words),
+                        Err(words) => GoToAnswer::Refused { words },
+                    })
+                }
                 name if crate::favorites::number_of(name).is_some() => {
                     self.levels.clear();
                     let command = cera_wire::messages::Command { name: name.to_owned(), ..cera_wire::messages::Command::default() };
@@ -1284,6 +1307,13 @@ impl Session {
         }
     }
 
+    /// The row after `picking`'s rows selected first, where a move to the favorite `number` takes them out of the list.
+    async fn follow_favorite(&self, picking: &Picking, number: usize) {
+        if favorite_takes_rows_out(&self.inner, number).await {
+            self.follow(picking.view, &picking.keys).await;
+        }
+    }
+
     /// Tells the app the row to go to in `view` once `keys` leave it, where one of them is selected there.
     async fn follow(&self, view: Option<u64>, keys: &[String]) {
         let Some(view) = view else { return };
@@ -1355,6 +1385,161 @@ fn date_level() -> Level {
         header: None,
     };
     Level::new(List::new(words, Vec::new()), About::Dates).reading(Reads::Dates)
+}
+
+
+// ---- Move to Favorite 1 to 9 ----
+
+/// The place the favorite `number` names, as a drop target over `picking`'s accounts: its kind, its name as the sidebar
+/// has it, and each account's place it lists; none where the key names nothing now.
+fn favorite_onto(key: &str, picking: &Picking) -> Option<crate::drag::Onto> {
+    use crate::places::{Place, merged};
+    fn find(list: &[Place], id: u64) -> Option<&Place> {
+        list.iter().find_map(|place| if place.id == id { Some(place) } else { find(&place.children, id) })
+    }
+    let mut parts = key.splitn(3, ':');
+    match (parts.next()?, parts.next(), parts.next()) {
+        ("place", Some(user), Some(id)) => {
+            let id: u64 = id.parse().ok()?;
+            let at = picking.users.iter().position(|known| known == user)?;
+            let places = picking.places.get(at)?;
+            let place = find(&places.folders, id).or_else(|| find(&places.labels, id))?;
+            Some(crate::drag::Onto { kind: place.kind, name: place.name.clone(), each: vec![(at, id)], merged: false })
+        }
+        ("all", Some(kind), user) => {
+            let kind = super::places::kind_of(kind)?;
+            let all: Vec<&Places> = picking.places.iter().collect();
+            let found = merged(&all).into_iter().find(|found| found.kind == kind)?;
+            let each: Vec<(usize, u64)> = found
+                .each
+                .iter()
+                .filter(|each| user.is_none_or(|user| picking.users.get(each.account).is_some_and(|known| known == user)))
+                .map(|each| (each.account, each.id))
+                .collect();
+            (!each.is_empty()).then(|| crate::drag::Onto {
+                kind,
+                name: kind.title().map_or(found.name.clone(), str::to_owned),
+                each,
+                merged: user.is_none(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// How many favorites the sidebar lists now, read from the stores (no request).
+pub(super) async fn favorites_listed(inner: &Inner) -> usize {
+    let served = Arc::clone(&inner.accounts.borrow());
+    let present: Vec<String> = super::views::places_now(&served).await.into_iter().map(|row| row.key).filter(|key| crate::favorites::can_pin(key)).collect();
+    inner.favorites.borrow().listed(&present).len()
+}
+
+/// The favorite `number`'s place key among the favorites the sidebar lists now, read from the stores (no request).
+pub(super) async fn favorite_key(inner: &Inner, number: usize) -> Option<String> {
+    let served = Arc::clone(&inner.accounts.borrow());
+    let present: Vec<String> = super::views::places_now(&served).await.into_iter().map(|row| row.key).filter(|key| crate::favorites::can_pin(key)).collect();
+    let listed = inner.favorites.borrow().listed(&present);
+    crate::favorites::Favorites::keyed(&listed, number).map(str::to_owned)
+}
+
+/// Whether the rows selected leave the list they are in when moved to the favorite `number`: a folder or a system place
+/// takes them out, a label or Starred does not. The window selects the row after them first.
+pub(super) async fn favorite_takes_rows_out(inner: &Inner, number: usize) -> bool {
+    let Some(key) = favorite_key(inner, number).await else { return false };
+    let served = Arc::clone(&inner.accounts.borrow());
+    let rows = super::views::places_now(&served).await;
+    rows.iter().find(|row| row.key == key).is_some_and(|row| matches!(row.kind.as_str(), "inbox" | "archive" | "spam" | "trash" | "folder"))
+}
+
+/// Move to Favorite 1 to 9 (⌃⌘1 to ⌃⌘9, Go To): the rows of `picking` go where a drop of them on that favorite's row
+/// would, by the drop's own rules (`crate::drag::answer`, docs/design/drag-and-drop.md, section 1): a folder or Inbox,
+/// Archive, Spam or Trash moves them, each account's rows to its own place; a label adds the label and keeps the others;
+/// Starred stars them; Drafts, Sent, Scheduled, Outbox, All Mail and Snoozed refuse, with the drop's reason; so does a
+/// selection with rows of another account for an account's own favorite, whole, and a place the rows are in already.
+/// Only what a move or a label already asks of Proton is asked; pinning and reordering are local.
+///
+/// The words a toast says, or why not; what waits for Proton's answer is the second part.
+pub(super) async fn move_to_favorite(inner: &Inner, picking: &Picking, number: usize) -> (Result<String, String>, Vec<(Arc<crate::core::OpenAccount>, crate::actions::Pending)>) {
+    use crate::drag::{Answer, Does, Modifier};
+    use crate::triage::{self, Dest, Failed, To, Undo};
+    let nothing = Vec::new;
+    let Some(key) = favorite_key(inner, number).await else { return (Err("There is no such Favorite.".to_owned()), nothing()) };
+    let Some(onto) = favorite_onto(&key, picking) else { return (Err("That place is gone.".to_owned()), nothing()) };
+    let count = picking.keys.len();
+    let state_rows: Vec<crate::views::feed::FeedRow> = {
+        let states = inner.mailboxes.states();
+        picking.keys.iter().filter_map(|key| states.iter().find_map(|state| state.row(key).cloned())).collect()
+    };
+    let shown_kind = |account: usize, id: u64| {
+        let places = picking.places.get(account)?;
+        places.system.iter().chain(&places.folders).chain(&places.labels).find(|place| place.id == id).map(|place| place.kind)
+    };
+    let dragged = crate::drag::Dragged {
+        touched: picking.touched.clone(),
+        counts: picking.groups.iter().map(|group| group.ids.len()).collect(),
+        threads: picking.threads,
+        drafts: picking.touched.iter().any(|group| shown_kind(group.account, group.shown_in) == Some(PlaceKind::Drafts)) || state_rows.iter().any(|row| row.row.draft),
+        starred: state_rows.len() == count && state_rows.iter().all(|row| row.row.starred),
+        labelled: Vec::new(),
+    };
+    let accounts: Vec<&Places> = picking.places.iter().collect();
+    let drop = match crate::drag::answer(&dragged, &onto, Modifier::Plain, &accounts, &picking.names) {
+        Answer::Refused(words) => return (Err(words), nothing()),
+        Answer::Drop(drop) => drop,
+        Answer::Ask(drops) => match drops.into_iter().next() {
+            Some(drop) => drop,
+            None => return (Err("Nothing can be dropped here".to_owned()), nothing()),
+        },
+    };
+    let words = crate::drag::done_words(&drop, count, picking.threads);
+    let (mut done, failed, undo_name) = match &drop.does {
+        Does::Move { each } => {
+            let to = if matches!(onto.kind, PlaceKind::Inbox | PlaceKind::Archive | PlaceKind::Spam | PlaceKind::Trash) {
+                To::System(onto.kind)
+            } else {
+                let dests = picking
+                    .touched
+                    .iter()
+                    .map(|group| each.iter().find(|(account, _)| *account == group.account).map(|(_, id)| Dest::Has(*id)))
+                    .collect::<Option<Vec<Dest>>>();
+                let Some(dests) = dests else { return (Err("That place is gone.".to_owned()), nothing()) };
+                To::Each { dests, name: drop.name.clone() }
+            };
+            let (_, name) = triage::move_words(&to, count, picking.threads);
+            (triage::move_to(&picking.groups, &to).await, Failed::Move, Some(name))
+        }
+        Does::Label { add, remove } => {
+            let groups: crate::pickers::Changes = picking
+                .groups
+                .iter()
+                .zip(&picking.touched)
+                .map(|(group, touched)| {
+                    let pick = |list: &[(usize, u64)]| list.iter().filter(|(account, _)| *account == touched.account).map(|(_, id)| *id).collect();
+                    (group.clone(), crate::pickers::LabelChange { add: pick(add), remove: pick(remove) })
+                })
+                .collect();
+            (triage::label(groups, None).await, Failed::Label, Some(triage::LABEL_CHANGE.to_owned()))
+        }
+        Does::Star => {
+            let done = triage::mark(&picking.groups, crate::actions::Act::Star).await;
+            inner.undos.lock().unwrap_or_else(PoisonError::into_inner).push(Undo::Marks { groups: picking.groups.clone(), act: crate::actions::Act::Unstar });
+            (done, Failed::Mark, None)
+        }
+    };
+    if let Some(name) = undo_name {
+        let back = std::mem::take(&mut done.back);
+        if !back.is_empty() {
+            inner.undos.lock().unwrap_or_else(PoisonError::into_inner).push(Undo::TakeBack { back, first: None, name, count, threads: picking.threads });
+        }
+    }
+    let pending: Vec<_> = match picking.groups.first() {
+        Some(group) => std::mem::take(&mut done.pending).into_iter().map(|pending| (Arc::clone(&group.account), pending)).collect(),
+        None => Vec::new(),
+    };
+    match done.failed {
+        Some(problem) => (Err(triage::failed_words(failed, &problem)), pending),
+        None => (Ok(words), pending),
+    }
 }
 
 /// Enter done, with the toast's words said (VoiceOver's announcement on the Mac).

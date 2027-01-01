@@ -44,6 +44,10 @@ pub enum PlaceAct {
     /// Pin the place to Favorites, or take it off.
     Favorite,
     Unfavorite,
+    /// A place dragged into Favorites, or a favorite dragged within them: pinned if it is not, and put at position `at`
+    /// (from 0) among the favorites listed now, before the one there; a position past the last puts it after it. Local:
+    /// it asks Proton nothing (`cera_core::favorites::Favorites::place_at`).
+    FavoriteAt { at: u32 },
     /// Folder colours turned off again for `account` (the Undo of a colour that turned them on).
     FolderColoursOff { account: String },
     /// The last change that can be taken back, as ⌘Z does.

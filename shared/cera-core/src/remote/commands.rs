@@ -74,6 +74,19 @@ pub(super) async fn run(inner: &Arc<Inner>, command: Command) -> Ran {
             Ran { outcome: super::calendar::command(inner, &command).await, pending: Vec::new() }
         }
         FORGET_GO_TO => forget_go_to(inner),
+        // Move to Favorite 1 to 9 on the rows selected: the drop's rules (`goto::move_to_favorite`).
+        name if !command.rows.is_empty() && crate::favorites::move_number_of(name).is_some() => {
+            let number = crate::favorites::move_number_of(name).unwrap_or(1);
+            let picking = match super::goto::picking_of(inner, &command.rows, command.view, true).await {
+                Ok(picking) => picking,
+                Err(words) => return refused(words),
+            };
+            let (answer, pending) = super::goto::move_to_favorite(inner, &picking, number).await;
+            match answer {
+                Ok(_) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending },
+                Err(words) => Ran { outcome: Outcome::Refused { words }, pending },
+            }
+        }
         name if crate::favorites::number_of(name).is_some() => {
             drop(_one_at_a_time);
             go_to_favorite(inner, name).await

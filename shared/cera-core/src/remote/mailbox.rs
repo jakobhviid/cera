@@ -630,11 +630,13 @@ pub(super) const ON_ROWS: [&str; 8] = ["archive", "trash", "spam", "not-spam", "
 /// What the rows `keys` selected in `state` can have done to them: the commands on, by the core's names (a verb with
 /// an opposite by the way that applies), those a selection turns that are off now, the other way of each such verb
 /// left out, and the rows' context menu.
-pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_wire::messages::Selection {
+pub(super) fn selection(state: &State, keys: &[String], can_undo: bool, favorites: usize) -> cera_wire::messages::Selection {
     use cera_wire::views::MenuItem;
     let rows = rows_of(state, keys);
     let here = state.opening.kind;
-    let context = context(state, &rows, can_undo);
+    let mut context = context(state, &rows, can_undo);
+    // The window alone knows how many Favorites the sidebar lists: Move to Favorite 1 to 9 apply to as many.
+    context.favorites = favorites;
     let menu = mail_window::triage_menu(&rows, here, &context, false, true);
     // A verb that turns is on by the way that applies, its other way left out while rows are selected.
     let mut on: Vec<String> = Vec::new();
@@ -656,8 +658,10 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_
             hidden.extend(pair.into_iter().filter(|name| *name != way).map(str::to_owned));
         }
     }
-    // What acts on the list itself: its filter and order, and the steps between its rows, each on where it applies.
-    for name in ON_THE_LIST {
+    // What acts on the list itself: its filter and order, and the steps between its rows, each on where it applies; and
+    // Move to Favorite 1 to 9, on where the rows selected have a Favorite to go to.
+    let to_favorites: Vec<String> = (1..=crate::favorites::KEYED).map(crate::favorites::move_command).collect();
+    for name in ON_THE_LIST.iter().copied().chain(to_favorites.iter().map(String::as_str)) {
         let applies = crate::commands::definition(name).is_some_and(|definition| (definition.applies)(&context));
         if applies {
             on.push(name.to_owned());
