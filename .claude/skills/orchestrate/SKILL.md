@@ -330,7 +330,7 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
   a stack of two). Start it detached (`setsid nohup tools/agents/merge.sh ... > LOG 2>&1 &`) and wait on its log or
   pid in a command of its own.
 - **The build Mac at each heartbeat:** `ci/mac.sh audit` from the main checkout; `ci/mac.sh audit --clean` unregisters
-  what agents' builds left registered (it deletes no source and never touches the maintainer's own install in
+  what agents' builds left registered (a bundle nested in another may show only once its parent is gone: run it again until the audit finds none) (it deletes no source and never touches the maintainer's own install in
   /Applications, which it lists as theirs). An agent's build outside `mac/dev-app.sh` leaves records: tell it.
 
 ## Flaky tests
