@@ -44,6 +44,7 @@ pub(super) fn wire_pane(pane: Pane, key: &str) -> cera_wire::calendar::ReminderP
         priority: pane.priority,
         priorities: choices(pane.priorities),
         flagged: pane.flagged,
+        flaggable: pane.flaggable,
         repeat: pane.repeat,
         repeats: choices(pane.repeats),
         done: pane.done,

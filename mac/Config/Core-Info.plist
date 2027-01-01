@@ -23,6 +23,8 @@
 	<string>Cera sends your voice in the Proton Meet meetings you join in Cera, only while your microphone is on.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Cera sends your camera in the Proton Meet meetings you join in Cera, only while your camera is on.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Cera shows your reminders that have a date in Cera Calendar, and changes them there, only when you turn on Scheduled Reminders in its sidebar.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Cera copies the address books you choose into Proton, only when you turn this on in Settings, Sync.</string>
 	<!-- A new message's notification is a communication notification (Notifications/CoreNotifications.swift): the

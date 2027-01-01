@@ -118,11 +118,14 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             Task { @MainActor in CoreDelegate.shared?.coreEnded() }
         }
         do {
+            let reminders = SystemReminders(tree: tree)
             let core = try CoreProcess(
                 folders: folders, tree: tree.root.path, keychain: CoreKeychain(tree: tree), platform: platform,
                 notifications: notifications, spotlight: SpotlightIndex(tree: tree),
-                systemContacts: SystemContacts(tree: tree), systemCalendars: SystemCalendars(tree: tree), agentCommand: agentCommand,
-                callDevices: MeetDevices(tree: tree))
+                systemContacts: SystemContacts(tree: tree), systemCalendars: SystemCalendars(tree: tree),
+                systemReminders: reminders, agentCommand: agentCommand, callDevices: MeetDevices(tree: tree))
+            // EventKit's store changed (Reminders, a sync): the Calendar windows read the reminders again (D-0082).
+            reminders.changed = { [weak core] in core?.remindersChanged() }
             self.core = core
             listenForMenuBar(core)
             tree.log.notice("took core.lock in \(folders.data, privacy: .public); the core opens, its log in \(folders.cache, privacy: .public)/logs")

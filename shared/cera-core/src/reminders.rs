@@ -53,6 +53,10 @@ pub trait Store: Send + Sync {
     fn place(&self) -> &'static str;
     /// Why the person may not use them, where refused, in the words the row says.
     fn refused(&self) -> &'static str;
+    /// Whether it keeps a reminder's flag (EventKit keeps none: Reminders' flags are its own).
+    fn flags(&self) -> bool {
+        true
+    }
 }
 
 /// What the window says when the system refuses Cera the Mac's reminders.
@@ -145,6 +149,8 @@ pub struct Pane {
     pub priority: String,
     pub priorities: Vec<Choice>,
     pub flagged: bool,
+    /// Whether the platform keeps a flag: the Flagged field is offered only then.
+    pub flaggable: bool,
     pub repeat: String,
     pub repeats: Vec<Choice>,
     pub done: bool,
@@ -471,7 +477,9 @@ impl Reminders {
     pub fn pane(&self, id: &str, now: &Zoned, clock: &dyn Fn(Time) -> String) -> Option<Pane> {
         let reminder = locked(&self.known).get(id).cloned()?;
         let lists = locked(&self.lists).clone();
-        Some(pane_of(&reminder, &lists, self.store.app().as_deref(), now, clock))
+        let mut pane = pane_of(&reminder, &lists, self.store.app().as_deref(), now, clock);
+        pane.flaggable = self.store.flags();
+        Some(pane)
     }
 }
 
@@ -515,6 +523,7 @@ pub fn pane_of(reminder: &Reminder, lists: &[List], app: Option<&str>, now: &Zon
         priority: reminder.priority.key().to_owned(),
         priorities: rules::PRIORITIES.iter().map(|(priority, said)| Choice { key: priority.key().to_owned(), words: (*said).to_owned(), colour: None }).collect(),
         flagged: reminder.flagged,
+        flaggable: true,
         repeat: reminder.repeat.key().to_owned(),
         repeats,
         done: reminder.done,

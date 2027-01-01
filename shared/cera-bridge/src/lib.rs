@@ -827,6 +827,227 @@ impl cera_core::calendar::event_store::EventStore for Events {
     }
 }
 
+/// A list of Apple's Reminders (`EKCalendar` for reminders): its colour as `#rrggbb`, and whether it takes changes.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReminderList {
+    pub id: String,
+    pub name: String,
+    pub colour: String,
+    pub writable: bool,
+}
+
+/// One of Apple's Reminders (`EKReminder`), its plain fields: `due_day` `YYYY-MM-DD` and `due_time` `HH:MM` from its
+/// `dueDateComponents` (no time: a day's reminder; none: no date), `zone` the components' zone where they carry one.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SystemReminder {
+    /// `calendarItemIdentifier`.
+    pub id: String,
+    pub list: String,
+    pub title: String,
+    pub due_day: Option<String>,
+    pub due_time: Option<String>,
+    pub zone: Option<String>,
+    pub done: bool,
+    /// `EKReminderPriority`'s number (0 none, 1 high, 5 medium, 9 low).
+    pub priority: u32,
+    pub notes: String,
+    pub url: String,
+    /// Its `recurrenceRules`, as EventKit reads them; the core tells a plain rule from one of its own.
+    pub rules: Vec<EventRule>,
+    /// Written only: leave its rules as they are (a rule of its own, shown as Custom, which the core never writes).
+    pub keep_rules: bool,
+}
+
+/// The Mac's reminders through EventKit (Swift's `SystemReminders`), its plain operations only: which show, what a
+/// change means and every word are the core's (`cera_core::reminders`). Called on the bridge's threads, which may wait;
+/// the person is asked in Cera's name, the core process's, once they turn Scheduled Reminders on.
+#[uniffi::export(with_foreign)]
+pub trait SystemReminders: Send + Sync {
+    /// Whether the person lets Cera use them, without asking (full access counted as allowed).
+    fn access(&self) -> CalendarAccess;
+    /// Asks the person for full access to reminders (the system's question, the first time only).
+    fn ask(&self) -> CalendarAccess;
+    /// Every list of reminders.
+    fn lists(&self) -> Result<Vec<ReminderList>, SystemError>;
+    /// The reminders with a due date, done or not, due from `from` to `to` (seconds since 1970).
+    fn reminders(&self, from: i64, to: i64) -> Result<Vec<SystemReminder>, SystemError>;
+    /// Writes the reminder `reminder.id` with these fields (an `Other` rule left as it is).
+    fn write(&self, reminder: SystemReminder) -> Result<(), SystemError>;
+    /// Makes a reminder in the list `reminder.list`; gives its `calendarItemIdentifier`.
+    fn make(&self, reminder: SystemReminder) -> Result<String, SystemError>;
+    /// Deletes the reminder `id`; gone already is no error.
+    fn remove(&self, id: String) -> Result<(), SystemError>;
+    /// Opens Reminders at the reminder `id`.
+    fn show(&self, id: String) -> Result<(), SystemError>;
+}
+
+mod reminder_records {
+    use cera_calendar::reminders::{Due, Priority, Reminder, Repeat};
+
+    use super::{EventRule, RuleFrequency, SystemReminder};
+
+    /// A plain rule, every `frequency` with no end and nothing chosen, as Reminders' first choices write it.
+    fn plain(frequency: RuleFrequency) -> EventRule {
+        EventRule {
+            frequency,
+            interval: 1,
+            count: None,
+            until: None,
+            days_of_week: Vec::new(),
+            days_of_month: Vec::new(),
+            months: Vec::new(),
+            weeks_of_year: Vec::new(),
+            days_of_year: Vec::new(),
+            set_positions: Vec::new(),
+            first_weekday: 0,
+        }
+    }
+
+    /// How the rules read: none, one plain rule, or any other (Custom).
+    fn repeat_of(rules: &[EventRule]) -> Repeat {
+        match rules {
+            [] => Repeat::Never,
+            // The week's first day EventKit fills in says nothing of the rule.
+            [rule] if *rule == EventRule { first_weekday: rule.first_weekday, ..plain(rule.frequency) } => match rule.frequency {
+                RuleFrequency::Daily => Repeat::Daily,
+                RuleFrequency::Weekly => Repeat::Weekly,
+                RuleFrequency::Monthly => Repeat::Monthly,
+                RuleFrequency::Yearly => Repeat::Yearly,
+            },
+            _ => Repeat::Custom,
+        }
+    }
+
+    /// A reminder of EventKit's for the core, its floating time in `local`.
+    pub(super) fn reminder_in(reminder: SystemReminder, local: &jiff::tz::TimeZone) -> Reminder {
+        let day = reminder.due_day.as_deref().and_then(|day| day.parse::<jiff::civil::Date>().ok());
+        let due = day.map(|day| match reminder.due_time.as_deref().and_then(|time| time.parse::<jiff::civil::Time>().ok()) {
+            Some(time) => {
+                let zone = reminder.zone.as_deref().and_then(|zone| jiff::tz::TimeZone::get(zone).ok()).unwrap_or_else(|| local.clone());
+                day.to_datetime(time).to_zoned(zone).map_or(Due::Day(day), Due::Timed)
+            }
+            None => Due::Day(day),
+        });
+        let repeat = repeat_of(&reminder.rules);
+        Reminder {
+            id: reminder.id,
+            list: reminder.list,
+            title: reminder.title,
+            due,
+            done: reminder.done,
+            priority: Priority::of(reminder.priority),
+            flagged: false,
+            notes: reminder.notes,
+            url: reminder.url,
+            repeat,
+        }
+    }
+
+    /// A reminder of the core's for EventKit: a time written in the zone it is in.
+    pub(super) fn reminder_out(reminder: &Reminder) -> SystemReminder {
+        let (due_day, due_time, zone) = match &reminder.due {
+            Some(Due::Timed(at)) => (
+                Some(at.date().strftime("%Y-%m-%d").to_string()),
+                Some(at.time().strftime("%H:%M").to_string()),
+                at.time_zone().iana_name().map(str::to_owned),
+            ),
+            Some(Due::Day(day)) => (Some(day.strftime("%Y-%m-%d").to_string()), None, None),
+            None => (None, None, None),
+        };
+        let rules = match reminder.repeat {
+            Repeat::Never | Repeat::Custom => Vec::new(),
+            Repeat::Daily => vec![plain(RuleFrequency::Daily)],
+            Repeat::Weekly => vec![plain(RuleFrequency::Weekly)],
+            Repeat::Monthly => vec![plain(RuleFrequency::Monthly)],
+            Repeat::Yearly => vec![plain(RuleFrequency::Yearly)],
+        };
+        SystemReminder {
+            id: reminder.id.clone(),
+            list: reminder.list.clone(),
+            title: reminder.title.clone(),
+            due_day,
+            due_time,
+            zone,
+            done: reminder.done,
+            priority: reminder.priority.number(),
+            notes: reminder.notes.clone(),
+            url: reminder.url.clone(),
+            rules,
+            keep_rules: reminder.repeat == Repeat::Custom,
+        }
+    }
+}
+
+/// The platform's reminders for the core.
+struct Reminding(Arc<dyn SystemReminders>);
+
+impl Reminding {
+    async fn on<T: Send + 'static>(&self, call: impl FnOnce(&dyn SystemReminders) -> Result<T, SystemError> + Send + 'static) -> Result<T, String> {
+        let platform = Arc::clone(&self.0);
+        tokio::task::spawn_blocking(move || call(platform.as_ref())).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())
+    }
+}
+
+#[async_trait::async_trait]
+impl cera_core::reminders::Store for Reminding {
+    async fn access(&self) -> cera_core::system_contacts::Access {
+        self.on(|platform| Ok(platform.access())).await.map_or(cera_core::system_contacts::Access::Denied, Into::into)
+    }
+
+    async fn ask(&self) -> cera_core::system_contacts::Access {
+        self.on(|platform| Ok(platform.ask())).await.map_or(cera_core::system_contacts::Access::Denied, Into::into)
+    }
+
+    async fn lists(&self) -> Result<Vec<cera_calendar::reminders::List>, String> {
+        let lists = self.on(|platform| platform.lists()).await?;
+        Ok(lists.into_iter().map(|list| cera_calendar::reminders::List { id: list.id, name: list.name, colour: list.colour, writable: list.writable }).collect())
+    }
+
+    async fn reminders(&self, from: &jiff::Zoned, to: &jiff::Zoned) -> Result<Vec<cera_calendar::reminders::Reminder>, String> {
+        let (start, end) = (from.timestamp().as_second(), to.timestamp().as_second());
+        let local = from.time_zone().clone();
+        let read = self.on(move |platform| platform.reminders(start, end)).await?;
+        Ok(read.into_iter().map(|reminder| reminder_records::reminder_in(reminder, &local)).collect())
+    }
+
+    async fn write(&self, reminder: &cera_calendar::reminders::Reminder, _before: &cera_calendar::reminders::Reminder) -> Result<(), String> {
+        let out = reminder_records::reminder_out(reminder);
+        self.on(move |platform| platform.write(out)).await
+    }
+
+    async fn make(&self, reminder: &cera_calendar::reminders::Reminder) -> Result<String, String> {
+        let out = reminder_records::reminder_out(reminder);
+        self.on(move |platform| platform.make(out)).await
+    }
+
+    async fn remove(&self, id: &str) -> Result<(), String> {
+        let id = id.to_owned();
+        self.on(move |platform| platform.remove(id)).await
+    }
+
+    async fn show(&self, id: &str) -> Result<(), String> {
+        let id = id.to_owned();
+        self.on(move |platform| platform.show(id)).await
+    }
+
+    fn app(&self) -> Option<String> {
+        Some("Reminders".to_owned())
+    }
+
+    fn place(&self) -> &'static str {
+        "On My Mac"
+    }
+
+    fn refused(&self) -> &'static str {
+        cera_core::reminders::MAC_REFUSED
+    }
+
+    fn flags(&self) -> bool {
+        // EventKit keeps no flag (`EKReminder` has none): Reminders' flags are its own.
+        false
+    }
+}
+
 /// A peer's check, as the platform answers it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum PeerAnswer {
@@ -1043,6 +1264,8 @@ pub struct CoreProcess {
     /// Cera's Meet window is offered (this build opens meetings), and where the meetings find the accounts served.
     meet_window: bool,
     meet_accounts: MeetAccounts,
+    /// This computer's reminders (D-0082), rung as EventKit's store changes.
+    reminders: Option<Arc<cera_core::reminders::Reminders>>,
 }
 
 /// Where the meetings find the accounts the core serves, once its service has started.
@@ -1096,6 +1319,7 @@ impl CoreProcess {
         spotlight: Arc<dyn Spotlight>,
         system_contacts: Arc<dyn SystemContacts>,
         system_calendars: Arc<dyn SystemCalendars>,
+        system_reminders: Arc<dyn SystemReminders>,
         agent_command: Option<String>,
         call_devices: Arc<dyn CallDevices>,
     ) -> Result<Arc<Self>, BridgeError> {
@@ -1118,12 +1342,14 @@ impl CoreProcess {
         let keyring: Arc<dyn Keyring> =
             Arc::new(Timed::new(Arc::new(KeychainKeyring(keychain)), cera_core::keyring::LIMITS));
         // The local DAV server and contacts from the system (cera_core::remote::system), once the accounts are open.
-        let system = cera_core::remote::system::System::new(
+        let system = cera_core::remote::system::System::with_reminders(
             &paths.data,
             Arc::clone(&keyring),
             Some(Arc::new(Books(system_contacts))),
             Some(Arc::new(Events(system_calendars))),
+            Some(Arc::new(Reminding(system_reminders))),
         );
+        let reminders = system.reminders.clone();
         let settings = paths.data.join(cera_core::preferences::FILE);
         let (present, presenting) = mpsc::unbounded_channel();
         let (switches, switching) = mpsc::unbounded_channel();
@@ -1186,7 +1412,15 @@ impl CoreProcess {
             updating: Mutex::new(Some(updating)),
             meet_window,
             meet_accounts,
+            reminders,
         }))
+    }
+
+    /// EventKit says its store changed (`EKEventStoreChanged`): the Calendar windows read the reminders again (D-0082).
+    pub fn reminders_changed(&self) {
+        if let Some(reminders) = &self.reminders {
+            reminders.changed();
+        }
     }
 
     /// Starts the core process on the bridge's runtime: its log, its start noted, the accounts opened and served (or
@@ -1638,6 +1872,79 @@ mod tests {
 
     struct NoBooks;
 
+    /// A reminder of EventKit's reads into the core's and back: its time in its zone, a day's with no time, the rule.
+    #[test]
+    fn a_reminder_of_eventkits_reads_into_the_cores_and_back() {
+        use cera_calendar::reminders::{Due, Priority, Repeat};
+        let timed = SystemReminder {
+            id: "x".into(),
+            list: "l".into(),
+            title: "Call".into(),
+            due_day: Some("2027-01-02".into()),
+            due_time: Some("14:30".into()),
+            zone: Some("Europe/Copenhagen".into()),
+            done: false,
+            priority: 1,
+            notes: String::new(),
+            url: String::new(),
+            rules: vec![EventRule {
+                frequency: RuleFrequency::Weekly,
+                interval: 1,
+                count: None,
+                until: None,
+                days_of_week: Vec::new(),
+                days_of_month: Vec::new(),
+                months: Vec::new(),
+                weeks_of_year: Vec::new(),
+                days_of_year: Vec::new(),
+                set_positions: Vec::new(),
+                first_weekday: 0,
+            }],
+            keep_rules: false,
+        };
+        let read = reminder_records::reminder_in(timed.clone(), &jiff::tz::TimeZone::UTC);
+        let copenhagen = jiff::tz::TimeZone::get("Europe/Copenhagen").expect("a zone");
+        assert_eq!(read.due, Some(Due::Timed(jiff::civil::date(2027, 1, 2).at(14, 30, 0, 0).to_zoned(copenhagen).expect("a time"))));
+        assert_eq!((read.priority, read.repeat), (Priority::High, Repeat::Weekly));
+        assert_eq!(reminder_records::reminder_out(&read), timed);
+        let mut fortnightly = timed.rules[0].clone();
+        fortnightly.interval = 2;
+        let day = SystemReminder { due_time: None, zone: None, rules: vec![fortnightly], ..timed };
+        let read = reminder_records::reminder_in(day.clone(), &jiff::tz::TimeZone::UTC);
+        assert_eq!((read.due.clone(), read.repeat), (Some(Due::Day(jiff::civil::date(2027, 1, 2))), Repeat::Custom), "every two weeks is a rule of its own");
+        let written = reminder_records::reminder_out(&read);
+        assert!(written.keep_rules && written.rules.is_empty(), "a rule of its own is never written");
+    }
+
+    struct NoReminders;
+
+    impl SystemReminders for NoReminders {
+        fn access(&self) -> CalendarAccess {
+            CalendarAccess::NotAsked
+        }
+        fn ask(&self) -> CalendarAccess {
+            CalendarAccess::Denied
+        }
+        fn lists(&self) -> Result<Vec<ReminderList>, SystemError> {
+            Ok(Vec::new())
+        }
+        fn reminders(&self, _: i64, _: i64) -> Result<Vec<SystemReminder>, SystemError> {
+            Ok(Vec::new())
+        }
+        fn write(&self, _: SystemReminder) -> Result<(), SystemError> {
+            Err(SystemError::Refused { said: "none".into() })
+        }
+        fn make(&self, _: SystemReminder) -> Result<String, SystemError> {
+            Err(SystemError::Refused { said: "none".into() })
+        }
+        fn remove(&self, _: String) -> Result<(), SystemError> {
+            Ok(())
+        }
+        fn show(&self, _: String) -> Result<(), SystemError> {
+            Ok(())
+        }
+    }
+
     struct NoCalendars;
 
     /// No microphone, speakers or camera: no meeting is joined here.
@@ -1736,7 +2043,7 @@ mod tests {
         assert!(message.buttons.iter().all(|button| !button.opens), "none of the three opens an app");
         assert_eq!(message.hidden_words, "New Mail");
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices)).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), Arc::new(NoReminders), None, Arc::new(NoDevices)).expect("a core");
         let answers = r#"{"click":{"do":"event","account":"u1","calendar":"c","event":"e","start":5,"all_day":false},"join":{"do":"join","link":"https://meet.proton.me/x"}}"#;
         assert_eq!(core.answer(answers.into(), click_key()), Answering { open: Some(AppKind::Calendar), link: None });
         assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some(Routed { href: "https://meet.proton.me/x".into(), app: None, meeting: false }) });
@@ -1761,7 +2068,7 @@ mod tests {
     #[test]
     fn get_beta_versions_is_decided_once_by_the_feeds_first_reading() {
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices)).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), Arc::new(NoReminders), None, Arc::new(NoDevices)).expect("a core");
         assert_eq!(core.get_beta_versions(), None, "undecided");
         assert!(core.update_channels().is_empty(), "the releases alone until then");
         let feed = vec![
@@ -1777,11 +2084,11 @@ mod tests {
     #[test]
     fn one_core_at_a_time() {
         let folder = tempfile::tempdir().expect("a folder");
-        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices)).expect("the first");
-        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices));
+        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), Arc::new(NoReminders), None, Arc::new(NoDevices)).expect("the first");
+        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), Arc::new(NoReminders), None, Arc::new(NoDevices));
         assert_eq!(second.err(), Some(BridgeError::AnotherCore));
         drop(first);
-        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices)).is_ok(), "taken again");
+        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), Arc::new(NoReminders), None, Arc::new(NoDevices)).is_ok(), "taken again");
     }
 
     #[test]

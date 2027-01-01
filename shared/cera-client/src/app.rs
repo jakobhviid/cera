@@ -513,6 +513,7 @@ pub struct ReminderPane {
     pub priority: String,
     pub priorities: Vec<ReminderChoice>,
     pub flagged: bool,
+    pub flaggable: bool,
     pub repeat: String,
     pub repeats: Vec<ReminderChoice>,
     pub done: bool,

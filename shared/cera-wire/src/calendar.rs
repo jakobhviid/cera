@@ -240,6 +240,9 @@ pub struct ReminderPane {
     pub priorities: Vec<ReminderChoice>,
     #[serde(default)]
     pub flagged: bool,
+    /// Whether the platform keeps a flag (EventKit keeps none): the Flagged field only then.
+    #[serde(default)]
+    pub flaggable: bool,
     pub repeat: String,
     pub repeats: Vec<ReminderChoice>,
     #[serde(default)]

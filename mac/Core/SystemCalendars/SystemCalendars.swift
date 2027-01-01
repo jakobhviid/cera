@@ -351,3 +351,15 @@ final class SystemCalendars: CeraCoreBridge.SystemCalendars, @unchecked Sendable
             daysOfYear: ints(rule.daysOfTheYear), setPositions: ints(rule.setPositions), firstWeekday: UInt8(clamping: rule.firstDayOfTheWeek))
     }
 }
+
+// The rules' translation, for the reminders' adapter beside this one (SystemReminders/SystemReminders.swift), which
+// hands EventKit's rules to the core whole.
+extension SystemCalendars {
+    static func recurrenceRule(of rule: EventRule) -> EKRecurrenceRule {
+        self.rule(of: rule)
+    }
+
+    static func eventRule(from rule: EKRecurrenceRule) -> EventRule? {
+        self.rule(from: rule)
+    }
+}
