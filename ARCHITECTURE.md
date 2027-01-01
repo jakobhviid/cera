@@ -2992,9 +2992,10 @@ rules over SSH). Built 2026-12-28 on GNOME: the Read and Interface groups; actin
   out is forgotten there, so one signed in again starts unseen. The core reads the choice at each call, so a switch
   turned off refuses the next call of an agent already connected. A tool that names an account the agent does not see
   is answered as for one Cera does not have, so an agent cannot tell them apart; `get_state` counts the others and
-  names none. A picture of a window (`screenshot`) is offered only while every open account is one the agent sees,
-  since a merged list or a window shows any of them (`Needs::EveryAccount`): left out of the list, refused when
-  called.
+  names none. A picture of a window (`screenshot`) is offered whenever agents are allowed, also while an account is
+  hidden from them, though a merged list or a window may show it: what a screenshot shows is the person's
+  responsibility once they allow agents (the maintainer, 2027-01-01, D-0036: "It's the users responsibility if it is
+  enabled. We should not restrict functionality"). Planned: `Needs::EveryAccount` is to be dropped from it.
 - **Untrusted content:** mail, events and contacts are other people's words, a path for prompt injection once an
   agent reads them. Every Read answer says so first, in a text item, and carries `_meta`
   `dev.hviid.cera/untrusted: true`; the server's instructions say the same. No tool in this group changes anything:
