@@ -115,11 +115,18 @@ final class GoToModel {
         listed(level, text: "", rows: rows)
     }
 
+    /// A window of the app already in front (not Settings, not a sheet) keeps the card: presenting would bring the
+    /// app's first window forward, and with several Mail windows the card would go to that one, not the one asked in.
+    private static var keyWindowKeepsCard: Bool {
+        guard NSApp.isActive, let window = NSApp.keyWindow, window.isVisible, !window.isSheet else { return false }
+        return !(window.identifier?.rawValue.localizedCaseInsensitiveContains("settings") ?? false)
+    }
+
     /// The card shown empty over the key window, the focus kept to give back.
     private func prepare(text: String, presenting: Bool = true) -> Bool {
         guard let client = ClientModel.shared.client else { return false }
         if card == nil { card = client.goTo(listener: GoToReceiver()) }
-        if presenting { ClientModel.shared.present() }
+        if presenting, !Self.keyWindowKeepsCard { ClientModel.shared.present() }
         window = NSApp.keyWindow
         responder = NSApp.keyWindow?.firstResponder
         overSettings = false
