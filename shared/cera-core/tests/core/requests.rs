@@ -1632,7 +1632,7 @@ async fn a_draft_moved_to_trash_and_back_asks_each_move() {
 }
 
 /// Request Read Receipt (patch 0041): choosing it asks nothing; the draft's next save carries it, one request, the
-/// save itself (`PUT mail/v4/messages/{id}`, its `DraftFlags` 65536, `RECEIPT_REQUEST`), and taking it off the same
+/// save itself (`PUT mail/v4/messages/{id}`, its `Flags` 65536, `RECEIPT_REQUEST`), and taking it off the same
 /// with none. Opened again, the draft reads the flag back from the message as Proton keeps it, asking nothing more
 /// than opening a draft asks: its message (`GET mail/v4/messages/{id}`) and its recipient's keys
 /// ([`A_RECIPIENT_LOOKED_UP`]).
@@ -1648,7 +1648,7 @@ async fn a_read_receipt_asked_for_goes_with_the_drafts_next_save_and_is_read_bac
         .respond_with(move |request: &wiremock::Request| {
             let sent: serde_json::Value = request.body_json().expect("JSON");
             let mut answer = answer.clone();
-            answer["Flags"] = json!(answer["Flags"].as_u64().unwrap_or_default() & !65536 | sent["Message"]["DraftFlags"].as_u64().unwrap_or_default());
+            answer["Flags"] = json!(answer["Flags"].as_u64().unwrap_or_default() & !65536 | sent["Message"]["Flags"].as_u64().unwrap_or_default());
             ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Message": answer }))
         })
         .with_priority(1)
@@ -1673,7 +1673,7 @@ async fn a_read_receipt_asked_for_goes_with_the_drafts_next_save_and_is_read_bac
     assert_eq!(asked, [saved.as_str()], "the save carries it");
     let sent = fake.requests("PUT", &format!("/mail/v4/messages/{id}")).await;
     let last = sent.last().expect("a save").body_json::<serde_json::Value>().expect("JSON");
-    assert_eq!(last["Message"]["DraftFlags"], 65536, "RECEIPT_REQUEST");
+    assert_eq!((&last["Message"]["Flags"], &last["Message"]["DraftFlags"]), (&json!(65536), &json!(65536)), "RECEIPT_REQUEST");
 
     let local = open.id().await.expect("its ID");
     drop(open);
@@ -1689,5 +1689,6 @@ async fn a_read_receipt_asked_for_goes_with_the_drafts_next_save_and_is_read_bac
     let (_, asked) = asked_since(&fake, before).await;
     assert_eq!(asked, [saved.as_str()], "taken off, the save again");
     let sent = fake.requests("PUT", &format!("/mail/v4/messages/{id}")).await;
-    assert_eq!(sent.last().expect("a save").body_json::<serde_json::Value>().expect("JSON")["Message"]["DraftFlags"], 0);
+    let last = sent.last().expect("a save").body_json::<serde_json::Value>().expect("JSON");
+    assert_eq!((&last["Message"]["Flags"], &last["Message"]["DraftFlags"]), (&json!(0), &json!(0)));
 }

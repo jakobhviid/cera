@@ -1422,7 +1422,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   shared calendars hold shaded from what this computer keeps, asking Proton nothing; a declined or cancelled event
   and an all-day one leave the time free; the past is not markable; a click, Space or a drag marks a cell and a drag
   clears when it starts on a marked one; Insert puts "Tuesday 14:00 to 15:00, Wednesday 10:00 to 11:30 (Copenhagen)"
-  at the caret, in the desktop's clock, the city from the zone; the rule is the core's `free_times`); and **Request
+  at the caret, a space first after a word, in the desktop's clock, the city from the zone; the rule is the core's
+  `free_times`); and **Request
   Read Receipt**, a check item, the draft's state (built on GNOME, 2027-01-01: carried by the draft's next save,
   read back when a draft opens; Proton's SDK carries it through Cera's patch). **Sign** is left out (below).
 - **Attachments:** a button, a drop anywhere, a paste; a picture dropped in the text goes inline; a file over

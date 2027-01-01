@@ -1,5 +1,20 @@
+diff --git a/project/mail/rust/mail/mail-api/src/services/proton/request_data.rs b/project/mail/rust/mail/mail-api/src/services/proton/request_data.rs
+index 2db42608..fd4b8dc3 100644
+--- a/project/mail/rust/mail/mail-api/src/services/proton/request_data.rs
++++ b/project/mail/rust/mail/mail-api/src/services/proton/request_data.rs
+@@ -123,6 +123,10 @@ pub struct DraftParams {
+     ///  * Sign = 262144 (2^18)
+     pub draft_flags: u32,
+ 
++    /// (Cera, patch 0041.) The message's flags as Proton's web app sends them with a draft (`Message.Flags`, the
++    /// read receipt's bit set or cleared): Proton keeps the read receipt asked for from these.
++    pub flags: u32,
++
+     /// Encrypted message body.
+     pub body: EncryptedDraft,
+ 
 diff --git a/project/mail/rust/mail/mail-common/src/actions/draft/save.rs b/project/mail/rust/mail/mail-common/src/actions/draft/save.rs
-index 2add8139..833710ec 100644
+index 2add8139..6aa8cf28 100644
 --- a/project/mail/rust/mail/mail-common/src/actions/draft/save.rs
 +++ b/project/mail/rust/mail/mail-common/src/actions/draft/save.rs
 @@ -4,7 +4,7 @@ use crate::actions::draft::{
@@ -40,17 +55,18 @@ index 2add8139..833710ec 100644
          }
      }
  
-@@ -119,7 +134,8 @@ impl Save {
+@@ -119,7 +134,9 @@ impl Save {
                  &self.bcc_list.to_message_recipients(),
              ),
              external_id: self.external_id.clone().map(|id| id.to_string()),
 -            draft_flags: 0,
 +            // (Cera, patch 0041.) The web app's flags for a draft: the read receipt asked for.
 +            draft_flags: u32::try_from(self.flags().bits()).unwrap_or_default(),
++            flags: u32::try_from(self.flags().bits()).unwrap_or_default(),
              body: encrypted_draft,
              mime_type: MimeType::from(self.mime_type).into(),
          }
-@@ -912,7 +928,7 @@ impl Save {
+@@ -912,7 +929,7 @@ impl Save {
              location: None,
              expiration_time: 0.into(),
              external_id: None,
@@ -59,7 +75,7 @@ index 2add8139..833710ec 100644
              is_forwarded: false,
              is_replied: false,
              is_replied_all: false,
-@@ -964,6 +980,10 @@ impl Save {
+@@ -964,6 +981,10 @@ impl Save {
          message.subject = self.subject.clone();
          message.time = time;
          message.expiration_time = 0.into();
@@ -165,3 +181,35 @@ index e72c9f19..32246261 100644
          };
  
          patch_draft_with_reply_mode(
+diff --git a/project/mail/rust/mail/mail-common/tests/draft_send.rs b/project/mail/rust/mail/mail-common/tests/draft_send.rs
+index b941fdfd..6a3e8f1c 100644
+--- a/project/mail/rust/mail/mail-common/tests/draft_send.rs
++++ b/project/mail/rust/mail/mail-common/tests/draft_send.rs
+@@ -2047,6 +2047,7 @@ fn expected_create_draft_params() -> DraftParams {
+         bcc_list: vec![],
+         external_id: None,
+         draft_flags: 0,
++        flags: 0,
+         body: EncryptedDraft(String::new()),
+         mime_type: MailSettings::default().draft_mime_type.into(),
+     }
+diff --git a/project/mail/rust/mail/mail-common/tests/drafts_common.rs b/project/mail/rust/mail/mail-common/tests/drafts_common.rs
+index 4a8f8c41..1f114165 100644
+--- a/project/mail/rust/mail/mail-common/tests/drafts_common.rs
++++ b/project/mail/rust/mail/mail-common/tests/drafts_common.rs
+@@ -109,6 +109,7 @@ pub fn expected_create_draft_params() -> DraftParams {
+         bcc_list: vec![],
+         external_id: None,
+         draft_flags: 0,
++        flags: 0,
+         body: EncryptedDraft(String::new()),
+         mime_type: MailSettings::default().draft_mime_type,
+     }
+@@ -144,6 +145,7 @@ pub fn expected_create_reply_draft_params(
+         bcc_list: vec![],
+         external_id: None,
+         draft_flags: 0,
++        flags: 0,
+         body: EncryptedDraft(String::new()),
+         mime_type: mime_type.into(),
+     };

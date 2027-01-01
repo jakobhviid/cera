@@ -227,7 +227,7 @@ paths = [
 cera = "shared/cera-core/src/extras.rs"
 source = "sdk"
 how = "follows"
-# Request Read Receipt (patch 0041): the draft's flag, carried by each save as `DraftFlags` and set on the stored
+# Request Read Receipt (patch 0041): the draft's flag, carried by each save in the message's `Flags` and set on the stored
 # message, and read back from the message's flags as a draft opens.
 paths = [
     "project/mail/rust/mail/mail-common/src/draft.rs",

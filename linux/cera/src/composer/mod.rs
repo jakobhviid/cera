@@ -2916,7 +2916,12 @@ impl Composer {
             let inserting = Rc::downgrade(&this);
             free_times::show(&this.root, week, move |words| {
                 if let Some(this) = inserting.upgrade() {
-                    this.body.view().buffer().insert_interactive_at_cursor(&words, true);
+                    let buffer = this.body.view().buffer();
+                    // After a word, a space first, so the times do not run into it.
+                    let mut before = buffer.iter_at_mark(&buffer.get_insert());
+                    let after_word = before.backward_char() && !before.char().is_whitespace();
+                    let words = if after_word { format!(" {words}") } else { words };
+                    buffer.insert_interactive_at_cursor(&words, true);
                     this.body.view().grab_focus();
                 }
             });

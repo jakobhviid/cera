@@ -123,6 +123,10 @@ pub struct DraftParams {
     ///  * Sign = 262144 (2^18)
     pub draft_flags: u32,
 
+    /// (Cera, patch 0041.) The message's flags as Proton's web app sends them with a draft (`Message.Flags`, the
+    /// read receipt's bit set or cleared): Proton keeps the read receipt asked for from these.
+    pub flags: u32,
+
     /// Encrypted message body.
     pub body: EncryptedDraft,
 

@@ -304,7 +304,7 @@ impl OpenDraft {
     }
 
     /// Request Read Receipt, chosen or taken off: the draft's flag, carried by its next save (which it makes due),
-    /// as `DraftFlags` with `RECEIPT_REQUEST` (patch 0041); asks Proton nothing itself.
+    /// in the message's `Flags` with `RECEIPT_REQUEST`, as Proton's web composer sends it (patch 0041); asks Proton nothing itself.
     pub async fn request_read_receipt(&self, on: bool) -> Result<(), MailError> {
         if self.requests_read_receipt().await? == on {
             return Ok(());

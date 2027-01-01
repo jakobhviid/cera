@@ -9,12 +9,12 @@ use adw::prelude::*;
 use cera_core::free_times::{self, Cell, Week};
 use gtk::glib;
 
-/// The grid's look: a cell small and flat, busy shaded, marked in the accent colour.
+/// The grid's look: a cell small and flat, busy shaded, marked in the accent colour, the past left blank.
 pub const STYLE: &str = "
 .free-times-cell { min-width: 56px; min-height: 14px; padding: 0; border-radius: 0; background: alpha(currentColor, 0.04); }
 .free-times-cell.busy { background: alpha(currentColor, 0.18); }
 .free-times-cell:checked { background: @accent_bg_color; }
-.free-times-cell:disabled { background: alpha(currentColor, 0.08); }
+.free-times-cell:disabled { background: none; box-shadow: inset 0 -1px alpha(currentColor, 0.06); }
 ";
 
 /// Shows the week over `parent`; `insert` gets the words once the person chooses Insert.
@@ -49,7 +49,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, week: Week, insert: impl Fn(String) 
                     .iter()
                     .enumerate()
                     .map(|(cell, state)| {
-                        let button = gtk::ToggleButton::new();
+                        let button = gtk::ToggleButton::builder().hexpand(true).build();
                         button.add_css_class("free-times-cell");
                         match state {
                             Cell::Busy => button.add_css_class("busy"),

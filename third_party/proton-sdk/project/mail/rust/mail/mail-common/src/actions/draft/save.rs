@@ -136,6 +136,7 @@ impl Save {
             external_id: self.external_id.clone().map(|id| id.to_string()),
             // (Cera, patch 0041.) The web app's flags for a draft: the read receipt asked for.
             draft_flags: u32::try_from(self.flags().bits()).unwrap_or_default(),
+            flags: u32::try_from(self.flags().bits()).unwrap_or_default(),
             body: encrypted_draft,
             mime_type: MimeType::from(self.mime_type).into(),
         }

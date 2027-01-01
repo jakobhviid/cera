@@ -2047,6 +2047,7 @@ fn expected_create_draft_params() -> DraftParams {
         bcc_list: vec![],
         external_id: None,
         draft_flags: 0,
+        flags: 0,
         body: EncryptedDraft(String::new()),
         mime_type: MailSettings::default().draft_mime_type.into(),
     }
