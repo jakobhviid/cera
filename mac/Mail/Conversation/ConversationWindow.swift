@@ -118,8 +118,8 @@ struct CustomizableToolbar: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             guard let window else { return }
             enable(window)
-            observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] note in
-                MainActor.assumeIsolated { if let window = note.object as? NSWindow { self?.enable(window) } }
+            observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, let window = self.window { self.enable(window) } }
             }
         }
 
