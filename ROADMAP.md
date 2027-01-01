@@ -15,7 +15,7 @@ FM2. docs/parity.md counts what each platform has; DESIGN.md and ARCHITECTURE.md
 `ci/release.sh build`, the VM checks, then `publish BUILD beta` once the maintainer says so (the `release` skill).
 
 **Next, in order:**
-1. The found work's next waves ("The found work's next waves"): FI; then FM1 and FM2, the Mac revamp's rest on
+1. The found work's next waves ("The found work's next waves"): FM1 and FM2, the Mac revamp's rest on
    FM3's frame, Settings and shared states (merged 2027-01-01) (high priority: in before the Mac's first stable release, D-0049), with E6 in a slot
    beside them.
 2. What is left of the request tests ("Request tests: what is left"), with FI.
@@ -71,21 +71,17 @@ packages of related fixes, never one agent per defect (maintainer, 2026-12-29). 
 package when it suits:**
 
 
-**From EV3d (the calendar in Mail, merged 2026-12-31), small:** a list row is named when the list is read, so a calendar-store change renames it only at the next
-read (a row whose event was not there yet is retried after 60 s); the answer notice says "answered" without which
-answer; Proton's subjects in other languages stay generic.
+**From EV3d (the calendar in Mail, merged 2026-12-31), small:** the answer notice says "answered" without which
+answer when the organiser's calendar store has not caught up with the reply mail (FI, 2027-01-01: the reply's subject
+does not carry the answer, and reading the mail's `.ics` would cost a request; the list row is renamed once the store
+changes); Proton's subjects in other languages stay generic.
 
 **From 10E2 (the Mac's calendars' sheets, merged 2026-12-31):** on test VM 2 the first keys typed into a sheet opened from the File menu once went to the window behind it (a Space
 pressed "+"), not seen again; Delete Calendar…'s Open in Browser, followed by a sign-in on Proton's page, lands on the
 web calendar's view rather than the calendar's settings (to check with a web session already signed in).
 
-**Found 2026-12-31 (the orchestrator, answering the maintainer):** DESIGN.md's Join Meeting names Webex among the
-services, but `cera_calendar::links` recognises only Proton Meet, Zoom, Google Meet, Teams and Slack huddles, so an
-event with a Webex link shows no Join: built with *Meeting links* ("After the basics").
-
 **From 10E3 (the Mac's Calendar, part 3, merged 2026-12-31), left by MI:** events found by search have no Open in
-their Go To level, and the zone picker's rows show a ⌘ icon (Go To's files, with MD or MR); GNOME's zone page does not
-call the core's `zone_moved`; the Invitations popover's rows carry no note, the core giving none, and GNOME has none
+their Go To level, and the zone picker's rows show a ⌘ icon (Go To's files, with MD or MR); the Invitations popover's rows carry no note, the core giving none, and GNOME has none
 either (a design question for the maintainer before it is built); minor: the inspector widens with a long repeat
 label, and the empty time stays drawn after a paste.
 
@@ -102,10 +98,6 @@ not found).
 **From EV1b (the events flow's defects, merged 2026-12-30):**
 - **A zone in the sentence** ("call with Ann 15:00 New York", R8's last line): later, with a pick for a city name
   that is more than one place.
-- **The event's card in Day, to check on the VM** (found with Linux batch 5, 2026-12-31, which fixed the new event's
-  card closing for want of room, `placeholder::point`): for an event that spans the grid the card opens below, and for
-  a mid-day event in an 800 px tall window there may be room neither below nor above for its height, so GTK would
-  close it as it closed the new event's card. If so, place it over the tile's right part as the new event's card is.
 - **From MN2 (native Meet, merged 2026-12-31):** Proton's Meet core (1.3.11, `fetch_access_token`) sends the joining
   name in the clear (`DisplayName`) beside `EncryptedDisplayName` when it asks for the call's token: Proton's, to
   report or patch with MN4.
@@ -162,12 +154,10 @@ not found).
   `mac/Mail/MailModel.swift:124`'s unused `self`, with FM1. With the next Mac package; once clean, `SWIFT_TREAT_WARNINGS_AS_ERRORS` in the Mac's build, as `-D warnings` is
   Linux's (to propose to the maintainer).
 - **From 10G3 (the Mac's invitation card, merged 2026-12-31):** the card does not keep its place while an answer's
-  reply joins the thread above it (it moves down a row; with ME); Reply with a Note is on neither platform's Mail
-  card, only in Calendar's pane (with E6 or a later events package).
+  reply joins the thread above it (it moves down a row; with ME).
 - **The SDK's `get_attachment` fails in the Mac core's sandbox** ("Operation not permitted"), cause not found; it
   matters for any Mac path that still opens files through the disk (found with 10B).
-- **From EV3c (the invitee, merged 2026-12-31):** Mail's invitation card does not say what an update changed, and the
-  Invitations list does not show overlaps (design work, with E6 or a later events package); the Mac does not use
+- **From EV3c (the invitee, merged 2026-12-31):** the Mac does not use
   `EventDragged` yet, so its invitation-copy drag needs the core's rule (`drag::event_onto`, `own_copy`; with 10G2).
 - **From EV3a (the pane, merged 2026-12-30):** a person sub-page, as E4a drew it, is left.
 
@@ -187,8 +177,6 @@ way to read it; `cera-core` took `#![recursion_limit = "256"]` for the Mac's rus
   The leading guess is WebKitGTK repainting on a GPU path the VM lacks: to look at on real hardware.
 
 **Left of Package V, the message viewer** (reviewed 2026-12-29; V1 to V5 merged):
-- Finding 15, Print: Left to check: a body with no background of its own printed in the dark style (the transformer's
-  `prefers-color-scheme` colours may come on paper as light text).
 - Finding 22, left on purpose unless it shows: each body is parsed four times as it opens (`paints_background`,
   `without_page_backgrounds`, `linkify`, the SDK).
 
@@ -224,12 +212,11 @@ the package that touches that window. How many run at once follows the week's pa
 
 | ID | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
-| FI | **Invitations, Join and the event's card** | What an update changed on Mail's invitation card and Reply with a Note there (from EV3c, 10G3; DESIGN.md's card has both); overlaps in the Invitations list; the answer notice naming the answer, and a list row renamed when the calendar store changes (from EV3d); Meeting links, every service ("After the basics", approved 2026-12-31; Webex, found 2026-12-31), GNOME's side with the core's `links`; GNOME's zone page calling `zone_moved` (from 10E3); the event's card in Day with no room above or below (from EV1b: look, then place it as the new event's card is); the dark print check (Package V, 15); `the_calendar_apps_window_asks…` into `requests.rs`, and the calendar-write tests onto `answers_sync_as_proton` (from FR) | `linux/cera/src/invitation_card.rs`, the Invitations popover, `cera_core::invitations` and `invite_names`, `cera_calendar::links`, GNOME's Join, zone page and card placement | none | M | Sonnet, high |
 | E6 | **Busy Times** (the events overhaul's last) | Busy Times behind the plan's flag, with its count (DESIGN.md); "Show others when I'm busy" once the plan's entitlements are read (next batch); the pane's person sub-page (from EV3a) | `cera_calendar`'s new card and pane, the account's entitlements in the core | FI (the same calendar files) | M | Opus, high |
-| FM1 | **The Mac revamp's Cera Mail, and its Mail finished** (building) | Cera Mail's revamp (D-0049) on FM3's design note and shared states; Show Mail from a person, the card and Contacts (`act:show-mail`, `Route::Search`; from MD, MI2, 10F2); No Results' Search All Mailboxes; triage, Reply and the pickers on a message opened from the suggestions, with the focus (from MD); Show Message beyond the Inbox (from MI); Go To's New Folder… and the Next event row on time (from MA); Reply All left out or dimmed, not refused (from MC); Forward as Attachment in a viewer (from MV); the invitation card keeping its place (from 10G3); undo after an automatic link and the signature drawn twice (from MF); the person inspector's lists from `person_lists` (from MI2); FC's Mac half, wire protocol 51 (Insert ▸ Free Times…'s week drawn from the core's `free_times`, the footer drawn as its own block, Request Read Receipt as a wire request; the core now flattens Insert's submenu for the Mac's flat menu, Booking Link included); MK in Mail's windows (FM3's states, VoiceOver over the list and cards, focus rings, reduced motion); from MM (merged 2027-01-01, wire protocol 48): recipient tokens dragged between fields (AppKit's `NSFilePromiseReceiver.m:300` assertion cancels every drag that starts on a token), a list row dragged to the Desktop writing no file, Delete Forever greyed in Trash for a draft or a conversation, spring-loading the sidebar's disclosures (SwiftUI's outline shows no expansion state), New Message as a drop target once the window has that button, an inline picture dragged out; `orderFrontRegardless` for composers from another app and Go To's Settings result, with the app left inactive, and `one_list::needs` on the Mac (from FM3); the Mail VM checks of MC, MD, MF, MB, MB2 and MV, and MM's attachment-card drag and ⌘ move; the new-mail notification's buttons (Mark as Read, Archive, Trash, D-0046) seen on the Mac once FC has them in the core's notice | `mac/Mail/`, `cera_core::mac_menus` | MM, FM3, FC | L | Opus, high |
-| FM2 | **The Mac revamp's Cera Calendar and Cera Contacts, and both finished** (building) | Cera Calendar's and Cera Contacts' revamp (D-0049) on FM3's design note and shared states; An event's details in a popover on the Mac (D-0040, changed by the maintainer 2027-01-01): a popover by the event, as Apple's Calendar does, holding what the inspector holds now (time zone, Repeat, people, reminders, the Meet link); the inspector beside the grid goes, not kept on ⌥⌘I. Flatpak impact: none (the Mac only). The items below that name the inspector follow the popover; Open on found events and the zone picker's icon (from 10E3); the inspector's width and the empty time after a paste; "Invitees" in the alert, Email Attendees… and the popover, and `found::short_day` on `DateWords` (from MI); the booking page's Delete; ⌃⌘= on a US keyboard (from MH); `CalendarGrid.swift:750`'s main actor warning; Vivid, the Mac's choice (docs/parity.md); Contacts' row menu, the words still Swift's and "Not Now" keeping the import (from 10F2); the Contacts app as one account while copies are on, FP's Mac half (the sidebar's "Only in Work" and "Copied to Work", from the core's reads); from MM: the event card's popover closing when another app is active, so Contacts cannot drop on its Add People (the inspector's is the only target), the inspector keeping an undone invitee until the event is reselected, Month's bars as system drags, `.ics` files onto calendar rows, cards onto Contacts' groups and accounts, and the `.ics` drag out checked; FI's Mac half (what an update changed, overlaps, Meeting links and Join) and E6's if merged by then; MK in Calendar's and Contacts' windows; the Calendar and Contacts VM checks | `mac/Calendar/`, `mac/Contacts/`, the core's words for them | MM, FM3, FI | L | Opus, high |
+| FM1 | **The Mac revamp's Cera Mail, and its Mail finished** (building) | Cera Mail's revamp (D-0049) on FM3's design note and shared states; Show Mail from a person, the card and Contacts (`act:show-mail`, `Route::Search`; from MD, MI2, 10F2); No Results' Search All Mailboxes; triage, Reply and the pickers on a message opened from the suggestions, with the focus (from MD); Show Message beyond the Inbox (from MI); Go To's New Folder… and the Next event row on time (from MA); Reply All left out or dimmed, not refused (from MC); Forward as Attachment in a viewer (from MV); the invitation card keeping its place (from 10G3); undo after an automatic link and the signature drawn twice (from MF); the person inspector's lists from `person_lists` (from MI2); FC's Mac half, wire protocol 51 (Insert ▸ Free Times…'s week drawn from the core's `free_times`, the footer drawn as its own block, Request Read Receipt as a wire request; the core now flattens Insert's submenu for the Mac's flat menu, Booking Link included); MK in Mail's windows (FM3's states, VoiceOver over the list and cards, focus rings, reduced motion); from MM (merged 2027-01-01, wire protocol 48): recipient tokens dragged between fields (AppKit's `NSFilePromiseReceiver.m:300` assertion cancels every drag that starts on a token), a list row dragged to the Desktop writing no file, Delete Forever greyed in Trash for a draft or a conversation, spring-loading the sidebar's disclosures (SwiftUI's outline shows no expansion state), New Message as a drop target once the window has that button, an inline picture dragged out; `orderFrontRegardless` for composers from another app and Go To's Settings result, with the app left inactive, and `one_list::needs` on the Mac (from FM3); FI's Mac half on Mail's invitation card (what an update changed, `InvitationCard.changed`; Reply with a Note, `InvitationCard.note` and `ReadingAsk::InvitationAnswerNoted`, its count from `invitee::note_count` and `can_send_note`; the card's date names in the core's words, not English defaults; the service's mark); the Mail VM checks of MC, MD, MF, MB, MB2 and MV, and MM's attachment-card drag and ⌘ move; the new-mail notification's buttons (Mark as Read, Archive, Trash, D-0046) seen on the Mac once FC has them in the core's notice | `mac/Mail/`, `cera_core::mac_menus` | MM, FM3, FC | L | Opus, high |
+| FM2 | **The Mac revamp's Cera Calendar and Cera Contacts, and both finished** (building) | Cera Calendar's and Cera Contacts' revamp (D-0049) on FM3's design note and shared states; An event's details in a popover on the Mac (D-0040, changed by the maintainer 2027-01-01): a popover by the event, as Apple's Calendar does, holding what the inspector holds now (time zone, Repeat, people, reminders, the Meet link); the inspector beside the grid goes, not kept on ⌥⌘I. Flatpak impact: none (the Mac only). The items below that name the inspector follow the popover; Open on found events and the zone picker's icon (from 10E3); the inspector's width and the empty time after a paste; "Invitees" in the alert, Email Attendees… and the popover, and `found::short_day` on `DateWords` (from MI); the booking page's Delete; ⌃⌘= on a US keyboard (from MH); `CalendarGrid.swift:750`'s main actor warning; Vivid, the Mac's choice (docs/parity.md); Contacts' row menu, the words still Swift's and "Not Now" keeping the import (from 10F2); the Contacts app as one account while copies are on, FP's Mac half (the sidebar's "Only in Work" and "Copied to Work", from the core's reads); from MM: the event card's popover closing when another app is active, so Contacts cannot drop on its Add People (the inspector's is the only target), the inspector keeping an undone invitee until the event is reselected, Month's bars as system drags, `.ics` files onto calendar rows, cards onto Contacts' groups and accounts, and the `.ics` drag out checked; FI's Mac half in Calendar (the Invitations list's overlaps, `InvitationRow.overlaps`; Meeting links with their marks, `MeetLine.mark` and `PaneGroup.mark`, drawn as the Mac's own symbols; Join) and E6's if merged by then; MK in Calendar's and Contacts' windows; the Calendar and Contacts VM checks | `mac/Calendar/`, `mac/Contacts/`, the core's words for them | MM, FM3, FI | L | Opus, high |
 
-**Waves:** **F1**: FI (FB, FR, FP, FC and FM3 merged 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051; the next free 0052). **F2**: FM1 and FM2 side by side once FM3 has merged (the revamp, high priority), E6 after FI. MK's row above is replaced by FM3,
+**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051; the next free 0052). **F2**: FM1 and FM2 side by side once FM3 has merged (the revamp, high priority), E6 after FI. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
 maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
 clear, from MN2, goes with MN4).
@@ -321,9 +308,10 @@ when its work is done in every core a test opens (`cera_core::settle`, SDK patch
 event loops' clock, the properties and scenarios are exact (`tests/core/requests.rs`), and the per-flow read tests
 they cover are gone; FR (merged 2027-01-01) counted the rest but the drafts, removed the quiet wait elsewhere and
 guarded the SDK's waste it found (patches 0034 to 0038; the next is 0039). Left:
-- **`the_calendar_apps_window_asks…`** in `guard.rs` still keeps a Budget and sleeps: into `requests.rs` with FI.
 - **Calendar-write tests whose fake gives the incomplete sync answer** count a re-read Proton's answer would not cause:
-  onto `answers_sync_as_proton` (FR) with FI.
+  onto `answers_sync_as_proton` (FR). FI moved `a_new_event_dismissed…` (its counts unchanged); giving every calendar
+  test the whole answer broke about 40 that lean on the fake's `ev1`-only answer for other reasons, so each needs a
+  look of its own.
 
 ## Priority: following Proton's changes, the API's part
 
@@ -676,16 +664,6 @@ The app is built on GNOME (DESIGN.md's "Built on GNOME" notes, docs/parity.md). 
 
 In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2026-12-26):
 
-- **Meeting links, every service, both platforms** (approved 2026-12-31: "all this is approved and should be scheduled
-  with the rest"; after the first release; Sonnet, medium, one package): every meeting link stays reachable: a link
-  to a service Cera does not know (in the event's place, or Proton's conference) gets a meeting line named by its host
-  ("Meeting on whereby.com"), never the whole link (it may hold a password), with Copy Link; how prominent its Join is
-  the agent decides from what Proton's web calendar, Outlook and Google Calendar do (most people know Outlook well);
-  links in the notes stay plain links. The known services are not limited to today's five: Webex, Jitsi, Whereby,
-  GoTo Meeting, Skype, Zoho and the like, each link form in a test (`cera_calendar::links`). Each known service shows
-  a small, simple mark beside its name (never instead of it) in the card, Mail's invitation card, notifications and
-  the tray, drawn as simple SVGs in Cera's own style for consistency (AGENTS.md: a service's mark may identify it);
-  an unknown service a generic video mark. Words and recognition in the core, both platforms drawing them.
 
 1. **Contacts and calendars synced one way into Proton** (built on GNOME and the Mac, 5E, 6H and MP; ARCHITECTURE.md,
    "Contacts in from the system" and "Calendars in from the system", the rules of `docs/design/system-calendars.md`,
@@ -788,7 +766,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53 (reserved), FM1 51 (reserved, FC's unused number), FM2 54 (reserved); the next free is 55.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54 (reserved); the next free is 55.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
