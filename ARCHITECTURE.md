@@ -2504,10 +2504,10 @@ accounts open, then every 15 minutes and at once on a choice, not while the guar
 holds the background back, or before the person has allowed the calendars (Show Calendars…; write-only access counts
 as refused). The rows are the core's (`settings_page::calendar_rows`): each calendar offered with Sync Into (each
 account's Proton calendars, each asking first), its line, Stop Syncing, the deletions held with Delete…, each
-conflict's choice, the events not copied in full and the backup. What it costs Proton (`guard.rs`,
-`the_macs_calendars_from_the_system_keep_to_their_budget`): a weekly series with a moved occurrence and a single event
-3 (the calendar's keys, the series with the event, then the moved occurrence), as the web calendar's import; again
-nothing; an occurrence deleted in Calendar 1, backed up first. Tested in `tests/core/mac_calendars.rs`. Checked on test
+conflict's choice, the events not copied in full and the backup. What it costs Proton (`requests.rs`,
+`the_macs_calendar_synced_into_proton_asks_its_writes_and_again_nothing`): a weekly series with a moved occurrence and a
+single event 3 (the calendar's keys, the series with the event, then the moved occurrence); an occurrence deleted in
+Calendar 2 (the series with its exception, then its moved occurrence), backed up first; each again nothing. Tested in `tests/core/mac_calendars.rs`. Checked on test
 VM 2 with lab account A (2027-01-01): a calendar under On My Mac with an event and a weekly series made in Proton with
 one request (`PUT calendar/v1/{id}/events/sync`), the event renamed and an occurrence deleted in Calendar one more
 (the series with its new `EXDATE`, the backup written first), and the calendar emptied stopped with none; the

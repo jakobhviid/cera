@@ -952,6 +952,55 @@ async fn a_row_dropped_on_a_folder_asks_a_moves_one_request_and_hovering_asks_no
 /// message, `PUT mail/v4/messages/label`.
 const DROP_ON_A_FOLDER_REQUESTS: usize = 1;
 
+/// The Mac's calendars synced into Proton through EventKit's records (`calendar::event_store::RecordCalendars`, ROADMAP.md,
+/// MP2): a weekly series with a moved occurrence and a single event, then an occurrence deleted in Calendar, each synced
+/// and then synced again with nothing changed, which asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_macs_calendar_synced_into_proton_asks_its_writes_and_again_nothing() {
+    use cera_core::calendar::event_store::{RecordCalendar, RecordCalendars};
+    use cera_core::system_calendars::Calendars as _;
+    use crate::calendars_from_system::{SOURCE, sync, synced_account};
+    use crate::mac_calendars::{FakeStore, macs_calendar};
+    let (fake, _core, account, _events) = synced_account().await;
+    account.calendars().await.expect("listed");
+    let store = std::sync::Arc::new(FakeStore::default());
+    let (listed, masters) = macs_calendar(false);
+    store.with_calendar(SOURCE, "Home", listed, masters);
+    let calendars = RecordCalendars::new(RecordCalendar::new(&fake.paths().data, store.clone()));
+    let synced = async || sync(&account, &calendars.events(SOURCE).await.expect("read")).await;
+
+    let before = fake.settled_exactly().await;
+    assert_eq!(synced().await.made, 2);
+    let made = fake.settled_exactly().await;
+    let asked = fake.requests_after(before).await;
+    assert_eq!(asked.len(), made - before, "{asked:#?}");
+    assert_eq!(asked.len(), MAC_CALENDAR_FIRST_SYNC_REQUESTS, "{asked:#?}");
+    assert_eq!(asked[0], "GET /api/calendar/v1/cal1/bootstrap", "the calendar's keys: {asked:#?}");
+    assert_eq!(asked_of(&asked, "PUT /api/calendar/v1/cal1/events/sync"), 2, "the series with the event, then the moved occurrence: {asked:#?}");
+    assert_eq!(synced().await.unchanged, 2);
+    let again = fake.settled_exactly().await;
+    assert_eq!(again - made, 0, "in step, nothing: {:#?}", fake.requests_after(made).await);
+
+    store.lists(SOURCE, macs_calendar(true).0);
+    assert_eq!(synced().await.deleted, 1);
+    let deleted = fake.settled_exactly().await;
+    let asked = fake.requests_after(again).await;
+    assert_eq!(asked.len(), deleted - again, "{asked:#?}");
+    assert_eq!(asked.len(), MAC_OCCURRENCE_DELETED_REQUESTS, "{asked:#?}");
+    assert_eq!(asked_of(&asked, "PUT /api/calendar/v1/cal1/events/sync"), 2, "the series with its exception, then its moved occurrence: {asked:#?}");
+    assert_eq!(synced().await.unchanged, 2);
+    assert_eq!(fake.settled_exactly().await - deleted, 0, "in step, nothing: {:#?}", fake.requests_after(deleted).await);
+}
+
+/// Requests for [`the_macs_calendar_synced_into_proton_asks_its_writes_and_again_nothing`]'s first sync: the calendar's
+/// keys (`GET calendar/v1/{calendar}/bootstrap`), then two `PUT calendar/v1/{calendar}/events/sync`, the series with the
+/// single event, then the moved occurrence linked to its series.
+const MAC_CALENDAR_FIRST_SYNC_REQUESTS: usize = 1 + 2;
+
+/// Requests for the same test's occurrence deleted in Calendar: two `PUT calendar/v1/{calendar}/events/sync`, the series
+/// with its new `EXDATE`, then its moved occurrence linked to it again.
+const MAC_OCCURRENCE_DELETED_REQUESTS: usize = 2;
+
 /// A token dragged between a composer's fields (`cera_core::remote::drag`): moved within its composer, copied with ⌥ or
 /// into another composer, nothing onto its own field; said from the key alone, and asking Proton nothing at all.
 #[tokio::test(flavor = "multi_thread")]

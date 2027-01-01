@@ -249,11 +249,6 @@ const SYSTEM_CONTACTS_DELETED: Budget = Budget { first: 1, again: 0 };
 const SYSTEM_CALENDAR_SYNCED: Budget = Budget { first: 211, again: 0 };
 const SYSTEM_OCCURRENCE_CHANGED: Budget = Budget { first: 1, again: 0 };
 const SYSTEM_SERIES_CHANGED: Budget = Budget { first: 2, again: 0 };
-/// The Mac's calendar read through EventKit's records (MP2): a weekly series with a moved occurrence and a single event
-/// are 3 requests, the calendar's keys, the series with the single event, then the moved occurrence, as the web
-/// calendar's import of them; again, nothing. An occurrence deleted in Calendar is the series changed:
-/// [`SYSTEM_SERIES_CHANGED`].
-const MAC_CALENDAR_SYNCED: Budget = Budget { first: 3, again: 0 };
 const SYSTEM_EVENTS_DELETED: Budget = Budget { first: 1, again: 0 };
 /// What Proton's next poll then costs for contacts synced from the system: the SDK's event source asks for each the events
 /// name as made, as the web app's loop does for up to six (ARCHITECTURE.md, "Using the SDK"): three contacts synced,
@@ -7848,39 +7843,6 @@ async fn calendars_from_the_system_keep_to_their_budget() {
     let deleted = asked().await;
     assert_eq!(sync(&account, &texts).await.unchanged, 1997);
     within("events deleted from the system", &SYSTEM_EVENTS_DELETED, deleted - before, asked().await - deleted);
-}
-
-/// The Mac's calendars (ROADMAP.md, MP2) through EventKit's records keep to the same counts: a calendar's first sync as
-/// the web calendar's import of its events, an occurrence deleted in Calendar as the series changed, nothing again.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_macs_calendars_from_the_system_keep_to_their_budget() {
-    use cera_core::calendar::event_store::{RecordCalendar, RecordCalendars};
-    use cera_core::system_calendars::Calendars as _;
-    use crate::calendars_from_system::{SOURCE, sync, synced_account};
-    use crate::mac_calendars::{FakeStore, macs_calendar};
-    let (fake, _core, account, _events) = synced_account().await;
-    account.calendars().await.expect("listed");
-    let asked = || async {
-        settled_count(&fake).await;
-        fake.server().received_requests().await.expect("recorded").iter().filter(|request| request.url.path().starts_with("/api/calendar/")).count()
-    };
-    let store = std::sync::Arc::new(FakeStore::default());
-    let (listed, masters) = macs_calendar(false);
-    store.with_calendar(SOURCE, "Home", listed, masters);
-    let calendars = RecordCalendars::new(RecordCalendar::new(&fake.paths().data, store.clone()));
-
-    let before = asked().await;
-    assert_eq!(sync(&account, &calendars.events(SOURCE).await.expect("read")).await.made, 2);
-    let made = asked().await;
-    assert_eq!(sync(&account, &calendars.events(SOURCE).await.expect("read")).await.unchanged, 2);
-    within("the Mac's calendar synced", &MAC_CALENDAR_SYNCED, made - before, asked().await - made);
-
-    store.lists(SOURCE, macs_calendar(true).0);
-    let before = asked().await;
-    assert_eq!(sync(&account, &calendars.events(SOURCE).await.expect("read")).await.deleted, 1);
-    let changed = asked().await;
-    assert_eq!(sync(&account, &calendars.events(SOURCE).await.expect("read")).await.unchanged, 2);
-    within("an occurrence deleted in the Mac's Calendar", &SYSTEM_SERIES_CHANGED, changed - before, asked().await - changed);
 }
 
 /// The Mac's events mirror (`calendar::event_store::RecordCalendar`, EventKit's On My Mac) reads the store only, as
