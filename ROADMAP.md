@@ -899,6 +899,13 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
 - `requests::an_account_proton_signed_out_is_forgotten_asking_nothing` (2027-01-01, FM2's full run): the SDK's
   background sign-out requests counted before they settle; it passed alone three times.
 
+- `guard::a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page` (`tests/core/guard.rs:9457`,
+  2027-01-01, MN7's gate at load 15, a branch touching only `tools/`): three apps' lists asked more than GNOME's one
+  list alone; the count is read after the lists show a page, not once the core says its work is done.
+
+- `scale::twenty_thousand_contacts_read_and_search_within_their_bounds` (`tests/core/scale.rs:226`, the same gate):
+  a test of time (the read under 600 ms, a keystroke under 60 ms) that failed on a loaded machine.
+
 - `frame::each_apps_frame_says_what_is_its_own` (`tests/core/frame.rs:42`, 2027-01-01, a gate while other agents
   built): an app's frame had "Updating…" on though it had asked nothing yet; it passed alone three times running.
 
