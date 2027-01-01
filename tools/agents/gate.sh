@@ -49,6 +49,16 @@ echo "GATING $W at $(git rev-parse --short HEAD) on $(git branch --show-current)
 # A clean checkout's tree, once green, is written down: tools/agents/merge.sh gates no tree twice.
 START=$(git rev-parse HEAD); CLEAN=; [ -z "$(git status --porcelain)" ] && CLEAN=1
 NAME=$(basename "$W")
+# No new per-flow Budget in guard.rs: a flow's requests are counted in requests.rs, each named (AGENTS.md; ARCHITECTURE.md,
+# "Counting requests"). Two packages added one on 2027-01-01 and were sent back; a script says it first.
+if base=$(git merge-base HEAD develop 2>/dev/null); then
+  added=$(git diff "$base" -- shared/cera-core/tests/core/guard.rs | grep -E '^\+const [A-Z0-9_]+: Budget = Budget' || true)
+  if [ -n "$added" ]; then
+    echo "$added"
+    echo "GATE-RED: a Budget added or changed in tests/core/guard.rs: count the flow in tests/core/requests.rs instead, its exact count and what each request is (AGENTS.md, ARCHITECTURE.md \"Counting requests\"); a limit is never raised without the maintainer" >&2
+    exit 1
+  fi
+fi
 tb -c "$TB" bash -c 'export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar
 set -e
 # The docs that are checked against the code (AGENTS.md, "The docs"): fast, so first.
