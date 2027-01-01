@@ -361,12 +361,15 @@ struct Watching {
     user_id: String,
     /// Which opening of the account it is, so one signed in again is watched anew.
     opened: usize,
-    task: tokio::task::AbortHandle,
+    /// The places' watch and the calendar store's.
+    tasks: [tokio::task::AbortHandle; 2],
 }
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        self.task.abort();
+        for task in &self.tasks {
+            task.abort();
+        }
     }
 }
 
@@ -433,17 +436,27 @@ impl Task {
             if watching.iter().any(|watched| watched.user_id == one.account.user_id && watched.opened == opened) {
                 continue;
             }
-            let (open, nudge) = (Arc::clone(open), nudge.clone());
-            let task = tokio::spawn(async move {
-                let Ok(mut changes) = open.watch_places().await else { return };
+            let (places_of, events_of, places_nudge, events_nudge) = (Arc::clone(open), Arc::clone(open), nudge.clone(), nudge.clone());
+            let places = tokio::spawn(async move {
+                let Ok(mut changes) = places_of.watch_places().await else { return };
                 loop {
                     changes.next().await;
-                    if nudge.send(()).is_err() {
+                    if places_nudge.send(()).is_err() {
                         return;
                     }
                 }
             });
-            watching.push(Watching { user_id: one.account.user_id.clone(), opened, task: task.abort_handle() });
+            // The events kept in the calendar's store too: the Next event row and the menu's events come as the store
+            // fills (a range fetched, a poll, a change of the person's), not at the minute's tick after it.
+            let events = tokio::spawn(async move {
+                let Ok(watch) = events_of.watch_calendar_store().await else { return };
+                while watch.next().await.is_ok() {
+                    if events_nudge.send(()).is_err() {
+                        return;
+                    }
+                }
+            });
+            watching.push(Watching { user_id: one.account.user_id.clone(), opened, tasks: [places.abort_handle(), events.abort_handle()] });
         }
     }
 

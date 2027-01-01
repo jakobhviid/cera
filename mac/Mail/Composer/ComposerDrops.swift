@@ -51,11 +51,11 @@ extension ComposerModel {
     }
 
     /// The token `at` of `field` as the start of a drag: its own text, and Cera's item for the composer's other fields.
-    func dragToken(_ field: RecipientField, at: Int, _ token: RecipientToken) -> NSItemProvider {
-        guard let composer else { return NSItemProvider() }
-        let key = dragRecipientKey(composer: composer, field: field, at: UInt32(at), text: token.copy)
-        guard let out = CeraDrag.out(.recipients, keys: [key]) else { return NSItemProvider() }
-        return CeraDrag.provider(out, type: .utf8PlainText)
+    /// Begun by AppKit (`dragSource`), its pasteboard item written by `CeraDrag.writers`: SwiftUI's `onDrag` provider
+    /// trips AppKit's `NSFilePromiseReceiver` on the drop in this process.
+    func dragToken(_ field: RecipientField, at: Int, _ token: RecipientToken) -> DragOut? {
+        guard let composer else { return nil }
+        return CeraDrag.out(.recipients, keys: [dragRecipientKey(composer: composer, field: field, at: UInt32(at), text: token.copy)])
     }
 }
 

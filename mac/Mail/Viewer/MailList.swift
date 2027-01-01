@@ -157,31 +157,45 @@ struct MailList: NSViewRepresentable {
             }
         }
 
-        /// A row's start of a drag: its key alone, which the table turns into what the core says the drag gives as the
-        /// drag begins (`draggingSession(_:willBeginAt:forRowIndexes:)`). A note does not drag.
+        /// A row's start of a drag, as the core says it gives (`cera_core::remote::drag`): Cera's item for the row and an
+        /// `.eml` promised for its first message, written only when an app asks; an expiring message or a draft carries
+        /// Cera's items alone. The writer is the row's own, returned here as AppKit asks, never put on the pasteboard
+        /// after the drag began: a promise written there is one Finder never asks for. A note does not drag.
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
             guard row < shown.count, case .message = shown[row] else { return nil }
-            let item = NSPasteboardItem()
-            item.setString(shown[row].key, forType: .ceraRow)
-            return item
+            // A new drag's rows come one after another; the writers of the drag before are let go.
+            let now = Date.timeIntervalSinceReferenceDate
+            if now - lastWriter > 1 { CeraDrag.shared.writing = [] }
+            lastWriter = now
+            guard let out = CeraDrag.out(.messages, keys: [shown[row].key]), let writer = CeraDrag.writers(out).first else { return nil }
+            files[shown[row].key] = out.files.count
+            // Kept until the next drag or the quit: an app the files were dropped on may ask for them after the drag ends.
+            CeraDrag.shared.writing.append(writer)
+            return writer
         }
 
-        /// The rows dragged, as the core gives them, put on the drag's pasteboard in place of the rows' keys as the drag
-        /// begins: Cera's item for each, and an `.eml` promised for each message (a conversation's every message but its
-        /// drafts), written only when an app asks; an expiring message or a draft carries Cera's items alone
-        /// (`cera_core::remote::drag`). The table draws the drag's images, its count among them. (NSTableView begins its
-        /// drag without `beginDraggingSession` on itself, so the pasteboard is the place to change.)
+        private var lastWriter: TimeInterval = 0
+        /// How many files each row of the drag gives (a conversation: each of its messages), as the core said.
+        private var files: [String: Int] = [:]
+
+        /// The drag has begun: a conversation's other messages, past the first each row's writer promised, promised too
+        /// (appended to the pasteboard, never replacing what the table wrote), in the order the core numbers the files.
         func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint,
                        forRowIndexes rowIndexes: IndexSet) {
             let keys = rowIndexes.compactMap { shown.indices.contains($0) ? shown[$0] : nil }.compactMap { row -> String? in
                 if case .message = row { row.key } else { nil }
             }
-            guard !keys.isEmpty, let out = CeraDrag.out(.messages, keys: keys) else { return }
-            // Kept until the next drag or the quit: an app the files were dropped on may ask for them after the drag ends.
-            let writers = CeraDrag.writers(out)
-            CeraDrag.shared.writing = writers
-            session.draggingPasteboard.clearContents()
-            session.draggingPasteboard.writeObjects(writers)
+            ClientModel.shared.note("drag: \(keys.count) rows, files \(keys.map { files[$0] ?? 0 })")
+            guard keys.contains(where: { (files[$0] ?? 0) > 1 }), let all = CeraDrag.out(.messages, keys: keys) else { return }
+            var extras: [NSPasteboardWriting] = []
+            var offset = 0
+            for key in keys {
+                let count = files[key] ?? 0
+                if count > 1 { extras += (1..<count).map { CeraPromise(out: all, index: offset + $0, carried: nil, text: nil) } }
+                offset += count
+            }
+            CeraDrag.shared.writing += extras
+            session.draggingPasteboard.writeObjects(extras)
         }
 
         func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -329,11 +343,6 @@ private final class ListTable: NSTableView, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         item.action == #selector(undo(_:)) ? true : responds(to: item.action)
     }
-}
-
-private extension NSPasteboard.PasteboardType {
-    /// A row's key while the table gathers a drag, before the core's answer takes its place.
-    static let ceraRow = NSPasteboard.PasteboardType("dev.hviid.cera.row")
 }
 
 /// A row that shows its message's hover buttons while the pointer is over it.

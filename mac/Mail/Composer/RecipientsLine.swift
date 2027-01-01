@@ -35,11 +35,11 @@ struct RecipientsLine: View {
                     PersonName(name: token.title, address: email, account: model.state?.account) { Token(token: token) }
                         .contextMenu { menu(token, at: at) }
                         // A token dragged to another field moves, with ⌥ copies (ComposerDrops.swift).
-                        .onDrag { model.dragToken(field, at: at, token) }
+                        .dragSource { model.dragToken(field, at: at, token) }
                 } else {
                     Token(token: token)
                         .contextMenu { menu(token, at: at) }
-                        .onDrag { model.dragToken(field, at: at, token) }
+                        .dragSource { model.dragToken(field, at: at, token) }
                 }
             }
             TextField("", text: text)

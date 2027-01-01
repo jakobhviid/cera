@@ -520,11 +520,14 @@ final class CeraPromise: NSFilePromiseProvider, NSFilePromiseProviderDelegate {
         let (kind, keys, index) = (kind, keys, index)
         let done = Handed(completionHandler)
         Task { @MainActor in
+            ClientModel.shared.note("drag: a file is asked for, \(url.lastPathComponent)")
             do {
                 let data = try await CeraDrag.file(kind, keys: keys, index: index)
                 try data.write(to: url, options: .atomic)
+                ClientModel.shared.note("drag: a file written, \(data.count) bytes")
                 done.value(nil)
             } catch {
+                ClientModel.shared.note("drag: the file could not be given: \(error.localizedDescription)")
                 done.value(error)
             }
         }
