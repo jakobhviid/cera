@@ -20,6 +20,7 @@
 
 pub mod account;
 pub mod credentials;
+pub mod digest;
 pub mod handler;
 pub mod local;
 pub mod server;

@@ -111,6 +111,8 @@ thiserror = "2"
 sha1 = "0.10"
 hmac = "0.12"
 sha2 = "0.10"
+# The DAV server's Digest sign-in (cera-core, "dav/digest.rs"), for macOS's own DAV client; the lock already had it.
+md-5 = "0.10"
 hex = "0.4"
 # Sender pictures (cera-core, "senders.rs"): a domain's organisation by the public suffix list, and a domain's
 # letters as read, for lookalikes, with their accents dropped. The lock already had idna and unicode-normalization.

@@ -75,7 +75,7 @@ async fn the_sync_page_serves_an_account_to_other_apps_and_offers_the_macs_addre
     let system = System::new(&fake.paths().data, fake.keyring().clone(), Some(books.clone() as Arc<dyn Books>));
     let process = cera_core::remote::Process::start(Opening { system: Some(system), ..remote::opening(&fake) }).await.expect("starts");
     if let Some(core) = process.core() {
-        fake.watch_guard(core.guard());
+        fake.watch(core);
     }
     let (mail, _) = remote::app(&process, App::Mail).await;
     let mut window = mail.open(View::Settings).await.expect("open");

@@ -3,7 +3,8 @@
 //! keyring (the Secret Service on Linux, the Keychain on the Mac) through the same [`Keyring`] the session's key is
 //! kept in, and shown again in Preferences whenever the person looks. A new password replaces the old at once.
 //!
-//! The server keeps only a SHA-256 of each, and compares a request's with both in constant time ([`Check`]).
+//! The server keeps only a SHA-256 of each, and compares a request's with both in constant time ([`Check`]), and for
+//! a client that signs in by Digest ([`super::digest`]), the HA1 its response is checked with.
 
 use mail_crypto_inbox::proton_crypto::generate_secure_random_bytes;
 use sha2::Digest as _;
@@ -93,7 +94,12 @@ impl Credentials {
 
     /// What the server keeps to check a request against.
     pub fn check(&self) -> Check {
-        Check { username: digest(self.username.as_bytes()), password: digest(self.password.expose_secret().as_bytes()) }
+        let password = self.password.expose_secret();
+        Check {
+            username: digest(self.username.as_bytes()),
+            password: digest(password.as_bytes()),
+            ha1: super::digest::ha1(&self.username, password),
+        }
     }
 }
 
@@ -101,11 +107,13 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
     sha2::Sha256::digest(bytes).into()
 }
 
-/// The SHA-256 of an account's username and password, which a request's are compared with.
+/// The SHA-256 of an account's username and password, which a request's are compared with, and the HA1 a Digest
+/// response is checked with.
 #[derive(Clone)]
 pub struct Check {
     username: [u8; 32],
     password: [u8; 32],
+    ha1: [u8; 16],
 }
 
 impl Check {
@@ -114,6 +122,13 @@ impl Check {
         let user = digest(username.as_bytes()).ct_eq(&self.username);
         let pass = digest(password.as_bytes()).ct_eq(&self.password);
         bool::from(user & pass)
+    }
+
+    /// Whether a Digest response for `method` is this account's, its username and response both always compared.
+    pub fn answers(&self, given: &super::digest::Given, method: &str) -> bool {
+        let user = bool::from(digest(given.username.as_bytes()).ct_eq(&self.username));
+        let response = given.answers(&self.ha1, method);
+        user & response
     }
 }
 

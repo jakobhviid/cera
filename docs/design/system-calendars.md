@@ -172,11 +172,23 @@ anything of Proton's.
   EventKit (`.futureEvents`) ends the old series (its `COUNT` cut, here from 8 to 4) and starts a new one under a new
   external identifier, which is rule 7's first case, as Proton makes it. A reminder is an `EKAlarm`; the series' time
   zone is kept (`Europe/Berlin` as written).
-- **The Contacts framework.** The local container is "On My Mac" (kind `local`); iCloud's would be a CardDAV one. A
+- **The Contacts framework.** The local container is of kind `local` and has no name of its own (an empty
+  `name`), which Contacts shows as "On My Mac", and so does Cera; iCloud's would be a CardDAV one. A
   card comes as vCard 3.0 from `CNContactVCardSerialization`, with **no UID** in it (only `PRODID`), so the Mac names
   each card by the contact's `identifier` (`…:ABPerson`), which is stable for the contact's life. The notes were
   readable with no entitlement of their own.
-- **A server on loopback from the sandbox.** With `com.apple.security.network.server`, the core bound and listened on
-  `127.0.0.1` and `[::1]`, port 8232, and `curl` from another process was answered on both. Whether System Settings,
-  Internet Accounts takes the local server as a CalDAV and CardDAV account is checked with the server itself
-  (ARCHITECTURE.md, "The local CalDAV and CardDAV server", "On the Mac").
+- **A server on loopback from the sandbox.** With `com.apple.security.network.server`, the core binds and listens on
+  `127.0.0.1` and `[::1]`, port 8232, and is answered from other processes on both.
+- **macOS's own DAV client takes the server, with Digest and the homes at the root.** Calendar's Add Account (Other
+  CalDAV Account, Advanced: the username, the password, `localhost`, `/dav/`, the port, SSL off) and Internet Accounts
+  use the same client, CoreDAV, in `accountsd` and `dataaccessd`. Offered Basic alone, it gets the 401 and gives up
+  ("Cancelling authentication challenge for insecure connection using basic authentication"), and the sheet says
+  "Unable to verify account name or password": it sends no password by Basic over plain http, even to `localhost`.
+  Offered Digest, it answers with Digest. Signed in, it takes the path it was given as the principal and asks it for
+  `calendar-home-set`, never following `current-user-principal` to another path ("Missing calendar home" otherwise).
+  So the server offers Digest (RFC 7616, MD5, `qop=auth`) before Basic, every other client keeping Basic, and the
+  root gives the signed-in account's homes as the principal does (ARCHITECTURE.md, "The local CalDAV and CardDAV
+  server"). With both, Calendar lists the account's calendars under "Localhost" with their events, the account's
+  name from the principal, refreshed every 15 minutes by the person's setting there. **Not yet seen:** Contacts' CardDAV
+  account (the same client, so expected to behave alike), and an event changed from Calendar. Internet Accounts' own
+  sheet in System Settings takes no synthetic click, so it was not driven; it is the same client behind it.

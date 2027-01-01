@@ -2340,6 +2340,20 @@ record and the store, asking Proton nothing for that, and asks only for what cha
   asked. Requests are `SYNC_GAP` (2 s, the import's) apart. A quit part way leaves Proton and the record consistent
   (each batch noted from Proton's answer), and quitting while a run is under way asks first.
 
+**On the Mac** (MP, 2027-01-01): the core process runs the same sync, its runs and their state the core's
+(`cera_core::system_contacts::Runner`, with the words Settings says them in, which GNOME's Preferences reads too), over
+the Contacts framework (`mac/Core/SystemContacts/`, cera-bridge's `SystemContacts`): each container is a book ("On My
+Mac", iCloud's, an account's), each contact its card as `CNContactVCardSerialization` writes it, read without unifying
+linked cards, and named by the contact's `identifier`, since the card carries no UID; a card that cannot be written out
+stops the book's read, so it is never taken for a deletion. `remote::system` follows the accounts served: the first run
+40 seconds after they open, then every 15 minutes, not while the guard has stopped anything or the platform holds the
+background back (Low Power Mode, a constrained network). The person is asked for the contacts only by Settings, Sync,
+Show Address Books…, never by reading the page; macOS asks in Cera Mail's name (docs/design/system-calendars.md, "On
+the Mac"), and a refusal is said with where to allow it. The Sync page's rows are the core's (`settings_page`,
+`book_rows`): each book offered to each account with "Sync “On My Mac” into Proton?" asked first, its line, Stop
+Syncing, the deletions held with Delete…, each conflict's choice, the contacts not copied and the backup. Tested through
+the core process in `tests/core/mac_system.rs`.
+
 What it costs Proton (`guard.rs`, `contacts_from_the_system_keep_to_their_budget`): a first sync of 120 contacts 12
 requests, as the web app's import of them; a contact changed in the book 2 (the fresh copy, the card put in place), as
 the web app's edit; contacts deleted from the book 1 however many; each again with nothing changed, nothing. A card the
@@ -2444,7 +2458,9 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
   calendar `/dav/<account>/calendars/<calendar>/` with its events as `<uid>.ics`, and its `addressbook-home-set`
   `/dav/<account>/contacts/`, the one address book `default/` with its cards as `<uid>.vcf`. `<account>` and
   `<calendar>` are tags of Proton's IDs that name nothing; another account's path is not found. An item a client
-  made keeps the name it gave.
+  made keeps the name it gave. `/dav/` gives the signed-in account's `calendar-home-set`, `addressbook-home-set` and
+  `calendar-user-address-set` too, since macOS's client takes the path it is given as the principal and never follows
+  `current-user-principal` (measured, docs/design/system-calendars.md, "On the Mac").
 - **Supported:** `OPTIONS` (`DAV: 1, 3, calendar-access, addressbook`); `PROPFIND` at Depth 0 or 1 (a missing
   Depth and Infinity are taken as 1, as SabreDAV takes them), naming at most 200 properties (`xml::MAX_PROPS`, each
   once however often it is named), with `current-user-principal`, `calendar-home-set`, `addressbook-home-set`,
@@ -2518,9 +2534,16 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
 - **Each account's own credentials.** A username (`cera-` and ten letters) and a password (32 letters, 160 bits, in
   groups of four) made from a CSPRNG (`rand`'s thread generator through Proton's crypto, as Cera's other random
   tokens), kept in the keyring through the same `Keyring` the session's key uses (`dav-<user ID>`), found again in
-  Preferences whenever the person looks, made anew there (New Password…), and forgotten at sign-out. HTTP Basic,
-  over loopback only. The server keeps only a SHA-256 of each, compares a request's with every account's in constant
-  time (`subtle`), whichever matches, and serves only the account they belong to.
+  Preferences whenever the person looks, made anew there (New Password…), and forgotten at sign-out. HTTP Basic or
+  Digest, over loopback only: the 401 offers Digest first (RFC 7616, MD5, `qop=auth`, `dav::digest`) and Basic after
+  it, since macOS's own client (CoreDAV, behind Calendar, Contacts and Internet Accounts) sends no password by Basic
+  over plain http and answers Digest there (measured, docs/design/system-calendars.md, "On the Mac"); every other
+  client keeps Basic. Digest adds no protection on loopback, where whoever reads the traffic can read the keyring: it
+  is there for the client that asks for it. The server keeps only a SHA-256 of each and, for Digest, the HA1
+  (MD5 of username, realm and password, a password to Digest alone), compares a request's with every account's in
+  constant time (`subtle`), whichever matches, and serves only the account they belong to. A nonce is the time it was
+  made and an HMAC of it under a key made when the server starts, so none is kept; one older than an hour is answered
+  `stale=true`, which a client answers again unasked.
 - **Wrong credentials are slowed, right ones never.** A request's credentials are checked first and the right ones
   are served at once, always; a wrong one waits `WRONG_WAIT` (1 second) before its 401, at most `WRONG_AT_ONCE` (4)
   waiting at a time and the rest in turn behind them, and a request with none is answered 401 at once. There is no
@@ -2535,6 +2558,15 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
 - **Nothing of a request is logged:** not its credentials, path, names, contents or tokens; the log says a method
   and the status answered, and that a wrong password was refused. An error inside Cera is logged by its kind, never
   its text, which may name an event or a contact.
+
+**Kept running** by `dav::local::LocalServer`, the same on both platforms: which accounts are served (each account's
+switch in its own store, `dav_on`), listening only while one is, the port file, a port held by another program said in
+the Server row's words, and each account's credentials made, made anew and forgotten. GNOME's Preferences runs it from
+the window's process (`local_dav.rs`); **on the Mac** the core process runs it (`remote::system`, MP, 2027-01-01), the
+credentials in the core's Keychain group, with `com.apple.security.network.server` (measured: the sandboxed core binds
+and listens on `127.0.0.1` and `[::1]`, docs/design/system-calendars.md, "On the Mac"). Its rows on Settings, Sync are
+the core's (`settings_page`, `serve_rows`): the switch per account, the URL and the username with Copy, the password
+with Copy and never drawn (the `copy-secret` act), and New Password…, which asks first.
 
 **Flatpak impact:** none to ask for. The sandbox shares the network (`--share=network`, which Proton needs), and with
 it the host's loopback, so a client outside the sandbox or in one of its own reaches the server; the credentials go

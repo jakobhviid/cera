@@ -2,7 +2,8 @@
 //! whose credentials it has checked, and sends back the [`Response`].
 //!
 //! The places, under `/dav/` (RFC 6764's `.well-known` names lead there):
-//! - `/dav/` the root, and `/dav/<account>/` the principal, whose `calendar-home-set` and `addressbook-home-set` are
+//! - `/dav/` the root, and `/dav/<account>/` the principal, whose `calendar-home-set` and `addressbook-home-set` (the
+//!   root's too, for a client that takes the root as the principal) are
 //! - `/dav/<account>/calendars/`, each calendar `/dav/<account>/calendars/<calendar>/` and its events `<name>.ics`;
 //! - `/dav/<account>/contacts/`, the address book `/dav/<account>/contacts/default/` and its cards `<name>.vcf`.
 //!
@@ -227,7 +228,17 @@ fn reports(kind: Kind) -> String {
 /// The properties a resource has, in the order a `propname` lists them.
 fn names_of(place: &Place) -> Vec<Name> {
     let names: &[(&str, &str)] = match place {
-        Place::Root => &[(DAV, "resourcetype"), (DAV, "displayname"), (DAV, "current-user-principal"), (DAV, "principal-collection-set")],
+        // The signed-in account's homes at the root too: macOS's client takes the path it is given as the principal,
+        // and asks it for them, never following `current-user-principal` (measured, docs/design/system-calendars.md).
+        Place::Root => &[
+            (DAV, "resourcetype"),
+            (DAV, "displayname"),
+            (DAV, "current-user-principal"),
+            (DAV, "principal-collection-set"),
+            (CALDAV, "calendar-home-set"),
+            (CALDAV, "calendar-user-address-set"),
+            (CARDDAV, "addressbook-home-set"),
+        ],
         Place::Principal => &[
             (DAV, "resourcetype"),
             (DAV, "displayname"),

@@ -3566,7 +3566,11 @@ buttons. A click opens the right window at the message, event or account.
   still syncing contacts from this computer into Proton. The rest is synced at the next start.", Quit and Cancel).
   **On GNOME:** Evolution Data Server's address books (GNOME Contacts, Evolution, the online accounts' Google and
   CardDAV books), read only. **On KDE Plasma:** Akonadi, not built. **On the Mac:** the Contacts framework (iCloud's
-  contacts among them), not built. **Built on GNOME (2026-12-28), checked on the GNOME VM the same day** (a test book
+  contacts among them), each container a book ("On My Mac" for the local one, which has no name of its own), in
+  Settings, Sync as on GNOME, the rows and words the core's; the Mac's contacts are asked for only when the person
+  presses **Show Address Books…**, the one row the group has until then, and macOS asks in Cera Mail's name; refused,
+  the row says where to allow it. Built (MP, 2027-01-01), the page seen on the VM; a book synced into a lab account
+  there not yet. **Built on GNOME (2026-12-28), checked on the GNOME VM the same day** (a test book
   synced into a lab account: made, changed, deleted with its backup, and emptied with nothing changed in Proton).
 - **Calendars from the system** (opt-in, off by default; the rules for recurring events are
   `docs/design/system-calendars.md`, the orchestrator's choice of 2026-12-29, pending the maintainer): Settings,
@@ -3635,8 +3639,12 @@ port, turn this off and on again." and Cera serves nowhere else; "Starting…" w
   mail its guests. An app that writes too much at once is asked to wait a moment ("Too many changes from other apps at
   once; Cera takes them again shortly"). Only apps on this computer reach it: it listens on the loopback interface alone and a
   web page cannot use it. **On GNOME:** built (2026-12-29; tested against the fake Proton with requests as Thunderbird,
-  Evolution and DAVx5 send them). **On the Mac:** the same server through the bridge, in Settings, Sync; not
-  built.
+  Evolution and DAVx5 send them). **On the Mac:** the same server, run by the core process, in Settings,
+  Sync, the same rows: Server and Username with Copy and the text below, Password with Copy alone (never drawn: there
+  is no eye button), New Password…. Calendar takes it as an Other CalDAV Account (Advanced: the username, the
+  password, `localhost`, `/dav/`, the port, SSL off), which the server answers by Digest, the only way macOS's client
+  sends a password over http. Built (MP, 2027-01-01), checked on the VM: Calendar listed a lab account's calendars and
+  events.
 - **Sync** (Preferences' page, built on GNOME 2026-12-31 as package S3; the maintainer chose the plain page over a
   guided one, 2026-12-31: "It's well enough explained"; the design pass's prototype of both is in the history, commit
   df9427c3; checked on the VM the same day with both lab accounts: the page, the preview, a bond made through it, the

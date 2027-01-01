@@ -43,9 +43,21 @@ final class SystemContacts: CeraCoreBridge.SystemContacts, @unchecked Sendable {
         guard access() == .allowed else { throw SystemError.Refused(said: "not allowed") }
         let store = CNContactStore()
         do {
-            return try store.containers(matching: nil).map { AddressBook(id: $0.identifier, name: $0.name, place: "") }
+            return try store.containers(matching: nil).map { AddressBook(id: $0.identifier, name: Self.name(of: $0), place: "") }
         } catch {
             throw SystemError.Refused(said: error.localizedDescription)
+        }
+    }
+
+    /// The book's name as Contacts shows it: the local container has none of its own (measured, macOS 27), and is
+    /// "On My Mac" there.
+    private static func name(of container: CNContainer) -> String {
+        if !container.name.isEmpty { return container.name }
+        switch container.type {
+        case .local: return "On My Mac"
+        case .exchange: return "Exchange"
+        case .cardDAV: return "CardDAV"
+        default: return "Address Book"
         }
     }
 

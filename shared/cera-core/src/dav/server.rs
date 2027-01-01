@@ -7,8 +7,9 @@
 //!   never moved from in silence); the first time, [`DEFAULT_PORT`] or the next free of a few.
 //! - **A browser cannot reach it**: the `Host` must be a loopback name (DNS rebinding), and a request with an
 //!   `Origin` or a cross-site `Sec-Fetch-Site` is refused (a page's script; no DAV client sends them).
-//! - **Each account's own credentials**, HTTP Basic, compared with every account's in constant time; right ones are
-//!   always served, and each wrong one waits [`WRONG_WAIT`] for its 401, a few at a time ([`WRONG_AT_ONCE`]).
+//! - **Each account's own credentials**, by HTTP Basic or Digest ([`super::digest`], for macOS's own client, which
+//!   sends no password by Basic over http), compared with every account's in constant time; right ones are always
+//!   served, and each wrong one waits [`WRONG_WAIT`] for its 401, a few at a time ([`WRONG_AT_ONCE`]).
 //! - **Limits**: a request's head, its body ([`super::handler::MAX_ITEM`] for an item, less for XML), how long each
 //!   may take, and how many connections at once.
 //! - **Nothing of a request in the log**: not its credentials, path, names, contents or tokens; only its method and
@@ -29,6 +30,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 use super::credentials::{Check, Credentials, basic};
+use super::digest::{Given, Nonce, Nonces};
 use super::handler::{self, Handler, MAX_ITEM, Request, Response};
 use super::{Backend, DavError};
 
@@ -110,6 +112,18 @@ impl Registry {
         }
         found
     }
+
+    /// The account whose Digest response this is, every account's compared as in [`Self::signed_in`].
+    fn signed_in_by_digest(&self, given: &Given, method: &str) -> Option<Served> {
+        let accounts = self.accounts.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut found = None;
+        for account in accounts.iter() {
+            if account.check.answers(given, method) && found.is_none() {
+                found = Some(account.clone());
+            }
+        }
+        found
+    }
 }
 
 /// An account's principal's path segment.
@@ -121,6 +135,7 @@ struct Shared {
     registry: Arc<Registry>,
     port: u16,
     wrong: Semaphore,
+    nonces: Nonces,
 }
 
 /// The server running: it stops when dropped.
@@ -178,7 +193,7 @@ impl DavServer {
     fn serve(registry: Arc<Registry>, listeners: Vec<TcpListener>) -> std::io::Result<Self> {
         let addresses = listeners.iter().map(TcpListener::local_addr).collect::<std::io::Result<Vec<_>>>()?;
         let port = addresses[0].port();
-        let shared = Arc::new(Shared { registry, port, wrong: Semaphore::new(WRONG_AT_ONCE) });
+        let shared = Arc::new(Shared { registry, port, wrong: Semaphore::new(WRONG_AT_ONCE), nonces: Nonces::default() });
         let connections = Arc::new(Semaphore::new(CONNECTIONS));
         let tasks = listeners.into_iter().map(|listener| tokio::spawn(accept(listener, shared.clone(), connections.clone()))).collect();
         tracing::info!(port, "the local DAV server listens on the loopback interface");
@@ -309,16 +324,36 @@ impl Shared {
         if method == "OPTIONS" {
             return handler::options();
         }
-        let given = header(&parts.headers, "authorization").and_then(|value| basic(&value));
-        let account = given.as_ref().and_then(|(username, password)| self.registry.signed_in(username, password));
+        let authorization = header(&parts.headers, "authorization");
+        let now = std::time::SystemTime::now();
+        let mut stale = false;
+        let account = match authorization.as_deref() {
+            None => None,
+            Some(value) => match (basic(value), Given::parse(value)) {
+                (Some((username, password)), _) => self.registry.signed_in(&username, &password),
+                (None, Some(given)) => {
+                    let uri = parts.uri.path_and_query().map_or(path.as_str(), |it| it.as_str());
+                    let nonce = self.nonces.check(&given.nonce, now);
+                    let account = (given.is_for(uri) && nonce != Nonce::Forged)
+                        .then(|| self.registry.signed_in_by_digest(&given, &method))
+                        .flatten();
+                    // Right but old: asked again at once with a fresh nonce, which a client answers unasked.
+                    stale = account.is_some() && nonce == Nonce::Stale;
+                    account.filter(|_| !stale)
+                }
+                (None, None) => None,
+            },
+        };
         let Some(account) = account else {
-            if given.is_some() {
+            if authorization.is_some() && !stale {
                 // Wrong: answered after a while, a few at a time, so guessing goes at a guess a second.
                 let _turn = self.wrong.acquire().await;
                 tokio::time::sleep(WRONG_WAIT).await;
                 tracing::info!("the local DAV server refused a wrong username or password");
             }
-            let mut answer = plain(401, "Sign in with the username and password Cera's Preferences give");
+            let mut answer = plain(401, "Sign in with the username and password Cera gives");
+            // Digest first: a client that takes either uses the first it knows, and macOS's takes only Digest here.
+            answer.headers.push(("WWW-Authenticate", self.nonces.challenge(now, stale)));
             answer.headers.push(("WWW-Authenticate", "Basic realm=\"Cera\", charset=\"UTF-8\"".to_owned()));
             return answer;
         };

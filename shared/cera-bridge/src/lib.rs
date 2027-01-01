@@ -679,6 +679,7 @@ impl CoreProcess {
     /// The core process of the bundle tree `tree`, its files in `folders`, with `core.lock` taken first: another core
     /// holding it is [`BridgeError::AnotherCore`], and nothing is opened.
     #[uniffi::constructor]
+    #[allow(clippy::too_many_arguments, reason = "the platform's adapters, each given once by the core process's Swift")]
     pub fn new(
         folders: Folders,
         tree: Option<String>,

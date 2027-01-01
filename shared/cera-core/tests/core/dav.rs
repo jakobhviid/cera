@@ -298,6 +298,10 @@ async fn a_client_finds_reads_and_changes_the_calendar() {
     let homes = client.propfind(&principal, "0", HOMES).await;
     let home = format!("{principal}calendars/");
     assert!(homes.body.contains(&format!("<c:calendar-home-set><d:href>{home}</d:href>")), "{}", homes.body);
+    // macOS's client takes the path it is given as the principal and asks it for the homes.
+    let at_root = client.propfind("/dav/", "0", HOMES).await;
+    assert!(at_root.body.contains(&format!("<c:calendar-home-set><d:href>{home}</d:href>")), "{}", at_root.body);
+    assert!(at_root.body.contains(&format!("<card:addressbook-home-set><d:href>{principal}contacts/</d:href>")), "{}", at_root.body);
     let listed = client.propfind(&home, "1", COLLECTIONS).await;
     let at = calendar_at(&principal);
     let found = listed.responses();
@@ -446,7 +450,20 @@ async fn the_server_lets_in_only_its_clients() {
 
     let unsigned = raw(port, &format!("PROPFIND /dav/ HTTP/1.1\r\nHost: localhost:{port}\r\nDepth: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")).await;
     assert_eq!(unsigned.status, 401);
-    assert!(unsigned.header("WWW-Authenticate").is_some_and(|it| it.starts_with("Basic")));
+    // Digest first, for macOS's own client, which sends no password by Basic over http; Basic after it.
+    let challenges: Vec<&str> =
+        unsigned.headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("WWW-Authenticate")).map(|(_, value)| value.as_str()).collect();
+    assert!(challenges.len() == 2 && challenges[0].starts_with("Digest") && challenges[1].starts_with("Basic"), "{challenges:?}");
+    let nonce = cera_core::dav::digest::nonce_of(challenges[0]).expect("a nonce");
+    let by_digest = |password: &str, nonce: &str, uri: &str| {
+        let authorization = cera_core::dav::digest::respond(&client.username, password, "PROPFIND", uri, nonce, "0a4f113b");
+        format!("PROPFIND /dav/ HTTP/1.1\r\nHost: localhost:{port}\r\nAuthorization: {authorization}\r\nDepth: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    };
+    assert_eq!(raw(port, &by_digest(&client.password, &nonce, "/dav/")).await.status, 207, "signed in by Digest");
+    assert_eq!(raw(port, &by_digest("wrong", &nonce, "/dav/")).await.status, 401, "a wrong password by Digest");
+    assert_eq!(raw(port, &by_digest(&client.password, &nonce, "/dav/elsewhere/")).await.status, 401, "a response for another path");
+    let forged = format!("{}{}", &nonce[..16], "0".repeat(32));
+    assert_eq!(raw(port, &by_digest(&client.password, &forged, "/dav/")).await.status, 401, "a nonce not the server's");
     let options = raw(port, &format!("OPTIONS /dav/ HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n")).await;
     assert!(options.status == 200 && options.header("DAV").is_some_and(|it| it.contains("calendar-access")), "{options:?}");
 
