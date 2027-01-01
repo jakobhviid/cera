@@ -114,8 +114,11 @@ main checkout's repository on this workstation only.
 A brief is the agent's only context. Every Cera brief carried, and should carry:
 - the package's row from ROADMAP.md and the DESIGN.md sections to follow, the files, and what not to touch (another
   agent's files, the Go To rules, quoting DESIGN.md's test for Go To when a picker or list is involved);
-- AGENTS.md's rules that bite: what a new flow asks Proton, tested (until GT merges, a budget in `tests/core/guard.rs`
-  as before; after it, the new flow joins GT's properties: ROADMAP.md, "Request tests"), SDK changes only through numbered patches, shared logic in `shared/`, docs with the change, no
+- AGENTS.md's rules that bite: what a new flow asks Proton, counted exactly (ARCHITECTURE.md, "Counting requests"): a
+  read joins its window's test in `tests/core/requests.rs` as an `again.flow(name, first, again, ...)` with both
+  counts, each explained where it is not nothing (a new window gets a test of its own, a whole start or fill a
+  scenario); a write gets its count, matched to Proton's web app, in `tests/core/guard.rs`; a new per-flow budget for a
+  read is not added; SDK changes only through numbered patches, shared logic in `shared/`, docs with the change, no
   em-dashes, no AI attribution, Conventional Commits, commit on the branch and never push;
 - **agents never edit ROADMAP.md** (2026-12-29: every branch editing its wave list and "Found, to fix" made a
   conflict on every merge): the report ends with "ROADMAP: remove ..." for each entry the work finishes and "ROADMAP:
@@ -124,7 +127,7 @@ A brief is the agent's only context. Every Cera brief carried, and should carry:
 - the gate (`tools/agents/gate.sh`), and for a live check the VM lock taken as its own command, acting only on TAKEN,
   with `CERA_VM_HOLDER` and the main checkout's lab scripts, released after; lab cleanup is the agent's;
 - "never run CPU burners, never hold the gate lock for a loop of your own" (other agents share the machine);
-- what to report: built, gate line, budgets, VM check with screenshots, left.
+- what to report: built, gate line, the flows' counts, VM check with screenshots, left.
 
 **The wire protocol number is reserved in the brief.** `cera_wire::PROTOCOL` must only differ from every number
 used before (the core also holds the build to the app's), not grow in order, so each package that may change the wire

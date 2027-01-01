@@ -147,7 +147,7 @@ pub(crate) async fn agents_process(fake: &FakeProton, allowed: bool) -> cera_cor
     };
     let process = cera_core::remote::Process::start(opening).await.expect("the core process starts");
     if let Some(core) = process.core() {
-        fake.watch_guard(core.guard());
+        fake.watch(core);
     }
     process
 }

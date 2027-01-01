@@ -136,6 +136,8 @@ pub struct FakeProton {
     /// The request guards of the cores opened on this fake: a test whose requests trip one fails (`Drop`), so a loop
     /// shows in the gate before it reaches Proton (ARCHITECTURE.md, "The request guard").
     guards: std::sync::Mutex<Vec<Arc<cera_core::guard::Guard>>>,
+    /// What tells each of those cores' work done, for [`FakeProton::settled_count`].
+    settlings: std::sync::Mutex<Vec<cera_core::settle::Settling>>,
     /// Set by a test that trips the guard on purpose.
     stops_expected: std::sync::atomic::AtomicBool,
     /// The keyring every core opened on this fake shares, as one computer's does across runs.
@@ -210,16 +212,21 @@ impl FakeProton {
             proton,
             folder: tempfile::tempdir().expect("a folder"),
             guards: std::sync::Mutex::default(),
+            settlings: std::sync::Mutex::default(),
             stops_expected: std::sync::atomic::AtomicBool::new(false),
             keyring: Arc::default(),
             user_id: user_id.to_owned(),
         }
     }
 
-    /// Holds a core opened outside [`Self::sign_in`] (the core process's, `cera_core::remote`) to the same rule: a
-    /// test whose requests trip its guard fails.
-    pub fn watch_guard(&self, guard: &Arc<cera_core::guard::Guard>) {
-        self.guards.lock().expect("the guards").push(Arc::clone(guard));
+    /// Holds a core opened on this fake to its rules, as every core [`Self::sign_in`] and [`Self::restart`] open is, and
+    /// one opened outside them (the core process's, `cera_core::remote`): a test whose requests trip its guard fails,
+    /// its event loops' clock is held (each polls when its account opens and then only at [`Core::tick`]), and
+    /// [`Self::settled_count`] waits for its work (ARCHITECTURE.md, "Counting requests").
+    pub fn watch(&self, core: &Core) {
+        core.hold_clock();
+        self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
+        self.settlings.lock().expect("the cores").push(core.settling());
     }
 
     /// Says this test trips the request guard on purpose.
@@ -241,28 +248,20 @@ impl FakeProton {
         self.sign_in_at(&line.url).await
     }
 
-    /// As [`Self::sign_in`], counted: the event loops' clock held from the core's opening, so they poll at the
-    /// account's opening and then only at [`Core::tick`], and the opening's work [`settled`](Self::settled) before it
-    /// returns, rather than waited for by one request (ARCHITECTURE.md, "Counting requests").
+    /// As [`Self::sign_in`], counted: the opening's work [`settled`](Self::settled_count) before it returns, rather
+    /// than waited for by one request (ARCHITECTURE.md, "Counting requests").
     pub async fn sign_in_counted(&self) -> (Core, OpenAccount) {
-        let (core, account) = self.sign_in_with(&self.server().uri(), true).await;
-        self.settled(&core, &[&account]).await;
-        (core, account)
+        let opened = self.sign_in().await;
+        self.settled_exactly().await;
+        opened
     }
 
     async fn sign_in_at(&self, url: &str) -> (Core, OpenAccount) {
-        self.sign_in_with(url, false).await
-    }
-
-    async fn sign_in_with(&self, url: &str, counted: bool) -> (Core, OpenAccount) {
         let paths = Paths { data: self.folder.path().join("data"), cache: self.folder.path().join("cache") };
         let core = Core::open(&paths, self.keyring.clone(), Server::Custom(format!("{url}/api")))
             .await
             .expect("the core opens");
-        if counted {
-            core.hold_clock();
-        }
-        self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
+        self.watch(&core);
         let sign_in = core.begin_sign_in().await.expect("a fork from Proton");
         let (_, key, _) = page_reads(&sign_in.url());
         let payload = page_encrypts(&key, &key_password(&message_body_test_user_secret()));
@@ -270,9 +269,6 @@ impl FakeProton {
         let signed_in = sign_in.wait(Duration::from_millis(10), Duration::from_secs(10)).await.expect("signed in");
         assert_eq!(signed_in.user_id, self.user_id);
         let account = core.open_account(&self.user_id, true).await.expect("the account opens");
-        if counted {
-            return (core, account);
-        }
         // Opening ends with work in the background; its last request is the incoming defaults. Waiting for it keeps
         // a short test from ending before a request the SDK's helpers expect.
         let started = tokio::time::Instant::now();
@@ -291,33 +287,16 @@ impl FakeProton {
         let core = Core::open(&paths, self.keyring.clone(), Server::Custom(format!("{}/api", self.server().uri())))
             .await
             .expect("the core opens again");
-        self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
+        self.watch(&core);
         let account = core.open_account(&self.user_id, false).await.expect("the kept account opens");
         (core, account)
     }
 
-    /// As [`Self::restart`], counted: the new core's event-loop clock held from its opening, and the start's work
-    /// settled before it returns.
+    /// As [`Self::restart`], counted: the start's work settled before it returns.
     pub async fn restart_counted(&self, core: Core) -> (Core, OpenAccount) {
-        drop(core);
-        let core = Core::open(&self.paths(), self.keyring.clone(), Server::Custom(format!("{}/api", self.server().uri())))
-            .await
-            .expect("the core opens again");
-        core.hold_clock();
-        self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
-        let account = core.open_account(&self.user_id, false).await.expect("the kept account opens");
-        self.settled(&core, &[&account]).await;
-        (core, account)
-    }
-
-    /// How many requests Proton has had once the work of `core` and its `accounts` is done: nothing on its way,
-    /// nothing due, no action queued (`cera_core::settle`). Exact at any load: it waits for the core's own word, never
-    /// for a quiet moment.
-    pub async fn settled(&self, core: &Core, accounts: &[&OpenAccount]) -> usize {
-        if let Err(unsettled) = cera_core::settle::settled(core, accounts, Duration::from_secs(120)).await {
-            panic!("{unsettled}");
-        }
-        self.count().await
+        let started = self.restart(core).await;
+        self.settled_exactly().await;
+        started
     }
 
     /// How many requests Proton has had so far.
@@ -414,20 +393,40 @@ impl FakeProton {
         }
     }
 
-    /// How many requests the fake has had, once the SDK's own background work (its action queue's
-    /// `prefetch_message` after a list) has settled: a count to compare with after a step that must ask nothing.
+    /// How many requests Proton has had once the work of every core opened on it is done ([`Self::watch`]): nothing on
+    /// its way, nothing due, no action queued (`cera_core::settle`), with the event loops' clock held, so no poll comes
+    /// by the machine's pace. Exact at any load for the work the core counts. Then it waits for a quiet moment too, as
+    /// the counts before it did, for the work the core does not count yet (Cera's own tasks, the SDK's drafts): a count
+    /// is never lower than the quiet moment alone gave (ARCHITECTURE.md, "Counting requests").
     pub async fn settled_count(&self) -> usize {
-        let count = || async { self.server().received_requests().await.expect("requests are recorded").len() };
-        let mut before = count().await;
-        for _ in 0..50 {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            let now = count().await;
-            if now == before {
-                break;
+        let started = tokio::time::Instant::now();
+        let settled = self.settled_exactly().await;
+        let mut count = settled;
+        loop {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let now = self.settled_exactly().await;
+            if now == count || started.elapsed() > Duration::from_secs(20) {
+                if now > settled {
+                    // Work the core does not count yet: said, so it can be counted and the quiet moment go.
+                    let test = std::thread::current().name().unwrap_or("?").to_owned();
+                    eprintln!("cera-settle-late {test}: {:?}", self.requests_after(settled).await);
+                }
+                return now;
             }
-            before = now;
+            count = now;
         }
-        before
+    }
+
+    /// As [`Self::settled_count`], with no quiet moment: for flows whose work the core counts whole
+    /// (`tests/core/requests.rs`), where a count is exact and taken at once.
+    pub async fn settled_exactly(&self) -> usize {
+        let settlings = self.settlings.lock().expect("the cores").clone();
+        for settling in &settlings {
+            if let Err(unsettled) = cera_core::settle::settled(settling, Duration::from_secs(120)).await {
+                panic!("{unsettled}");
+            }
+        }
+        self.count().await
     }
 }
 

@@ -51,8 +51,11 @@ lab).
   the person very likely opens next (the newest unread mail, the weeks around today), and keeps it fresh from the
   event loop (maintainer, 2026-12-27). Each account's mail is indexed for content search by default, and its
   calendars are filled whole: bodies and events fetched once, paced, nearest first, as docs/design/caching.md says
-  (maintainer, 2026-12-28). Every path that reads from Proton has a request-budget test on the fake Proton
-  (`tests/core/guard.rs`); a guard tripping in a test is a bug, never a limit to raise without the maintainer. On the
+  (maintainer, 2026-12-28). Every path that reads from Proton is counted on the fake Proton, exactly, once the core
+  says its work is done (ARCHITECTURE.md, "Counting requests"): a flow joins its window's test in
+  `tests/core/requests.rs` with what it asks the first time and again, and a write is held to what Proton's web app
+  asks for it (`tests/core/guard.rs`). A guard tripping in a test is a bug, never a limit to raise without the
+  maintainer. On the
   VM, watch the log's per-minute request count and stop the app at once if it climbs with no reason (on 2026-12-27 a
   loop sent Proton several hundred requests in three minutes before anyone saw it).
 - **Guard every trap in Proton's SDK where Cera meets it.** Proton's requests are not Cera's to change; how and when

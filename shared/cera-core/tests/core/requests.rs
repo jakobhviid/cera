@@ -1,5 +1,5 @@
 //! Requests to Proton, counted as properties (ARCHITECTURE.md, "The request guard", "Counting requests"; PRINCIPLES.md,
-//! 13). Every count here is taken when the core says its work is done (`FakeProton::settled`), never after a quiet
+//! 13). Every count here is taken when the core says its work is done (`FakeProton::settled_exactly`), never after a quiet
 //! moment, and the event loops poll at the test's clock alone (`Core::tick`), so each count is exact at any load.
 
 use serde_json::json;
@@ -12,7 +12,6 @@ use mail_api::services::proton::responses::{
 };
 use mail_core_common::test_utils::users::DEFAULT_USER_SETTINGS;
 
-use cera_core::core::{Core, OpenAccount};
 
 use crate::common::FakeProton;
 use crate::guard::{api_conversation, message_in};
@@ -42,11 +41,11 @@ async fn the_first_start_asks_each_thing_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_idle_core_asks_only_the_polls() {
     let fake = FakeProton::new().await;
-    let (core, account) = fake.sign_in_counted().await;
+    let (core, _account) = fake.sign_in_counted().await;
     for _ in 0..5 {
-        let before = fake.settled(&core, &[&account]).await;
+        let before = fake.settled_exactly().await;
         assert_eq!(core.tick(), 1, "one account's event loop ticked");
-        fake.settled(&core, &[&account]).await;
+        fake.settled_exactly().await;
         let polls = fake.requests_after(before).await;
         assert_eq!(polls.len(), 3, "{polls:#?}");
         assert!(polls.iter().all(|poll| poll.starts_with("GET /api/") && poll.contains("/v6/events/")), "{polls:#?}");
@@ -214,35 +213,44 @@ async fn a_start_after_a_day_away_asks_what_the_pages_supersede_once() {
     }
 }
 
-/// Each flow a window or the core offers, made once and then again with nothing changed: the second time asks Proton
-/// nothing, or exactly the requests its exception names, each the person's own use as Proton's apps make it.
+/// Each flow a window or the core offers, made once and then again with nothing changed: the first time asks Proton
+/// exactly what it names (what the store lacks, each once), and the second time nothing, or exactly the requests its
+/// exception names, each the person's own use as Proton's apps make it. A flow a window gains joins the test of its
+/// window here, with both counts.
 struct Again<'a> {
     fake: &'a FakeProton,
-    core: &'a Core,
-    account: &'a OpenAccount,
     wrong: Vec<String>,
 }
 
 impl<'a> Again<'a> {
-    fn new(fake: &'a FakeProton, core: &'a Core, account: &'a OpenAccount) -> Self {
-        Self { fake, core, account, wrong: Vec::new() }
+    fn new(fake: &'a FakeProton) -> Self {
+        Self { fake, wrong: Vec::new() }
     }
 
-    /// Makes `flow` twice, and notes it if the second asked other than `again`: what the flow opened (a window, a
-    /// list) is kept open each time until the count settles, and closed after.
-    async fn flow<T, F: std::future::Future<Output = T>>(&mut self, name: &str, again: usize, flow: impl Fn() -> F) {
-        self.fake.settled(self.core, &[self.account]).await;
+    /// Makes `flow` twice, and notes it if the first asked other than `first` or the second other than `again`: what
+    /// the flow opened (a window, a list) is kept open each time until the count settles, and closed after.
+    async fn flow<T, F: std::future::Future<Output = T>>(
+        &mut self,
+        name: &str,
+        first: usize,
+        again: usize,
+        flow: impl Fn() -> F,
+    ) {
+        let before = self.fake.settled_exactly().await;
         // Closed only once settled: a request cancelled on its way can still reach Proton after the core has heard it
         // end, so a count is exact only where nothing is cancelled.
         let open = flow().await;
-        self.fake.settled(self.core, &[self.account]).await;
+        self.fake.settled_exactly().await;
         drop(open);
-        let first = self.fake.settled(self.core, &[self.account]).await;
+        let after = self.fake.settled_exactly().await;
+        if after - before != first {
+            self.wrong.push(format!("{name}: {} the first time, not {first}: {:#?}", after - before, self.fake.requests_after(before).await));
+        }
         let open = flow().await;
-        let asked = self.fake.settled(self.core, &[self.account]).await - first;
+        let asked = self.fake.settled_exactly().await - after;
         drop(open);
         if asked != again {
-            self.wrong.push(format!("{name}: {asked} again, not {again}: {:#?}", self.fake.requests_after(first).await));
+            self.wrong.push(format!("{name}: {asked} again, not {again}: {:#?}", self.fake.requests_after(after).await));
         }
     }
 
@@ -282,14 +290,16 @@ async fn mail_again_asks_nothing() {
     let (core, account) = fake.sign_in_counted().await;
     counted_again(&fake).await;
     let folder = tempfile::tempdir().expect("a folder");
-    let mut again = Again::new(&fake, &core, &account);
+    let mut again = Again::new(&fake);
     again
-        .flow("the account opened", 0, || async {
+        // Open already: its first opening is the first start's.
+        .flow("the account opened", 0, 0, || async {
             core.open_account(&fake.user_id, false).await.expect("opened");
         })
         .await;
     again
-        .flow("the inbox listed", LIST_REOPENED, || async {
+        // Its first page and the page after it, and its message's body, prefetched (the SDK's prefetch).
+        .flow("the inbox listed", 2 + 1, LIST_REOPENED, || async {
             let mut view = crate::views::inbox_view(&account).await;
             crate::views::settled(&mut view, 1).await;
             view
@@ -297,7 +307,8 @@ async fn mail_again_asks_nothing() {
         .await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
     again
-        .flow("the message opened in each background", 0, || async {
+        // The body is in the store already: the list's prefetch fetched it.
+        .flow("the message opened in each background", 0, 0, || async {
             for standard in MessageBackgrounds::ALL {
                 for background in Background::ALL {
                     account.open(id, Showing { background, standard, ..Showing::default() }).await.expect("opened");
@@ -306,7 +317,7 @@ async fn mail_again_asks_nothing() {
         })
         .await;
     again
-        .flow("the message's files, headers and original", 0, || async {
+        .flow("the message's files, headers and original", 0, 0, || async {
             account.message_files(id).await.expect("the files");
             account.message_headers(id).await.expect("headers");
             account.message_original(id).await.expect("the original");
@@ -315,7 +326,8 @@ async fn mail_again_asks_nothing() {
         .await;
     let files = account.message_files(id).await.expect("the files");
     again
-        .flow("a file opened, previewed, saved and dragged out", 0, || async {
+        // The file fetched once, and kept encrypted for the rest.
+        .flow("a file opened, previewed, saved and dragged out", 1, 0, || async {
             account.message_file(files[0].id).await.expect("opened");
             account.message_file_data(files[0].id).await.expect("previewed");
             account.save_message_file(files[0].id, &folder.path().join("saved.pdf")).await.expect("saved");
@@ -330,11 +342,12 @@ async fn mail_again_asks_nothing() {
 async fn pictures_and_conversations_again_ask_nothing() {
     use cera_core::bodies::Showing;
     let fake = crate::guard::inbox_with_inline_pictures().await;
-    let (core, account) = fake.sign_in_counted().await;
+    let (_core, account) = fake.sign_in_counted().await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
-    let mut again = Again::new(&fake, &core, &account);
+    let mut again = Again::new(&fake);
     again
-        .flow("a body's inline pictures shown", 0, || async {
+        // Each of the body's three pictures fetched once.
+        .flow("a body's inline pictures shown", 3, 0, || async {
             account.open(id, Showing::default()).await.expect("opened");
             crate::guard::pictures_shown(&account, id).await;
         })
@@ -377,11 +390,13 @@ async fn pictures_and_conversations_again_ask_nothing() {
         .with_priority(1)
         .mount(fake.server())
         .await;
-    let (core, account) = fake.sign_in_counted().await;
+    let (_core, account) = fake.sign_in_counted().await;
     counted_again(&fake).await;
-    let mut again = Again::new(&fake, &core, &account);
+    let mut again = Again::new(&fake);
     again
-        .flow("the threads listed", LIST_REOPENED, || async {
+        // The first page and its conversations' messages in one request; then the page after it, which starts at (and
+        // holds again) its last conversation, whose messages the SDK asks again (its mail scroller).
+        .flow("the threads listed", 4, LIST_REOPENED, || async {
             let mut view = crate::views::inbox_view(&account).await;
             crate::views::settled(&mut view, 1).await;
             view
@@ -389,7 +404,8 @@ async fn pictures_and_conversations_again_ask_nothing() {
         .await;
     let thread = account.threads(10, WAIT).await.expect("the threads")[0].id;
     again
-        .flow("a conversation opened and read", 0, || async {
+        // The conversation, and each of its three messages' bodies once.
+        .flow("a conversation opened and read", 1 + 3, 0, || async {
             for message in account.thread(thread).await.expect("the conversation") {
                 account.open(message.id, Showing::default()).await.expect("opened");
             }
@@ -431,10 +447,10 @@ async fn a_search_again_asks_its_page_again() {
             .mount(fake.server())
             .await;
     }
-    let (core, account) = fake.sign_in_counted().await;
-    let mut again = Again::new(&fake, &core, &account);
+    let (_core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake);
     again
-        .flow("a search listed", SEARCH_RELISTED, || async {
+        .flow("a search listed", SEARCH_RELISTED, SEARCH_RELISTED, || async {
             let query = cera_core::finding::Query::new("budget");
             let mut view = account.open_search(&query, None, 10, &jiff::Zoned::now()).await.expect("the search");
             tokio::time::timeout(WAIT, async {
@@ -449,6 +465,11 @@ async fn a_search_again_asks_its_page_again() {
         .await;
     again.checked();
 }
+
+/// The Calendar window's first look over two calendars, on a store with none of them: the list and the settings, and
+/// each calendar's change log, bootstrap, and four kinds of event for each of four parts (the mini month's weeks and
+/// the invitations' half year).
+const FIRST_LOOK: usize = 2 + 2 * (1 + 1 + 4 * 4);
 
 /// The Calendar window over two calendars: its first look (the list, the settings, the mini month, the invitations'
 /// half year), a year, Preferences' Proton settings, and the booking pages; and an event's popover read.
@@ -468,11 +489,11 @@ async fn calendar_again_asks_nothing() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "BookingPages": [] })))
         .mount(fake.server())
         .await;
-    let (core, account) = fake.sign_in_counted().await;
+    let (_core, account) = fake.sign_in_counted().await;
     let zone = jiff::tz::TimeZone::system();
-    let mut again = Again::new(&fake, &core, &account);
+    let mut again = Again::new(&fake);
     again
-        .flow("the Calendar window's first look", 0, || async {
+        .flow("the Calendar window's first look", FIRST_LOOK, 0, || async {
             crate::guard::the_windows_first_look(&account, &zone).await;
         })
         .await;
@@ -480,7 +501,8 @@ async fn calendar_again_asks_nothing() {
     let first = jiff::Zoned::now().start_of_day().expect("a day").with().month(1).day(1).build().expect("1 January");
     let year = (first.clone(), first.checked_add(1.year()).expect("the next year"));
     again
-        .flow("a year looked at, and a month and a week of it", 0, || async {
+        // The year's three parts the first look left, four kinds each, in each calendar; its month and week are in it.
+        .flow("a year looked at, and a month and a week of it", 2 * 3 * 4, 0, || async {
             account.period(&calendars, &year.0, &year.1).await.expect("the year");
             let march = first.checked_add(2.months()).expect("March");
             account.period(&calendars, &march, &first.checked_add(3.months()).expect("April")).await.expect("the month");
@@ -488,12 +510,13 @@ async fn calendar_again_asks_nothing() {
         })
         .await;
     again
-        .flow("Preferences' Proton settings", 0, || async {
+        .flow("Preferences' Proton settings", 0, 0, || async {
             account.proton_settings().await.expect("read");
         })
         .await;
     again
-        .flow("the booking pages listed, and the composer's menu", 0, || async {
+        // One list of the pages, kept a while for the composer's menu.
+        .flow("the booking pages listed, and the composer's menu", 1, 0, || async {
             account.booking_pages().await.expect("listed");
             account.composer_booking_pages().await;
         })
@@ -502,15 +525,16 @@ async fn calendar_again_asks_nothing() {
 
     use cera_core::calendar::{EventFields, Target};
     let fake = crate::calendar::calendar().await;
-    let (core, account) = fake.sign_in_counted().await;
+    let (_core, account) = fake.sign_in_counted().await;
     crate::calendar::next_made(&fake, "ev7", serde_json::Value::Null).await;
     let weekly =
         EventFields { repeat: Some("FREQ=WEEKLY".to_owned()), ..crate::calendar::fields("Lab weekly", 10, 11) };
     let made = account.make(crate::calendar::CALENDAR, &weekly).await.expect("made");
     let target = Target { calendar_id: crate::calendar::CALENDAR.into(), event_id: made.event_id.clone(), moment: None };
-    let mut again = Again::new(&fake, &core, &account);
+    let mut again = Again::new(&fake);
     again
-        .flow("an event's popover read", 0, || async {
+        // The event made is in the store, and its calendar's details with it.
+        .flow("an event's popover read", 0, 0, || async {
             account.read_target(&target).await.expect("the event's fields");
             account.kept_calendar_details(crate::calendar::CALENDAR).await;
         })
@@ -524,10 +548,10 @@ async fn calendar_again_asks_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn contacts_again_ask_nothing() {
     let fake = crate::contacts::two_contacts().await;
-    let (core, account) = fake.sign_in_counted().await;
-    let mut again = Again::new(&fake, &core, &account);
+    let (_core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake);
     again
-        .flow("the Contacts window's look", 0, || async {
+        .flow("the Contacts window's look", 0, 0, || async {
             let watch = account.watch_contacts().await.expect("a watch");
             let rows = account.contacts().await.expect("the contacts");
             for group in account.contact_groups().await.expect("the groups") {
@@ -540,7 +564,7 @@ async fn contacts_again_ask_nothing() {
         })
         .await;
     again
-        .flow("the address book read", 0, || async {
+        .flow("the address book read", 0, 0, || async {
             account.contacts().await.expect("the contacts");
             account.contact_groups().await.expect("the groups");
             account.can_edit_contact_groups().await.expect("the plan");
@@ -549,15 +573,17 @@ async fn contacts_again_ask_nothing() {
     again.checked();
 
     let fake = crate::contacts::many_contacts(120).await;
-    let (core, account) = fake.sign_in_counted().await;
-    let mut again = Again::new(&fake, &core, &account);
+    let (_core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake);
     again
-        .flow("the contacts' cards filled", 0, || async {
+        // The hundred and twenty cards in three pages of fifty.
+        .flow("the contacts' cards filled", 3, 0, || async {
             account.fill_contact_cards(cera_core::contacts::FILL_GAP / 20).await.expect("filled");
         })
         .await;
     again
-        .flow("each card opened with its picture", 0, || async {
+        // Every card is in the store from the fill.
+        .flow("each card opened with its picture", 0, 0, || async {
             for row in account.contacts().await.expect("the contacts") {
                 account.contact(row.id).await.expect("a card");
                 account.stored_contact_picture(row.id).await;
@@ -582,12 +608,12 @@ async fn the_calendars_fill_asks_each_part_once() {
     let shown = Shown::default();
     let start = fake.count().await;
     account.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed");
-    let warmed = fake.settled(&core, &[&account]).await;
+    let warmed = fake.settled_exactly().await;
     let parts = account
         .fill_calendar_range(&shown, false, &zone, std::time::Duration::ZERO, &|| false)
         .await
         .expect("filled");
-    let filled = fake.settled(&core, &[&account]).await;
+    let filled = fake.settled_exactly().await;
     assert_eq!(filled - warmed, parts * 4, "four kinds a part: {:#?}", fake.requests_after(warmed).await);
     assert_eq!(filled - start, CALENDAR_FILL, "{:#?}", fake.requests_after(start).await);
 
@@ -599,16 +625,16 @@ async fn the_calendars_fill_asks_each_part_once() {
     let today = jiff::Timestamp::now().to_zoned(zone.clone()).start_of_day().expect("today");
     let (back, ahead) = (today.checked_sub(3.months()).expect("back"), today.checked_add(12.months()).expect("ahead"));
     account.period(&calendars, &back, &ahead).await.expect("the whole range");
-    assert_eq!((again, fake.settled(&core, &[&account]).await - filled), (0, 0), "{:#?}", fake.requests_after(filled).await);
+    assert_eq!((again, fake.settled_exactly().await - filled), (0, 0), "{:#?}", fake.requests_after(filled).await);
 
-    let (core, account) = fake.restart_counted(core).await;
+    let (_core, account) = fake.restart_counted(core).await;
     let before = fake.count().await;
     account.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed on a later start");
     let parts = account
         .fill_calendar_range(&shown, false, &zone, std::time::Duration::ZERO, &|| false)
         .await
         .expect("filled on a later start");
-    let later = fake.settled(&core, &[&account]).await - before;
+    let later = fake.settled_exactly().await - before;
     assert_eq!((parts, later), (0, 2 + 2), "the list, the settings and each calendar's log: {:#?}", fake.requests_after(before).await);
 }
 
@@ -644,20 +670,20 @@ async fn a_large_move_asks_in_batches() {
         })
         .mount(fake.server())
         .await;
-    let (core, account) = fake.sign_in_counted().await;
+    let (_core, account) = fake.sign_in_counted().await;
     let mut view = crate::views::inbox_view(&account).await;
     crate::views::settled(&mut view, MOVED).await;
     let ids: Vec<u64> = view.rows().iter().map(|row| row.id).collect();
     assert_eq!(ids.len(), MOVED);
     let archive = account.places().await.expect("places").system.iter().find(|place| place.kind == Kind::Archive).expect("an archive").id;
-    let before = fake.settled(&core, &[&account]).await;
+    let before = fake.settled_exactly().await;
     account.act(Act::MoveTo(archive), &ids).await.expect("moved").done(WAIT).await.expect("Proton has it");
-    let moved = fake.settled(&core, &[&account]).await;
+    let moved = fake.settled_exactly().await;
     let asked = fake.requests_after(before).await;
     assert_eq!(asked.len(), MOVE_REQUESTS, "{asked:#?}");
     assert!(asked.iter().all(|request| request.starts_with("PUT /api/mail/v4/messages/label")), "{asked:#?}");
     drop(view);
-    assert_eq!(fake.settled(&core, &[&account]).await, moved, "the list closed asked nothing");
+    assert_eq!(fake.settled_exactly().await, moved, "the list closed asked nothing");
 }
 
 /// Requests for [`a_large_move_asks_in_batches`]: the move of 240 messages in two requests, the SDK's batches.

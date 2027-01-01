@@ -306,6 +306,8 @@ pub struct Core {
     avatars: Arc<crate::avatars::Avatars>,
     /// Website icons, on until the person turns them off, one for every account (`site_icons`).
     site_icons: Arc<crate::site_icons::SiteIcons>,
+    /// Every account opened on this core, held weakly: whose action queues `settle` waits on.
+    opened: crate::settle::Opened,
 }
 
 impl Drop for Core {
@@ -481,7 +483,7 @@ impl Core {
         mail.core_context().set_request_guard(Arc::clone(&guard) as Arc<dyn mail_api_session::session::RequestGuard>);
         let avatars = Arc::new(crate::avatars::Avatars::new(&paths.cache));
         let site_icons = Arc::new(crate::site_icons::SiteIcons::new(&paths.cache));
-        Ok(Self { mail, paths: paths.clone(), guard, content, avatars, site_icons })
+        Ok(Self { mail, paths: paths.clone(), guard, content, avatars, site_icons, opened: Default::default() })
     }
 
     /// Starts signing in through the default browser: asks Proton for a fork, and gives the code to show and the
@@ -544,6 +546,10 @@ impl Core {
         &self.site_icons
     }
 
+    pub(crate) fn opened(&self) -> &crate::settle::Opened {
+        &self.opened
+    }
+
     pub(crate) fn poll_config(&self) -> &EventPollConfigService {
         self.mail.core_context().get_service::<EventPollConfigService>()
     }
@@ -602,6 +608,7 @@ impl Core {
         let options =
             if just_signed_in { NewMailUserContextOptions::login() } else { NewMailUserContextOptions::default() };
         let context = self.mail.user_context_from_session(&session, options).await.map_err(sdk)?;
+        self.opened.add(&context);
         let account = OpenAccount {
             user_id: user_id.to_owned(),
             context,

@@ -123,7 +123,7 @@ async fn try_again_opens_a_held_start() {
     assert_eq!(in_time(process.asked()).await, Asked::TryAgain);
     process.try_again().await.expect("opened");
     assert_eq!(process.standing(), &Standing::Open);
-    fake.watch_guard(process.core().expect("open").guard());
+    fake.watch(process.core().expect("open"));
     assert_eq!(in_time(heard.recv()).await, Some(Event::Ended), "the held page's connection ends");
 
     let (mail, mut heard) = reconnected(&process, App::Mail).await;
@@ -171,7 +171,7 @@ async fn a_locked_keychain_is_its_page_and_try_again_opens_once_it_opens() {
     keyring.store("session-key", Secret::from(key)).expect("the Mac unlocked");
     process.try_again().await.expect("opened");
     assert_eq!(process.standing(), &Standing::Open);
-    fake.watch_guard(process.core().expect("open").guard());
+    fake.watch(process.core().expect("open"));
     let (mail, _heard) = reconnected(&process, App::Mail).await;
     let mut seen = mail.open(View::Accounts).await.expect("open");
     let rows = until(&mut seen, |rows| accounts(rows).len() == 1).await;
@@ -221,7 +221,7 @@ async fn an_app_the_peer_check_refuses_is_closed_unanswered() {
     let fake = signed_in().await;
     let opening = Opening { peer: Some(Arc::new(Refusing)), ..remote::opening(&fake) };
     let process = Process::start(opening).await.expect("started");
-    fake.watch_guard(process.core().expect("open").guard());
+    fake.watch(process.core().expect("open"));
     let refused = Client::connect(process.service().path(), App::Mail, None).await;
     assert!(refused.is_err(), "refused");
     assert_eq!(process.service().connected(), 0);

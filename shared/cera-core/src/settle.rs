@@ -6,21 +6,68 @@
 //! when Proton has been quiet for a while is wrong on a loaded machine, where that work can come later than any wait.
 //! So the core says when it is done instead: no request is on its way (the request guard hears each one end, patch
 //! 0031), none of the SDK's background work is running (each piece is counted from the moment it is due until it has
-//! asked or queued what will ask, patch 0032), and no account's action queue holds an action. Then every request
+//! asked or queued what will ask, patch 0032), and no action queue of an account online holds an action (an account
+//! offline keeps its actions for when it is back, a cause of its own). Then every request
 //! already caused has been made, at any load; what comes after is caused after. A change to the store is no cause: a
 //! store change never causes a fetch (ARCHITECTURE.md, "Using the SDK"). A request cancelled on its way (a list closed
 //! while it asks) has ended for the core but may still reach Proton, so a count is exact where nothing is cancelled.
 //!
 //! The event loops' own clock is the one thing that causes requests by itself; a test holds it
 //! ([`Core::hold_clock`]) and moves it a poll at a time ([`Core::tick`]). Cera's own fills and loops are not counted
-//! here: a test awaits a fill it starts. Asks Proton nothing.
+//! here: a test awaits a fill it starts. A core is read through its [`Settling`], so a test can wait on every core it
+//! opened, one closed meanwhile included. Asks Proton nothing.
 
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use futures::FutureExt as _;
+use mail_common::MailUserContext;
+use mail_core_api::connection_status::ConnectionStatus;
+use mail_core_common::Context;
 use tokio::sync::broadcast::error::TryRecvError;
 
-use crate::core::{Core, OpenAccount};
+use crate::core::Core;
+use crate::guard::Guard;
+
+/// The accounts opened on a core, held weakly: an account closed is no longer waited on. Held by the core alone, so a
+/// [`Settling`] knows when the core is closed.
+#[derive(Default)]
+pub(crate) struct Opened(Arc<Mutex<Vec<Weak<MailUserContext>>>>);
+
+impl Opened {
+    pub(crate) fn add(&self, context: &Arc<MailUserContext>) {
+        let mut opened = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        opened.retain(|open| open.strong_count() > 0);
+        opened.push(Arc::downgrade(context));
+    }
+
+}
+
+fn open(opened: &Mutex<Vec<Weak<MailUserContext>>>) -> Vec<Arc<MailUserContext>> {
+    opened.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().filter_map(Weak::upgrade).collect()
+}
+
+/// What tells that a core's work is done ([`Core::settling`]): its request guard, its SDK context and the accounts
+/// opened on it, held weakly. Kept apart from the core, so a test's fake can wait on every core it opened, the core
+/// process's too. A core closed has no more work to wait for: what its closing cut short is never waited on (the SDK's
+/// tasks may outlive it a while, still counted as running), and a request it had on its way may still reach Proton.
+#[derive(Clone)]
+pub struct Settling {
+    guard: Arc<Guard>,
+    context: Weak<Context>,
+    opened: Weak<Mutex<Vec<Weak<MailUserContext>>>>,
+}
+
+impl Settling {
+    /// Whether the core is still open.
+    pub fn is_open(&self) -> bool {
+        self.opened.strong_count() > 0
+    }
+
+    fn accounts(&self) -> Vec<Arc<MailUserContext>> {
+        self.opened.upgrade().map(|opened| open(&opened)).unwrap_or_default()
+    }
+}
 
 /// What was still going on when [`settled`] gave up waiting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,38 +96,49 @@ impl std::fmt::Display for Unsettled {
     }
 }
 
-/// What is going on now in `core` and `accounts`.
-pub async fn now(core: &Core, accounts: &[&OpenAccount]) -> Unsettled {
+/// What is going on now on the core `settling` tells of: nothing, once it is closed.
+pub async fn now(settling: &Settling) -> Unsettled {
+    if !settling.is_open() {
+        return Unsettled { on_their_way: 0, running: 0, queued: 0 };
+    }
     let mut queued = 0;
-    for account in accounts {
+    for account in settling.accounts() {
+        // An account offline holds its actions until it is back, which is a cause of its own.
+        if account.network_monitor_service().combined_status() != ConnectionStatus::Online {
+            continue;
+        }
         // A store that cannot be read holds what it holds; counted as one action so it is never taken for settled.
-        queued += account.context().action_queue().queued_actions_count().await.unwrap_or(1);
+        queued += account.action_queue().queued_actions_count().await.unwrap_or(1);
     }
     Unsettled {
-        on_their_way: core.guard().on_their_way(),
-        running: core.mail().core_context().background_work().running(),
+        on_their_way: settling.guard.on_their_way(),
+        running: settling.context.upgrade().map_or(0, |context| context.background_work().running()),
         queued,
     }
 }
 
-/// Returns once the work of `core` and of `accounts` (every account open on it) is done: no request on its way, no
-/// background work running, no action queued, all at one moment with nothing starting meanwhile. Waits on the core's
-/// own signals, never for a quiet period; `give_up` only bounds a core that never settles (a loop), which it says.
-pub async fn settled(core: &Core, accounts: &[&OpenAccount], give_up: Duration) -> Result<(), Unsettled> {
+/// Returns once the work of the core `settling` tells of, and of every account open on it, is done: no request on its
+/// way, no background work running, no action queued, all at one moment with nothing starting meanwhile. Waits on the
+/// core's own signals, never for a quiet period; `give_up` only bounds a core that never settles (a loop), which it
+/// says. A core closed meanwhile has nothing more to do but the requests it sent.
+pub async fn settled(settling: &Settling, give_up: Duration) -> Result<(), Unsettled> {
     let until = tokio::time::Instant::now() + give_up;
-    let mut requests = core.guard().watch_on_their_way();
-    let mut work = core.mail().core_context().background_work().watch();
-    let mut queues: Vec<_> = accounts.iter().map(|account| account.context().action_queue().new_broadcast_receiver()).collect();
+    let mut requests = settling.guard.watch_on_their_way();
+    let mut work = settling.context.upgrade().map(|context| context.background_work().watch());
+    let mut queues: Vec<_> =
+        settling.accounts().iter().map(|account| account.action_queue().new_broadcast_receiver()).collect();
     loop {
         requests.borrow_and_update();
-        work.borrow_and_update();
+        if let Some(work) = work.as_mut() {
+            work.borrow_and_update();
+        }
         for queue in &mut queues {
             while !matches!(queue.try_recv(), Err(TryRecvError::Empty | TryRecvError::Closed)) {}
         }
-        let state = now(core, accounts).await;
+        let state = now(settling).await;
         // Nothing started or ended while it was read: the counts were all true at one moment.
         let unchanged = !requests.has_changed().unwrap_or(false)
-            && !work.has_changed().unwrap_or(false)
+            && !work.as_ref().is_some_and(|work| work.has_changed().unwrap_or(false))
             && queues.iter_mut().all(|queue| matches!(queue.try_recv(), Err(TryRecvError::Empty | TryRecvError::Closed)));
         if !unchanged {
             // Read again at once: what changed may be the last of the work, and its signal is taken.
@@ -89,6 +147,16 @@ pub async fn settled(core: &Core, accounts: &[&OpenAccount], give_up: Duration) 
         if state.is_settled() {
             return Ok(());
         }
+        let work_moved = async {
+            // A core closed: its work counts none, and its guard says its requests.
+            let closed = match work.as_mut() {
+                Some(work) => work.changed().await.is_err(),
+                None => true,
+            };
+            if closed {
+                std::future::pending::<()>().await;
+            }
+        };
         let queue_moved = async {
             if queues.is_empty() {
                 std::future::pending::<()>().await;
@@ -97,14 +165,23 @@ pub async fn settled(core: &Core, accounts: &[&OpenAccount], give_up: Duration) 
         };
         tokio::select! {
             _ = requests.changed() => {}
-            _ = work.changed() => {}
+            () = work_moved => {}
             () = queue_moved => {}
-            () = tokio::time::sleep_until(until) => return Err(now(core, accounts).await),
+            () = tokio::time::sleep_until(until) => return Err(state),
         }
     }
 }
 
 impl Core {
+    /// What tells that this core's work is done, for [`settled`].
+    pub fn settling(&self) -> Settling {
+        Settling {
+            guard: Arc::clone(self.guard()),
+            context: Arc::downgrade(self.mail().core_context()),
+            opened: Arc::downgrade(&self.opened().0),
+        }
+    }
+
     /// Holds the event loops' clock (patch 0032): each account's loop polls when it opens, and then only at
     /// [`Core::tick`], never by its timer; the interval stays what Cera sets. For counting requests in a test, so the
     /// loops are counted at the pace the test sets and never at the machine's.

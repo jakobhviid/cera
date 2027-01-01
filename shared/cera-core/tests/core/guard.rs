@@ -1,13 +1,17 @@
-//! Requests to Proton, counted against a fake Proton (ARCHITECTURE.md, "The request guard"; PRINCIPLES.md, 13):
+//! Requests to Proton, counted against a fake Proton (ARCHITECTURE.md, "The request guard", "Counting requests";
+//! PRINCIPLES.md, 13):
 //! - the request guard (`cera_core::guard`) stops a read that asks Proton again on every write to the store, the loop
 //!   of 2026-12-27, after a bounded number of requests, and says so once;
 //! - a window-like reader that reads again on every write to the store asks Proton nothing more while the store is
 //!   written to again and again (the design rule: a store change never causes a fetch), which catches the loop in the
 //!   gate before the guard has to;
-//! - each flow that reads from Proton has a budget, named here, so a change that adds requests shows in review: at
-//!   most so many the first time, and as many (mostly none) asked again with nothing changed.
+//! - each write has a count, named here and matched to what Proton's web app asks, and so do the reads the properties
+//!   (`requests.rs`) do not count: surfaces that read the store only, pacing over time, an account offline and back,
+//!   the Mac's apps against GNOME's windows, reads of a shape of their own. At most so many the first time, and as
+//!   many (mostly none) asked again with nothing changed, counted as `FakeProton::settled_count` counts.
 //!
-//! Every other test passes the guard too: the fake fails a test that trips it (`common::FakeProton`).
+//! A read a window gains is counted in `requests.rs`, not here. Every other test passes the guard too: the fake fails
+//! a test that trips it (`common::FakeProton`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +32,7 @@ use jiff::{ToSpan as _, Zoned};
 use mail_api::services::proton::common::{AttachmentId, ConversationId, MessageId};
 use mail_api::services::proton::prelude::MailEventV6;
 use mail_api::services::proton::response_data::{
-    Conversation, ConversationCount, ConversationLabel, MailMessageEventV6, Message as ApiMessage, MessageCount, ViewMode,
+    Conversation, ConversationCount, ConversationLabel, MailMessageEventV6, Message as ApiMessage, MessageCount,
 };
 use mail_api::services::proton::responses::{
     GetConversationResponse, GetConversationsResponse, GetMessageResponse, GetMessagesResponse, RunningTasks,
@@ -63,8 +67,6 @@ const ACCOUNT_OPENED: Budget = Budget { first: 28, again: 0 };
 /// The inbox listed, thirty messages in pages of ten: the pages, and the body of each message listed, which the SDK
 /// prefetches; opened again, the SDK asks for its first page afresh, as Proton's apps do.
 const INBOX_LISTED: Budget = Budget { first: 32, again: 2 };
-/// A message opened: its body, once, which the listing's prefetch may have fetched already.
-const MESSAGE_OPENED: Budget = Budget { first: 1, again: 0 };
 /// A body's three inline pictures asked for, as a window asks for each: one request each, the first time. Asked again
 /// in the same run, nothing: the SDK keeps each picture in its attachment cache, a folder of the account's own.
 const PICTURES_SHOWN: Budget = Budget { first: 3, again: 0 };
@@ -79,8 +81,6 @@ const FILE_FETCHED: Budget = Budget { first: 1, again: 0 };
 /// Save All of a message with three files as cards (and a picture in its body, which is not a card): one request each,
 /// the pictures of a body never.
 const FILES_SAVED_ALL: Budget = Budget { first: 3, again: 0 };
-/// A message's headers, its original, and whether it expires: read from the body and the record the SDK holds, nothing.
-const MESSAGE_TEXT_READ: Budget = Budget { first: 0, again: 0 };
 /// Messages a conversation showed, marked read as opened (Mark Messages as Read): one request for those the store has
 /// unread, none for one read already, as Proton's web app marks each message read as its body loads but all of them at
 /// once. Shown again (a viewer of the same conversation, a message read elsewhere meanwhile): nothing.
@@ -90,9 +90,6 @@ const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
 /// A search typed with each of the newer tokens (To, Subject, a folder by name): one question each pause, as a word's
 /// search is, with the token as Proton's own field, in the folder's place for the folder.
 const SEARCH_TOKENS_TYPED: Budget = Budget { first: 3, again: 1 };
-/// The inbox listed in conversation mode: three pages of ten conversations, each conversation and its focused body,
-/// and three inline pictures per focused body. Opened again, the first page is asked afresh.
-const INBOX_LISTED_CONVERSATIONS: Budget = Budget { first: 8, again: 2 };
 /// One conversation of three messages opened, then each body opened. Opened again, the conversation and bodies are kept.
 const CONVERSATION_OPENED: Budget = Budget { first: 4, again: 0 };
 /// A long conversation, thirty unread messages, opened as the window opens it (`threads::first_open`): the thread and
@@ -106,16 +103,8 @@ const LONG_CONVERSATION_UNFOLDED: Budget = Budget { first: 25, again: 0 };
 /// number (measured in the same test, GNOME's reading first). Shown again in the Mac's Mail (a body shown another way,
 /// the card asked for once more): nothing, the card is kept with its message.
 const MESSAGE_CALENDAR_CARD_READ: Budget = Budget { first: 3, again: 0 };
-/// A search's list opened with ten results: its page and each result's body. Opened again, its page is asked afresh,
-/// and with it the page after a full one, as Proton's web app asks (WebClients `applications/mail/src/app/store/elements/
-/// helpers/elementQuery.ts`: `PAGE_FETCH_COUNT = 2`, `More: elements.length >= pageSize`, `Total` not consulted;
-/// measured against the web app, 2026-12-28, the maintainer's rule that a budget is the web app's own count).
-const SEARCH_LISTED: Budget = Budget { first: 2, again: 2 };
 /// A Mail reader taking every store wake asks nothing beyond its first listing.
 const MAIL_READER: Budget = Budget { first: 0, again: 0 };
-/// The Calendar window's first look at two calendars, the month and the invitations' half year: each calendar's
-/// bootstrap and change log's start, and four kinds of event per range part (Proton answers 62 days at most).
-const CALENDAR_LOOK: Budget = Budget { first: 40, again: 0 };
 /// The Calendar window's first read, two calendars: the period shown and the mini month's six weeks, one range part
 /// each, so each calendar's bootstrap and change log's start and its four kinds of event. Asked at once (each
 /// calendar's four kinds together, the calendars together), never more than asked one after another. Read again (a
@@ -144,10 +133,6 @@ const CALENDAR_WHOLE: Budget = Budget { first: 190, again: 0 };
 /// What the web calendar's encrypted search asks to index a calendar of 900 events (`getTotalItems`, the listing at
 /// its largest page of a hundred, `getPreviousEventID` and one fetch per event): the number cal1's fill is held under.
 const WEB_SEARCH_900: usize = 1 + 9 + 1 + 900;
-/// The Calendar window's Year, one calendar: the bootstrap and change log's start, then four kinds of event per range
-/// part of the year's 365 days (six parts of 62 days at most). Looked at again, and with Month or Week of the same year
-/// after it, Proton is asked nothing.
-const YEAR_LOOK: Budget = Budget { first: 26, again: 0 };
 /// A new event dragged out in the Calendar window and then dismissed with nothing changed (Escape, a click elsewhere, the
 /// popover closed): it lives only on this computer, so Proton is asked nothing, and nothing is left to undo.
 const NEW_EVENT_DISMISSED: Budget = Budget { first: 0, again: 0 };
@@ -172,9 +157,6 @@ const CANCELLED_REMOVED: Budget = Budget { first: 1, again: 0 };
 /// attendee's answer put (`PUT .../attendees/ID`) and the one sync that deletes the event, run together. `again`: one
 /// not yet answered, which has no one to tell and asks only the sync.
 const INVITATION_REMOVED: Budget = Budget { first: 4, again: 1 };
-/// Preferences' Proton settings: mail's from the SDK's store, the calendar's settings asked once and kept.
-const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
-
 /// The Contacts window's reads, everything it lists and watches: the contacts, their groups and members, each one's
 /// picture where the store has its card, and the store's watch. Nothing is asked of Proton; the window follows the
 /// store, which Proton's events keep current.
@@ -210,11 +192,6 @@ const A_CONTACT_CHANGED_ELSEWHERE: Budget = Budget { first: 1, again: 0 };
 /// contact deleted or Proton's refresh renumbers every contact (the events' own fetches are not the window's): the
 /// store only, nothing asked.
 const FOLLOWING_CHANGES_ELSEWHERE: Budget = Budget { first: 0, again: 0 };
-
-/// Every contact's card filled in the background, 120 contacts: Proton's export, three pages of fifty, never more
-/// than one request for each fifty contacts and one more; filled again with nothing missing, nothing. After it, every
-/// card opens and every picture shows with no request.
-const CARDS_FILLED: Budget = Budget { first: 3, again: 0 };
 
 /// Ten contacts, five of whose cards name a picture on the web and five hold their own: the fill's one page of cards,
 /// then each picture on the web once through Proton's image proxy, five; filled again with nothing changed, nothing.
@@ -396,19 +373,10 @@ const SYNC_PAGE_READ: Budget = Budget { first: 0, again: 0 };
 /// is the stores' (`area::settle`). Proton's event loop is the accounts' own and not the bond's.
 const BOND_IDLE: Budget = Budget { first: 0, again: 0 };
 
-/// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
-/// prefetch) counts as the flow's.
+/// Every request Proton has had, once the work of every core opened on `fake` is done
+/// ([`FakeProton::settled_count`]): the background work a flow leaves (the SDK's prefetch) counts as the flow's.
 async fn settled_count(fake: &FakeProton) -> usize {
-    let started = tokio::time::Instant::now();
-    let mut count = fake.server().received_requests().await.expect("recorded").len();
-    loop {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        let now = fake.server().received_requests().await.expect("recorded").len();
-        if now == count || started.elapsed() > WAIT {
-            return now;
-        }
-        count = now;
-    }
+    fake.settled_count().await
 }
 
 /// Measures `first` and then `again` as requests to `fake`, and holds them to `budget`.
@@ -810,16 +778,6 @@ async fn a_mail_reader_that_reads_on_every_store_write_asks_nothing_more() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_account_opened_keeps_to_its_budget() {
-    let fake = FakeProton::new().await;
-    let (core, _account) = fake.sign_in().await;
-    let first = settled_count(&fake).await;
-    let _again = core.open_account(TEST_USER_ID, false).await.expect("opened again");
-    let again = settled_count(&fake).await - first;
-    within("an account opened", &ACCOUNT_OPENED, first, again);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn the_inbox_listed_keeps_to_its_budget() {
     let messages = (0..30).map(|n| inbox_message(&format!("m{n:02}"), &format!("Message {n}"), 1_700_000_000 - n * 60, false)).collect();
     let fake = inbox_with(messages).await;
@@ -839,42 +797,6 @@ async fn the_inbox_listed_keeps_to_its_budget() {
     let _view = inbox_view(&account).await;
     let again = settled_count(&fake).await - listed;
     within("the inbox listed", &INBOX_LISTED, listed - before, again);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_message_opened_keeps_to_its_budget() {
-    let fake = crate::bodies::inbox_holding(&crate::bodies::message_with("<p>Hello there.</p>"), |_| {}).await;
-    let (_core, account) = fake.sign_in().await;
-    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
-    let before = settled_count(&fake).await;
-    account.open(inbox[0].id, Showing::default()).await.expect("opened");
-    let opened = settled_count(&fake).await;
-    account.open(inbox[0].id, Showing::default()).await.expect("opened again");
-    let again = settled_count(&fake).await - opened;
-    within("a message opened", &MESSAGE_OPENED, opened - before, again);
-}
-
-/// A message's background switched (Standard, Light, Dark, as Preferences' Standard says): read again from the store,
-/// asking Proton nothing (DESIGN.md, "Message backgrounds").
-const BACKGROUND_SWITCHED: Budget = Budget { first: 1, again: 0 };
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_messages_background_switched_asks_nothing() {
-    use cera_core::bodies::Background;
-    use cera_core::preferences::MessageBackgrounds;
-    let fake = crate::bodies::inbox_holding(&crate::bodies::message_with("<p>Hello there.</p>"), |_| {}).await;
-    let (_core, account) = fake.sign_in().await;
-    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
-    let before = settled_count(&fake).await;
-    account.open(inbox[0].id, Showing::default()).await.expect("opened");
-    let opened = settled_count(&fake).await;
-    for standard in MessageBackgrounds::ALL {
-        for background in Background::ALL {
-            account.open(inbox[0].id, Showing { background, standard, ..Showing::default() }).await.expect("shown again");
-        }
-    }
-    let again = settled_count(&fake).await - opened;
-    within("a message's background switched", &BACKGROUND_SWITCHED, opened - before, again);
 }
 
 /// One message of a conversation acted on alone, from its own "…" menu (DESIGN.md, "A message's own actions"): Mark as
@@ -956,204 +878,6 @@ async fn one_message_of_a_conversation_acted_on_alone_keeps_to_its_budget() {
     assert_eq!(deleted.len(), 1);
     let body: Value = serde_json::from_slice(&deleted[0].body).expect("a body");
     assert_eq!(body["IDs"], json!([messages[1].metadata.id.to_string()]), "that message alone");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "budget exceeded: 3 vs 2, see review R8"]
-async fn the_inbox_listed_in_conversation_mode_keeps_to_its_budget() {
-    let body = crate::bodies::message_with("<p>Hello there.</p>");
-    let (picture_body, picture_data) = crate::bodies::message_with_inline_pictures(3);
-    let conversations: Vec<Conversation> = (0..30)
-        .map(|n| {
-            let mut conversation = api_conversation(&format!("c-{n:02}"), 2, 1_700_000_000 - n * 60);
-            conversation.num_unread = 1;
-            for label in &mut conversation.labels {
-                label.context_num_unread = 1;
-            }
-            conversation
-        })
-        .collect();
-    let messages: Vec<ApiMessage> = conversations
-        .iter()
-        .flat_map(|conversation| {
-            (0..2).map(|n| {
-                let message_body = if n == 0 { &picture_body } else { &body };
-                message_in(
-                    message_body,
-                    &format!("m-{}-{}", conversation.id, n),
-                    conversation,
-                    1_700_000_000 - n * 60,
-                    n == 0,
-                )
-            })
-        })
-        .collect();
-    let mut settings = message_body_test_mail_settings();
-    settings.view_mode = ViewMode::Conversations;
-    let params = Params {
-        mail_settings: Some(settings),
-        conversation_count: vec![ConversationCount { label_id: LabelId::inbox(), total: 30, unread: 30 }],
-        ..message_body_test_params()
-    };
-    let fake = FakeProton::with(params).await;
-    let pages = conversations.clone();
-    Mock::given(method("GET"))
-        .and(path("/api/mail/v4/conversations"))
-        .respond_with(move |request: &wiremock::Request| {
-            let anchor = request.url.query_pairs().find(|(name, _)| name == "AnchorID" || name == "EndID").map(|(_, id)| id.into_owned());
-            let start = anchor
-                .as_ref()
-                .and_then(|id| pages.iter().position(|conversation| conversation.id.to_string() == *id))
-                .unwrap_or(0);
-            let take = if anchor.is_some() { 11 } else { 10 };
-            let end = (start + take).min(pages.len());
-            ResponseTemplate::new(200).set_body_json(GetConversationsResponse {
-                conversations: pages[start..end].to_vec(),
-                tasks_running: RunningTasks::none(),
-                stale: false,
-                total: pages.len() as u64,
-            })
-        })
-        .mount(fake.server())
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/mail/v4/messages"))
-        .and(|request: &wiremock::Request| {
-            request.url.query_pairs().any(|(name, _)| name.starts_with("ConversationID"))
-        })
-        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
-            total: 0,
-            messages: Vec::new(),
-            tasks_running: RunningTasks::none(),
-            stale: false,
-        }))
-        .mount(fake.server())
-        .await;
-    for conversation in &conversations {
-        let thread_messages: Vec<_> = messages
-            .iter()
-            .filter(|message| message.metadata.conversation_id == conversation.id)
-            .map(|message| message.metadata.clone())
-            .collect();
-        Mock::given(method("GET"))
-            .and(path(format!("/api/mail/v4/conversations/{}", conversation.id)))
-            .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationResponse {
-                conversation: conversation.clone(),
-                messages: thread_messages,
-            }))
-            .mount(fake.server())
-            .await;
-    }
-    for message in &messages {
-        Mock::given(method("GET"))
-            .and(path(format!("/api/mail/v4/messages/{}", message.metadata.id)))
-            .respond_with(ResponseTemplate::new(200).set_body_json(GetMessageResponse { message: message.clone() }))
-            .mount(fake.server())
-            .await;
-        for (n, attachment) in message.body.attachments.iter().enumerate() {
-            Mock::given(method("GET"))
-                .and(path(format!("/api/mail/v4/attachments/{}", attachment.id)))
-                .respond_with(ResponseTemplate::new(200).set_body_bytes(picture_data[n].clone()))
-                .mount(fake.server())
-                .await;
-        }
-    }
-    let (_core, account) = fake.sign_in().await;
-    let before = settled_count(&fake).await;
-    let mut view = inbox_view(&account).await;
-    settled(&mut view, 30).await;
-    let listed = settled_count(&fake).await;
-    drop(view);
-    // Opened again, the SDK asks the counts again too, which the SDK's own mock of them expects once.
-    for at in ["/api/mail/v4/messages/count", "/api/mail/v4/conversations/count"] {
-        Mock::given(method("GET"))
-            .and(path(at))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Counts": [] })))
-            .with_priority(1)
-            .mount(fake.server())
-            .await;
-    }
-    let _view = inbox_view(&account).await;
-    let again = settled_count(&fake).await - listed;
-    within("the inbox listed in conversation mode", &INBOX_LISTED_CONVERSATIONS, listed - before, again);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_conversation_opened_keeps_to_its_budget() {
-    let conversation = api_conversation("c-1", 3, 1_700_000_300);
-    let messages: Vec<ApiMessage> = (0..3)
-        .map(|n| {
-            message_in(
-                &crate::bodies::message_with(&format!("<p>Message {n}.</p>")),
-                &format!("m-{n}"),
-                &conversation,
-                1_700_000_300 - n * 60,
-                false,
-            )
-        })
-        .collect();
-    let params = Params {
-        conversation_count: vec![ConversationCount { label_id: LabelId::inbox(), total: 1, unread: 0 }],
-        ..message_body_test_params()
-    };
-    let fake = FakeProton::with(params).await;
-    Mock::given(method("GET"))
-        .and(path("/api/mail/v4/conversations"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationsResponse {
-            conversations: vec![conversation.clone()],
-            tasks_running: RunningTasks::none(),
-            stale: false,
-            total: 1,
-        }))
-        .mount(fake.server())
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/mail/v4/messages"))
-        .and(|request: &wiremock::Request| {
-            request.url.query_pairs().any(|(name, _)| name.starts_with("ConversationID"))
-        })
-        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
-            total: 0,
-            messages: Vec::new(),
-            tasks_running: RunningTasks::none(),
-            stale: false,
-        }))
-        .mount(fake.server())
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/api/mail/v4/conversations/c-1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationResponse {
-            conversation: conversation.clone(),
-            messages: messages.iter().map(|message| message.metadata.clone()).collect(),
-        }))
-        .mount(fake.server())
-        .await;
-    for message in &messages {
-        Mock::given(method("GET"))
-            .and(path(format!("/api/mail/v4/messages/{}", message.metadata.id)))
-            .respond_with(ResponseTemplate::new(200).set_body_json(GetMessageResponse { message: message.clone() }))
-            .mount(fake.server())
-            .await;
-    }
-    let (_core, account) = fake.sign_in().await;
-    let threads = account.threads(10, WAIT).await.expect("the threads");
-    assert_eq!(threads.len(), 1);
-    let before = settled_count(&fake).await;
-
-    let opened = account.thread(threads[0].id).await.expect("the conversation");
-    assert_eq!(opened.len(), 3);
-    for message in &opened {
-        account.open(message.id, Showing::default()).await.expect("opened");
-    }
-    let opened_at = settled_count(&fake).await;
-
-    let opened_again = account.thread(threads[0].id).await.expect("the conversation again");
-    assert_eq!(opened_again.len(), 3);
-    for message in &opened_again {
-        account.open(message.id, Showing::default()).await.expect("opened again");
-    }
-    let again = settled_count(&fake).await - opened_at;
-    within("a conversation opened", &CONVERSATION_OPENED, opened_at - before, again);
 }
 
 /// The fake's answers for one conversation and its messages: the list, the thread, each message.
@@ -1654,85 +1378,6 @@ async fn a_search_with_to_subject_and_a_folder_token_keeps_to_its_budget() {
     within("a search with the newer tokens typed", &SEARCH_TOKENS_TYPED, typed - before, again);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_search_listed_keeps_to_its_budget() {
-    let messages: Vec<ApiMessage> = (0..10)
-        .map(|n| {
-            let conversation = api_conversation(&format!("c-{n}"), 1, 1_700_000_000 - n * 60);
-            message_in(
-                &crate::bodies::message_with(&format!("<p>Result {n}.</p>")),
-                &format!("m-{n}"),
-                &conversation,
-                1_700_000_000 - n * 60,
-                false,
-            )
-        })
-        .collect();
-    let fake = FakeProton::new().await;
-    Mock::given(method("GET"))
-        .and(path("/api/mail/v4/messages"))
-        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name == "Keyword"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
-            total: messages.len() as u64,
-            messages: messages.iter().map(|message| message.metadata.clone()).collect(),
-            tasks_running: RunningTasks::none(),
-            stale: false,
-        }))
-        .mount(fake.server())
-        .await;
-    for message in &messages {
-        Mock::given(method("GET"))
-            .and(path(format!("/api/mail/v4/messages/{}", message.metadata.id)))
-            .respond_with(ResponseTemplate::new(200).set_body_json(GetMessageResponse { message: message.clone() }))
-            .mount(fake.server())
-            .await;
-    }
-    let (_core, account) = fake.sign_in().await;
-    let before = settled_count(&fake).await;
-    let mut view = account.open_search(&Query::new("budget"), None, 10, &Zoned::now()).await.expect("the search");
-    tokio::time::timeout(WAIT, async {
-        while view.rows().len() < 10 {
-            view.next_change().await.expect("a change");
-        }
-    })
-    .await
-    .expect("the rows in time");
-    let listed = settled_count(&fake).await;
-    drop(view);
-
-    let mut view = account.open_search(&Query::new("budget"), None, 10, &Zoned::now()).await.expect("the search again");
-    tokio::time::timeout(WAIT, async {
-        while view.rows().len() < 10 {
-            view.next_change().await.expect("a change");
-        }
-    })
-    .await
-    .expect("the rows in time");
-    let again = settled_count(&fake).await - listed;
-    within("a search listed", &SEARCH_LISTED, listed - before, again);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_calendars_first_look_keeps_to_its_budget() {
-    let fake = FakeProton::new().await;
-    calendars_on(&fake).await;
-    let (_core, account) = fake.sign_in().await;
-    let calendars = [info("cal1"), info("cal2")];
-    let look = || async {
-        let today = Zoned::now();
-        let month = (today.checked_sub(7.days()).expect("before"), today.checked_add(35.days()).expect("after"));
-        account.period(&calendars, &month.0, &month.1).await.expect("the month");
-        let ahead = today.checked_add(INVITATIONS_AHEAD_DAYS.days()).expect("ahead");
-        account.waiting_invitations(&calendars, &today, &ahead).await.expect("the invitations");
-    };
-    let before = settled_count(&fake).await;
-    look().await;
-    let looked = settled_count(&fake).await;
-    look().await;
-    let again = settled_count(&fake).await - looked;
-    within("the calendars' first look", &CALENDAR_LOOK, looked - before, again);
-}
-
 /// The window's first read keeps to its budget, cold and warm: each calendar's four kinds of event asked once for the
 /// six weeks around today, and nothing again for a step inside them or the same read once more. Its requests go at
 /// once (`calendar::period`), which this fake cannot show: it speaks HTTP/1.1, over which the SDK sends one request at
@@ -2231,30 +1876,6 @@ async fn the_calendar_with_no_window_asks_nothing_offline_and_goes_on_when_back(
     assert_eq!(logs().await - logs_before, 2, "and not again within the five minutes");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_years_first_and_second_look_keep_to_their_budget() {
-    let fake = FakeProton::new().await;
-    calendars_on(&fake).await;
-    let (_core, account) = fake.sign_in().await;
-    let calendars = [info("cal1")];
-    let today = Zoned::now();
-    let first = today.start_of_day().expect("a day").with().month(1).day(1).build().expect("1 January");
-    let year = (first.clone(), first.checked_add(1.year()).expect("the next year"));
-    let look = || async { account.period(&calendars, &year.0, &year.1).await.expect("the year") };
-    let before = settled_count(&fake).await;
-    look().await;
-    let looked = settled_count(&fake).await;
-    look().await;
-    let again = settled_count(&fake).await - looked;
-    within("the year's look", &YEAR_LOOK, looked - before, again);
-    // The same year read as a month and a week (a click on a day, a month's name) is in the store already.
-    let month = (first.checked_add(2.months()).expect("March"), first.checked_add(3.months()).expect("April"));
-    account.period(&calendars, &month.0, &month.1).await.expect("the month");
-    account.period(&calendars, &month.0, &month.0.checked_add(7.days()).expect("a week")).await.expect("the week");
-    let inside = settled_count(&fake).await - looked;
-    assert_eq!(inside, 0, "a month or a week of a year looked at asks Proton nothing");
-}
-
 /// A search reads the weeks the store holds and asks Proton nothing: before any week is looked at it finds nothing and
 /// says nothing was covered; after a week is looked at it finds that week's events, by title, place or notes, and the
 /// weeks beside it stay unasked.
@@ -2590,27 +2211,6 @@ async fn a_composer_opened_from_a_mailto_link_asks_for_nothing_but_its_addresses
     within("a composer from a mailto: link with three addresses", &Budget { first: 6, again: 0 }, asked, 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn preferences_read_keeps_to_its_budget() {
-    let fake = FakeProton::new().await;
-    Mock::given(method("GET"))
-        .and(path("/api/calendar/v1/user-settings"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarUserSettings": {
-            "AutoAddConferenceLink": { "DisplayNotification": 1, "Provider": 1 }, "AutoDetectPrimaryTimezone": 1, "AutoImportInvite": 0,
-            "DefaultCalendarID": "first", "DisplaySecondaryTimezone": 0, "DisplayWeekNumber": 1, "InviteLocale": null,
-            "PrimaryTimezone": "Europe/Copenhagen", "SecondaryTimezone": null, "ShareBusySchedule": 1, "ShowCancelled": 1, "ShowDeclined": 1,
-            "ViewPreference": 2, "WeekLength": 7 } })))
-        .mount(fake.server())
-        .await;
-    let (_core, account) = fake.sign_in().await;
-    let before = settled_count(&fake).await;
-    account.proton_settings().await.expect("read");
-    let read = settled_count(&fake).await;
-    account.proton_settings().await.expect("read again");
-    let again = settled_count(&fake).await - read;
-    within("Preferences' Proton settings", &PREFERENCES_READ, read - before, again);
-}
-
 /// Proton refusing the calendar settings (an account with no calendar, here a path the fake does not know) is kept as
 /// their answer is: Preferences read again and again ask once.
 #[tokio::test(flavor = "multi_thread")]
@@ -2897,34 +2497,6 @@ async fn a_members_own_settings_of_any_calendar_are_one_request_each() {
         assert_eq!(count("GET", format!("/calendar/v1/{id}/bootstrap")).await, 1, "{id}");
     }
     assert_eq!(count("GET", "/calendar/v1/feed/bootstrap".to_owned()).await, 0, "a name alone reads no details");
-}
-
-/// The Contacts window follows the store: listing, grouping, searching, the groups with their members and the pictures
-/// the store holds ask Proton nothing, however often the window reads again (a store change rings, and rings read).
-#[tokio::test(flavor = "multi_thread")]
-async fn the_contacts_window_keeps_to_its_budget() {
-    use cera_core::contacts::{Order, Source, merge, sections};
-    let fake = crate::contacts::two_contacts().await;
-    let (_core, account) = fake.sign_in().await;
-    let look = || async {
-        let _watch = account.watch_contacts().await.expect("a watch");
-        let rows = account.contacts().await.expect("the contacts");
-        let groups = account.contact_groups().await.expect("the groups");
-        for group in &groups {
-            account.contact_group_members(&group.id).await.expect("the members");
-        }
-        for row in &rows {
-            account.stored_contact_picture(row.id).await;
-        }
-        let entries = merge(&[Source { user_id: "u".to_owned(), label: "Jane".to_owned(), rows }]);
-        assert_eq!(sections(&entries, Order::Surname, "alice").len(), 1);
-    };
-    let before = settled_count(&fake).await;
-    look().await;
-    let looked = settled_count(&fake).await;
-    look().await;
-    let again = settled_count(&fake).await - looked;
-    within("the Contacts window's look", &CONTACTS_LOOK, looked - before, again);
 }
 
 /// The cards' names that name people in every window (`cera_core::card_names`) are read from the store alone, as often
@@ -3988,27 +3560,6 @@ async fn a_broken_kept_picture_is_fetched_again_once() {
     assert_eq!(picture_requests(&fake).await, before, "kept again, so not fetched again");
 }
 
-/// The contacts' cards are filled once in pages, then the Contacts window's look and every card opened ask Proton
-/// nothing (docs/design/caching.md, step 1).
-#[tokio::test(flavor = "multi_thread")]
-async fn filling_the_contacts_cards_keeps_to_its_budget() {
-    let fake = crate::contacts::many_contacts(120).await;
-    let (_core, account) = fake.sign_in().await;
-    let before = settled_count(&fake).await;
-    account.fill_contact_cards(cera_core::contacts::FILL_GAP / 20).await.expect("filled");
-    let filled = settled_count(&fake).await;
-    account.fill_contact_cards(cera_core::contacts::FILL_GAP / 20).await.expect("filled again");
-    let again = settled_count(&fake).await - filled;
-    within("the contacts' cards filled", &CARDS_FILLED, filled - before, again);
-
-    let opened = settled_count(&fake).await;
-    for row in account.contacts().await.expect("the contacts") {
-        account.contact(row.id).await.expect("a card");
-        assert!(account.stored_contact_picture(row.id).await.is_some(), "a picture");
-    }
-    assert_eq!(settled_count(&fake).await - opened, 0, "a card or picture asked Proton after the fill");
-}
-
 /// The pictures the contacts' cards name on the web cost the fill one request each, once; the Contacts list and
 /// Mail's rows then draw every contact's picture from the store, asking nothing (maintainer, 2026-12-29).
 #[tokio::test(flavor = "multi_thread")]
@@ -4364,30 +3915,6 @@ async fn an_event_dragged_out_asks_nothing() {
         asked.push(settled_count(&fake).await - before);
     }
     within("an event dragged out", &EVENT_DRAGGED_OUT, asked[0], asked[1]);
-}
-
-/// An event's popover asks Proton nothing to open and read: its repeat and reminders come from the store, decrypted with
-/// the keys the grid already used, and the calendar's own reminders only from what the core keeps (none here, since
-/// nothing asked for them).
-#[tokio::test(flavor = "multi_thread")]
-async fn an_events_popover_opened_and_read_asks_nothing() {
-    use cera_core::calendar::{EventFields, Target};
-    use crate::calendar::next_made;
-    let fake = calendar().await;
-    let (_core, account) = fake.sign_in().await;
-    next_made(&fake, "ev7", serde_json::Value::Null).await;
-    let weekly = EventFields { repeat: Some("FREQ=WEEKLY".to_owned()), ..fields("Lab weekly", 10, 11) };
-    let made = account.make(CALENDAR, &weekly).await.expect("made");
-    let target = Target { calendar_id: CALENDAR.into(), event_id: made.event_id.clone(), moment: None };
-    let mut asked = Vec::new();
-    for _ in 0..2 {
-        let before = settled_count(&fake).await;
-        let read = account.read_target(&target).await.expect("the event's fields");
-        assert_eq!(read.repeat.as_deref(), Some("FREQ=WEEKLY"), "the repeat, for its words");
-        assert!(account.kept_calendar_details(CALENDAR).await.is_none(), "the calendar's reminders only where kept");
-        asked.push(settled_count(&fake).await - before);
-    }
-    within("an event's popover read", &POPOVER_READ, asked[0], asked[1]);
 }
 
 /// The calendar's own reminders, which an event's card and pane say ("15 minutes before. From the calendar"), come with
@@ -5257,23 +4784,6 @@ async fn saving_all_a_messages_files_keeps_to_its_budget() {
         let expected = if id == "file-inline" { 0 } else { 1 };
         assert_eq!(after - before_count, expected, "{id}: each card once, the picture of the body never");
     }
-}
-
-/// Show Headers, Show Original and the expiry ask Proton nothing beyond the body an opened message holds.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_messages_headers_and_original_ask_nothing() {
-    let fake = crate::files::inbox_with_files(Some(1_900_000_000)).await;
-    let (_core, account) = fake.sign_in().await;
-    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
-    account.open(id, Showing::default()).await.expect("opened");
-    let before = settled_count(&fake).await;
-    account.message_headers(id).await.expect("headers");
-    account.message_original(id).await.expect("the original");
-    account.message_expires(id).await.expect("the expiry");
-    let first = settled_count(&fake).await - before;
-    account.message_original(id).await.expect("the original again");
-    let again = settled_count(&fake).await - before - first;
-    within("a message's headers and original", &MESSAGE_TEXT_READ, first, again);
 }
 
 /// Snoozing a conversation, and taking it back: one request each (`PUT mail/v4/conversations/snooze` and `unsnooze`),
@@ -9504,7 +9014,7 @@ async fn try_again_on_a_held_start_asks_what_the_start_does() {
     assert!(process.held());
     let before = settled_count(&fake).await;
     process.try_again().await.expect("opened");
-    fake.watch_guard(process.core().expect("open").guard());
+    fake.watch(process.core().expect("open"));
     let first = settled_count(&fake).await - before;
     let opened = settled_count(&fake).await;
     for kind in [App::Mail, App::Calendar, App::Contacts] {
@@ -9566,7 +9076,7 @@ async fn the_backgrounds(fake: &FakeProton, held: bool) -> (Vec<String>, usize) 
     };
     let process = cera_core::remote::Process::start(opening).await.expect("started");
     let core = process.core().expect("open");
-    fake.watch_guard(core.guard());
+    fake.watch(core);
     core.content_pace().set_gap(Duration::ZERO);
     let (mail, _) = remote::app(&process, App::Mail).await;
     let served = process.service().served();
@@ -10181,7 +9691,7 @@ async fn the_core_processs_event_loop_follows_the_apps_windows() {
     };
     let process = cera_core::remote::Process::start(opening).await.expect("started");
     let core = std::sync::Arc::clone(process.core().expect("open"));
-    fake.watch_guard(core.guard());
+    fake.watch(&core);
     let paced = |every: Duration, what: &str| {
         let core = std::sync::Arc::clone(&core);
         let what = what.to_owned();

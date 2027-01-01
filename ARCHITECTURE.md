@@ -349,8 +349,9 @@ yet.
 fetch. Fetching is its own step per account, which asks only for what is missing or stale and makes equal asks one
 (a lock per calendar's ranges, the kept list of calendars, one fetch of a body at a time). A window that reads again
 when the store rings then asks Proton nothing more, however often it rings: `tests/core/guard.rs` holds a window-like
-reader to that while the store is written to again and again, and gives each flow that reads from Proton a named
-budget (below, "The request guard"). Should a loop slip through all the same, the request guard stops it.
+reader to that while the store is written to again and again, and `tests/core/requests.rs` counts what each flow
+asks the first time and again (below, "Counting requests"). Should a loop slip through all the same, the request guard
+stops it.
 
 | Trap | Guard |
 | --- | --- |
@@ -620,22 +621,25 @@ it sent by kind ("requests sent to Proton in the last minute or more"; no timer,
 ID.
 
 **In the tests:** the fake Proton fails any test whose requests trip the guard (`common::FakeProton`'s `Drop`), so a
-loop shows in the gate before it reaches Proton; `tests/core/guard.rs` reproduces the loop's shape and shows it stopped
-after the same request's limit, said once, refused after with nothing asked, the account's other requests going on;
-and it gives each flow a named budget: an account opened (28 the first time, none again), the inbox listed (32, the
-first page again when reopened), a message opened (1, none again), a search typed (one question a pause), the
-calendar's first look at two calendars (36, none again), the Calendar window's first read at two calendars (12,
-none again, a step inside its six weeks included), the store's weeks around today filled at start-up (38 for two calendars,
-as the person's own first look; none after), a calendar filled whole (900 events over eight years in 165 requests where the web calendar's search asks 911; none after, on a later start or with a second calendar), Preferences' Proton settings (1, none
-again) and the contacts' cards filled (one request per fifty contacts and one more, 3 for 120; none again, and no
-card or picture asks after it), a Proton Meet link made (the modulus and the meeting, and the calendar's bootstrap the
-first time: 3, then 2 a link, as the web calendar asks), the booking pages listed (1, none again while kept, the
-composer's look included), a booking page made (2 the first time, with the calendar's bootstrap, then 1), edited (2:
-its details and the change, as the web calendar) and deleted (1), a meeting renamed with its event where its key is not kept
-(1, none again), the filters listed (1, none again while kept), a filter made, changed, turned on or off, ordered or
-deleted (1 each; the web app's order is 2), a Sieve filter saved (2: Proton's check, then the filter), the
-auto-reply read (1, none again while kept) and set (1 each time), and a folder moved, its editor saved or a folder
-colour setting changed (1, none again), each step of the contacts bond ("Contacts across accounts: the bond"), a message's lock read (1 for a sender not seen, none again) and a key trusted (3, none again) and taken back (1); the person pane and the list's header read the store only.
+loop shows in the gate before it reaches Proton, and `tests/core/guard.rs` reproduces the loop's shape and shows it
+stopped after the same request's limit, said once, refused after with nothing asked, the account's other requests
+going on. What each read asks is counted exactly as properties ("Counting requests"). `tests/core/guard.rs` holds the
+rest, each with a named count: what a write asks, matched to Proton's web app (a Proton Meet link made: the modulus
+and the meeting, and the calendar's bootstrap the first time, 3, then 2 a link; a booking page made, 2 the first time
+with the calendar's bootstrap, then 1, edited, 2, and deleted, 1; a meeting renamed with its event where its key is
+not kept, 1; a filter made, changed, turned on or off, ordered or deleted, 1 each, where the web app's order is 2; a
+Sieve filter saved, 2: Proton's check, then the filter; the auto-reply set, 1 each time; a folder moved, its editor
+saved or a folder colour setting changed, 1; each step of the contacts bond, "Contacts across accounts: the bond"; a
+key trusted, 3, and taken back, 1); the surfaces that read the store only and ask nothing (the tray, the menu bar
+item, notices, Spotlight's index, the desktop's and KRunner's search, a DAV client polling, an agent's reads, Go To,
+the person pane and the list's header); the Mac's apps asking what GNOME's windows ask for the same act; reads with
+their own shape (a long list's pages, a long conversation's bodies, a search typed, one question a pause, two
+address books or two accounts opened at once, a restart keeping what was fetched); pacing over time (each calendar's
+change log at most every five minutes with no window, twice a minute with one; a DAV client's looping writes; the
+content-search fill at about one request per ten messages; a paragraph typed saving the draft a few times); and an
+account offline asking nothing and asking once when back. Those counts settle as the properties do and then wait for
+a quiet moment as well, for work the core does not count yet (a draft's key lookups, Cera's own tasks), so a count is
+never lower than what the quiet moment alone saw.
 
 Flatpak impact: none (in-process counts, no permission).
 
@@ -653,25 +657,43 @@ come later than any wait, so the core says when its work is done instead (`cera_
 - no account's action queue holds an action.
 
 All three read at one moment with nothing starting meanwhile mean every request already caused has been made, at any
-load; `settled` waits on the core's own signals for that, never for a period of quiet. A store change is no cause (a
-store change never causes a fetch, "Using the SDK"), so work the store's watchers start is not counted. The event
-loops' timer is the one thing that causes requests by itself: a test holds it (`Core::hold_clock`, patch 0032), so
-each loop polls when its account opens and then only at `Core::tick`. Cera's own fills and loops are awaited by the
-test that starts them. The measurement hides nothing: a loop of the SDK's background work shows as a count, or as a
-core that never settles, which `settled` says with what was still going on. One thing it cannot see: a request
-cancelled on its way (a list closed while its next page is asked) has ended for the core but may still reach Proton,
-so a test settles before it closes what it opened.
+load; `settled` waits on the core's own signals for that, never for a period of quiet. It reads a core through its
+`Settling` (`Core::settling`): the guard, the SDK's context and the accounts opened on the core, each held weakly, so
+a core closed has nothing left to wait for and an account offline does not hold it with the actions it keeps for when
+it is back. A store change is no cause (a store change never causes a fetch, "Using the SDK"), so work the store's
+watchers start is not counted. The event loops' timer is the one thing that causes requests by itself: the fake
+Proton holds it in every core a test opens on it (`Core::hold_clock`, patch 0032), so each loop polls when its account
+opens and then only at `Core::tick`. Cera's own fills and loops are awaited by the test that starts them. The
+measurement hides nothing: a loop of the SDK's background work shows as a count, or as a core that never settles,
+which `settled` says with what was still going on. One thing it cannot see: a request cancelled on its way (a list
+closed while its next page is asked) has ended for the core but may still reach Proton, so a test settles before it
+closes what it opened.
 
-On it, `tests/core/requests.rs` holds properties, each count exact:
-- **Again asks nothing:** each window and flow made twice asks nothing the second time, or exactly its named
-  exception, each the person's own use as Proton's apps make it: a list reopened asks the pages on either side of its
-  top and its count, or its conversations' messages (3, the SDK's mail scroller), and a search reopened asks its page
-  and the page after a full one (2, as the web app).
+On it, `tests/core/requests.rs` holds properties, each count exact (`FakeProton::settled_exactly`):
+- **Each flow, first and again:** each window and flow made twice asks exactly what it names the first time (what the
+  store lacks, each once) and nothing the second time, or exactly its named exception, each the person's own use as
+  Proton's apps make it: a list reopened asks the pages on either side of its top and its count, or its
+  conversations' messages (3, the SDK's mail scroller), and a search reopened asks its page and the page after a full
+  one (2, as the web app). Mail (the account, the inbox, a message in each background, its files, headers and
+  original), a body's pictures, conversations, a search, the Calendar window (its first look, a year, Preferences'
+  settings, the booking pages, a popover) and the Contacts window (its look, the address book, the cards filled and
+  each opened) are counted so.
 - **Idle is quiet:** a running core with nothing happening asks only the event loops' polls, three a tick.
 - **Whole scenarios, exact:** the first start (26), a start after a day away (90 for fifteen pages of mail and five of
   settings, where asking each page's counters and settings again made 122), the calendar's fill at two calendars (78,
   and nothing again or on a later start but the list, the settings and each change log) and a move of 240 messages (2).
 - **The guard is never tripped:** the fake Proton fails any test that trips it.
+
+A flow a window gains joins its window's test there: made in a `flow` with its two counts, each explained where it is
+not nothing, signed in with `sign_in_counted`; a flow with no window's test yet gets one, and a whole start or fill a
+scenario of its own. A write's count goes in `tests/core/guard.rs` ("The request guard", In the tests).
+
+The other counts on the fake Proton (`FakeProton::settled_count`, `tests/core/guard.rs` and the rest) settle the same
+way and then wait for a quiet moment as well, for work the core does not count yet: the SDK's drafts (a recipient's key
+lookups, a draft's save), and Cera's own tasks (the core process's calendar reads for the Mac's apps: a calendar's
+change log and a range of events, the calendar settings; an account forgotten). A request that comes after the core said its work was done is printed
+(`cera-settle-late`, with the test's name), which shows what is left to count before the quiet moment can go: on
+2027-01-01, 11 of the suite's 649 tests saw one.
 
 Flatpak impact: none (test support and in-process counts).
 

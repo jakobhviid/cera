@@ -56,7 +56,7 @@ pub(crate) fn opening(fake: &FakeProton) -> Opening {
 pub(crate) async fn process(fake: &FakeProton) -> Process {
     let process = Process::start(opening(fake)).await.expect("the core process starts");
     if let Some(core) = process.core() {
-        fake.watch_guard(core.guard());
+        fake.watch(core);
     }
     process
 }
@@ -1462,7 +1462,7 @@ async fn the_calendar_apps_zoom_and_its_dates_in_the_platforms_words_are_the_cor
     names.short_weekdays[0] = "man".to_owned();
     let process = Process::start(Opening { names, ..opening(&fake) }).await.expect("the core process starts");
     if let Some(core) = process.core() {
-        fake.watch_guard(core.guard());
+        fake.watch(core);
     }
     let (calendar, _events) = app(&process, App::Calendar).await;
     let period = |view: CalendarView| View::CalendarPeriod { view, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
@@ -1766,7 +1766,7 @@ async fn a_meeting_is_opened_joined_and_left_over_the_wire_its_rows_the_cores() 
     let meetings = cera_core::meeting::Meetings::new(Some(Arc::new(FakeMeets { acts: Arc::clone(&acts) })));
     let process = Process::start(Opening { meetings, ..opening(&fake) }).await.expect("the core process starts");
     if let Some(core) = process.core() {
-        fake.watch_guard(core.guard());
+        fake.watch(core);
     }
     let (calendar, _) = app(&process, App::Calendar).await;
     let href = "https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1";
