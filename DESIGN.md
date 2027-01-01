@@ -77,7 +77,8 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
 
 One dot of wax in three roles: *cera* is the wax the Romans wrote their letters on and the wax that seals a letter, and
 a sealed letter is what Proton's encryption is. On Mail the dot is the seal at the flap's point, on Calendar it is
-today among the days, on Contacts it is the person's head; the dot is the identity (approved by the maintainer,
+today among the days, on Contacts it is the person's head, on Meet it is the person's head in one tile of a meeting's
+grid of four (the maintainer, 2027-01-01, D-0101: "A it is", from `review/cera/meet-icon-concepts.png`); the dot is the identity (approved by the maintainer,
 2026-12-29, replacing the wax tablets and envelopes, which read as old and dated: a picture rather than a mark, and a
 red dot on a brown rectangle at 16 pixels). The name stays Cera. The drawings are `linux/packaging/icons/dev.hviid.Cera.svg`
 and `dev.hviid.Cera-<look>.svg` for Mail, and `dev.hviid.Cera.Calendar[-<look>].svg` and
