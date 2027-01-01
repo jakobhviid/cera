@@ -177,6 +177,11 @@ Meet's core (`third_party/proton-meet/`), which nothing else in the workspace bu
 fourth and the last build and test Meet's call engine (`shared/cera-call`, webrtc-rs and libopus), kept out of the
 workspace's own build the same way (about 50 s more on a clean build, 6 s on an unchanged one).
 
+**Warnings are fixed, on every platform** (the maintainer, 2027-01-01, D-0073): "warnings are clear indicators of being
+lazy or that something is wrong that should be fixed, so there must be good and strong reasons to not fix a warning."
+Linux's gate refuses them (`-D warnings`); the Mac's build does not treat them as errors ("not strictly, no"), so a
+package fixes every Swift warning it brings or meets, and one left says its reason where it is left.
+
 ## Picking up the work
 
 Start with ROADMAP.md, "Where things stand, and what is next": what is built, and the next steps in order. Then:
