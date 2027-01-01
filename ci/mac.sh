@@ -23,10 +23,14 @@
 #   ci/mac.sh trim                    this checkout's builds cut down to the release's disk image: the apps under
 #                                     mac/build.noindex unregistered, everything there but release/*.dmg deleted
 #                                     (`ci/release.sh build` runs it in the release checkout)
-#   ci/mac.sh audit                   what of Cera's the Mac shows beyond checkouts' sources: apps Spotlight finds (by
+#   ci/mac.sh audit [--clean]         what of Cera's the Mac shows beyond checkouts' sources: apps Spotlight finds (by
 #                                     bundle id dev.hviid.Cera* and by name), Cera bundles in Launch Services, a
 #                                     running Cera app, a cera-* checkout with no worktree here. Prints each, exits 1
-#                                     on any; read-only. Run it before a Mac package's report and clean what it finds
+#                                     on any; read-only. The maintainer's own install (the released apps in
+#                                     /Applications, Developer ID signed, no .Dev) is listed and never a finding. With
+#                                     --clean it unregisters stale records and those under the cera-* checkouts' build
+#                                     folders (never /Applications, a running app or anything on disk), re-audits and
+#                                     prints the counts before and after. Run it before a Mac package's report
 #
 # Reads from the environment, else from the git-ignored ci/.env.local (KEY=value lines): MAC_HOST, user@address of the
 # Mac; MAC_SSH_OPTIONS, the ssh options that reach it (-i KEY -o IdentitiesOnly=yes); MAC_CHECKOUT, the checkout there
@@ -229,55 +233,127 @@ echo "kept only: $(ls "$kept/release" 2>/dev/null | tr '\n' ' ')"
 SCRIPT
 }
 
-audit_mac() {
-  [ $# -eq 0 ] || die "usage: ci/mac.sh audit"
+# The audit's script on the Mac (read-only). The released apps in /Applications, Developer ID signed and without .Dev in
+# their bundle ids, are the maintainer's own install (Homebrew cera@beta): listed, never a finding. Dev builds anywhere,
+# anything registered or running from a checkout, stale records and orphaned checkouts are findings.
+audit_once() {
   local worktrees="" path
   # Worktrees here, as the Mac folders their checkouts would have.
   while IFS= read -r path; do
     case $path in worktree\ *) worktrees+=" $(basename "${path#worktree }")" ;; esac
   done < <(git worktree list --porcelain)
-  ssh "${ssh_options[@]}" "$MAC_HOST" true </dev/null || die "the Mac does not answer"
   mac_script "$lsregister" $worktrees <<'SCRIPT'
 lsregister=$1; shift
 found=0
-say() { found=1; echo "$1"; }
+mine="/Applications/Cera Mail.app"
+own=no
+if [ -d "$mine" ] && codesign -dvv "$mine" 2>&1 | grep -q 'Authority=Developer ID Application'; then own=yes; fi
+# is_own PATH ID: the maintainer's own released install.
+is_own() {
+  [ "$own" = yes ] || return 1
+  case $1 in "$mine" | "$mine"/*) ;; *) return 1 ;; esac
+  case $2 in *.Dev | *.Dev.*) return 1 ;; esac
+  return 0
+}
+note() { echo "  $1"; }
+finding() { found=$((found + 1)); echo "  $1"; }
 
 echo "Spotlight, by bundle id and by name:"
-spot=$( { mdfind "kMDItemCFBundleIdentifier == 'dev.hviid.Cera*'"; mdfind "kMDItemFSName == 'Cera*.app'"; } | sort -u)
-if [ -n "$spot" ]; then printf '%s\n' "$spot" | while IFS= read -r line; do echo "  $line"; done; found=1; else echo "  none"; fi
+n=0
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  n=$((n + 1))
+  if is_own "$line" ""; then note "$line  [the maintainer's own install]"; else finding "$line"; fi
+done < <( { mdfind "kMDItemCFBundleIdentifier == 'dev.hviid.Cera*'"; mdfind "kMDItemFSName == 'Cera*.app'"; } </dev/null | sort -u)
+[ "$n" -gt 0 ] || note none
 
 echo "Launch Services, bundles of Cera's:"
-# A record's path line and its identifier line; the paths of those naming Cera.
-records=$("$lsregister" -dump </dev/null 2>/dev/null | awk '
+n=0
+while IFS=$'\t' read -r path id; do
+  [ -n "$path" ] || continue
+  n=$((n + 1))
+  if is_own "$path" "$id"; then note "$path ($id)  [the maintainer's own install]"
+  elif [ ! -e "$path" ]; then finding "$path ($id)  [stale: gone from disk]"
+  else finding "$path ($id)"; fi
+done < <("$lsregister" -dump </dev/null 2>/dev/null | awk '
   /^path:/ { path = $0; sub(/^path: +/, "", path); sub(/ \(0x[0-9a-f]+\)$/, "", path) }
-  /^identifier:/ && $2 ~ /^dev\.hviid\.Cera/ { print path " (" $2 ")" }' | sort -u)
-if [ -n "$records" ]; then
-  printf '%s\n' "$records" | while IFS= read -r line; do
-    app=${line% \(dev.hviid*}
-    if [ -e "$app" ]; then echo "  $line"; else echo "  $line [gone from disk: a stale record]"; fi
-  done
-  found=1
-else echo "  none"; fi
+  /^identifier:/ && $2 ~ /^dev\.hviid\.Cera/ { print path "\t" $2 }' | sort -u)
+[ "$n" -gt 0 ] || note none
 
 echo "Running Cera apps:"
-running=$(pgrep -fl '/Cera[^/]*\.app/Contents/MacOS/' || true)
-if [ -n "$running" ]; then printf '%s\n' "$running" | while IFS= read -r line; do echo "  $line"; done; found=1; else echo "  none"; fi
+n=0
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  n=$((n + 1))
+  case $line in
+    *" $mine/"*) if [ "$own" = yes ]; then note "$line  [the maintainer's own install]"; else finding "$line"; fi ;;
+    *) finding "$line" ;;
+  esac
+done < <(pgrep -fl '/Cera[^/]*\.app/Contents/MacOS/' </dev/null || true)
+[ "$n" -gt 0 ] || note none
 
 echo "Checkouts with no worktree (kept: the release's, the everyday one):"
-orphans=0
+n=0
 for dir in "$HOME"/Developer/Private/cera-*; do
   [ -d "$dir" ] || continue
   name=$(basename "$dir")
   [ "$name" = cera-release ] && continue
   known=no
   for tree in "$@"; do [ "cera-$tree" = "$name" ] && known=yes; done
-  if [ "$known" = no ]; then echo "  ~/Developer/Private/$name"; orphans=1; found=1; fi
+  if [ "$known" = no ]; then finding "~/Developer/Private/$name"; n=1; fi
 done
-[ "$orphans" = 1 ] || echo "  none"
+[ "$n" -gt 0 ] || note none
 
-if [ "$found" = 0 ]; then echo "clean"; else echo "NOT CLEAN: clean what is listed (ci/mac.sh drop WORKTREE for a checkout, mac/dev-app.sh --remove for a Dev app)"; fi
-exit "$found"
+echo "findings: $found"
+[ "$found" = 0 ] && exit 0
+exit 1
 SCRIPT
+}
+
+# Unregisters stale Launch Services records and the records under the cera-* checkouts' build folders. Never
+# /Applications, never a running app, never another project's (the bundle id names Cera); nothing is deleted on disk.
+clean_records() {
+  mac_script "$lsregister" <<'SCRIPT'
+lsregister=$1
+running=$(pgrep -fl '/Cera[^/]*\.app/Contents/MacOS/' </dev/null || true)
+done_count=0
+while IFS=$'\t' read -r path id; do
+  [ -n "$path" ] || continue
+  case $path in /Applications/*) continue ;; esac
+  take=no
+  [ -e "$path" ] || take=yes
+  case $path in "$HOME"/Developer/Private/cera-*/mac/build/* | "$HOME"/Developer/Private/cera-*/mac/build.noindex/*) take=yes ;; esac
+  [ "$take" = yes ] || continue
+  case $running in *"$path/"*) echo "  kept, running: $path"; continue ;; esac
+  "$lsregister" -u "$path" </dev/null >/dev/null 2>&1 || true
+  done_count=$((done_count + 1))
+done < <("$lsregister" -dump </dev/null 2>/dev/null | awk '
+  /^path:/ { path = $0; sub(/^path: +/, "", path); sub(/ \(0x[0-9a-f]+\)$/, "", path) }
+  /^identifier:/ && $2 ~ /^dev\.hviid\.Cera/ { print path "\t" $2 }' | sort -u)
+echo "unregistered $done_count records (nothing deleted on disk)"
+SCRIPT
+}
+
+audit_mac() {
+  local clean=no status=0 before after
+  case ${1:-} in --clean) clean=yes; shift ;; esac
+  [ $# -eq 0 ] || die "usage: ci/mac.sh audit [--clean]"
+  ssh "${ssh_options[@]}" "$MAC_HOST" true </dev/null || die "the Mac does not answer"
+  if [ "$clean" = no ]; then
+    audit_once || status=$?
+    [ "$status" = 0 ] && echo "clean" || echo "NOT CLEAN: clean what is listed (ci/mac.sh audit --clean for records; ci/mac.sh drop WORKTREE for a checkout)"
+    return "$status"
+  fi
+  echo "== before =="
+  before=$(audit_once) || true
+  printf '%s\n' "$before"
+  echo "== cleaning =="
+  clean_records
+  echo "== after =="
+  after=$(audit_once) || status=$?
+  printf '%s\n' "$after"
+  echo "findings before: $(printf '%s\n' "$before" | sed -n 's/^findings: //p'), after: $(printf '%s\n' "$after" | sed -n 's/^findings: //p')"
+  return "$status"
 }
 
 get_file() {
