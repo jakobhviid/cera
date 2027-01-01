@@ -287,9 +287,10 @@ private struct ContactsList: View {
                 }
             }
             .listStyle(.inset)
-            // Each row tall enough for its picture and both its lines: without it the list kept the one-line height it
-            // measured first, and the rows overlapped with their second line hidden (seen on test VM 2 with 10G).
-            .environment(\.defaultMinListRowHeight, 38)
+            // Each row tall enough for its picture and its lines: without it the list kept the one-line height it
+            // measured first, and the rows overlapped with their second line hidden (seen on test VM 2 with 10G); with
+            // two accounts a row has a third, the account's label, which a new identity did not make it measure (FM2).
+            .environment(\.defaultMinListRowHeight, contacts.rows.contains { $0.whose != nil } ? 52 : 38)
             .onDrop(of: ContactsModel.listDrops, delegate: ContactsListDrop(contacts: contacts))
             .overlay(alignment: .bottom) { DragHintLine() }
         }
