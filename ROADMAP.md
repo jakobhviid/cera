@@ -72,10 +72,6 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 Defects found in use or review are written here first, each with where it is and how it shows, and built in planned
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
 
-**From the 2.5.0 beta checks (2026-12-31):** GNOME has no way to open About while signed out (the sign-in page has
-no menu, the tray's menu has no About): the sign-in page shows the non-affiliation notice, but not the version, the
-build number or the licence.
-
 **From the maintainer's use of 2.5.0 (build 202612312139), approved to fix (maintainer, 2027-01-01), to plan into a
 package when it suits:**
 - **The Sync page repeats whole sections for each account on GNOME.** With two accounts, Serve to Other Apps shows
@@ -146,9 +142,7 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **From MG1 (the Mac's Settings and accounts, merged 2027-01-01, wire protocol 33):** on a VM: Sync with both lab accounts, ⌘Z
   after a move in Mail, Chosen Folders with real folders. Fixed with it: a new event made after 23:00 on GNOME lost its
   card, its time having no place in the grid shown.
-- **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** GNOME's `list_row` and `pictures` reading
-  `Density::chips_below` and `verified_mark`, chips by the core's Soft and Vivid rule, initials in colour (the Mac draws
-  them neutral), with the next GNOME package in Mail's list; on a Mac VM, Compact and Relaxed, Back to the List and the
+- **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** on a Mac VM, Compact and Relaxed, Back to the List and the
   label chip after Label As (MB2's VM check).
 - **From MF (the Mac's composer, merged 2027-01-01, wire protocol 34):** tokens dragged between fields (MM); undo after an automatic link; a kept signature once drawn twice after a few
   edits (test VM 2); Show Contact, the booking link (a paid plan) and spelling not yet seen on a VM.
@@ -364,6 +358,43 @@ maintainer says; each with where it is and how it shows):
   Only is learned as one of them for both. Nothing to build unless it is met in use.
 - **Done (Settings frame) on GNOME: Style,** Follow System, Light or Dark (Preferences, Appearance). Left: the Mac's
   (M3).
+
+### The found work's next waves (planned 2027-01-01)
+
+Everything in "Found, to fix" above and the smaller approved work ("After the basics", Busy Times, Insert Free Times,
+"Request tests: what is left", the unsteady tests), grouped by the files they touch and by what belongs together, so
+each agent's start-up is spent once on one area and each merge carries a whole area. Items joined existing packages
+where they fit: Meeting links rides with the invitations (the same links and Join), the drafts' requests with the
+composer (the same drafts module), the small tests with the package whose tests they sit beside, and MK, which touched
+every Mac window, is split into the Mac packages that already touch those windows, its shared part first. A package
+takes every line above it names, and those lines leave this file when it merges; the VM checks of a window ride with
+the package that touches that window. How many run at once follows the week's pace (three or four builders).
+
+| ID | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
+|---|---|---|---|---|---|---|
+| FP | **GNOME's Preferences and the contacts beside them** | The Sync page's sections once, each account a row or area inside, and the "both ways" tag out of the description (approved 2027-01-01); Window at Launch goes (approved 2027-01-01); GNOME drawing the core's `rules::copy` and `rules::places` forms (from MG3); GNOME's Contacts from the System on the core's `system_contacts::Runner` (from MP); Save Contacts In's chosen account winning, as a core test on `FakeProton::with_user` (from EV1b) | `linux/cera/src/preferences/`, `linux/cera/src/system_contacts.rs`, the core's `settings_page`, `settings_rows` and contacts tests | none | M | Sonnet, high |
+| FR | **Requests: counted to the end, and the SDK's waste** | "Request tests: what is left": the uncounted requests counted (the core process's calendar reads for the Mac's apps, the calendar settings read, forgetting an account, a held start's first polls; the drafts' are FC's) and the quiet wait removed; "A body fetched once" shown; the two unsteady calendar-apps tests with them; the accounts test printing the core context's error cause; a conversation list's second page asking its last conversation again; the tracker pass run twice for one message, coalesced; gavekort.dk in the website-icon registry, beside the bodies and pictures code | `shared/cera-core/tests/core/` (`requests.rs`, `guard.rs`, its owner in this wave: the others add only their flows' lines), `cera_core::settle`, views, bodies and pictures, the core process's calendar serving | none | L | Opus, high |
+| FC | **The composer and its drafts** | Insert ▸ Free Times… (DESIGN.md, "Calendar into a message"; the core's rule first, GNOME drawing it); "Sent from Proton Mail." shown as Proton's web app shows the free plan's footer, not as signature text (from 2.4.0's use); a draft's recipient key lookup asking `core/v4/keys/all` twice an address, guarded; the SDK drafts' key lookups and saves counted | `cera_core`'s composer and drafts, a free-times rule, `linux/cera/src/composer/` | none | M | Opus, medium |
+| FI | **Invitations, Join and the event's card** | What an update changed on Mail's invitation card and Reply with a Note there (from EV3c, 10G3; DESIGN.md's card has both); overlaps in the Invitations list; the answer notice naming the answer, and a list row renamed when the calendar store changes (from EV3d); Meeting links, every service ("After the basics", approved 2026-12-31; Webex, found 2026-12-31), GNOME's side with the core's `links`; GNOME's zone page calling `zone_moved` (from 10E3); the event's card in Day with no room above or below (from EV1b: look, then place it as the new event's card is); the dark print check (Package V, 15) | `linux/cera/src/invitation_card.rs`, the Invitations popover, `cera_core::invitations` and `invite_names`, `cera_calendar::links`, GNOME's Join, zone page and card placement | none | M | Sonnet, high |
+| E6 | **Busy Times** (the events overhaul's last) | Busy Times behind the plan's flag, with its count (DESIGN.md); "Show others when I'm busy" once the plan's entitlements are read (next batch); the pane's person sub-page (from EV3a) | `cera_calendar`'s new card and pane, the account's entitlements in the core | FI (the same calendar files) | M | Opus, high |
+| FM3 | **The Mac's frame, Settings and build, and MK's shared part** | MK's shared part: `mac/Shared/States/` (empty, loading and one-failed states with Retry, the request guard's "Trying again at") and moving between the areas by keyboard, for FM1 and FM2 to use; notices withdrawn by a later core, the Dev build's icon, the test notification row gone (from 9C); the File menu in Mail's and Calendar's scenes (from 10F2); the Settings sheets' height, Copy Contacts To read at once after Main changes, "Just Now" going, Inherit Color dimmed, "Automatic" colour matched to GNOME, the accounts drawn on Sync (from MG3); Search Message Content's progress every 2 s (from MG2); the Intents files' warnings and `__eh_frame`; a Dev build's nested apps coming back in Launch Services after `audit --clean` (from MP); Settings' reduced motion, focus rings and VoiceOver; the Settings, Sync and frame VM checks of MG1, MG3, MP and MR | `mac/Core/`, `mac/Shared/`, `mac/Shared/Settings/`, the Intents, `ci/mac.sh` | MR2, MP2 | L | Sonnet, high |
+| FM1 | **The Mac's Mail, finished** | Show Mail from a person, the card and Contacts (`act:show-mail`, `Route::Search`; from MD, MI2, 10F2); No Results' Search All Mailboxes; triage, Reply and the pickers on a message opened from the suggestions, with the focus (from MD); Show Message beyond the Inbox (from MI); Go To's New Folder… and the Next event row on time (from MA); Reply All left out or dimmed, not refused (from MC); Forward as Attachment in a viewer (from MV); the invitation card keeping its place (from 10G3); undo after an automatic link and the signature drawn twice (from MF); the person inspector's lists from `person_lists` (from MI2); FC's Mac half (Insert Free Times, the footer); MK in Mail's windows (FM3's states, VoiceOver over the list and cards, focus rings, reduced motion); the Mail VM checks of MC, MD, MF, MB, MB2 and MV | `mac/Mail/`, `cera_core::mac_menus` | MM, FM3, FC | L | Sonnet, high |
+| FM2 | **The Mac's Calendar and Contacts, finished** | Open on found events and the zone picker's icon (from 10E3); the inspector's width and the empty time after a paste; "Invitees" in the alert, Email Attendees… and the popover, and `found::short_day` on `DateWords` (from MI); the booking page's Delete; ⌃⌘= on a US keyboard (from MH); `CalendarGrid.swift:750`'s main actor warning; Vivid, the Mac's choice (docs/parity.md); Contacts' row menu, the words still Swift's and "Not Now" keeping the import (from 10F2); FI's Mac half (what an update changed, overlaps, Meeting links and Join) and E6's if merged by then; MK in Calendar's and Contacts' windows; the Calendar and Contacts VM checks | `mac/Calendar/`, `mac/Contacts/`, the core's words for them | MM, FM3, FI | L | Sonnet, high |
+
+**Waves:** **F1**, beside MP2, MM and MR2 (no file of theirs): FP, FR, FC and FI. **F2**: E6 after FI; FM3 once MR2
+and MP2 have merged. **F3**: FM1 and FM2 side by side once MM and FM3 have merged. MK's row above is replaced by FM3,
+FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
+maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
+clear, from MN2, goes with MN4).
+
+**Not in a package, and why:** questions for the maintainer, asked one at a time when their package comes: which
+address the signature case arrived on (2.4.0's use, with FC), the Invitations rows' note (10E3, with FI), the
+Favorites heading on the Mac (MB2, with FM1), warnings as errors in the Mac's build once clean (after FM3); the text
+blinking while a reply is written waits for real hardware, which the lab lacks; `get_attachment` in the Mac's sandbox
+and "one text for two things" are watched, nothing to build until met; a zone in the sentence is later (EV1b); Login
+Items cannot be read on a VM without osascript or sudo, so it stays unread and said; `cera-dev`'s cancelled task waits
+for a backtrace. The "Left" lines under M1, M2 and the earlier waves are not in this plan: they wait for the ROADMAP
+cleanup the maintainer parked (2027-01-01).
 
 ### The found work in waves (planned 2026-12-29)
 
@@ -1881,12 +1912,12 @@ the beta.
 | MR2 | **The frame, the rest** (left by MR) | Go To from anywhere on the Mac (a global hotkey set in Settings, off by default, no key of Cera's own: docs/shortcuts.md); Cera in other apps' Share menu (a new target in `mac/project.yml`) and Services; Calendar's Dock date while the app is not running (a Dock tile plug-in); the restored Mail conversation's row selected in the list; which windows were open, restored | `mac/Core/CoreApp.swift`, `mac/Shared/Frame/`, `mac/project.yml`, a Settings row | MG3 | M | Sonnet, high |
 | MH | **Calendar's grid, completed** (merged 2026-12-31, wire protocol 28: the zoom of the hours served by the core, `cera_wire::zoom`, ⌃⌘+, ⌃⌘− and ⌃⌘0 and pinch; Refresh on ⌥⌘R as GNOME's; tiles' heights and lines from the core; the Maybe, unanswered, declined, waiting and refused marks; ⌥⌘-click Show Only; dates in the person's language, `DateWords`, GNOME following its locale too) | | `mac/Calendar/` | none | yes | Sonnet |
 | MP2 | **The system's calendars on the Mac** (left by MP, merged 2027-01-01; started 2027-01-01, wire protocol 49) | The mirror of Proton's events into a calendar of EventKit's local source ("On My Mac"), taken by its kind only, and Calendars from the System, with GNOME's 5E and 6H guards. MP's spike (docs/design/system-calendars.md, "On the Mac"): Swift gives EventKit's records, the bridge writes and reads iCalendar, a deleted occurrence is found by expanding the rule, the copy's mark kept in a mapping file | `mac/Core/SystemCalendars/`, `shared/cera-bridge/`; core `calendar::from_system`, `calendar::mirror` | MP | L | Opus, high |
-| MK | **Areas, states and accessibility** | Moving between the areas by keyboard; empty, loading and one-failed states with Retry; the request guard's "Trying again at" in each window; reduced motion, focus rings, VoiceOver over Mail's list and cards (rows added to docs/parity.md first) | every window's views, `mac/Shared/States/` | all above | L | Sonnet, high |
+| MK | **Areas, states and accessibility**, split (2027-01-01) into FM3 (the shared states and keyboard between the areas), FM1 (Mail's windows) and FM2 (Calendar's and Contacts'), the packages that already touch those windows ("The found work's next waves") | | | | | |
 
 | MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31; started 2027-01-01, wire protocol 48) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
 Waves: **P1** MP2 (MA, MH, MC, MG1 and MP merged); **P2** MR2 (MI, MB, MD, MB2, MG2, MI2, MR, MV and MG3 merged) (each after the P1 package that owns its files); **P3**
-(ME and MF merged); **P4** MM (started); **P5** MK alone, since it touches every window.
+(ME and MF merged); **P4** MM (started); **P5** MK, now split into FM3, FM1 and FM2 ("The found work's next waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
 MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (reserved); the next free is 50.
