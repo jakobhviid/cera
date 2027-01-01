@@ -73,8 +73,8 @@ pub const BOOKED_WORDS: &str = "booked through your booking page";
 
 /// What a screen reader says for an event, and its tooltip: "Lunch, 12:30 to 13:30, Work, invitation not answered".
 #[must_use]
-pub fn event_spoken(occurrence: &EventOccurrence, calendar: &str, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> String {
-    let mut parts = vec![title_words(&occurrence.summary), when_text(&occurrence.occurrence.when, zone, clock), calendar.to_owned()];
+pub fn event_spoken(occurrence: &EventOccurrence, calendar: &str, zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> String {
+    let mut parts = vec![title_words(&occurrence.summary), when_text(&occurrence.occurrence.when, zone, clock, names), calendar.to_owned()];
     if unanswered(occurrence) {
         parts.push("invitation not answered".to_owned());
     }
@@ -332,6 +332,8 @@ pub struct Look<'a> {
     pub day_hours: (u8, u8),
     /// How many hours of the day the time grid shows in its height (`calendar_zoom`, Preferences' calendar hours).
     pub hours: i32,
+    /// The person chose Vivid for calendars' colours (Preferences, Appearance: Colours).
+    pub vivid: bool,
 }
 
 fn iso(date: Date) -> String {
@@ -371,9 +373,9 @@ fn states_of(item: &Item, past: bool) -> Vec<String> {
 
 /// An event row's lines: when, the place, the calendar with its account, the notes, and the mark's words (the card
 /// and the inspector are `calendar_pane::pane`'s).
-fn card_lines(item: &Item, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Vec<String> {
+fn card_lines(item: &Item, zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> Vec<String> {
     let occurrence = &item.occurrence;
-    let mut lines = vec![crate::calendar::found::when_words(&occurrence.occurrence.when, zone, clock)];
+    let mut lines = vec![crate::calendar::found::when_words(&occurrence.occurrence.when, zone, clock, names)];
     if let Some(place) = occurrence.location.as_deref().map(str::trim).filter(|place| !place.is_empty()) {
         lines.push(place.to_owned());
     }
@@ -404,7 +406,7 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
     // A Maybe is marked by more than its colour: "?" before its time (before the title, where it has no time).
     let maybe = maybe(occurrence);
     let marked = |words: String| if maybe { cera_calendar::invitee::maybe_time(&words) } else { words };
-    let (start_words, detail) = (start_words.map(marked), marked(when_text(&occurrence.occurrence.when, look.zone, look.clock)));
+    let (start_words, detail) = (start_words.map(marked), marked(when_text(&occurrence.occurrence.when, look.zone, look.clock, look.names)));
     let title = title_words(&occurrence.summary);
     let title = if start_words.is_none() { marked(title) } else { title };
     PeriodRow {
@@ -412,13 +414,13 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
         kind: "event".into(),
         title,
         detail: Some(detail),
-        spoken: event_spoken(occurrence, &item.calendar.name, look.zone, look.clock),
+        spoken: event_spoken(occurrence, &item.calendar.name, look.zone, look.clock, look.names),
         date: Some(iso(crate::calendar::found::first_day(&occurrence.occurrence.when, look.zone))),
         colour: Some(item.calendar.color.clone()),
         states: states_of(item, past),
         area: area.into(),
         start_words,
-        lines: card_lines(item, look.zone, look.clock),
+        lines: card_lines(item, look.zone, look.clock, look.names),
         soft: {
             let mut soft = soft_tints(&item.calendar.color);
             if maybe {
@@ -430,8 +432,26 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
             }
             soft
         },
+        vivid: if look.vivid && !past && !maybe && !unanswered(occurrence) && !declined(occurrence) { vivid_fills(&item.calendar.color) } else { Vec::new() },
         ..PeriodRow::default()
     }
+}
+
+/// How Vivid fills `colour` in the light style and then the dark (`colours::Fill::styled`), for the wire.
+#[must_use]
+pub fn vivid_fills(colour: &str) -> Vec<cera_wire::calendar::VividFill> {
+    let hex = |rgb: [u8; 3]| format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+    [false, true]
+        .into_iter()
+        .map(|dark| {
+            let fill = crate::colours::Fill::styled(colour, dark);
+            let text = match fill.text {
+                crate::colours::Text::White => "white",
+                crate::colours::Text::Black => "black",
+            };
+            cera_wire::calendar::VividFill { fill: hex(fill.fill), hover: hex(fill.hover), edge: hex(fill.edge), text: text.to_owned() }
+        })
+        .collect()
 }
 
 /// How Soft draws `colour` in the light style and then the dark (`colours::Soft::of`), for the wire.
@@ -461,10 +481,14 @@ pub fn soft_tints(colour: &str) -> Vec<cera_wire::calendar::Tint> {
         .collect()
 }
 
+/// The event popover's time box, opened: the start's and the end's labels, as Calendar.app's.
+pub const STARTS: &str = "Starts";
+pub const ENDS: &str = "Ends";
+
 /// The words of the window's own controls, in this order: the four views' names (the toolbar's Day | Week | Month |
 /// Year), the steps' ("Previous Week", "Next Week", "Today"), Search Events' field, the mini month's arrows, the foot
-/// line's Undo and Try Again, the series question's Cancel, the toolbar's New Event, the inspector's title, and what
-/// the inspector says with no event chosen.
+/// line's Undo and Try Again, the series question's Cancel, the toolbar's New Event, and the labels of the event
+/// popover's time box, opened.
 #[must_use]
 pub fn control_words(view: View) -> Vec<String> {
     let word = crate::calendar_commands::period_word(view);
@@ -472,9 +496,8 @@ pub fn control_words(view: View) -> Vec<String> {
     words.extend([format!("Previous {word}"), format!("Next {word}"), "Today".to_owned(), SEARCH_PLACEHOLDER.to_owned()]);
     words.extend(["Previous Month".to_owned(), "Next Month".to_owned()]);
     words.extend(["Undo".to_owned(), crate::calendar_edits::TRY_AGAIN.to_owned(), "Cancel".to_owned(), cera_calendar::quick::UNTITLED.to_owned()]);
-    words.extend([cera_calendar::pane::DETAILS.to_owned(), cera_calendar::pane::CHOOSE_AN_EVENT.to_owned()]);
-    // The new event's card's More…, which opens the inspector on what the card would make.
-    words.push(cera_calendar::new_card::MORE.to_owned());
+    // The labels of the event popover's time box, opened (Calendar.app's "Starts", "Ends").
+    words.extend([STARTS.to_owned(), ENDS.to_owned()]);
     words
 }
 
@@ -907,8 +930,8 @@ pub fn search_scope(filled: &crate::calendar::Filled, span: Option<(&jiff::Zoned
 /// An event's line under its title in a list (Search's finds, Agenda): its time, its place, an invitation not
 /// answered, cancelled, and its calendar where `calendar` is given.
 #[must_use]
-pub fn event_line(occurrence: &EventOccurrence, calendar: Option<&str>, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> String {
-    let mut line = when_text(&occurrence.occurrence.when, zone, clock);
+pub fn event_line(occurrence: &EventOccurrence, calendar: Option<&str>, zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> String {
+    let mut line = when_text(&occurrence.occurrence.when, zone, clock, names);
     if let Some(place) = &occurrence.location {
         line = format!("{line} · {place}");
     }
@@ -987,8 +1010,8 @@ pub fn search_rows(searched: Option<&Searched<'_>>, find: &str, today: Date, zon
                     key: item.key(zone),
                     kind: "event".into(),
                     title: title_words(&occurrence.summary),
-                    detail: Some(event_line(occurrence, Some(&calendar), zone, clock)),
-                    spoken: event_spoken(occurrence, &item.calendar.name, zone, clock),
+                    detail: Some(event_line(occurrence, Some(&calendar), zone, clock, names)),
+                    spoken: event_spoken(occurrence, &item.calendar.name, zone, clock, names),
                     date: Some(iso(*date)),
                     colour: Some(item.calendar.color.clone()),
                     states: states_of(item, false),
@@ -1095,6 +1118,7 @@ mod tests {
             loading: false,
             day_hours: (8, 18),
             hours: 12,
+            vivid: false,
         }
     }
 
@@ -1291,6 +1315,29 @@ mod tests {
         assert_eq!((more.title.as_str(), more.count), ("1 more", 1));
     }
 
+    /// Vivid fills an event with its colour only where the person chose it, and never an ended event, an invitation
+    /// waiting for an answer or a Maybe, which keep Soft's look in both styles (DESIGN.md, "The calendar's colours").
+    #[test]
+    fn vivid_fills_only_what_vivid_draws_filled() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let wednesday = date(2026, 12, 30);
+        let mut waiting = timed("Offsite", &zone, wednesday, (15, 0), (16, 0));
+        waiting.occurrence.invited = Some(crate::calendar::Invited { answer: None });
+        let items = [timed("Standup", &zone, wednesday, (9, 0), (9, 30)), timed("Review", &zone, wednesday, (14, 0), (15, 0)), waiting];
+        let soft = period_rows(&look(View::Week, wednesday, &zone, &names), &items);
+        assert!(soft.iter().all(|row| row.vivid.is_empty()), "Soft, the default, sends none");
+        let vivid = Look { vivid: true, ..look(View::Week, wednesday, &zone, &names) };
+        let rows = period_rows(&vivid, &items);
+        let tile = |title: &str| rows.iter().find(|row| row.title == title && row.kind == "event").expect("a tile").clone();
+        let review = tile("Review");
+        assert_eq!(review.vivid.len(), 2, "light and dark");
+        assert_eq!((review.vivid[0].fill.as_str(), review.vivid[0].text.as_str()), ("#273eb2", "white"));
+        assert_eq!(review.vivid[1].fill, "#5265c1", "the dark style's lifted colour");
+        assert!(tile("Standup").vivid.is_empty(), "ended at noon: Soft's paler fill");
+        assert!(tile("Offsite").vivid.is_empty(), "an invitation not answered keeps its hatching");
+    }
+
     /// A Maybe's tile says "?" before its time, as GNOME's tile does (`invitee::maybe_time`), and a Yes's does not.
     #[test]
     fn a_maybe_tile_has_its_mark_before_its_time() {
@@ -1316,12 +1363,12 @@ mod tests {
         let mut item = timed("Lunch", &zone, date(2026, 12, 31), (12, 30), (13, 30));
         item.occurrence.invited = Some(crate::calendar::Invited { answer: None });
         item.occurrence.sending = true;
-        assert_eq!(event_spoken(&item.occurrence, "Work", &zone, &clock), "Lunch, 12:30 to 13:30, Work, invitation not answered, not yet at Proton");
+        assert_eq!(event_spoken(&item.occurrence, "Work", &zone, &clock, &DateNames::default()), "Lunch, 12:30 to 13:30, Work, invitation not answered, not yet at Proton");
         assert_eq!(more_spoken(date(2026, 12, 28), 1, &DateNames::default()), "1 more event on Monday 28 December");
         assert_eq!(day_spoken(date(2026, 12, 28), date(2026, 12, 29), &DateNames::default()), "Monday 28 December");
         item.occurrence.invited = Some(crate::calendar::Invited { answer: Some(Answer::Maybe) });
         item.occurrence.sending = false;
-        assert_eq!(event_spoken(&item.occurrence, "Work", &zone, &clock), "Lunch, 12:30 to 13:30, Work, you said maybe");
+        assert_eq!(event_spoken(&item.occurrence, "Work", &zone, &clock, &DateNames::default()), "Lunch, 12:30 to 13:30, Work, you said maybe");
         assert!(maybe(&item.occurrence));
         item.occurrence.cancelled = true;
         assert!(!maybe(&item.occurrence), "a cancelled event has no answer to mark");

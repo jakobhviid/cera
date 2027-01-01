@@ -226,7 +226,8 @@ pub const CONTACTS_IN_THE_MENUS: &[&str] = &[
 
 /// The commands the Calendar app does from its menus and Go To with what its window shows: the views, the steps
 /// between periods and Go to Date, the sidebar and its checks, and Search Events (10D); New Event, and on the event
-/// selected Edit Event (its inspector), Duplicate, Join Meeting and Delete, Undo, and Show or Hide Details (10E); New
+/// selected Edit Event (its popover), Duplicate, Join Meeting and Delete, and Undo (10E; the inspector and its Show or
+/// Hide Details went with FM2, the popover holding all: D-0040); New
 /// Calendar, Subscribe to Calendar, Add Holidays and Import (10E2); Show Invitation and Get Info (10E3); Zoom In, Zoom
 /// Out and Reset Zoom for the hours of Day and Week, and Refresh (MH, served to every app since MR).
 pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
@@ -247,7 +248,6 @@ pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
     "join-meeting",
     "delete-event",
     "undo",
-    "pane",
     "new-calendar",
     "subscribe-calendar",
     "add-holidays",
@@ -572,7 +572,6 @@ fn calendar_menus() -> Vec<MenuRow> {
                 c("previous"),
                 separator(),
                 c("sidebar"),
-                c("pane"),
                 c("show-all-calendars"),
                 separator(),
                 command_titled(Table::Calendar, "zoom-in", Some("Zoom In")),

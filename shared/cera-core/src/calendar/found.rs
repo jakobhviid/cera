@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use cera_calendar::layout::Minutes;
 use cera_calendar::recurrence::When;
+use cera_calendar::view::DateNames;
 use jiff::ToSpan as _;
 use jiff::Zoned;
 use jiff::civil::{Date, Time};
@@ -136,9 +137,9 @@ impl<T: Clone> Kept<T> {
     }
 }
 
-/// A day, short: "Mon 28 Dec".
-pub fn short_day(date: Date) -> String {
-    date.strftime("%a %-d %b").to_string()
+/// A day, short, in the names of the person's language (`names`): "Mon 28 Dec".
+pub fn short_day(date: Date, names: &DateNames) -> String {
+    names.short_day(date, false)
 }
 
 /// The day an occurrence starts on, in `zone`.
@@ -151,16 +152,16 @@ pub fn first_day(when: &When, zone: &TimeZone) -> Date {
 
 /// When an occurrence is, in `zone`, its times written by `clock` ("14:05", "2:05 PM"): "10:00 to 11:00", "All Day",
 /// "Thu 24 Dec to Sat 26 Dec", "Mon 28 Dec, 22:00 to Tue 29 Dec, 01:00".
-pub fn when_text(when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> String {
+pub fn when_text(when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> String {
     match when {
         When::AllDay { first, last } if first == last => "All Day".to_owned(),
-        When::AllDay { first, last } => format!("{} to {}", short_day(*first), short_day(*last)),
+        When::AllDay { first, last } => format!("{} to {}", short_day(*first, names), short_day(*last, names)),
         When::Timed { start, end } => {
             let (start, end) = (start.with_time_zone(zone.clone()), end.with_time_zone(zone.clone()));
             if start.date() == end.date() || (end.time() == Time::midnight() && end.date() == start.date().tomorrow().unwrap_or(end.date())) {
                 format!("{} to {}", clock(start.time()), clock(end.time()))
             } else {
-                format!("{}, {} to {}, {}", short_day(start.date()), clock(start.time()), short_day(end.date()), clock(end.time()))
+                format!("{}, {} to {}, {}", short_day(start.date(), names), clock(start.time()), short_day(end.date(), names), clock(end.time()))
             }
         }
     }
@@ -168,13 +169,14 @@ pub fn when_text(when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -
 
 /// An event's time on its Go To row: its day and time ("Fri 8 Jan, 12:30 to 13:30"), "Fri 8 Jan, all day", or the
 /// days an event over several takes.
-pub fn when_words(when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> String {
+pub fn when_words(when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> String {
     let day = first_day(when, zone);
-    let said = when_text(when, zone, clock);
+    let said = when_text(when, zone, clock, names);
+    let short = short_day(day, names);
     match when {
-        When::AllDay { first, last } if first == last => format!("{}, all day", short_day(day)),
-        _ if said.contains(&short_day(day)) => said,
-        _ => format!("{}, {said}", short_day(day)),
+        When::AllDay { first, last } if first == last => format!("{short}, all day"),
+        _ if said.contains(&short) => said,
+        _ => format!("{short}, {said}"),
     }
 }
 
@@ -240,11 +242,11 @@ mod tests {
         let day = jiff::civil::date(2027, 1, 8);
         let at = |hour: i8| day.at(hour, 30, 0, 0).to_zoned(zone.clone()).expect("a time").timestamp();
         let lunch = When::Timed { start: at(12).to_zoned(zone.clone()), end: at(13).to_zoned(zone.clone()) };
-        assert_eq!(when_words(&lunch, &zone, &clock), "Fri 8 Jan, 12:30 to 13:30");
+        assert_eq!(when_words(&lunch, &zone, &clock, &DateNames::default()), "Fri 8 Jan, 12:30 to 13:30");
         let all = When::AllDay { first: day, last: day };
-        assert_eq!(when_words(&all, &zone, &clock), "Fri 8 Jan, all day");
+        assert_eq!(when_words(&all, &zone, &clock, &DateNames::default()), "Fri 8 Jan, all day");
         let trip = When::AllDay { first: day, last: jiff::civil::date(2027, 1, 10) };
-        assert_eq!(when_words(&trip, &zone, &clock), "Fri 8 Jan to Sun 10 Jan");
+        assert_eq!(when_words(&trip, &zone, &clock, &DateNames::default()), "Fri 8 Jan to Sun 10 Jan");
         assert_eq!(calendar_words("Work", Some("Jane")), "Work · Jane");
         assert_eq!(title_words("  "), "(No Title)");
     }

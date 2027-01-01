@@ -32,6 +32,26 @@ pub fn same_zone(first: &TimeZone, second: &TimeZone) -> bool {
 /// the wire; GNOME's card says "Attendees" in its own words, as GNOME Calendar does.
 pub const INVITEES: &str = "Invitees";
 pub const ADD_INVITEES: &str = "Add Invitees";
+/// The Repeat row's label in the popover's time box.
+pub const REPEAT: &str = "Repeat";
+/// What the popover's time box, closed, says can be added where nothing of it is set yet (Calendar.app's "Add Alert,
+/// Repeat, or Travel Time").
+pub const ADD_TIME_DETAILS: &str = "Add Reminder, Repeat or Time Zone";
+
+/// The Mac's time box while closed (Calendar.app's lines under the time): under the day and the times (which already
+/// say a repeat and the event's own zone), its reminders in words where it has any; where the event can change
+/// (`can_change`) and has nothing of the box set (no repeat, no zone of its own, no reminders), what can be added.
+/// `reminders` is the Reminders line as [`reminders_said`] says it.
+pub fn time_lines(reminders: &str, can_change: bool, repeats: bool, own_zone: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !reminders.is_empty() && reminders != words::NO_REMINDERS && reminders != words::FROM_CALENDAR_UNKNOWN {
+        lines.push(format!("{}: {reminders}", words::REMINDERS));
+    }
+    if can_change && lines.is_empty() && !repeats && !own_zone {
+        lines.push(ADD_TIME_DETAILS.to_owned());
+    }
+    lines
+}
 
 /// The event's own zone beside its times, where it differs from the person's: "09:00 to 10:00 in New York", its day
 /// first where that differs. `kept` is the occurrence as Proton keeps it (its zone), `when` the times shown.
@@ -308,13 +328,14 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                 let text = words::repeat_line(rule_words.as_deref(), occurrence.changed_occurrence);
                 if chooses {
                     groups.push(PaneGroup {
+                        heading: REPEAT.into(),
                         edit: "repeat".into(),
                         choices: crate::calendar_repeat::choices(start, *week_start, rule, zone),
                         spoken: crate::calendar_repeat::repeat_said(&text),
                         ..line(each, text)
                     });
                 } else {
-                    groups.push(line(each, text));
+                    groups.push(PaneGroup { heading: REPEAT.into(), ..line(each, text) });
                 }
             }
             Group::Meeting => {
@@ -443,7 +464,7 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                 .into_iter()
                 .map(|(id, title)| {
                     let act = id.trim_start_matches("act:").to_owned();
-                    PaneAct { key: crate::one_list::event_menu_key(&id, Platform::Mac), served: MAC_DOES.contains(&act.as_str()), act, title, ..PaneAct::default() }
+                    PaneAct { key: crate::one_list::event_menu_key(&id, Platform::Mac), served: MAC_DOES.contains(&act.as_str()), act, title: crate::one_list::mac_title(&title), ..PaneAct::default() }
                 })
                 .collect()
         })
@@ -457,8 +478,12 @@ pub fn pane(making: &Making<'_>) -> EventPane {
     } else {
         Vec::new()
     };
+    let reminders = groups.iter().find(|group| group.group == "reminders").map(|group| group.text.as_str()).unwrap_or_default();
+    let own_zone = other_zone(when, when, zone, clock, making.names).is_some();
+    let time_lines = time_lines(reminders, can_change, repeats, own_zone);
     EventPane {
         key: item.key(zone),
+        spoken: title.clone(),
         title,
         colour: (!item.calendar.color.is_empty()).then(|| item.calendar.color.clone()),
         can_change,
@@ -469,8 +494,7 @@ pub fn pane(making: &Making<'_>) -> EventPane {
         scope_said: if scope.is_empty() { String::new() } else { calendar_edits::SCOPES_SAID.to_owned() },
         scope,
         held: making.held.clone(),
-        spoken: words::DETAILS.to_owned(),
-        up_next: None,
+        time_lines,
         mark: mark_of(item),
         booked: None,
     }
@@ -653,6 +677,18 @@ mod tests {
         let invitation = made_with_note(&item(true));
         let answer = invitation.groups.iter().find(|group| group.group == "answer").expect("the answers");
         assert_eq!(answer.note.as_ref().map(|note| note.given.as_str()), Some("Late by ten"));
+    }
+
+    /// The time box, closed, says the reminders it has, else what can be added, and nothing where the event cannot
+    /// change or already says a repeat or its own zone in its times.
+    #[test]
+    fn the_closed_time_box_says_reminders_else_what_can_be_added() {
+        assert_eq!(time_lines("10 minutes before", true, false, false), ["Reminders: 10 minutes before"]);
+        assert_eq!(time_lines(words::NO_REMINDERS, true, false, false), [ADD_TIME_DETAILS]);
+        assert_eq!(time_lines(words::FROM_CALENDAR_UNKNOWN, true, false, false), [ADD_TIME_DETAILS]);
+        assert!(time_lines(words::NO_REMINDERS, false, false, false).is_empty(), "an invitation adds nothing");
+        assert!(time_lines(words::NO_REMINDERS, true, true, false).is_empty(), "a repeat is in the times already");
+        assert!(time_lines(words::NO_REMINDERS, true, false, true).is_empty(), "so is its own zone");
     }
 
     fn made_with_note(item: &Item) -> EventPane {

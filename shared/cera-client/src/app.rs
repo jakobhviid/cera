@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint};
+use cera_wire::calendar::{TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
 use cera_wire::composer::{
     ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -113,6 +113,15 @@ pub struct PeriodRow {
     pub top: u32,
     pub height: u32,
     pub soft: Vec<Tint>,
+    pub vivid: Vec<VividFill>,
+}
+
+#[uniffi::remote(Record)]
+pub struct VividFill {
+    pub fill: String,
+    pub hover: String,
+    pub edge: String,
+    pub text: String,
 }
 
 #[uniffi::remote(Record)]
@@ -129,9 +138,9 @@ pub struct EventPane {
     pub scope_said: String,
     pub held: Option<HeldBar>,
     pub spoken: String,
-    pub up_next: Option<String>,
     pub mark: Option<PaneMark>,
     pub booked: Option<String>,
+    pub time_lines: Vec<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -405,7 +414,6 @@ pub enum CalendarRequest {
     Note { key: String, note: String, answer: Option<String> },
     Mail { key: String, act: String },
     Repeat { key: String, chosen: Option<RepeatChosen> },
-    UpNext { date: String },
     Slot { view: CalendarView, date: String, chosen: Option<ChosenTime>, at: Option<String>, by: String },
     Share { calendar: String },
     ShareEdit { session: u64, edit: ShareEdit },
@@ -616,7 +624,6 @@ pub enum CalendarAnswer {
     Note { state: NoteState },
     Show { app: String, route: Route },
     Repeat { page: RepeatPage },
-    Words { words: String },
     Slot { chosen: Option<ChosenTime> },
     Share { sheet: ShareSheet, said: Option<String>, copy: Option<String> },
 }

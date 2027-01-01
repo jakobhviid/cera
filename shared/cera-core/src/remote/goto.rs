@@ -989,7 +989,7 @@ impl Session {
         let attendees: Vec<(String, String)> = item.occurrence.attendees.iter().map(|attendee| person(&attendee.person)).collect();
         let attendees: Vec<(&str, &str)> = attendees.iter().map(|(name, address)| (name.as_str(), address.as_str())).collect();
         rows.extend(one_list::event_people(organiser.as_ref().map(|(name, address)| (name.as_str(), address.as_str())), &attendees, std::slice::from_ref(&own)));
-        one_list::in_view(rows, Some(&title))
+        one_list::in_view(one_list::in_mac_words(rows), Some(&title))
     }
 
     /// [`Session::top`] with the Calendar window's calendars and commands (`remote::calendar::go_to`), whose typed rows
@@ -1389,8 +1389,9 @@ impl Session {
         let first_events = caches.events.lock().unwrap_or_else(PoisonError::into_inner).is_none();
         if caches.events_read.due() || first_events {
             let inner = Arc::clone(&self.inner);
+            let names = Arc::clone(&self.inner.serving.names);
             let reading = async move {
-                let events = Arc::new(read_events(events_of, data, clock).await);
+                let events = Arc::new(read_events(events_of, data, clock, &names).await);
                 *inner.go_to.events.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
             };
             if first_events { reading.await } else { drop(tokio::spawn(reading)) }
@@ -1652,7 +1653,7 @@ fn person_level(people: &People, known: &Known, events: impl FnOnce(&str) -> usi
 
 /// The events around today in the shown calendars of each account, from the store alone (`found::read`, held), one
 /// occurrence each (the next, else the last).
-async fn read_events(accounts: Vec<(Served, bool)>, data: Option<std::path::PathBuf>, clock: super::Clock) -> Kept<Event> {
+async fn read_events(accounts: Vec<(Served, bool)>, data: Option<std::path::PathBuf>, clock: super::Clock, names: &cera_calendar::view::DateNames) -> Kept<Event> {
     let zone = jiff::tz::TimeZone::system();
     let today = jiff::Zoned::now().with_time_zone(zone.clone()).date();
     let mut kept = Kept::default();
@@ -1672,7 +1673,7 @@ async fn read_events(accounts: Vec<(Served, bool)>, data: Option<std::path::Path
             let person = |person: &crate::invitations::Person| (person.name.clone().unwrap_or_default(), person.email.clone());
             let event = Event {
                 title: found::title_words(&occurrence.summary),
-                when: found::when_words(when, &zone, &at),
+                when: found::when_words(when, &zone, &at, names),
                 calendar: found::calendar_words(&calendar.name, whose),
                 link: occurrence.link.clone(),
                 user_id: user_id.clone(),

@@ -169,6 +169,21 @@ pub struct PeriodRow {
     /// An event's Soft tints, the light style's then the dark style's (`cera_core::colours::Soft::of`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub soft: Vec<Tint>,
+    /// Where the person chose Vivid (Settings, Appearance, Colours) and the event is drawn filled with its colour (not
+    /// ended, not an invitation waiting for an answer, declined or answered Maybe, which keep Soft's look in both): how
+    /// Vivid fills it, the light style's then the dark style's (`cera_core::colours::Fill::styled`). Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vivid: Vec<VividFill>,
+}
+
+/// How Vivid fills an event in one style: the fill, the fill hovered and the edge on its leading side (`#rrggbb`), and
+/// its words, `white` or `black`, whichever has the higher contrast on the fill (at least 4.58:1).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VividFill {
+    pub fill: String,
+    pub hover: String,
+    pub edge: String,
+    pub text: String,
 }
 
 /// How Soft draws an event's calendar colour in one style: the edge (`#rrggbb`, the dark style's lifted to 3:1 on the
@@ -262,12 +277,9 @@ pub struct EventPane {
     /// What the card keeps until it leaves the event, where it keeps anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<HeldBar>,
-    /// What a screen reader calls the card ("Details", the inspector's name).
+    /// What a screen reader calls the popover: the event's title.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub spoken: String,
-    /// The heading over it where the inspector shows it with nothing chosen in Day ("Up next today").
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub up_next: Option<String>,
     /// What a change made offline has come to, where one has: waiting to be sent, on its way, or refused by Proton.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<PaneMark>,
@@ -275,6 +287,10 @@ pub struct EventPane {
     /// the page named where the list of pages is known (`cera_core::booking_form::booked_words`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub booked: Option<String>,
+    /// The popover's time box while closed: the lines under the day and the times, what it opens to that they do not
+    /// say, or what can be added there (`cera_core::calendar_pane::time_lines`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_lines: Vec<String>,
 }
 
 /// The line a change made offline leaves on an event's card (`cera_core::calendar_pane::mark_of`): `kind` is

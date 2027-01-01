@@ -330,7 +330,7 @@ fn mail_line(user_id: &str, place: usize, recent: &Recent, now: &Zoned, clock: &
 fn event_line(user_id: &str, label: Option<&str>, place: usize, event: &Upcoming, now: &Zoned, clock: &dyn Fn(&Zoned) -> String) -> Line {
     let zone = now.time_zone();
     let at = |time: jiff::civil::Time| clock(&now.date().at(time.hour(), time.minute(), time.second(), 0).to_zoned(zone.clone()).unwrap_or_else(|_| now.clone()));
-    let when = found::when_words(&event.when, zone, &at);
+    let when = found::when_words(&event.when, zone, &at, &cera_calendar::view::DateNames::default());
     let calendar = found::calendar_words(&event.calendar, label);
     Line {
         detail: format!("{when} \u{b7} {calendar}"),

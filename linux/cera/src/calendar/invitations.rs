@@ -104,7 +104,7 @@ pub fn show(window: &CalendarWindow, at: &gtk::Widget) {
 fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk::ListBox) -> gtk::ListBoxRow {
     let zone = window.zone_of();
     let when = &item.occurrence.occurrence.when;
-    let time = cera_core::calendar_invitations::when_line(when, &zone, &super::views::clock);
+    let time = cera_core::calendar_invitations::when_line(when, &zone, &super::views::clock, super::date_names());
     let organizer = item.occurrence.organizer.as_ref().map(|organizer| super::popover::shown_name(&item.user_id, organizer));
     let from = cera_core::calendar_invitations::from_line(organizer.as_deref(), &item.calendar.name, item.whose.as_deref());
     let detail = format!("{time}\n{from}");

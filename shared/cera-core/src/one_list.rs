@@ -285,6 +285,31 @@ pub fn event_menu_key(id: &str, platform: Platform) -> Option<String> {
 /// How many of an event's people get a row: a list shows about seven (rule 3), and Email Attendees… writes to all.
 pub const PEOPLE_SHOWN: usize = 5;
 
+/// Email Attendees… as the Mac names it: an event's people are its "Invitees" there, as Calendar.app names them
+/// (DESIGN.md, "Words"), where GNOME's are "Attendees", as GNOME Calendar's.
+pub const EMAIL_INVITEES: &str = "Email Invitees…";
+
+/// An event's rows ([`event_actions`], [`event_people`]) and menu titles in the Mac's words: Email Attendees… as
+/// Email Invitees…, an attendee's part as "Invitee". Everything else as it is.
+#[must_use]
+pub fn mac_title(title: &str) -> String {
+    if title == "Email Attendees…" { EMAIL_INVITEES.to_owned() } else { title.to_owned() }
+}
+
+/// [`mac_title`] over rows, and an attendee's second line ("Attendee · ann@example.org") as "Invitee · …".
+#[must_use]
+pub fn in_mac_words(rows: Vec<Row>) -> Vec<Row> {
+    rows.into_iter()
+        .map(|mut row| {
+            row.title = mac_title(&row.title);
+            if let Some(rest) = row.detail.as_deref().and_then(|detail| detail.strip_prefix("Attendee · ")) {
+                row.detail = Some(format!("Invitee · {rest}"));
+            }
+            row
+        })
+        .collect()
+}
+
 /// The people on an event, after its actions: the organiser, then the attendees (`(name, address)`), at most
 /// [`PEOPLE_SHOWN`], each a person row whose second line says their part ("Organiser · anna@example.org") and whose
 /// Enter opens their actions in place. `own` are the account's addresses, left out.
@@ -1052,6 +1077,18 @@ mod tests {
     }
 
     /// An event's right click: the one list's actions and the window's, the frequent first, Delete alone at the end.
+    #[test]
+    fn the_mac_says_invitees_where_gnome_says_attendees() {
+        let facts = EventFacts { attendees: true, can_change: true, ..EventFacts::default() };
+        let rows = in_mac_words(event_actions(facts));
+        assert!(rows.iter().any(|row| row.title == EMAIL_INVITEES), "{:?}", rows.iter().map(|row| &row.title).collect::<Vec<_>>());
+        assert!(event_actions(facts).iter().any(|row| row.title == "Email Attendees…"), "GNOME keeps its word");
+        let people = in_mac_words(event_people(Some(("Ann", "ann@example.org")), &[("Bob", "bob@example.org")], &[]));
+        assert_eq!(people[0].detail.as_deref(), Some("Organiser · ann@example.org"));
+        assert_eq!(people[1].detail.as_deref(), Some("Invitee · bob@example.org"));
+        assert_eq!(mac_title("Duplicate"), "Duplicate");
+    }
+
     #[test]
     fn an_event_s_right_click_is_ordered_for_a_menu() {
         let titles = |facts: EventFacts, asks: bool| -> Vec<Vec<String>> {

@@ -427,7 +427,8 @@ pub const COMMANDS: &[Definition] = &[
         name: "pane",
         aliases: &["details", "inspector", "event pane", "info"],
         linux: &["<Control><Alt>i"],
-        mac: Some("⌥⌘I"),
+        // GNOME's pane; the Mac has none, an event's popover holding all of it (D-0040).
+        mac: None,
         title: |context| plain(if context.pane { "Hide Details" } else { "Show Details" }),
     },
     Definition {
@@ -435,7 +436,7 @@ pub const COMMANDS: &[Definition] = &[
         aliases: &["calendar settings", "properties"],
         linux: &[],
         mac: Some("⌘I"),
-        // The Mac's Event menu names it (Get Info: the event open's inspector, else the calendar chosen's Calendar
+        // The Mac's Event menu names it (Get Info: the event selected's popover, else the calendar chosen's Calendar
         // Settings); Go To has the event's rows and each calendar's "Calendar Settings for …", so lists none of its own.
         title: |_| None,
     },

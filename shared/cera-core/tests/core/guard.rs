@@ -10337,7 +10337,7 @@ async fn the_calendar_apps_changes_ask_what_gnomes_window_asks() {
 
 /// The Calendar app's other requests over the wire (10E3, `remote::calendar_more`), each read from the store alone as
 /// GNOME's window reads it: the toolbar's Invitations, Reply with a Note's count, Repeat's Custom… page, the keyboard's
-/// empty time, "Up next today", and Email Attendees… for an event with no one on it ([`ASKS_NOTHING`]). The inspector's
+/// empty time, and Email Attendees… for an event with no one on it ([`ASKS_NOTHING`]). The inspector's
 /// new edits (the time zone, Repeat, a reminder added) are each one write, as any change GNOME's pane makes at once
 /// ([`EDITED_AT_ONCE`]).
 const ASKS_NOTHING: Budget = Budget { first: 0, again: 0 };
@@ -10374,8 +10374,6 @@ async fn the_calendar_apps_inspector_invitations_and_empty_time_ask_what_gnomes_
         assert_eq!((chosen.start.as_str(), chosen.end.as_str()), ("2026-12-29T10:15", "2026-12-29T11:15"));
         let stepped = app.calendar(CalendarRequest::Slot { view: CalendarView::Week, date: "2026-12-28".into(), chosen: Some(chosen), at: None, by: "down".into() }).await.expect("answer");
         assert!(matches!(&stepped, CalendarAnswer::Slot { chosen: Some(chosen) } if chosen.start == "2026-12-29T10:45"), "{stepped:?}");
-        let up_next = app.calendar(CalendarRequest::UpNext { date: "2026-12-28".into() }).await.expect("answer");
-        assert!(matches!(&up_next, CalendarAnswer::Words { .. } | CalendarAnswer::Pane { .. }), "{up_next:?}");
         let mail = app.calendar(CalendarRequest::Mail { key: key.clone(), act: "email-attendees".into() }).await.expect("answer");
         assert!(matches!(&mail, CalendarAnswer::Refused { words, .. } if words == "This event invites no one else"), "{mail:?}");
         // New Event With… (10G): the new event's card with the person invited, in the account they were met in, its

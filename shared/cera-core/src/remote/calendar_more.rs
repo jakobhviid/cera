@@ -1,12 +1,10 @@
 //! The Calendar app's other requests about events (DESIGN.md, "Invitations", "The event's pane", "Making and changing
 //! events"): the toolbar's Invitations, Reply with a Note's field, the mail an event names (Show Invitation, Show
-//! Message, Email Attendees…), Repeat's Custom… page, "Up next today" in Day, the keyboard's empty time and New Event
-//! With…. Each reads what GNOME's window reads and asks Proton nothing more (`tests/core/guard.rs`): the invitations
+//! Message, Email Attendees…), Repeat's Custom… page, the keyboard's empty time and New Event With…. Each reads what GNOME's window reads and asks Proton nothing more (`tests/core/guard.rs`): the invitations
 //! as the sidebar's reading keeps them, the mail on this computer, and the rest nothing at all.
 
 use std::sync::Arc;
 
-use cera_calendar::recurrence::When as Times;
 use cera_wire::calendar::{CalendarView, ChosenTime, Invitations, NewSeed, NoteState, RepeatChosen, SeedPerson};
 use cera_wire::hello::App;
 use cera_wire::messages::{CalendarAnswer, Route};
@@ -17,7 +15,7 @@ use super::calendar::{Found, zone_shown};
 use super::calendar_edit::clock_of;
 use crate::calendar_edits as edits;
 use crate::calendar_invitations as words;
-use crate::calendar_pane::{self as pane, Making};
+use crate::calendar_pane as pane;
 use crate::card_names::CardNames;
 
 fn refused(words: impl Into<String>, retry: bool) -> CalendarAnswer {
@@ -58,7 +56,7 @@ pub(super) async fn invitations(inner: &Arc<Inner>) -> CalendarAnswer {
         let changed = copy.as_ref().and_then(|copy| copy.changed.as_ref()).and_then(|(was, now)| cera_calendar::invitee::changed_words(was, now, &zone, today, &clock, &inner.serving.names));
         // What it overlaps among the person's own events, from the store (no request).
         let overlaps = open.clashes_of(&item.occurrence).await.ok().and_then(|titles| words::overlaps_line(&titles));
-        rows.push(words::row(item, item.key(&zone), organiser.as_deref(), changed, overlaps, &zone, &clock));
+        rows.push(words::row(item, item.key(&zone), organiser.as_deref(), (changed, overlaps), &zone, &clock, &inner.serving.names));
     }
     CalendarAnswer::Invitations { invitations: Invitations { title: words::TITLE.into(), empty: words::NONE_WAITING.into(), rows } }
 }
@@ -136,67 +134,6 @@ pub(super) async fn repeat(inner: &Arc<Inner>, key: &str, chosen: Option<RepeatC
         }
     };
     CalendarAnswer::Repeat { page: crate::calendar_repeat::page(&custom, start, week_start) }
-}
-
-/// The inspector with nothing chosen in Day on today: the event up next, headed "Up next today", else "Nothing more
-/// today", as GNOME's pane shows them; any other day says what the inspector says with nothing chosen.
-pub(super) async fn up_next(inner: &Arc<Inner>, date: &str) -> CalendarAnswer {
-    let zone = zone_shown();
-    let now = Zoned::now().with_time_zone(zone.clone());
-    let Ok(day) = date.parse::<jiff::civil::Date>() else { return refused("That day does not read", false) };
-    if day != now.date() {
-        return CalendarAnswer::Words { words: cera_calendar::pane::CHOOSE_AN_EVENT.into() };
-    }
-    let items = inner.calendars.items_on(day).unwrap_or_default();
-    let today: Vec<_> = items
-        .iter()
-        .filter(|item| {
-            let occurrence = &item.occurrence;
-            let declined = occurrence.invited.and_then(|invited| invited.answer) == Some(crate::invitations::Answer::No);
-            matches!(occurrence.occurrence.when, Times::Timed { .. }) && !occurrence.cancelled && !declined && crate::calendar::found::first_day(&occurrence.occurrence.when, &zone) == day
-        })
-        .collect();
-    let minutes = |at: &Zoned| cera_calendar::view::minutes_of(at.with_time_zone(zone.clone()).datetime());
-    let spans: Vec<(i64, i64)> = today
-        .iter()
-        .filter_map(|item| match &item.occurrence.occurrence.when {
-            Times::Timed { start, end } => Some((minutes(start), minutes(end))),
-            Times::AllDay { .. } => None,
-        })
-        .collect();
-    let Some(item) = cera_calendar::pane::up_next(&spans, minutes(&now)).and_then(|at| today.get(at)) else {
-        return CalendarAnswer::Words { words: cera_calendar::pane::NOTHING_MORE_TODAY.into() };
-    };
-    let key = item.key(&zone);
-    let Some(found) = inner.calendars.found(&key) else { return CalendarAnswer::Words { words: cera_calendar::pane::NOTHING_MORE_TODAY.into() } };
-    let target = edits::target(&found.item.occurrence);
-    let fields = found.open.read_target(&target).await.ok();
-    let details = found.open.kept_calendar_details(&found.item.calendar.id).await;
-    let names = CardNames::read(std::slice::from_ref(&found.open)).await;
-    let clock = clock_of(inner, &zone);
-    let name_of = |person: &crate::invitations::Person| {
-        let name = names.name(Some(&found.item.user_id), person.name.as_deref().unwrap_or_default(), &person.email);
-        if name.trim().is_empty() { person.email.clone() } else { name }
-    };
-    let making = Making {
-        item: &found.item,
-        fields: fields.as_ref(),
-        details: details.as_ref(),
-        calendars: &found.calendars,
-        zone: &zone,
-        now: &now,
-        week_start: inner.calendars.week_start(),
-        clock: &clock,
-        names: &inner.serving.names,
-        name_of: &name_of,
-        held: None,
-        scope: None,
-        given_note: None,
-        changed: None,
-    };
-    let mut shown = pane::pane(&making);
-    shown.up_next = Some(cera_calendar::pane::UP_NEXT.into());
-    CalendarAnswer::Pane { pane: shown }
 }
 
 /// The empty time chosen in the grid of `view` holding `date`, as GNOME's grid keeps it: a click's hour at its

@@ -1653,9 +1653,6 @@ pub enum CalendarRequest {
     /// Repeat's Custom… page for the event `key`, with what is chosen so far (none: the event's own rule, else a
     /// weekly one from its day). Asks nothing.
     Repeat { key: String, chosen: Option<crate::calendar::RepeatChosen> },
-    /// The inspector with nothing chosen in Day on `date` (`YYYY-MM-DD`, today's): the event up next today, or the
-    /// words that say nothing more is left.
-    UpNext { date: String },
     /// The empty time chosen in the grid of `view` holding `date`: `by` `click` at `at` (`YYYY-MM-DDTHH:MM`, a day
     /// `YYYY-MM-DD` in Month or the all-day row), or a key on the time chosen now (`chosen`): `up`, `down`, `left`,
     /// `right`, `longer`, `shorter`; `clear` lets it go. Asks nothing.
@@ -1810,8 +1807,6 @@ pub enum CalendarAnswer {
     Show { app: String, route: Route },
     /// Repeat's Custom… page.
     Repeat { page: crate::calendar::RepeatPage },
-    /// Words to show in the place of what was asked (the inspector's "Nothing more today").
-    Words { words: String },
     /// The empty time chosen now, none once let go.
     Slot { chosen: Option<crate::calendar::ChosenTime> },
     /// Share Calendar…'s sheet as it now is; `said` what the window says of the change, `copy` what goes on the

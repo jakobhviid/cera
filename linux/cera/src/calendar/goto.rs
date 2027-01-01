@@ -71,7 +71,7 @@ fn found_of(item: &Item) -> Found {
     let when = &item.occurrence.occurrence.when;
     let day = first_day(when, &zone);
     // A day and its time, or the days an event over several takes.
-    let time = found::when_words(when, &zone, &super::views::clock);
+    let time = found::when_words(when, &zone, &super::views::clock, super::date_names());
     let calendar = found::calendar_words(&item.calendar.name, item.whose.as_deref());
     Found {
         occurrence: item.key(),

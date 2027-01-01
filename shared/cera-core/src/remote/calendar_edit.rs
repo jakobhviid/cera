@@ -380,7 +380,6 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::Note { key, note, answer } => Box::pin(super::calendar_more::note(inner, &key, &note, answer.as_deref())).await,
         CalendarRequest::Mail { key, act } => Box::pin(super::calendar_more::mail(inner, &key, &act)).await,
         CalendarRequest::Repeat { key, chosen } => Box::pin(super::calendar_more::repeat(inner, &key, chosen)).await,
-        CalendarRequest::UpNext { date } => Box::pin(super::calendar_more::up_next(inner, &date)).await,
         CalendarRequest::Slot { view, date, chosen, at, by } => super::calendar_more::slot(inner, view, &date, chosen.as_ref(), at.as_deref(), &by),
         CalendarRequest::NewEventWith { name, address, account } => Box::pin(super::calendar_more::new_event_with(inner, &name, &address, account)).await,
         CalendarRequest::FromMessage { account, message } => Box::pin(super::calendar_more::from_message(inner, &account, message)).await,

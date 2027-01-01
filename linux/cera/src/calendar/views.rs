@@ -494,7 +494,7 @@ pub fn clock(time: Time) -> String {
 /// When an occurrence is, in `zone`: "10:00 to 11:00", "All Day", "Thu 24 Dec to Sat 26 Dec", "Mon 28 Dec, 22:00 to
 /// Tue 29 Dec, 01:00".
 pub fn when_text(when: &When, zone: &TimeZone) -> String {
-    cera_core::calendar::found::when_text(when, zone, &clock)
+    cera_core::calendar::found::when_text(when, zone, &clock, super::date_names())
 }
 
 /// Whether two zones are the same as Proton names them (`Etc/UTC`, a system's with none chosen, is Proton's UTC).
@@ -510,7 +510,7 @@ pub fn first_day(when: &When, zone: &TimeZone) -> Date {
 /// What a screen reader says for an event: "Lunch, 12:30 to 13:30, Work, invitation not answered" (the core's words,
 /// `calendar_window::event_spoken`, the Mac's too).
 fn spoken(item: &Item, zone: &TimeZone) -> String {
-    cera_core::calendar_window::event_spoken(&item.occurrence, &item.calendar.name, zone, &clock)
+    cera_core::calendar_window::event_spoken(&item.occurrence, &item.calendar.name, zone, &clock, super::date_names())
 }
 
 /// Gives an event's button what a screen reader says for it, and the same as its tooltip.
@@ -1519,7 +1519,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
 /// clock while a change to it waits to be sent. With `calendar` named, its calendar's name ends the subtitle. The
 /// caller says what choosing it does.
 pub fn event_row(item: &Item, zone: &TimeZone, calendar: bool) -> adw::ActionRow {
-    let subtitle = cera_core::calendar_window::event_line(&item.occurrence, calendar.then_some(item.calendar.name.as_str()), zone, &clock);
+    let subtitle = cera_core::calendar_window::event_line(&item.occurrence, calendar.then_some(item.calendar.name.as_str()), zone, &clock, super::date_names());
     let row = adw::ActionRow::builder().title(glib::markup_escape_text(&title_of(item))).subtitle(glib::markup_escape_text(&subtitle)).activatable(true).build();
     let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["cera-dot"]).build();
     dot.add_css_class(&style::class(&item.calendar.color));

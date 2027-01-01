@@ -5,6 +5,7 @@
 //! Making a row asks nothing: the occurrence as the store holds it.
 
 use cera_calendar::recurrence::When;
+use cera_calendar::view::DateNames;
 use cera_wire::calendar::{InvitationRow, NoteField, PaneAct};
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
@@ -33,9 +34,9 @@ pub fn button_said(count: usize) -> String {
 }
 
 /// A row's day and time: "Thu 7 Jan, 14:00 to 15:00", the day said once.
-pub fn when_line(when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> String {
-    let said = found::when_text(when, zone, clock);
-    let day = found::short_day(found::first_day(when, zone));
+pub fn when_line(when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> String {
+    let said = found::when_text(when, zone, clock, names);
+    let day = found::short_day(found::first_day(when, zone), names);
     if said.contains(&day) { said } else { format!("{day}, {said}") }
 }
 
@@ -97,11 +98,12 @@ pub fn overlaps_line(titles: &[String]) -> Option<String> {
 }
 
 /// One invitation's row: `organiser` as its lines name them, `changed` what an update changed since the person last
-/// answered (in words), `overlaps` what it overlaps ([`overlaps_line`]), `key` the occurrence's key the answers name.
-pub fn row(item: &Item, key: String, organiser: Option<&str>, changed: Option<String>, overlaps: Option<String>, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> InvitationRow {
+/// answered (in words) and `overlaps` what it overlaps ([`overlaps_line`]), `key` the occurrence's key the answers
+/// name, its time in the person's `zone`, `clock` and date `names`.
+pub fn row(item: &Item, key: String, organiser: Option<&str>, (changed, overlaps): (Option<String>, Option<String>), zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> InvitationRow {
     let occurrence = &item.occurrence;
     let title = if occurrence.summary.trim().is_empty() { crate::calendar::UNNAMED.to_owned() } else { occurrence.summary.trim().to_owned() };
-    let when = when_line(&occurrence.occurrence.when, zone, clock);
+    let when = when_line(&occurrence.occurrence.when, zone, clock, names);
     let from = from_line(organiser, &item.calendar.name, item.whose.as_deref());
     let given = occurrence.invited.and_then(|invited| invited.answer);
     let answers = crate::calendar_pane::ANSWERS

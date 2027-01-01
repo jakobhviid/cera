@@ -372,12 +372,6 @@ impl Calendars {
         invited.current.borrow().items.clone()
     }
 
-    /// The events laid out on `day` by a period open in an app (none where no open period holds it).
-    pub(super) fn items_on(&self, day: Date) -> Option<Vec<Item>> {
-        let readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
-        readings.iter().filter(|((first, last), _)| *first <= day && day <= *last).find_map(|(_, (reading, _))| reading.upgrade()).map(|reading| reading.current.borrow().items.clone())
-    }
-
     /// The day weeks start on, as the period's rows have it.
     pub(super) fn week_start(&self) -> Weekday {
         self.lists.lock().unwrap_or_else(PoisonError::into_inner).upgrade().map_or(Weekday::Monday, |lists| lists.current.borrow().week_start())
@@ -1000,6 +994,7 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
             let show_declined = preferences.show_declined;
             let day_hours = (preferences.day_starts, preferences.day_ends);
             let hours = preferences.calendar_hours;
+            let vivid = preferences.colours == crate::preferences::Colours::Vivid;
             let zone = zone.clone();
             let now = jiff::Timestamp::now().to_zoned(zone.clone());
             let today = now.date();
@@ -1025,6 +1020,7 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
                 loading: reading.loading,
                 day_hours,
                 hours,
+                vivid,
             };
             Some(window::period_rows(&look, &items))
         },
