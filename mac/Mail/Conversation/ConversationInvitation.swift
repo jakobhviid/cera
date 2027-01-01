@@ -201,7 +201,7 @@ private struct InvitationMeet: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "video").foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(meet.mark).resizable().frame(width: 16, height: 16).foregroundStyle(.secondary).accessibilityHidden(true)
             Text(meet.service).foregroundStyle(.secondary)
             if meet.prominent {
                 Button(meet.join) { model.join(card, account: account) }.buttonStyle(.borderedProminent)

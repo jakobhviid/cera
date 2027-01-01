@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer,
-    RecipientField, RecipientRow, RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
+    FreeCell, FreeDay, FreeWeek, RecipientField, RecipientRow, RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::frame::Frame;
 use cera_wire::hello::App;
@@ -245,6 +245,8 @@ struct Held {
     /// The writing account's booking pages, for Insert ▸ Booking Link: kept by the core, so none is asked for on a
     /// plan without them (`OpenAccount::composer_booking_pages`).
     bookings: Vec<crate::booking::BookingPage>,
+    /// The week Insert ▸ Free Times… last showed, for the words its marks make.
+    free_week: Option<crate::free_times::Week>,
     closed: bool,
     /// The draft's local ID, once it has one (`ComposerState::draft`).
     draft_id: Option<u64>,
@@ -315,8 +317,7 @@ impl Held {
                     .flat_map(|offer| if offer.act == "insert" { offer.submenu.into_iter().flatten().collect() } else { vec![offer] })
                     .map(move |offer| (section, offer))
             })
-            // Free Times… waits for the Mac's composer to carry it (a week to mark).
-            .filter(|(_, offer)| !matches!(offer.act, "show-shortcuts" | "free-times"))
+            .filter(|(_, offer)| offer.act != "show-shortcuts")
             .map(|(section, offer)| ComposerOffer {
                 checked: match offer.act {
                     "format" => offer.target.as_deref() == Some(if self.plain { "plain" } else { "rich" }),
@@ -664,6 +665,8 @@ pub(super) async fn run(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc
         | R::Detach { composer, .. }
         | R::Retry { composer, .. }
         | R::BookingLink { composer, .. }
+        | R::FreeTimes { composer }
+        | R::FreeTimesWords { composer, .. }
         | R::ShowContact { composer, .. } => *composer,
     };
     let Some(session) = sessions.get(composer) else { return refused("This message is no longer open.") };
@@ -833,6 +836,7 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
         completion: Arc::new(Completion::new(suggestions)),
         names,
         bookings,
+        free_week: None,
         closed: false,
         draft_id: None,
     };
@@ -1266,7 +1270,72 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
             };
             ComposerAnswer::Insert { runs }
         }
+        R::FreeTimes { .. } => {
+            let open = Arc::clone(&session.held.lock().await.open);
+            let week = open.free_times_week(&jiff::Zoned::now()).await;
+            let kept = week.clone();
+            let clock = &free_clock(&inner.serving.clock, &week);
+            let said = |day: usize, cell: usize, marked: bool| crate::free_times::cell_said(&week, day, cell, marked, clock);
+            let shown = ComposerAnswer::Week {
+                week: FreeWeek {
+                    title: "Free Times".into(),
+                    note: format!("Shaded: busy in your calendars. Times in {}.", crate::calendar_window::city_of(week.zone.iana_name().unwrap_or("UTC"))),
+                    accept: "Insert".into(),
+                    cancel: "Cancel".into(),
+                    hours: (0..crate::free_times::CELLS).map(|cell| if cell % 2 == 0 { clock(crate::free_times::cell_start(cell)) } else { String::new() }).collect(),
+                    days: week
+                        .days
+                        .iter()
+                        .enumerate()
+                        .map(|(day, date)| FreeDay {
+                            heading: date.strftime("%a %-d").to_string(),
+                            cells: week.cells[day]
+                                .iter()
+                                .enumerate()
+                                .map(|(cell, state)| FreeCell {
+                                    state: match state {
+                                        crate::free_times::Cell::Free => "free",
+                                        crate::free_times::Cell::Busy => "busy",
+                                        crate::free_times::Cell::Past => "past",
+                                    }
+                                    .into(),
+                                    said: said(day, cell, false),
+                                    said_marked: said(day, cell, true),
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                },
+            };
+            session.held.lock().await.free_week = Some(kept);
+            shown
+        }
+        R::FreeTimesWords { marked, insert, .. } => {
+            let held = session.held.lock().await;
+            let Some(week) = held.free_week.as_ref() else { return refused("Free Times is not open.") };
+            let clock = &free_clock(&inner.serving.clock, week);
+            let words = crate::free_times::words(&crate::free_times::slots(week, &marked), &week.zone, clock);
+            if !insert {
+                return ComposerAnswer::Said { allowed: words.is_some(), words: words.unwrap_or_default() };
+            }
+            match words {
+                Some(words) => ComposerAnswer::Insert { runs: vec![TextRun { text: words, ..TextRun::default() }] },
+                None => refused("Mark the times to offer first."),
+            }
+        }
         R::Open { .. } | R::Markers { .. } | R::Link { .. } | R::Links { .. } | R::Picture { .. } | R::Flight { .. } => ComposerAnswer::Done,
+    }
+}
+
+/// The Mac's clock (which reads a moment) as the week's cells need it (which read a time of day): the time on the
+/// week's first day, in its zone.
+fn free_clock<'a>(clock: &'a crate::remote::Clock, week: &'a crate::free_times::Week) -> impl Fn(jiff::civil::Time) -> String + 'a {
+    move |time| {
+        let day = week.days.first().copied().unwrap_or_else(|| jiff::Zoned::now().date());
+        match day.to_datetime(time).to_zoned(week.zone.clone()) {
+            Ok(moment) => clock(&moment),
+            Err(_) => time.strftime("%H:%M").to_string(),
+        }
     }
 }
 

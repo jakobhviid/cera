@@ -72,6 +72,7 @@ private struct ComposerSheets: ViewModifier {
         content
             .sheet(isPresented: $model.passwordShown) { PasswordSheet(model: model, state: state) }
             .sheet(item: $model.picking) { picking in TimeSheet(model: model, picking: picking) }
+            .sheet(item: $model.freeWeek) { week in FreeTimesSheet(model: model, week: week) }
     }
 }
 
@@ -96,6 +97,10 @@ private func wire(_ model: ComposerModel) {
 
 extension TimePicking: @retroactive Identifiable {
     public var id: String { purpose }
+}
+
+extension FreeWeek: @retroactive Identifiable {
+    public var id: String { title }
 }
 
 /// The header's rows: From where there is a choice, To, Cc, Bcc once shown, Subject.
@@ -551,6 +556,130 @@ private struct TimeSheet: View {
     }
 
     private var seconds: UInt64 { UInt64(max(0, chosen.timeIntervalSince1970)) }
+}
+
+/// Insert ▸ Free Times…: the core's week as a grid of half hours, busy ones shaded, the past not markable. A click or
+/// Space marks a cell, a drag marks (or clears) every cell it passes, the arrows move between cells; Insert puts the core's
+/// words at the caret. Every word and every state is the core's (`FreeWeek`).
+private struct FreeTimesSheet: View {
+    let model: ComposerModel
+    let week: FreeWeek
+    @State private var marked: [[Bool]] = []
+    @State private var painting: Bool?
+    @State private var cursor = Place(day: 0, cell: 0)
+    @FocusState private var focused: Bool
+
+    private struct Place: Equatable { var day: Int; var cell: Int }
+
+    private let cellHeight: CGFloat = 16
+    private let hoursWidth: CGFloat = 52
+    private let columnWidth: CGFloat = 56
+    private let headHeight: CGFloat = 16
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(week.title).font(.headline)
+            Text(week.note).font(.callout).foregroundStyle(.secondary)
+            ScrollView {
+                HStack(alignment: .top, spacing: 2) {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("").font(.caption.weight(.semibold)).frame(height: headHeight)
+                        ForEach(Array(week.hours.enumerated()), id: \.offset) { _, hour in
+                            Text(hour).font(.caption).foregroundStyle(.secondary)
+                                .frame(width: hoursWidth, height: cellHeight, alignment: .topTrailing)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                    ForEach(Array(week.days.enumerated()), id: \.offset) { day, column in
+                        VStack(spacing: 1) {
+                            Text(column.heading).font(.caption.weight(.semibold)).frame(height: headHeight)
+                            ForEach(Array(column.cells.enumerated()), id: \.offset) { cell, state in
+                                cellView(day, cell, state)
+                            }
+                        }
+                        .frame(width: columnWidth)
+                    }
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+                .gesture(paint)
+                .focusable()
+                .focused($focused)
+                .onKeyPress(.upArrow) { move(0, -1); return .handled }
+                .onKeyPress(.downArrow) { move(0, 1); return .handled }
+                .onKeyPress(.leftArrow) { move(-1, 0); return .handled }
+                .onKeyPress(.rightArrow) { move(1, 0); return .handled }
+                .onKeyPress(.space) { toggle(cursor.day, cursor.cell); return .handled }
+            }
+            .frame(height: 340)
+            Text(model.freeWords).font(.callout).foregroundStyle(.secondary).lineLimit(2).frame(minHeight: 34, alignment: .topLeading)
+            HStack {
+                Spacer()
+                Button(week.cancel) { model.freeWeek = nil }.keyboardShortcut(.cancelAction)
+                Button(week.accept) { model.insertFree(marked) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.freeAllowed)
+            }
+        }
+        .padding(16)
+        .frame(width: 520)
+        .onAppear {
+            marked = week.days.map { Array(repeating: false, count: $0.cells.count) }
+            focused = true
+        }
+    }
+
+    private func cellView(_ day: Int, _ cell: Int, _ state: FreeCell) -> some View {
+        let on = marked.indices.contains(day) && marked[day].indices.contains(cell) && marked[day][cell]
+        return Rectangle()
+            .fill(on ? Color.accentColor : state.state == "busy" ? Color.primary.opacity(0.18) : state.state == "past" ? Color.clear : Color.primary.opacity(0.05))
+            .frame(height: cellHeight)
+            .overlay(Rectangle().strokeBorder(cursor == Place(day: day, cell: cell) && focused ? Color.accentColor : Color.clear, lineWidth: 2))
+            .help(on ? state.saidMarked : state.said)
+            .accessibilityElement()
+            .accessibilityLabel(on ? state.saidMarked : state.said)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { toggle(day, cell) }
+    }
+
+    /// A drag marks every cell it passes as its first cell became.
+    private var paint: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged { drag in
+            guard let at = place(drag.location) else { return }
+            if painting == nil {
+                guard week.days[at.day].cells[at.cell].state != "past" else { return }
+                painting = !marked[at.day][at.cell]
+            }
+            cursor = at
+            set(at.day, at.cell, painting ?? false)
+        }
+        .onEnded { _ in painting = nil }
+    }
+
+    /// The cell under a point of the grid's own space: the layout's numbers, nothing the core decides.
+    private func place(_ point: CGPoint) -> Place? {
+        let day = Int(floor((point.x - hoursWidth - 2) / (columnWidth + 2)))
+        let cell = Int(floor((point.y - 4 - headHeight - 1) / (cellHeight + 1)))
+        guard week.days.indices.contains(day), week.days[day].cells.indices.contains(cell) else { return nil }
+        return Place(day: day, cell: cell)
+    }
+
+    private func toggle(_ day: Int, _ cell: Int) {
+        guard week.days.indices.contains(day), week.days[day].cells.indices.contains(cell) else { return }
+        set(day, cell, !marked[day][cell])
+    }
+
+    private func set(_ day: Int, _ cell: Int, _ on: Bool) {
+        guard week.days[day].cells[cell].state != "past", marked[day][cell] != on else { return }
+        marked[day][cell] = on
+        model.freeMarked(marked)
+    }
+
+    private func move(_ days: Int, _ cells: Int) {
+        let day = min(max(cursor.day + days, 0), week.days.count - 1)
+        let cell = min(max(cursor.cell + cells, 0), (week.days.first?.cells.count ?? 1) - 1)
+        cursor = Place(day: day, cell: cell)
+    }
 }
 
 // MARK: In a card

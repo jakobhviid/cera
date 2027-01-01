@@ -686,8 +686,13 @@ final class BodyText: NSTextView {
     }
 
     /// Runs the core gave to insert at the caret (a picture put in the text).
-    func insert(_ runs: [TextRun]) {
+    func insert(_ runs: [TextRun], spaced: Bool = false) {
         let text = NSMutableAttributedString()
+        // After a word, a space first, so what goes in does not run into it.
+        if spaced, let after = selectedRange().location > 0 ? (string as NSString).substring(with: NSRange(location: selectedRange().location - 1, length: 1)) : nil,
+           after.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
+            text.append(NSAttributedString(string: " ", attributes: Self.attributes(currentShape)))
+        }
         for run in runs { text.append(Self.attributed(run, Self.attributes(currentShape))) }
         insertText(text, replacementRange: selectedRange())
         drawPictures()

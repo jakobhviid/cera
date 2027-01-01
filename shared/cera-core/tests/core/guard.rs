@@ -10006,6 +10006,28 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
     assert_eq!(state.title, "Cera test: notes");
     let before = asked().await;
 
+    // Insert ▸ Free Times…: the week and the words its marks make come from the store, with no request.
+    let cells = cera_core::free_times::CELLS;
+    let (week, _) = ask(ComposerRequest::FreeTimes { composer }).await;
+    let ComposerAnswer::Week { week } = week else { panic!("no week: {week:?}") };
+    assert_eq!((week.days.len(), week.hours.len()), (cera_core::free_times::DAYS, cells));
+    assert!(week.days.iter().all(|day| day.cells.len() == cells && !day.heading.is_empty()), "{week:?}");
+    assert_eq!(week.days[6].cells[4].state, "free", "a cell a week ahead is free in an empty calendar");
+    assert!(week.days[6].cells[4].said_marked.ends_with(", offered") && !week.days[6].cells[4].said.contains("offered"));
+    let mut marked = vec![vec![false; cells]; cera_core::free_times::DAYS];
+    let (said, _) = ask(ComposerRequest::FreeTimesWords { composer, marked: marked.clone(), insert: false }).await;
+    assert_eq!(said, ComposerAnswer::Said { words: String::new(), allowed: false });
+    marked[6][4] = true;
+    marked[6][5] = true;
+    let (said, _) = ask(ComposerRequest::FreeTimesWords { composer, marked: marked.clone(), insert: false }).await;
+    let ComposerAnswer::Said { words, allowed: true } = said else { panic!("no words: {said:?}") };
+    assert!(words.contains(" to ") && words.ends_with(')'), "{words}");
+    let (inserted, _) = ask(ComposerRequest::FreeTimesWords { composer, marked, insert: true }).await;
+    assert_eq!(inserted, ComposerAnswer::Insert { runs: vec![TextRun { text: words, ..TextRun::default() }] });
+    let (nothing, _) = ask(ComposerRequest::FreeTimesWords { composer, marked: Vec::new(), insert: true }).await;
+    assert!(matches!(nothing, ComposerAnswer::Refused { .. }), "{nothing:?}");
+    assert_eq!(asked().await, before, "Free Times asks Proton nothing");
+
     // Four hundred and eighty keys, one every 125 ms, with a pause of three seconds after every hundred and twenty;
     // each save the core asks for answered with the text so far.
     let sentence = "Dear Anna, thank you for the notes from Thursday; I have read them twice and have three questions. ";

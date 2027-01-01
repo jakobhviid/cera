@@ -3766,7 +3766,7 @@ and drag and drop between the apps and out to others.
   bytes the frame's tail, read from the draft's own copy (`OpenDraft::picture`), which asks Proton nothing. `Links` gives
   the links of a word or a pasted text (`linkify`, in UTF-16 units as the text view counts), and `BookingLink` the
   line Insert puts in (the booking pages read once at the opening and when From changes account, a plan without them
-  asked nothing: the budget of `composer_booking_pages`). Quote More and Less and Indent and Outdent are
+  asked nothing: the budget of `composer_booking_pages`). `FreeTimes` answers Insert ▸ Free Times…'s week (`Week`: every word, hour and cell state, from the store with no request, kept in the session) and `FreeTimesWords` the words the marks make (`Said`, `allowed` false with none marked) or, with `insert`, the runs to put at the caret. Quote More and Less and Indent and Outdent are
   `cera_wire::composer::{quoted, indented}`, plain Rust both apps call (the Mac through UniFFI), so the deepest level
   and "one past the item above" are written once. Flatpak: no change.
   **The inline reply and a draft in the pane (10B2, protocol 17)** ask Proton what a composer in a window asks, no more:

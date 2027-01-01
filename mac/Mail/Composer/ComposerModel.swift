@@ -32,6 +32,12 @@ final class ComposerModel {
     var bccShown = false
     /// The time dialog open (Schedule Send's or Expiration's Custom…), and what the core says of the time chosen.
     var picking: TimePicking?
+    /// Insert ▸ Free Times… open: the core's week, and the words its marks make (nothing marked says nothing).
+    var freeWeek: FreeWeek?
+    var freeWords = ""
+    var freeAllowed = false
+    /// The next text the core inserts goes after a space where the caret follows a word (Free Times' words).
+    private var spacedInsert = false
     var pickedWords = ""
     var pickedAllowed = false
     /// The password's sheet open, and what Set would do.
@@ -291,7 +297,9 @@ final class ComposerModel {
             switch answer {
             case .gone: leave()
             case .body(let lines): text.show(lines, plain: state?.plain ?? false)
-            case .insert(let runs): text.insert(runs)
+            case .insert(let runs):
+                text.insert(runs, spaced: spacedInsert)
+                spacedInsert = false
             case .refused(let words): ClientModel.shared.say(words)
             case .picking(let picking):
                 pickedWords = ""
@@ -444,6 +452,7 @@ final class ComposerModel {
         case "read-receipt": readReceipt(!offer.checked)
         case "password": openPassword()
         case "booking-link": if let target = offer.target { insertBooking(target) }
+        case "free-times": openFreeTimes()
         case "delete-draft": discard()
         default: ClientModel.shared.note("an act this build does not know: \(offer.act)")
         }
@@ -453,6 +462,38 @@ final class ComposerModel {
     func insertBooking(_ page: String) {
         guard let composer else { return }
         ask(.bookingLink(composer: composer, page: page))
+        text.window?.makeFirstResponder(text)
+    }
+
+    // MARK: Free Times
+
+    /// Insert ▸ Free Times…: the core's week, read from the store with no request.
+    func openFreeTimes() {
+        guard let composer else { return }
+        freeWords = ""
+        freeAllowed = false
+        ask(.freeTimes(composer: composer)) { [weak self] answer in
+            if case .week(let week) = answer { self?.freeWeek = week }
+        }
+    }
+
+    /// The marks changed: the core says what they offer, and whether Insert may go.
+    func freeMarked(_ marked: [[Bool]]) {
+        guard let composer else { return }
+        ask(.freeTimesWords(composer: composer, marked: marked, insert: false)) { [weak self] answer in
+            if case .said(let words, let allowed) = answer {
+                self?.freeWords = words
+                self?.freeAllowed = allowed
+            }
+        }
+    }
+
+    /// Insert: the core's words, put in the text where the caret is.
+    func insertFree(_ marked: [[Bool]]) {
+        guard let composer else { return }
+        freeWeek = nil
+        spacedInsert = true
+        ask(.freeTimesWords(composer: composer, marked: marked, insert: true))
         text.window?.makeFirstResponder(text)
     }
 

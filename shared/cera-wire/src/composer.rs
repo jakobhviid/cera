@@ -270,6 +270,37 @@ pub struct TimePicking {
     pub suggested: u64,
 }
 
+/// Insert ▸ Free Times…'s week (`cera_core::free_times`), every word the core's: the note under the title, a heading per
+/// day and the hour labels down the side, and each day's half hours from the first one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreeWeek {
+    pub title: String,
+    /// "Shaded: busy in your calendars. Times in Copenhagen."
+    pub note: String,
+    /// Insert's button, and Cancel's.
+    pub accept: String,
+    pub cancel: String,
+    /// One label per half hour, empty between the hours.
+    pub hours: Vec<String>,
+    pub days: Vec<FreeDay>,
+}
+
+/// One day of [`FreeWeek`]: its heading ("Thu 2") and its half hours.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreeDay {
+    pub heading: String,
+    pub cells: Vec<FreeCell>,
+}
+
+/// One half hour: `free`, `busy` (shaded, still markable) or `past` (not markable), and what a screen reader says of it
+/// unmarked and marked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreeCell {
+    pub state: String,
+    pub said: String,
+    pub said_marked: String,
+}
+
 /// What an app asks of a composer session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "kebab-case")]
@@ -340,6 +371,16 @@ pub enum ComposerRequest {
     Retry { composer: ComposerId, file: u64 },
     /// A booking page's link, inserted where the text's caret is: answered with the runs to insert.
     BookingLink { composer: ComposerId, page: String },
+    /// Insert ▸ Free Times…: the week from the store (no request), answered [`ComposerAnswer::Week`].
+    FreeTimes { composer: ComposerId },
+    /// The words the cells marked (one column of flags per day) make, answered [`ComposerAnswer::Said`] (`allowed`
+    /// false while nothing is marked), or with `insert` the runs to put at the caret ([`ComposerAnswer::Insert`]).
+    FreeTimesWords {
+        composer: ComposerId,
+        marked: Vec<Vec<bool>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        insert: bool,
+    },
     /// The markers of lines given as their kind (`item` or not), list kind, depth and quote level.
     Markers { lines: Vec<TextLine> },
     /// The address a link typed in Link… takes, or none.
@@ -394,6 +435,8 @@ pub enum ComposerAnswer {
         address: Option<String>,
     },
     Links { found: Vec<LinkFound> },
+    /// Insert ▸ Free Times…'s week.
+    Week { week: FreeWeek },
     /// Runs to insert at the caret (a booking link).
     Insert { runs: Vec<TextRun> },
     /// A picture of the text: its type, the bytes the frame's tail; `most` is the longest side it is shown at

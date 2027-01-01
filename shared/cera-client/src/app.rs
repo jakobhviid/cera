@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use cera_wire::calendar::{TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
 use cera_wire::composer::{
-    ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
+    ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FreeCell, FreeDay, FreeWeek, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
@@ -2009,12 +2009,37 @@ pub enum ComposerRequest {
     Detach { composer: u64, file: u64 },
     Retry { composer: u64, file: u64 },
     BookingLink { composer: u64, page: String },
+    FreeTimes { composer: u64 },
+    FreeTimesWords { composer: u64, marked: Vec<Vec<bool>>, insert: bool },
     Markers { lines: Vec<TextLine> },
     Link { typed: String },
     Links { text: String },
     Picture { composer: u64, cid: String },
     ShowContact { composer: u64, field: RecipientField, at: u32 },
     Flight { key: u64, act: String },
+}
+
+#[uniffi::remote(Record)]
+pub struct FreeWeek {
+    pub title: String,
+    pub note: String,
+    pub accept: String,
+    pub cancel: String,
+    pub hours: Vec<String>,
+    pub days: Vec<FreeDay>,
+}
+
+#[uniffi::remote(Record)]
+pub struct FreeDay {
+    pub heading: String,
+    pub cells: Vec<FreeCell>,
+}
+
+#[uniffi::remote(Record)]
+pub struct FreeCell {
+    pub state: String,
+    pub said: String,
+    pub said_marked: String,
 }
 
 #[uniffi::remote(Enum)]
@@ -2031,6 +2056,7 @@ pub enum ComposerAnswer {
     Markers { markers: Vec<Option<String>> },
     Link { address: Option<String> },
     Links { found: Vec<LinkFound> },
+    Week { week: FreeWeek },
     Insert { runs: Vec<TextRun> },
     Picture { mime: String, most: u32 },
 }
