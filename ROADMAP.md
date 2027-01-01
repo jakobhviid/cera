@@ -21,12 +21,12 @@ the standard tables.
 `ci/release.sh build`, the VM checks, then `publish BUILD beta` once the maintainer says so (the `release` skill).
 
 **Next, in order:**
-1. The found work's next waves ("The found work's next waves"): FM1b, the Mac revamp's rest on
+1. Meet's native packages, MN4 to MN7 ("Proton Meet inside Cera"), in the next free slots, ahead of the packages still planned, and in the Mac's first stable release (the maintainer, 2027-01-01, D-0095).
+2. The found work's next waves ("The found work's next waves"): FM1b, the Mac revamp's rest on
    FM3's frame, Settings and shared states (merged 2027-01-01) (high priority: in before the Mac's first stable release, D-0049), with FF and FE in
    the slots beside it.
-2. What is left of the request tests ("Request tests: what is left"), with FE.
-3. The live checks with a beta ("For the maintainer to check live").
-4. Meet's native packages, MN4 to MN7 ("Proton Meet inside Cera"), in the slots the first release's packages leave.
+3. What is left of the request tests ("Request tests: what is left"), with FE.
+4. The live checks with a beta ("For the maintainer to check live").
 5. What built work left, in its feature's section below (the first steps, M1, GNOME's packages, M2, After the basics,
    M3), planned into packages of related work when it suits.
 
@@ -117,6 +117,10 @@ not found).
   after a move in Mail, Chosen Folders with real folders.
 - **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** on a Mac VM, Compact and Relaxed, Back to the List and the
   label chip after Label As (MB2's VM check).
+- **From W21P2 (the composer on the Mac, merged 2027-01-01, wire protocol 65):** text typed at the edge of the kept
+  footer block (a click below the text puts the caret at the footer line's end) joins the kept paragraph and is lost
+  from the document, so a mention typed there adds no one to To (`BodyText.lines()`); Backspace over a mention asks a
+  loose address check in Swift (`looks_like_an_address`), a rule to move to the core; the key chip's tooltip unseen (the VM's screenshots catch no tooltip; the core's `file_tip` test holds its text). With the next Mac composer work.
 - **From W21P6 (the Mac's Cera Mail, the rest, merged 2027-01-01, wire unchanged):** recipient tokens: the Option key's copy and a drop into another composer unseen, and a list
   row dropped on the Desktop (the VM shows no desktop icons); an inline picture dragged out; `one_list::needs` on the
   Mac (a wire field); VoiceOver and focus rings in Mail's windows; Safari's page title through Share; adding a toolbar
@@ -211,7 +215,6 @@ the package that touches that window. How many run at once follows the week's pa
 
 | ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|---|
-| W21P2 | 2 of 8 | **The composer on the Mac** | FG's items on the Mac (D-0056, D-0066, D-0065, D-0032), drawn from the core FG built (merged 2027-01-01): the @mention list and To following it (DESIGN.md, the composer), the public key's chip (a key icon, "Your public key", the file's name in its tooltip), and Escape on an empty new message and an empty inline reply; the footer and Free Times are the core's, nothing to draw | `mac/Mail/` (the composer) | FG, W21P6 (both merged) | M | Sonnet, high |
 | W21P3 | 3 of 8 | **Up Next, and the Mac's keys on a Danish layout** | Up Next in the Calendar's sidebar (D-0072, above; the core's list `cera_calendar::up_next`, built by FF for the menu bar), GNOME and the Mac; the Mac's keys on a Danish layout (D-0075, above), with FF's check of the hotkey's key names on a Danish keyboard; the Mac Calendar sidebar's Up Next goes with W21P7 | `cera_calendar`, GNOME's Calendar sidebar, `cera_core::keymap`, `mac/Core/` | FF, FE | M | Sonnet, high |
 | W21P4 | 4 of 8 | **Busy Times finished, and small rows** | Busy Times, finished (D-0077, above); a contact row's account label (D-0072, above); Automatic colour on GNOME (D-0060, above) | `cera_calendar`'s pane and card, GNOME's and the Mac's Contacts rows, GNOME's folder and label editor | FE, FF | M | Sonnet, high |
 | W21P5 | 5 of 8 | **A preview line in Relaxed rows** | D-0021 (above): the core's line from the store, GNOME's and the Mac's Relaxed rows | `cera_core`'s list rows, GNOME's and the Mac's Mail list | W21P1 | S | Sonnet, medium |
@@ -391,8 +394,7 @@ follow the Calendar's. On the Mac, Custom… once the Mac has the dialog.
 Proton's SDK: ARCHITECTURE.md, "Proton Meet natively"; DESIGN.md, "Proton Meet in Cera"; the spikes
 `docs/design/meet-spike.md` and `docs/design/meet-native-spike.md` (MT-native). MT1 (the opt-in and the one route for Meet links),
 MN1 (Meet's core in Cera, and the live try), MN2 (the meeting in the core) and MN3 (the call engine) are merged.
-**The order** (maintainer, 2026-12-31: the native spike before any web window, so no work is built twice; packages for
-the first release keep their place ahead of all of it, and Meet takes only slots they leave free).
+**The order** (maintainer, 2026-12-31: the native spike before any web window, so no work is built twice; Meet's MN4 to MN7 are first-release work and take the next free slots ahead of the packages still planned (the maintainer, 2027-01-01, D-0095: "It’s A. Approved.")).
 
 Left of MT1: the Mac's invitation card in Mail routes its Join through it when the card is built; GNOME registers
 `proton-meet:` with GNOME's Meet window; the Calendar's Join sends no account (the route needs none today).
@@ -416,8 +418,7 @@ switch and route):
      scheme is not found, and the fix then belongs in its package, the tap's cask included; it signs in on its own). One setting in the core, its words and what is offered decided there, the
      route following it; Settings on the Mac and Preferences on GNOME draw it. Meet's own icon, in Cera's family
      (DESIGN.md, the icon: one dot of wax, the seal on Mail, today on Calendar, the head on Contacts), never Proton's
-     camera: what the dot is in a meeting is to be found, a design question for the maintainer before MN4 is built
-     (the maintainer, 2026-12-31: "that is our future problem").
+     camera: found by a concept sheet drawn first (draw.py's sheet, light and dark, 128, 48 and 16 pixels), the maintainer choosing; the window is built meanwhile and the chosen icon goes in before MN4 merges (the maintainer, 2027-01-01, D-0097).
    - *MN5, the Mac's Meet window* (Sonnet, medium, after MN4): from Vox's SwiftUI call window, through the wire; "Cera"
      offered in the Mac's "Open Meet links in" once it is built.
    - *MN6, screen share and devices* (Sonnet, medium): screen share through the portal and the Mac's picker, device
@@ -770,7 +771,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65 (reserved); the next free is 66.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65; the next free is 66.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
