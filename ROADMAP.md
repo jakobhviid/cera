@@ -45,6 +45,7 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
+- The Mac's menu bar item redesigned (D-0064, approved 2027-01-01): explored and designed as modern calendar apps do it, the next meeting up, easy Join buttons and more functions, a popover allowed, on Apple's newest guidelines (D-0047); designed in docs/design/ first, then built. GNOME's and Plasma's tray stay a menu. Flatpak impact: none.
 - The public key's chip (D-0032, approved 2027-01-01): a key icon and "Your public key", the file's name in its tooltip; spinner, warning and × as every chip; no tick; GNOME and the Mac (DESIGN.md, the composer). Flatpak impact: none. With the next composer work.
 - Automatic colour on GNOME (D-0060, approved 2027-01-01): a new folder's or label's colour offers Automatic beside Proton's twenty in GNOME's editor and its New Folder… and New Label…, as the Mac does (the colour Cera picks from the name, saved to Proton). Flatpak impact: none.
 - A search field in Settings' sidebar (D-0059, approved 2027-01-01): on the Mac and GNOME, filtering the pages and rows by the core's words (cera_core::settings_rows); Go To's settings rows stay (DESIGN.md, "Settings and Preferences"). On the Mac with the Settings revamp if it fits. Flatpak impact: none.
