@@ -3092,7 +3092,7 @@ rules over SSH). Built 2026-12-28 on GNOME: the Read and Interface groups; actin
 ## Proton Meet natively
 
 Native Meet (ROADMAP.md, "Proton Meet inside Cera"; docs/design/meet-native-spike.md) is the meeting in Cera's
-core, GNOME's Meet window that shows it (the Mac's is MN5's), and two crates whose Proton and WebRTC parts are behind
+core, GNOME's Meet window and the Mac's (in Cera Mail) that show it, and two crates whose Proton and WebRTC parts are behind
 features. GNOME's app turns them on by default (its feature `meet`), so every workspace build and the gate build them
 (AGENTS.md, "The green gate"); a build of `cera` with `--no-default-features` has no Meet window, and offers no Cera
 under Open Meet Links In:
@@ -3199,6 +3199,12 @@ under Open Meet Links In:
     as IOSurfaces (a Mach port, which the socket cannot carry; XPC would be a second transport).
   - Closing the meeting's window leaves the meeting; an app that goes away (quit, crash) leaves the meetings it
     opened, since a meeting no one sees must not go on sending the camera and microphone.
+  - *Built:* the bridge's `CallDevices` (Swift's `MeetDevices` in `mac/Core/Meet/`, Vox Nubis's audio engine and
+    camera capture, the system's default devices) and `CallFeed`; the meetings made in `cera-bridge`'s `meet` with
+    Meet's stores in the core's cache folder (`meet/`); Cera Mail's window in `mac/Mail/Meet/` (the rows as any view,
+    the pictures into an `AVSampleBufferDisplayLayer` per tile). In a Dev build, `CERA_MEET_TEST_SOURCES` in the
+    core's environment (`launchctl setenv` on a test VM) takes a tone and colour bars for the microphone and camera,
+    as GNOME's does. Flatpak impact: none (the Mac's alone).
 - **What a meeting asks** (`shared/cera-meet/tests/budget.rs`, on a fake Meet core whose requests are the live
   runs' shapes; `tests/core/requests.rs`, `a_meeting_forks_the_session_once_and_its_view_asks_nothing`): the fork, 1,
   from Cera's core; joining alone and leaving, 13 of Meet's core (taking the fork, the user and its addresses, the
@@ -4179,10 +4185,19 @@ and drag and drop between the apps and out to others.
   request to come in with Admit and Deny, each person (name, "You", "Host", devices, speaking, what VoiceOver says)
   and each chat line (who, the time in the person's zone, the text, "Sending…" or "Not sent"). A meeting no longer
   open is its ending's note; an unknown key no rows. The view reads the meeting's state only, so it asks Proton
-  nothing (`a_meeting_forks_the_session_once_and_its_view_asks_nothing`). The Mac's core process has no Meet host
-  yet (MN5 links it; GNOME's app has its own since MN4), so Open is refused there with "Proton Meet is not in this
-  build of Cera". Tested over the
-  socket with a fake host (`a_meeting_is_opened_joined_and_left_over_the_wire_its_rows_the_cores`).
+  nothing (`a_meeting_forks_the_session_once_and_its_view_asks_nothing`). The Mac's core process opens meetings with
+  Meet's host (MN5, `cera-bridge`'s `meet`), as GNOME's app does since MN4. Tested over the socket with a fake host
+  (`a_meeting_is_opened_joined_and_left_over_the_wire_its_rows_the_cores`).
+- **A meeting's pictures and where a Meet link opens** (MN5; wire protocol 69): `ToCore::Pictures { meeting, on }`
+  asks for the call's pictures of a meeting, or no longer; each comes as `FromCore::Picture { meeting, tile, width,
+  height }`, `tile` the person's ID in the meeting ("me" for this person's own camera), NV12 of at most 640 by 360 in
+  the frame's tail, an empty tail where the tile has none now. The core keeps each tile's latest
+  (`cera_core::meeting::Pictures`, put by the media) and hands an app what changed since it last took, with at most
+  two pictures waiting in its queue: a slow app skips pictures, never queues them. Where Open Meet Links In is Cera
+  and this build opens meetings, an app's link is answered `LinkOpening::Meeting { account, href }`, and
+  `Route::Meeting { account, href }` carries it to Mail, whose Meet window opens it (from Calendar's Join, the core
+  process's menu bar item, a reminder, `proton-meet:` from outside). A meeting an app opened is left when the app's
+  connection ends. None of it asks Proton (`the_macs_meeting_window_over_the_wire_asks_nothing`).
 - **Drag and drop** (`ToCore::Drag`, `FromCore::Drag`; `cera_wire::drag`, `remote::drag`; protocol 25): what a drag
   carries between Cera's apps is the private pasteboard type `dev.hviid.cera.items` (exported in each app's
   `Info.plist`), one `Carried` per item (its kind, account and key), made by the core and handed back as it is, never

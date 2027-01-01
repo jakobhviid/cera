@@ -4602,6 +4602,23 @@ Closing the window leaves the meeting. Microphone and speakers are the system's 
 and `autoaudiosink`), the noise suppressed as Vox Nubis's calls do; the camera is the system's default, at 640 by 360
 and 15 frames a second, running only while it is on. No keyboard shortcuts of its own yet.
 
+**The Mac's Meet window** (`mac/Mail/Meet/`, MN5) is Cera Mail's, one per meeting, the same pages from the same rows
+in the Mac's way: the meeting's name as the window's title and where it stands as its subtitle ("2 people"), the
+**Beta** capsule at the toolbar's start, and once in the meeting **Chat** (a toggle for the inspector beside the grid)
+and **Leave** (red, prominent) at the toolbar's end. The lobby is centred: Meet's icon in the look chosen under App
+Icon, the meeting's name, who is in it, the waiting room's and the lock's notes, a grouped form with **Your Name** and
+the Microphone and Camera switches (starting as the core has them, both on), **Join Meeting** (or Ask to Join) as the
+default button, and the encryption's line with a lock. The grid's tiles are 16 by 9, at least 220 points wide, one's
+own picture mirrored as call apps show it, otherwise the initials in an accent circle; the name and "You" or "Host"
+under it, a muted microphone's mark, an accent outline of three points while they speak; VoiceOver reads each tile as
+the core's words say ("Anna Berg, Host, microphone off"). Under the grid the microphone and camera as two bordered
+buttons with their symbols, their help and VoiceOver saying what they do. Those asking to come in are a bar above the
+grid with Deny and Admit (prominent). Chat's messages show the sender in bold and the time, "Sending…" or "Not sent"
+under one of one's own, and the field below sends on Return. The ended page shows Meet's icon, why, and Close as the
+default button. The call, the microphone, speakers and camera run in Cera's core process (ARCHITECTURE.md, "Proton
+Meet natively", the Mac's media path); macOS asks for the microphone and camera in Cera Mail's name. Closing the
+window leaves the meeting, as quitting Cera Mail does. No keyboard shortcuts of its own yet, as on GNOME.
+
 ## Proton's features and where they live
 
 | Feature | Where (both) | On GNOME | On the Mac |
