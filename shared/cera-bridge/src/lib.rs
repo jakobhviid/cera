@@ -1634,8 +1634,8 @@ mod tests {
         let kinds = categories();
         let message = kinds.iter().find(|kind| kind.id == "message").expect("mail's");
         let titles: Vec<&str> = message.buttons.iter().map(|button| button.title.as_str()).collect();
-        assert_eq!(titles, ["Archive", "Mark as Read", "Reply"]);
-        assert!(message.buttons.iter().find(|button| button.key == "reply").is_some_and(|reply| reply.opens), "Reply opens");
+        assert_eq!(titles, ["Mark as Read", "Archive", "Trash"]);
+        assert!(message.buttons.iter().all(|button| !button.opens), "none of the three opens an app");
         assert_eq!(message.hidden_words, "New Mail");
         let folder = tempfile::tempdir().expect("a folder");
         let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).expect("a core");
