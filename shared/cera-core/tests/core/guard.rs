@@ -10594,11 +10594,6 @@ const RELISTED: usize = 2;
 const MADE_FROM_THE_APP: Budget = Budget { first: CALENDAR_MADE.first + RELISTED, again: 0 };
 const SUBSCRIBED_FROM_THE_APP: Budget = Budget { first: SUBSCRIBED.first + RELISTED, again: 0 };
 const HOLIDAYS_FROM_THE_APP: Budget = Budget { first: HOLIDAYS_ADDED.first + RELISTED, again: 0 };
-/// A calendar's Settings from the Calendar app: its own settings read once (as Calendar Settings… reads them), the
-/// plan's entitlements read once as it first opens, as GNOME's dialog reads them (the maintainer, 2027-01-01, D-0083:
-/// from 2 to 3), one request for a new name, and the list read from what is kept after; a Save that changes nothing
-/// asks nothing.
-const SETTINGS_FROM_THE_APP: Budget = Budget { first: FORM_OPENED_ON_THE_CALENDARS_OWN.first + 2, again: 0 };
 /// A booking page from the Calendar app: the web calendar's counts (a page made, saved, deleted, as GNOME's dialog asks)
 /// and no more; the sidebar reads the list kept, which each change updates.
 const BOOKING_PAGE_FROM_THE_APP: Budget = Budget { first: BOOKING_PAGE_MADE.first, again: 0 };
@@ -10677,15 +10672,10 @@ async fn the_calendar_apps_new_calendar_subscription_and_holidays_ask_what_gnome
 #[tokio::test(flavor = "multi_thread")]
 async fn the_calendar_apps_settings_export_and_import_ask_what_gnomes_dialogs_ask() {
     use cera_wire::hello::App;
-    use cera_wire::messages::{CalendarAnswer, CalendarRequest, ImportFile, SheetEdit};
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, ImportFile};
     use mail_common::test_utils::message_body::TEST_USER_ID;
     let (fake, _) = crate::sharing::sharing(json!([]), json!([]), json!([])).await;
     crate::importing::taking(&fake).await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/calendar/v1/{CALENDAR}/members/member1")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
-        .mount(fake.server())
-        .await;
     {
         let (_core, account) = fake.sign_in().await;
         let event = crate::exporting::made(&fake, &account).await;
@@ -10696,18 +10686,8 @@ async fn the_calendar_apps_settings_export_and_import_ask_what_gnomes_dialogs_as
     let _sidebar = the_calendars_listed(&app).await;
     let key = format!("{TEST_USER_ID}/{CALENDAR}");
 
-    let before = settled_count(&fake).await;
-    let request = CalendarRequest::Sheet { sheet: "calendar-settings".into(), calendar: Some(key.clone()), text: None, languages: Vec::new() };
-    let opened = sheet_of(app.calendar(request).await.expect("answer"));
-    assert!(opened.title.ends_with(" Settings") && opened.fields.iter().any(|field| field.key == "length"), "{opened:?}");
-    let unchanged = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
-    assert!(matches!(&unchanged, CalendarAnswer::Done { said, .. } if said.is_empty()), "nothing changed, nothing said: {unchanged:?}");
-    let opened = sheet_of(app.calendar(CalendarRequest::Sheet { sheet: "calendar-settings".into(), calendar: Some(key.clone()), text: None, languages: Vec::new() }).await.expect("answer"));
-    let set = SheetEdit::Set { field: "name".into(), value: "Cera test: renamed".into() };
-    app.calendar(CalendarRequest::SheetEdit { session: opened.session, edit: set }).await.expect("answer");
-    let done = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
-    assert!(matches!(&done, CalendarAnswer::Done { said, .. } if said == "Saved “Cera test: renamed”"), "{done:?}");
-    within("a calendar's Settings from the Calendar app", &SETTINGS_FROM_THE_APP, settled_count(&fake).await - before, 0);
+    // A calendar's Settings from the Calendar app is counted exactly in requests.rs
+    // (`the_macs_calendar_settings_read_the_plan_once_as_they_open`, D-0083).
 
     let before = settled_count(&fake).await;
     let started = app.calendar(CalendarRequest::Export { calendar: key.clone() }).await.expect("answer");

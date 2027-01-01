@@ -1727,10 +1727,10 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   user (the SDK's `has_paid_mail_plan()` false) asks nothing; otherwise one `GET core/v5/entitlements` when a window
   first needs the answer, kept in the store (`cera_entitlements`) with the user's `Subscribed` and `Role`, so it is
   asked again only when the plan changes. The Mac's Calendar Settings sheet is such a need: it reads the plan once as
-  it opens where none is kept (`busy_slots_offered`), so "Show others when I'm busy" shows on the first open (D-0083;
-  `SETTINGS_FROM_THE_APP` in `guard.rs` is 3, and
-  `the_macs_calendar_settings_read_the_plan_once_as_they_open` in `requests.rs` counts the bootstrap and the
-  entitlements, and nothing again). The organisation's list is read where there is one, else the user's own:
+  it opens where none is kept (`busy_slots_offered`), so "Show others when I'm busy" shows on the first open (D-0083,
+  which took the sheet's guard from 2 to 3; the flow moved from `guard.rs` to an exact count in `requests.rs`,
+  `the_macs_calendar_settings_read_the_plan_once_as_they_open`: the bootstrap and the entitlements the first time,
+  nothing again or for a Save that changes nothing, and one `PUT calendar/v1/{id}/members/{id}` for a new name). The organisation's list is read where there is one, else the user's own:
   the web decides from the subscription and the plan catalogue, which would be two requests more for the same
   answer. A failed read waits ten minutes before the next need asks again. **Flatpak impact:** none.
 - **Busy Times** (`calendar/busy.rs`, the drawing's rules in `cera_calendar::busy`): the busy slots of the people

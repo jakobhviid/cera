@@ -2652,17 +2652,24 @@ async fn show_others_when_im_busy_is_one_settings_write_where_the_plan_has_busy_
     }
 }
 
-/// The Mac's Calendar Settings (the maintainer, 2027-01-01, D-0083): as the sheet first opens it reads the calendar's
-/// own settings and the plan's entitlements, each once, as GNOME's dialog does, so "Show others when I'm busy" shows at
-/// once on a plan with busy slots; opened again it asks nothing, both kept.
+/// The Mac's Calendar Settings (the maintainer, 2027-01-01, D-0083, which took its guard from 2 to 3 and moved here):
+/// as the sheet first opens it reads the calendar's own settings and the plan's entitlements, each once, as GNOME's
+/// dialog does, so "Show others when I'm busy" shows at once on a plan with busy slots; opened again it asks nothing,
+/// both kept. Saved with nothing changed it asks nothing; a new name is one write, the calendar's member record (its
+/// name, as Proton's web calendar writes it), and the list after it is read from what is kept.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_macs_calendar_settings_read_the_plan_once_as_they_open() {
     use cera_wire::hello::App;
-    use cera_wire::messages::{CalendarAnswer, CalendarRequest};
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, SheetEdit};
     use cera_wire::views::{Rows, View};
     use mail_common::test_utils::message_body::TEST_USER_ID;
     let fake = crate::remote::kept_calendars().await;
     entitlements(&fake, true).await;
+    Mock::given(method("PUT"))
+        .and(wiremock::matchers::path_regex(format!(r"^/api/calendar/v1/{}/members/[^/]+$", crate::calendar::CALENDAR)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
     let process = crate::remote::process(&fake).await;
     let (app, _events) = crate::remote::app(&process, App::Calendar).await;
     let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
@@ -2684,8 +2691,21 @@ async fn the_macs_calendar_settings_read_the_plan_once_as_they_open() {
     assert_eq!(asked.iter().filter(|request| request.contains(&format!("/calendar/v1/{}/bootstrap", crate::calendar::CALENDAR))).count(), 1, "{asked:#?}");
     assert_eq!(asked.iter().filter(|request| request.contains("/core/v5/entitlements")).count(), 1, "{asked:#?}");
     let before = fake.settled_exactly().await;
-    open().await;
+    let sheet = open().await;
     assert_eq!(fake.settled_exactly().await - before, 0, "again: {:#?}", fake.requests_after(before).await);
+    // Saved as it is: nothing asked, nothing said.
+    let unchanged = app.calendar(CalendarRequest::SheetDo { session: sheet.session, asked: 0 }).await.expect("answer");
+    assert!(matches!(&unchanged, CalendarAnswer::Done { said, .. } if said.is_empty()), "{unchanged:?}");
+    assert_eq!(fake.settled_exactly().await - before, 0, "saved unchanged: {:#?}", fake.requests_after(before).await);
+    // A new name: the one write, and the list after it from what is kept.
+    let sheet = open().await;
+    let set = SheetEdit::Set { field: "name".into(), value: "Cera test: renamed".into() };
+    app.calendar(CalendarRequest::SheetEdit { session: sheet.session, edit: set }).await.expect("answer");
+    let done = app.calendar(CalendarRequest::SheetDo { session: sheet.session, asked: 0 }).await.expect("answer");
+    assert!(matches!(&done, CalendarAnswer::Done { said, .. } if said == "Saved \u{201c}Cera test: renamed\u{201d}"), "{done:?}");
+    let asked = fake.requests_after(before).await;
+    assert_eq!(fake.settled_exactly().await - before, 1, "renamed: {asked:#?}");
+    assert!(asked.iter().all(|request| request.starts_with("PUT ") && request.contains(&format!("/calendar/v1/{}/members/", crate::calendar::CALENDAR))), "{asked:#?}");
     drop(sidebar);
     process.quit();
 }
