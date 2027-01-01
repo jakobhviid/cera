@@ -164,6 +164,14 @@ pub fn show_in_window(window: &gtk::Window, launcher: Launcher) {
     follow(move |_| window.upgrade().inspect(|window| window.set_icon_name(Some(&name_for(launcher)))).is_some());
 }
 
+/// Shows Meet's look as the Meet window's icon (DESIGN.md, "The icon": tiles, in the look chosen for the launchers),
+/// and keeps it turned with the style and the choice while the window lives.
+pub fn show_meet_in_window(window: &gtk::Window) {
+    let name = || cera_linux::app_icon::meet_icon_name(&crate::settings::get(), dark());
+    window.set_icon_name(Some(&name()));
+    let window = window.downgrade();
+    follow(move |_| window.upgrade().inspect(|window| window.set_icon_name(Some(&name()))).is_some());
+}
 
 /// Shows the app icon in `about` and keeps it turned with the style and the choice while it is open.
 pub fn show_in_about(about: &adw::AboutDialog) {

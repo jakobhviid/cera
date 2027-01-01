@@ -92,6 +92,8 @@ modules:
       # The app icon (Ivory, in GNOME's frame), exported: a sandboxed app cannot change the entry its Flatpak exports, so
       # App Icon is hidden here (DESIGN.md, "The icon").
       - install -Dm644 linux/packaging/icons/dev.hviid.Cera.svg /app/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg
+      # The Meet window's icon, in the release's look: it has no launcher, so only the window names it.
+      - install -Dm644 linux/packaging/icons/dev.hviid.Cera.Meet.svg /app/share/icons/hicolor/scalable/apps/dev.hviid.Cera.Meet.svg
       # The symbolic icon and the top bar icon's states, symbolic and in colour (Colour Icon), exported for the
       # desktop that draws the icon: the tray's IconThemePath is empty in a Flatpak.
       - for state in "" -unread -sign-in -offline; do install -Dm644 "linux/packaging/icons/dev.hviid.Cera${state}-symbolic.svg" "/app/share/icons/hicolor/symbolic/apps/dev.hviid.Cera${state}-symbolic.svg"; install -Dm644 "linux/packaging/icons/dev.hviid.Cera-tray${state}.svg" "/app/share/icons/hicolor/scalable/apps/dev.hviid.Cera-tray${state}.svg"; done

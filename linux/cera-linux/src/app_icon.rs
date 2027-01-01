@@ -34,10 +34,11 @@ macro_rules! drawings {
 }
 
 /// Every look's drawing for each launcher, Mail's, Calendar's and Contacts', by its icon name
-/// (`AppIcon::icon_name_for`), carried in the program: the release's ten each. The window finds them in the icon theme
+/// (`AppIcon::icon_name_for`), and for the Meet window ([`meet_icon_name`]), carried in the program: the release's ten
+/// each. The window finds them in the icon theme
 /// (`write_drawings`), the launcher entries by the path of a copy.
 pub const RELEASE_DRAWINGS: &[(&str, &str)] = drawings!(
-    launchers ["dev.hviid.Cera" "dev.hviid.Cera.Calendar" "dev.hviid.Cera.Contacts"]
+    launchers ["dev.hviid.Cera" "dev.hviid.Cera.Calendar" "dev.hviid.Cera.Contacts" "dev.hviid.Cera.Meet"]
     looks [
         "" "-ivory-violet" "-ink" "-ink-violet" "-red" "-ivory-rounded" "-ivory-violet-rounded" "-ink-rounded"
         "-ink-violet-rounded" "-red-rounded"
@@ -46,7 +47,7 @@ pub const RELEASE_DRAWINGS: &[(&str, &str)] = drawings!(
 
 /// The Dev build's six each, its dot blue.
 pub const DEV_DRAWINGS: &[(&str, &str)] = drawings!(
-    launchers ["dev.hviid.Cera.Dev" "dev.hviid.Cera.Dev.Calendar" "dev.hviid.Cera.Dev.Contacts"]
+    launchers ["dev.hviid.Cera.Dev" "dev.hviid.Cera.Dev.Calendar" "dev.hviid.Cera.Dev.Contacts" "dev.hviid.Cera.Dev.Meet"]
     looks ["" "-ink" "-red" "-ivory-rounded" "-ink-rounded" "-red-rounded"]
 );
 
@@ -90,6 +91,19 @@ pub fn icon_name(preferences: &Preferences, dark: bool) -> String {
 /// their launcher's.
 pub fn icon_name_for(preferences: &Preferences, launcher: Launcher, dark: bool) -> String {
     chosen(preferences, dark).icon_name_for(launcher, DEV)
+}
+
+/// The icon theme's name of the Meet window's look chosen for a style, in this build: Mail's look, drawn as Meet's
+/// tiles (DESIGN.md, "The icon"). The Meet window has no launcher of its own, so only the window shows it.
+pub fn meet_icon_name(preferences: &Preferences, dark: bool) -> String {
+    meet_name(&icon_name(preferences, dark), DEV)
+}
+
+/// Mail's icon name made Meet's: the build's base with `.Meet` after it, then the look.
+fn meet_name(mail: &str, dev: bool) -> String {
+    let base = if dev { crate::ICON_DEV } else { crate::ICON };
+    let look = mail.strip_prefix(base).unwrap_or_default();
+    format!("{base}.Meet{look}")
 }
 
 /// The first line of an entry Cera writes in the user's folder over a system package's own, in `$XDG_DATA_DIRS`:
@@ -420,11 +434,14 @@ mod tests {
                             assert!(drawing(&name).is_some_and(|svg| svg.contains("<svg")), "{name} is not carried");
                             names.insert(name);
                         }
+                        let meet = meet_name(&look(ground, wax, frame).icon_name_for(Launcher::Mail, dev), dev);
+                        assert!(drawing(&meet).is_some_and(|svg| svg.contains("<svg")), "{meet} is not carried");
+                        names.insert(meet);
                     }
                 }
             }
         }
-        assert_eq!(names.len(), 3 * (10 + 6), "ten looks of the release and six of the Dev build, for each launcher");
+        assert_eq!(names.len(), 4 * (10 + 6), "ten looks of the release and six of the Dev build, for each launcher and Meet");
         assert_eq!(RELEASE_DRAWINGS.len() + DEV_DRAWINGS.len(), names.len(), "and nothing else");
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/icons");
         let drawn = std::fs::read_dir(folder).unwrap().flatten().filter(|file| {
@@ -445,7 +462,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let folder = write_drawings(&root.path().join("icons")).unwrap();
         let count = std::fs::read_dir(&folder).unwrap().count();
-        assert_eq!(count, if DEV { 3 * 6 } else { 3 * 10 }, "this build's looks alone, for each launcher");
+        assert_eq!(count, if DEV { 4 * 6 } else { 4 * 10 }, "this build's looks alone, for each launcher and Meet");
         let first = folder.join(format!("{}.svg", AppIcon::default_for(Platform::Linux).icon_name(DEV)));
         std::fs::write(&first, "changed").unwrap();
         write_drawings(&folder).unwrap();

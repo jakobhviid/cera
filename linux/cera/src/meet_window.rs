@@ -118,7 +118,7 @@ impl MeetWindow {
         let window = adw::ApplicationWindow::builder().default_width(960).default_height(640).build();
         window.set_application(app);
         window.set_size_request(360, 360);
-        crate::icons::show_in_window(window.upcast_ref(), cera_core::app_icon::Launcher::Mail);
+        crate::icons::show_meet_in_window(window.upcast_ref());
         let title = adw::WindowTitle::new(cera_core::meeting::words::TITLE, "");
         let beta = gtk::Label::new(Some(cera_core::meet::words::BETA));
         beta.add_css_class("meet-beta");

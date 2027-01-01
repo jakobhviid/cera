@@ -61,6 +61,8 @@ install -D -m 0644 linux/packaging/dev.hviid.Cera.search-provider.ini \
 # KDE Plasma's KRunner runner (`krunner.rs`), the same answers; KRunner reads a data folder's krunner/dbusplugins.
 install -D -m 0644 linux/packaging/dev.hviid.Cera.krunner.desktop "$stage/share/krunner/dbusplugins/dev.hviid.Cera.desktop"
 install -D -m 0644 linux/packaging/icons/dev.hviid.Cera.svg "$stage/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg"
+# The Meet window's icon (DESIGN.md, "The icon"): it has no launcher, so only the window names it.
+install -D -m 0644 linux/packaging/icons/dev.hviid.Cera.Meet.svg "$stage/share/icons/hicolor/scalable/apps/dev.hviid.Cera.Meet.svg"
 # The symbolic icon and the tray's three states (a dot, an exclamation mark, faded).
 for state in "" -unread -sign-in -offline; do
     install -D -m 0644 "linux/packaging/icons/dev.hviid.Cera${state}-symbolic.svg" \
