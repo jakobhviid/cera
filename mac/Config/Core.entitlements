@@ -5,8 +5,18 @@
 	<!-- Sandboxed from the start, with the hardened runtime (mac-process-model.md, section 6). -->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
-	<!-- Proton, and Sparkle's feed. The local CalDAV and CardDAV server's network.server comes with it. -->
+	<!-- Proton, and Sparkle's feed. -->
 	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- The local CalDAV and CardDAV server, on loopback alone (ARCHITECTURE.md, "The local CalDAV and CardDAV
+	     server"). -->
+	<key>com.apple.security.network.server</key>
+	<true/>
+	<!-- The system's calendars and contacts (mac-process-model.md, section 6): EventKit and the Contacts framework,
+	     each asked of the person by macOS under the core's name, "Cera". -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
+	<key>com.apple.security.personal-information.addressbook</key>
 	<true/>
 	<!-- The App Group's container: core.sock, attachments/, mcp.sock. -->
 	<key>com.apple.security.application-groups</key>

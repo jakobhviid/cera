@@ -12,6 +12,11 @@
 	<string>public.app-category.productivity</string>
 	<key>LSUIElement</key>
 	<true/>
+	<!-- What macOS says when it asks for the system's calendars and contacts (mac-process-model.md, section 6). -->
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Cera shows your Proton events in the calendars of this Mac and copies the calendars you choose into Proton, only when you turn these on in Settings, Sync.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Cera copies the address books you choose into Proton, only when you turn this on in Settings, Sync.</string>
 	<!-- A new message's notification is a communication notification (Notifications/CoreNotifications.swift): the
 	     intent it is made from is one the core says it handles. -->
 	<key>NSUserActivityTypes</key>

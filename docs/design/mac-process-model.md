@@ -466,9 +466,9 @@ Entitlements, by process:
 
 | Process | Entitlements |
 |---|---|
-| Core | `app-sandbox`; `network.client` (Proton, Sparkle's feed); `network.server` (the local CalDAV and CardDAV server on loopback, when it comes); `application-groups`; `keychain-access-groups` (the core's own group; a Developer ID provisioning profile, as Vox Nubis's); the notifications' communication and time-sensitive entitlements; Sparkle's `-spks` and `-spki` mach-lookup exceptions; later the calendars and contacts of the system (EventKit, Contacts) |
+| Core | `app-sandbox`; `network.client` (Proton, Sparkle's feed); `network.server` (the local CalDAV and CardDAV server on loopback, when it comes); `application-groups`; `keychain-access-groups` (the core's own group; a Developer ID provisioning profile, as Vox Nubis's); the notifications' communication and time-sensitive entitlements; Sparkle's `-spks` and `-spki` mach-lookup exceptions; `personal-information.calendars` and `.addressbook` (EventKit, Contacts) |
 | Each app | `app-sandbox`; `application-groups`; `files.user-selected.read-write` (attach, save, import); `files.downloads.read-write`; `print` (Print…). **No code of Cera's in an app opens a connection:** remote content comes through the core and Proton's proxy |
-| Cera Mail, besides | Very likely `network.client`, for `WKWebView` alone: Apple's engineers answer that it needs the entitlement even for content the app hands it, since the page is drawn in a process of WebKit's own (forum thread 116359). The body's guard is then what it is on Linux, not the sandbox: JavaScript off and a content rule list that blocks every load but Cera's scheme (ARCHITECTURE.md, "The Mac"), tested by a body that asks for a remote picture and gets none. Measured both ways (section 11, row 8): without `network.client` WebKit's content process ends at once and nothing is drawn, not even the scheme's body; with it, the body and its own picture are drawn from Cera's scheme, and a remote picture on a server of the VM's own was asked for once with the rule list off and never with it on. So Cera Mail takes `network.client`; Cera Calendar and Cera Contacts draw no web view and carry no network entitlement |
+| Cera Mail, besides | Very likely `network.client`, for `WKWebView` alone: Apple's engineers answer that it needs the entitlement even for content the app hands it, since the page is drawn in a process of WebKit's own (forum thread 116359). The body's guard is then what it is on Linux, not the sandbox: JavaScript off and a content rule list that blocks every load but Cera's scheme (ARCHITECTURE.md, "The Mac"), tested by a body that asks for a remote picture and gets none. Measured both ways (section 11, row 8): without `network.client` WebKit's content process ends at once and nothing is drawn, not even the scheme's body; with it, the body and its own picture are drawn from Cera's scheme, and a remote picture on a server of the VM's own was asked for once with the rule list off and never with it on. So Cera Mail takes `network.client`; Cera Calendar and Cera Contacts draw no web view and carry no network entitlement. Cera Mail also holds `personal-information.calendars` and `.addressbook`, for macOS to ask for the core in its name (section 6, "The system's calendars and contacts"), its own code never reading them |
 
 **A socket in the group's container needs no network entitlement** (measured, section 11, row 1): Cera Calendar and
 Cera Contacts, which hold none, and Cera Mail signed without `network.client`, connect to `core.sock`; the core,
@@ -476,15 +476,18 @@ which holds `network.client` and not `network.server`, binds and listens on it.
 
 ### The system's calendars and contacts
 
-In the core process, later (ROADMAP.md, M3, "Later"), behind the same core code Linux uses. The person is asked by
-macOS under the name "Cera".
+In the core process, behind the same core code Linux uses (ROADMAP.md, M3, MP). The person is asked by macOS in the
+outer bundle's name, "Cera Mail", though the core asks: TCC takes the app that holds the helper as the one asked for,
+and asks only when Cera Mail holds the calendars' and contacts' entitlements too (measured, docs/design/system-calendars.md,
+"On the Mac"); Cera Mail's own code never reads them.
 - **In from the system** (contacts and calendars synced one way into Proton): EventKit and the Contacts framework,
   read only, over every account the Mac has, iCloud's among them (`contacts::sync`, `calendar::from_system`).
 - **Out to the system** (Proton's events shown in Calendar.app and the menu bar's clock): calendars Cera makes in the
   Mac's local source ("On My Mac") through EventKit, and nowhere else. A calendar made in the default source may be
-  iCloud's, which would copy decrypted events to Apple's servers (PRINCIPLES.md, 5), so the mirror names the local
-  source itself and is not offered where the Mac has none. **To prove** that the local source is there with iCloud's
-  calendars on.
+  iCloud's, which would copy decrypted events to Apple's servers (PRINCIPLES.md, 5), so the mirror takes the source of
+  kind `local` itself and is not offered where the Mac has none. Measured: the local source is there with no iCloud
+  account, and a calendar made in it is written and shown under On My Mac; **to prove** that it stays with iCloud's
+  calendars on, which the VMs cannot show.
 - **For other apps** (ARCHITECTURE.md, "The local CalDAV and CardDAV server"): the core's server on loopback, added by
   the person as an account in System Settings, Internet Accounts, where the data stays on this Mac. It is also the way
   out for contacts, which the Contacts framework cannot keep in a store of Cera's own.

@@ -22,5 +22,12 @@
 	     them from Cera's scheme (section 11, row 8). The body's guard is the content rule list and JavaScript off. -->
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Not for this app's own code, which never reads them: macOS asks for the system's calendars and contacts in the
+	     outer bundle's name when the core (Contents/Helpers/Cera.app) asks, and refuses to ask unless the outer
+	     bundle holds these too (mac-process-model.md, section 6, "The system's calendars and contacts"). -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
+	<key>com.apple.security.personal-information.addressbook</key>
+	<true/>
 </dict>
 </plist>

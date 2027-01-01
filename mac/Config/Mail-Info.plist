@@ -8,6 +8,12 @@
 	<string>Cera Mail$(CERA_NAME_SUFFIX)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<!-- What macOS says when the core asks for the system's calendars and contacts: it asks in this, the outer bundle's,
+	     name (mac-process-model.md, section 6, "The system's calendars and contacts"). -->
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Cera shows your Proton events in the calendars of this Mac and copies the calendars you choose into Proton, only when you turn these on in Settings, Sync.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Cera copies the address books you choose into Proton, only when you turn this on in Settings, Sync.</string>
 	<!-- A `mailto:` link, so Cera Mail is one of the apps Mail's Settings offers as the default email reader. Cera never
 	     sets itself as the default and never asks (DESIGN.md, "The desktop's integration"); the person chooses it in
 	     Mail's settings. What a link opens is read by the core (`cera_core::outside::mailto`): a composer for the person

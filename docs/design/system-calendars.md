@@ -138,3 +138,45 @@ in from the system"; DESIGN.md, "Calendars from the system").
   the window's thread, and Preferences shows its progress ("Syncing: 12 of 211 steps"); each request's answer is
   recorded as it comes, so a quit part way loses nothing and the next start goes on.
 
+
+## On the Mac: what macOS gives, measured
+
+Measured on test VM 2 (macOS 27.2.1, no iCloud account signed in) on 2027-01-01 for ROADMAP.md's MP, with the core of
+a Dev build (`Cera Mail Dev.app/Contents/Helpers/Cera.app`, sandboxed, hardened runtime) asking before it opened
+anything of Proton's.
+
+- **Who is asked for, and by whom.** The core asks (EventKit's `requestFullAccessToEvents`, the Contacts framework's
+  `requestAccess`), and macOS asks the person in the outer bundle's name: "Allow “Cera Mail” to access your calendar?"
+  and "…your contacts?", with the usage strings of Cera Mail's Info.plist. TCC takes the app that holds the helper as
+  the one asked for, and refuses to ask at all ("Policy disallows prompt", the request answered no at once) unless the
+  outer bundle, Cera Mail, holds `com.apple.security.personal-information.calendars` and `.addressbook` as well as the
+  core. So both carry them and both carry the usage strings; Cera Mail's own code never calls EventKit or the Contacts
+  framework, and the grant, one per person, is listed under Cera Mail in System Settings, Privacy & Security. Full
+  access is what the calendar's sync needs (reading another app's calendars); write-only access would do for the
+  mirror alone.
+- **The local source is there, and is told apart by its kind.** With no account signed in, EventKit's sources are
+  "Default" of kind `local` (which Calendar.app shows as "On My Mac"), a subscribed one and the birthdays; the default
+  calendar for new events is in the local source. A calendar made there by the core (`EKCalendar` with the local
+  source, `saveCalendar`) can be written, and shows in Calendar.app under On My Mac with its name and colour. iCloud's
+  calendars are a source of kind `calDAV`; the mirror takes only the source of kind `local`, by its kind and never by
+  its title (which is "Default" here) nor the default calendar's source, and with none it offers no mirror. **Not
+  proved:** that the local source stays once iCloud's calendars are on, since the VMs have no iCloud account; a Mac
+  where it is gone shows the rows off and says why, and never writes elsewhere (PRINCIPLES.md, 5). A calendar made by
+  an app cannot be made read-only in EventKit: Calendar.app lets the person change a copy, and the next change in Cera
+  writes over it, as the copy's words say.
+- **What EventKit says of a repeating event.** No iCalendar text: each event's fields, its `EKRecurrenceRule`s, and a
+  changed occurrence as an event of its own, `isDetached`, with its `occurrenceDate` and an identifier of the series'
+  with `/RID=` and the occurrence's time added. **A deleted occurrence leaves no trace** (no `EXDATE`): it is simply
+  missing from the occurrences a range lists, so the Mac finds it by expanding the rule over the range and taking the
+  occurrences that are neither listed nor changed. **"This and following"** changed in Calendar.app or through
+  EventKit (`.futureEvents`) ends the old series (its `COUNT` cut, here from 8 to 4) and starts a new one under a new
+  external identifier, which is rule 7's first case, as Proton makes it. A reminder is an `EKAlarm`; the series' time
+  zone is kept (`Europe/Berlin` as written).
+- **The Contacts framework.** The local container is "On My Mac" (kind `local`); iCloud's would be a CardDAV one. A
+  card comes as vCard 3.0 from `CNContactVCardSerialization`, with **no UID** in it (only `PRODID`), so the Mac names
+  each card by the contact's `identifier` (`…:ABPerson`), which is stable for the contact's life. The notes were
+  readable with no entitlement of their own.
+- **A server on loopback from the sandbox.** With `com.apple.security.network.server`, the core bound and listened on
+  `127.0.0.1` and `[::1]`, port 8232, and `curl` from another process was answered on both. Whether System Settings,
+  Internet Accounts takes the local server as a CalDAV and CardDAV account is checked with the server itself
+  (ARCHITECTURE.md, "The local CalDAV and CardDAV server", "On the Mac").
