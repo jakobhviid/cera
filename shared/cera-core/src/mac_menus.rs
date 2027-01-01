@@ -222,6 +222,7 @@ pub const CONTACTS_IN_THE_MENUS: &[&str] = &[
     "sort-surname",
     "names-first-last",
     "names-last-first",
+    "find-contacts",
 ];
 
 /// The commands the Calendar app does from its menus and Go To with what its window shows: the views, the steps
@@ -626,6 +627,7 @@ fn contacts_menus() -> Vec<MenuRow> {
             vec![
                 go_to(),
                 command(Table::Mail, "search-messages"),
+                c("find-contacts"),
                 separator(),
                 c("sidebar"),
                 separator(),

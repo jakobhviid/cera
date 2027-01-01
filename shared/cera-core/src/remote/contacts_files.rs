@@ -55,9 +55,11 @@ fn saving_in(inner: &Inner) -> Option<String> {
 }
 
 /// The open accounts with the one a new contact starts in first: the account Save Contacts In chose when it is open, else
-/// the one `hint` names (the group's or the card's shown), else the first (`save_in::default_index`).
+/// the one `hint` names (the group's or the card's shown), else the first (`save_in::default_index`). While copies are on
+/// an account that holds another's copies is not among them, so the main account's is the one address book and nobody
+/// is asked, as GNOME's window makes them (`makes_in`).
 pub(super) fn ordered(inner: &Inner, hint: Option<&str>) -> Vec<ContactsAccount> {
-    let open = accounts_open(inner);
+    let open: Vec<(String, String)> = accounts_open(inner).into_iter().filter(|(user, _)| open_of(inner, user).is_none_or(|(open, _)| open.in_area_of().is_none())).collect();
     let save_in = saving_in(inner);
     let at = crate::save_in::default_index(open.iter().map(|(user, _)| user.as_str()), save_in.as_deref(), hint);
     let mut accounts: Vec<ContactsAccount> = open.into_iter().map(|(user_id, label)| ContactsAccount { user_id, label }).collect();

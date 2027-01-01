@@ -88,6 +88,10 @@ pub(super) async fn run(inner: &Inner, request: ContactsRequest, tail: Vec<u8>) 
         ContactsRequest::ImportRun { session, account } => files::import_run(inner, session, &account).await.into(),
         ContactsRequest::ImportStop { session, account } => files::import_stop(inner, session, &account).await.into(),
         ContactsRequest::ImportCancel { session } => files::import_cancel(inner, session).into(),
+        ContactsRequest::Words => super::contacts_window::words().into(),
+        ContactsRequest::Menu { keys } => super::contacts_window::menu(inner, &keys).into(),
+        ContactsRequest::OnlyIn { keys, delete, asked } => super::contacts_window::only_in(inner, &keys, delete, asked).await.into(),
+        ContactsRequest::Onto { carried, onto, modifier } => super::contacts_window::onto(inner, &super::contacts_window::carried_keys(&carried), &onto, modifier).await.into(),
         other => run_changes(inner, other).await.into(),
     }
 }

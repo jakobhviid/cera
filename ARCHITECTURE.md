@@ -3703,6 +3703,20 @@ and drag and drop between the apps and out to others.
   each a `command` act the window performs as its menu does. Save Contacts In is `Preferences::save_contacts_in`, a Settings
   row on the Mac too. Budgets: an import of N contacts costs the contacts' creations and one read of the store, a merge
   one update and the deletes (`tests/core/guard.rs`); the views and pictures ask nothing.
+  **FM2 (wire protocol 54; `remote::contacts_window`):** the window's own words are one answer (`ContactsRequest::Words`,
+  a `ContactsWords` of named fields from `contacts::window`), asked once as it opens; each list row carries its context
+  menu as command names (`ContactRow::menu`, `contacts::window::row_menu` with the row alone chosen) and a group row its
+  own (`SidebarRow::menu`), their titles in the words, so a right click needs no question; several selected ask
+  `Menu { keys }`, which also says "3 Contacts Selected". GNOME's window draws the same two menus from the same
+  functions. A card line's buttons are named in `CardRow::helps`. While copies are on the core process reads each
+  account's `in_area_of` and the bond's standing as GNOME's window does, so the sidebar has "Only in Work" and the foot
+  line (`SidebarRow::settings`, the Settings target), All Contacts leaves a follower's own out, `only:<account>` lists
+  them with the notice first, and `OnlyIn` is Bring In or Delete… (`remote::sync::only_in`, the Sync page's bond acts,
+  awaited so the window says how it went); a new contact's accounts leave the followers out. Cards dropped on the
+  sidebar are `DropOnto::Contacts` while they hover (`drag::cards_onto`'s words) and `ContactsRequest::Onto` dropped:
+  Add to Group's request for a group of their account, else `copy_contacts_to` and the group joined, Undo deleting the
+  copies. Counted in `tests/core/requests.rs` (Bring In, Delete…, a copy across, the one-account reads). Flatpak: no
+  change.
 - **The composer** (10C; wire protocol 13; `remote::composer`, `cera_wire::composer`). A composer window has a session
   in the core process, kept by its connection: `ComposerRequest::Open` (a new message, a reply, Reply All or Forward
   through `reply_draft_with` and Signature in Replies and Forwards, or a draft) answers `Opened` with the session's

@@ -31,7 +31,7 @@ use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, Meeting
 use cera_wire::drag::{DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, FilesOnto};
 use cera_wire::kept::KeptRequest;
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, ContactsFormWords, ContactsWords, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
 use cera_wire::reading::{BadgeShown, LockShown, ShieldGroup, ShieldRow, ShieldShown};
 use cera_wire::tree::Placement;
 use cera_wire::views::{MenuAct, BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
@@ -464,6 +464,7 @@ pub enum DropOnto {
     Calendar { calendar: String },
     AddPeople { key: String },
     TokenField { composer: u64, field: RecipientField },
+    Contacts { key: String },
 }
 
 #[uniffi::remote(Enum)]
@@ -824,6 +825,8 @@ pub struct SidebarRow {
     pub count: Option<u64>,
     pub account: Option<String>,
     pub colour: Option<String>,
+    pub menu: Vec<String>,
+    pub settings: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -838,6 +841,7 @@ pub struct ContactRow {
     pub whose: Option<String>,
     pub spoken: String,
     pub initials: Option<String>,
+    pub menu: Vec<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -849,6 +853,7 @@ pub struct CardRow {
     pub value: String,
     pub detail: Option<String>,
     pub acts: Vec<String>,
+    pub helps: Vec<String>,
     pub link: Option<String>,
     pub group: Option<String>,
     pub initials: Option<String>,
@@ -921,6 +926,79 @@ pub struct ContactsAccount {
 }
 
 #[uniffi::remote(Record)]
+pub struct ContactsWords {
+    pub window: String,
+    pub search: String,
+    pub add: String,
+    pub new_contact: String,
+    pub new_group: String,
+    pub edit: String,
+    pub done: String,
+    pub cancel: String,
+    pub save: String,
+    pub ok: String,
+    pub undo: String,
+    pub try_again: String,
+    pub stop: String,
+    pub stopping: String,
+    pub merge: String,
+    pub merge_all: String,
+    pub no_contact_selected: String,
+    pub bring_in: String,
+    pub delete_own: String,
+    pub show_all_waits: String,
+    pub form: ContactsFormWords,
+    pub commands: Vec<MenuItem>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ContactsFormWords {
+    pub account: String,
+    pub name: String,
+    pub name_parts: String,
+    pub prefix: String,
+    pub first: String,
+    pub middle: String,
+    pub last: String,
+    pub suffix: String,
+    pub email: String,
+    pub add_email: String,
+    pub phone: String,
+    pub add_phone: String,
+    pub address: String,
+    pub street: String,
+    pub postal_code: String,
+    pub city: String,
+    pub region: String,
+    pub country: String,
+    pub add_address: String,
+    pub remove_address: String,
+    pub work: String,
+    pub job_title: String,
+    pub role: String,
+    pub company: String,
+    pub department: String,
+    pub dates: String,
+    pub birthday: String,
+    pub birthday_prompt: String,
+    pub anniversary: String,
+    pub website: String,
+    pub add_website: String,
+    pub other: String,
+    pub nickname: String,
+    pub add_nickname: String,
+    pub gender: String,
+    pub language: String,
+    pub add_language: String,
+    pub time_zone: String,
+    pub add_time_zone: String,
+    pub notes: String,
+    pub remove: String,
+    pub choose_photo: String,
+    pub remove_photo: String,
+}
+
+#[uniffi::remote(Record)]
 pub struct GroupColour {
     pub words: String,
     pub hex: String,
@@ -953,6 +1031,10 @@ pub enum ContactsRequest {
     ImportRun { session: u64, account: String },
     ImportStop { session: u64, account: String },
     ImportCancel { session: u64 },
+    Words,
+    Menu { keys: Vec<String> },
+    OnlyIn { keys: Vec<String>, delete: bool, asked: bool },
+    Onto { carried: Vec<String>, onto: String, modifier: DragModifier },
 }
 
 #[uniffi::remote(Record)]
@@ -1046,6 +1128,8 @@ pub enum ContactsAnswer {
     ImportNothing { note: Note },
     ImportProgress { done: u64, of: u64, words: String },
     ImportEnded { said: String, key: Option<String>, undo: bool, offer: Option<Question>, told: Option<Note>, retry: bool },
+    Words { words: ContactsWords },
+    Menu { menu: Vec<String>, selected: String },
 }
 
 #[uniffi::remote(Record)]

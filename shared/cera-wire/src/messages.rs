@@ -1376,8 +1376,20 @@ pub enum ContactsRequest {
     ImportRun { session: u64, account: String },
     /// Ends the import `session` where it is: what was made stays.
     ImportStop { session: u64, account: String },
-    /// Forgets the import `session`: the person said no.
+    /// Forgets the import `session`: the person said no, to its first question or to its offer of the rest again.
     ImportCancel { session: u64 },
+    /// The words of the window's own controls, asked once as it opens (`cera_core::contacts::window`).
+    Words,
+    /// The list rows' context menu with the contacts `keys` chosen (several selected), and what the card's place says
+    /// of them. Reads the store only.
+    Menu { keys: Vec<String> },
+    /// "Only in Work"'s Bring In (into the main account) or Delete… (after asking where `asked` is not set) of the
+    /// contacts `keys`, all of the follower the list shows: the bond's own acts, as Settings' Sync page makes them.
+    OnlyIn { keys: Vec<String>, delete: bool, asked: bool },
+    /// Cera's items `carried` (contacts, as [`crate::drag::DragAnswer::Out`] gave them) dropped on the sidebar's row
+    /// `onto` (an account's heading or a group) with `modifier` held: joined to a group of their own account, or copied
+    /// to another account (and its group), as `cera_core::drag::cards_onto` says.
+    Onto { carried: Vec<String>, onto: String, modifier: crate::drag::DragModifier },
 }
 
 /// The longest file an import reads, and the longest key file: the app sends the bytes of a file no longer than these
@@ -1509,6 +1521,93 @@ pub enum ContactsAnswer {
     /// An import ended, or stopped: what it says, whether Undo has it, what it offers (the rest again, in the words of a
     /// question whose yes asks [`ContactsRequest::ImportRun`] again) and what Proton refused.
     ImportEnded { said: String, key: Option<String>, undo: bool, offer: Option<Question>, told: Option<Note>, retry: bool },
+    /// The words of the window's own controls.
+    Words { words: ContactsWords },
+    /// The rows' context menu for the contacts asked about (the window's commands by name, an empty name between two
+    /// groups), and what the card's place says of them ("3 Contacts Selected").
+    Menu { menu: Vec<String>, selected: String },
+}
+
+/// The words of the Contacts window's own controls (`cera_core::contacts::window`): the list column's search field and +
+/// menu, the card's Edit and the form's Done, the sheets' buttons, the foot line's, the form's fields and the context
+/// menus' entries. The window draws them and decides none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactsWords {
+    /// The window's name, as the Window menu and VoiceOver say it while no place is shown.
+    pub window: String,
+    pub search: String,
+    /// The list column's + button (its tooltip and what VoiceOver says), and its menu's two entries.
+    pub add: String,
+    pub new_contact: String,
+    pub new_group: String,
+    pub edit: String,
+    pub done: String,
+    pub cancel: String,
+    pub save: String,
+    pub ok: String,
+    pub undo: String,
+    pub try_again: String,
+    pub stop: String,
+    pub stopping: String,
+    pub merge: String,
+    pub merge_all: String,
+    pub no_contact_selected: String,
+    /// "Only in Work"'s two buttons.
+    pub bring_in: String,
+    pub delete_own: String,
+    pub show_all_waits: String,
+    /// The form's fields, sections and buttons.
+    pub form: ContactsFormWords,
+    /// Every entry a context menu may hold: its title and its command's name.
+    pub commands: Vec<crate::views::MenuItem>,
+}
+
+/// The words of a contact's form, in its order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactsFormWords {
+    pub account: String,
+    pub name: String,
+    pub name_parts: String,
+    pub prefix: String,
+    pub first: String,
+    pub middle: String,
+    pub last: String,
+    pub suffix: String,
+    pub email: String,
+    pub add_email: String,
+    pub phone: String,
+    pub add_phone: String,
+    pub address: String,
+    pub street: String,
+    pub postal_code: String,
+    pub city: String,
+    pub region: String,
+    pub country: String,
+    pub add_address: String,
+    pub remove_address: String,
+    pub work: String,
+    pub job_title: String,
+    pub role: String,
+    pub company: String,
+    pub department: String,
+    pub dates: String,
+    pub birthday: String,
+    pub birthday_prompt: String,
+    pub anniversary: String,
+    pub website: String,
+    pub add_website: String,
+    pub other: String,
+    pub nickname: String,
+    pub add_nickname: String,
+    pub gender: String,
+    pub language: String,
+    pub add_language: String,
+    pub time_zone: String,
+    pub add_time_zone: String,
+    pub notes: String,
+    pub remove: String,
+    pub choose_photo: String,
+    pub remove_photo: String,
 }
 
 /// An account a new contact may be made in.

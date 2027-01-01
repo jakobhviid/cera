@@ -151,6 +151,10 @@ pub enum DropOnto {
     /// A composer's recipient field, for what a token or a contact is dropped on it: `composer` the one the field is in,
     /// whose tokens drag between its fields (moved) and to another's (copied).
     TokenField { composer: u64, field: RecipientField },
+    /// A row of Contacts' sidebar, `key` as the sidebar names it: an account's heading (`account:<account>`) or a group
+    /// (`group:<account>/<id>`). Contacts join a group of their own account and are copied to another's
+    /// (`cera_core::drag::cards_onto`). Dropped, the app asks [`crate::messages::ContactsRequest::Onto`].
+    Contacts { key: String },
 }
 
 /// The core's answer to a [`DragRequest`].

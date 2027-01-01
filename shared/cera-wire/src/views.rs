@@ -624,11 +624,14 @@ pub struct MenuAct {
 /// One line of the Contacts window's sidebar, in the order drawn (`cera_core::contacts::sidebar`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SidebarRow {
-    /// `all` for All Contacts, `group:<account>/<id>` for a group (the `place` a [`View::Contacts`] is opened with),
-    /// `heading:<n>`, `note:<n>` and `new-group:<account>` for the rest.
+    /// `all` for All Contacts, `group:<account>/<id>` for a group and `only:<account>` for what is only in a follower
+    /// (the `place` a [`View::Contacts`] is opened with), `heading:<n>`, `account:<account>`, `note:<n>`,
+    /// `new-group:<account>` and `copies:<n>` for the rest.
     pub key: String,
     /// `all`, `heading`, `account` (an account's heading when there are two or more: contacts dropped on it are
-    /// copied there), `note`, `group` or `new-group`.
+    /// copied there), `note`, `group`, `new-group`, `only-in` (a follower's own contacts while copies are on: "Only in
+    /// Work (3)") or `copies` (the dim line at the foot while copies are on, "Copied to Work", which opens Settings at
+    /// Copy Contacts To).
     pub kind: String,
     /// The line's words: "All Contacts", "Groups", "Work: Groups", a group's name, "New Group…", or a note's.
     pub name: String,
@@ -638,6 +641,15 @@ pub struct SidebarRow {
     pub account: Option<String>,
     /// A group's colour as `#rrggbb`.
     pub colour: Option<String>,
+    /// The row's context menu: the window's commands by name in order, an empty name between two groups
+    /// (`cera_core::contacts::window::group_menu`); their titles are [`crate::messages::ContactsWords::commands`]'. None
+    /// for a row with no menu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<String>,
+    /// Where activating the row opens Settings, as `page|setting|account` (`cera_core::settings_page::go_to_target`):
+    /// the `copies` line's, at Copy Contacts To.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<String>,
 }
 
 impl Keyed for SidebarRow {
@@ -651,8 +663,10 @@ impl Keyed for SidebarRow {
 pub struct ContactRow {
     /// `<account>/<id>`: the key a [`View::Card`] is opened with, and a command names the contact by.
     pub key: String,
-    /// `contact`; `note` where the list has none to show (`title` then holds the words, "No Contacts"); or `duplicates`
-    /// first in All Contacts when there are sets of duplicates (`title` holds the banner's words).
+    /// `contact`; `note` where the list has none to show (`title` then holds the words, "No Contacts"); `duplicates`
+    /// first in All Contacts when there are sets of duplicates (`title` holds the banner's words); or `only-in` first
+    /// in "Only in Work" (`title` holds the notice's words, over Bring In and Delete…, which act on the contacts
+    /// selected: [`crate::messages::ContactsRequest::OnlyIn`]).
     pub kind: String,
     pub account: String,
     pub id: u64,
@@ -668,6 +682,12 @@ pub struct ContactRow {
     pub spoken: String,
     /// The initials the avatar shows where the contact has no picture (the core's rule, as the card's head).
     pub initials: Option<String>,
+    /// The row's context menu with this contact alone chosen: the window's commands by name in order, an empty name
+    /// between two groups (`cera_core::contacts::window::row_menu`); with several chosen,
+    /// [`crate::messages::ContactsRequest::Menu`] gives it. Their titles are
+    /// [`crate::messages::ContactsWords::commands`]'.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<String>,
 }
 
 impl Keyed for ContactRow {
@@ -696,6 +716,11 @@ pub struct CardRow {
     /// What a line can do beyond copying: `new-message` (an address), `open-link` (a website, `link` its address),
     /// `show-mail`, `new-event-with`, `copy-address`, `try-again`, `leave-group`, `join-group`.
     pub acts: Vec<String>,
+    /// What each of `acts` is called where it is a button of a line (its tooltip, what VoiceOver says), in `acts`'
+    /// order: "Copy Address" on an address's line, "Copy" on another's, "New Message", "Open Website", "Remove from
+    /// Group".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub helps: Vec<String>,
     pub link: Option<String>,
     /// The id a group's act names (a group's Proton ID).
     pub group: Option<String>,

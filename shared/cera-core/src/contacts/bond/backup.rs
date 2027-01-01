@@ -1,4 +1,4 @@
-//! The bond's backups (ROADMAP.md, "A backup first, of every account in the bond"): before anything is written, each
+//! The bond's backups (DESIGN.md, "Sync"): before anything is written, each
 //! account's every contact as a `.vcf` file in Cera's data folder (`contacts-bond/backups`, readable by the person
 //! alone), with every property Proton keeps (groups by name, notes, custom fields, keys and their sending
 //! preferences) and each picture in the file, never a link. A picture on the web the store does not keep yet is

@@ -5,7 +5,7 @@
 //! them here, so a person who uses both reads the same sentences; each window draws them and decides none of them.
 
 use super::keys::EncryptionChange;
-use super::transfer::{IMPORT_BATCH, IMPORT_GAP, ImportCard, Skipped, why_stopped};
+use super::transfer::{Copied, IMPORT_BATCH, IMPORT_GAP, ImportCard, Skipped, why_stopped};
 use super::undo::{retry_helps, why};
 use super::{ContactRow, Entry, Style};
 use crate::mail::MailError;
@@ -322,10 +322,56 @@ pub fn add_to_group_failed(group: &str, error: &MailError) -> String {
     format!("The contacts could not be added to “{group}”: {}", why(error))
 }
 
+// ---- a copy to another account (cards dropped on its heading or group) ----
+
+pub const COPY_ACCOUNT_GONE: &str = "That account is no longer open, so nothing was copied";
+pub const COPY_ACROSS_MIXED: &str = "The contacts are from more than one account";
+
+/// The copy could not be asked of Proton.
+pub fn copy_failed(error: &MailError) -> String {
+    format!("The contacts could not be copied: {}", why(error))
+}
+
+/// What a copy says once it ran, in one line: what was made (`crate::drag::cards_copied_words`, the group named where the
+/// copies joined it), then what was not copied and why, or where it stopped, and a group the copies could not join.
+pub fn copied_said(copied: &Copied, first: &str, account: &str, group: Option<&str>, join_failed: Option<&MailError>) -> String {
+    let made = copied.made.len();
+    let mut left: Vec<String> = copied.left_out.iter().map(|(name, why)| format!("“{name}”: {why}")).collect();
+    left.extend(copied.failed.iter().map(|skipped| format!("“{}”: {}", skipped.name, skipped.why)));
+    let mut said = if let Some(error) = copied.stopped.as_ref() {
+        format!("{} copied; stopped: {}", crate::drag::cards_words(made), why_stopped(error))
+    } else if made == 0 {
+        if left.is_empty() { "Nothing was copied".to_owned() } else { format!("Nothing was copied: {}", left.join("; ")) }
+    } else {
+        let mut said = crate::drag::cards_copied_words(made, first, account, group.filter(|_| join_failed.is_none()));
+        if !left.is_empty() {
+            said.push_str(&format!(". Not copied: {}", left.join("; ")));
+        }
+        said
+    };
+    if let (Some(error), Some(group)) = (join_failed, group) {
+        said.push_str(&format!(". The copies could not be added to “{group}”: {}", why(error)));
+    }
+    said
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::contacts::transfer::read_vcards;
+
+    #[test]
+    fn a_copy_says_what_was_made_and_what_was_not_in_one_line() {
+        let copied = |made: usize, left: &[(&str, &str)]| Copied {
+            made: (0..made as u64).collect(),
+            left_out: left.iter().map(|(name, why)| ((*name).to_owned(), (*why).to_owned())).collect(),
+            ..Copied::default()
+        };
+        assert_eq!(copied_said(&copied(1, &[]), "Anna Berg", "Work", Some("Friends"), None), "Copied Anna Berg to Work and added to Friends");
+        assert_eq!(copied_said(&copied(2, &[("Bo", "no card")]), "Anna Berg", "Work", None, None), "Copied 2 contacts to Work. Not copied: “Bo”: no card");
+        assert_eq!(copied_said(&copied(0, &[]), "", "Work", None, None), "Nothing was copied");
+        assert_eq!(copied_said(&copied(0, &[("Bo", "no card")]), "", "Work", None, None), "Nothing was copied: “Bo”: no card");
+    }
 
     #[test]
     fn counts_and_lines_are_said_in_words() {

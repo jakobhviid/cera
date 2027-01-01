@@ -271,6 +271,40 @@ fn outside(inner: &Inner, rest: &str, delete: bool) -> Ran {
     done()
 }
 
+/// "Only in Work"'s Bring In or Delete… in Contacts: the same acts as [`outside`], awaited, so the window says how it
+/// went; the Sync page shows it under way meanwhile. The follower's label and what was done, or why not, in the bond's
+/// words.
+pub(super) async fn only_in(inner: &Inner, follower: &str, ids: &[u64], delete: bool) -> Result<String, String> {
+    let pair = pair(inner, follower)?;
+    if inner.sync.is_busy(follower) {
+        return Err("That account is being worked on already.".to_owned());
+    }
+    inner.sync.begin(follower, if delete { say::DELETING.to_owned() } else { say::moving(&pair.main_label) });
+    touched(inner);
+    let done = if delete {
+        bond::delete_outside(&pair.follower, say::DELETE_WHY, ids).await.map(|ran| say::deleted(&ran)).map_err(|error| say::failed(say::NOT_DELETED, &error.to_string()))
+    } else {
+        match bond::move_to_main(&pair.main, &pair.follower, ids, &options(inner)).await {
+            Ok(ran) => {
+                inner.bond.changed();
+                Ok(say::moved(&pair.main_label, &ran))
+            }
+            Err(error) => Err(say::failed(say::NOT_MOVED, &error.to_string())),
+        }
+    };
+    inner.sync.end(follower, done.clone().unwrap_or_else(|words| words));
+    inner.revs.send_modify(|revs| {
+        revs.here += 1;
+        revs.proton += 1;
+    });
+    done
+}
+
+/// The label of the follower and its main account, for "Only in Work"'s notice and question.
+pub(super) fn only_in_labels(inner: &Inner, follower: &str) -> Result<(String, String), String> {
+    pair(inner, follower).map(|pair| (pair.follower_label, pair.main_label))
+}
+
 /// Restore: the account put back as the backup has it.
 fn restore(inner: &Inner, name: &str) -> Ran {
     let file = match backup_named(inner, name) {

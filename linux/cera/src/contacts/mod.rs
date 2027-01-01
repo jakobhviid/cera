@@ -39,6 +39,20 @@ use crate::model::{Model, label};
 use crate::search_toggle::{self, SearchToggle};
 use crate::tasks;
 
+/// A context menu of the core's (`cera_core::contacts::window`): each group a section, each entry the window's action
+/// of its command's name.
+fn menu_of(groups: &[Vec<cera_core::contacts::window::Item>]) -> gio::Menu {
+    let menu = gio::Menu::new();
+    for group in groups {
+        let section = gio::Menu::new();
+        for item in group {
+            section.append(Some(item.title), Some(&format!("win.{}", item.command)));
+        }
+        menu.append_section(None, &section);
+    }
+    menu
+}
+
 /// The card read, if it is the one read for `key` (the account and the contact).
 fn card_for<'a>(read: Option<&'a (String, CardRead)>, key: &str) -> Option<&'a CardRead> {
     read.filter(|(kept, _)| kept == key).map(|(_, read)| read)
@@ -2284,39 +2298,15 @@ impl ContactsWindow {
                 inner.quiet.set(false);
             }
         }
-        let menu = gio::Menu::new();
-        if inner.chosen.borrow().len() == 1 {
-            // A person's actions in the one list's order and titles, as the card's menu has them.
-            let addressed = !entry.emails.is_empty();
-            if addressed {
-                menu.append(Some("Show Mail"), Some("win.show-mail-with"));
-                menu.append(Some("New Message"), Some("win.new-message-to"));
-            }
-            menu.append(Some("Edit Contact"), Some("win.edit-contact"));
-            if addressed {
-                menu.append(Some("New Event With…"), Some("win.new-event-with"));
-                menu.append(Some("Copy Address"), Some("win.copy-address"));
-            }
-        }
-        let grouping = gio::Menu::new();
+        // The menu is the core's (`contacts::window::row_menu`): what does not apply is left out, Delete… last.
         let grouped = self.grouping();
-        if grouped.can_group {
-            grouping.append(Some("Add to Group…"), Some("win.add-to-group"));
-        }
-        if grouped.mergeable {
-            grouping.append(Some("Merge…"), Some("win.merge-contacts"));
-        }
-        menu.append_section(None, &grouping);
-        // Sending the card on, then Delete… last in a group of its own (the menus' rule, maintainer, 2026-12-29).
-        let files = gio::Menu::new();
-        if inner.chosen.borrow().len() == 1 {
-            files.append(Some("Share as QR Code…"), Some("win.share-contact"));
-        }
-        files.append(Some("Export…"), Some("win.export-contacts"));
-        menu.append_section(None, &files);
-        let deleting = gio::Menu::new();
-        deleting.append(Some("Delete…"), Some("win.delete-contacts"));
-        menu.append_section(None, &deleting);
+        let chosen = cera_core::contacts::window::Chosen {
+            count: inner.chosen.borrow().len(),
+            addressed: !entry.emails.is_empty(),
+            can_group: grouped.can_group,
+            mergeable: grouped.mergeable,
+        };
+        let menu = menu_of(&cera_core::contacts::window::row_menu(&chosen));
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.set_parent(row);
         popover.set_has_arrow(false);

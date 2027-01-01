@@ -26,6 +26,7 @@ mod composer;
 mod connection;
 mod contacts;
 mod contacts_files;
+mod contacts_window;
 mod contacts_write;
 mod conversation;
 mod conversation_more;

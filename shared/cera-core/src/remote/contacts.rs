@@ -36,6 +36,11 @@ pub(super) struct Held {
     rows: Vec<StoredRow>,
     /// The contacts in each group, by the group's key in the sidebar.
     members: HashMap<String, HashSet<u64>>,
+    /// The main account this one holds copies of while copies are on (`OpenAccount::in_area_of`): `rows` are then its
+    /// own contacts alone, listed apart as "Only in Work".
+    follows: Option<String>,
+    /// The follower's first copy is under way.
+    copying: bool,
 }
 
 /// Every open account's contacts, merged, and each group's members.
@@ -47,7 +52,7 @@ pub(super) struct Data {
 
 impl Data {
     fn new(held: Vec<Held>) -> Self {
-        let sources: Vec<Source> = held.iter().map(|held| Source { user_id: held.user_id.clone(), label: held.label.clone(), rows: held.rows.clone(), follows: None }).collect();
+        let sources: Vec<Source> = held.iter().map(|held| Source { user_id: held.user_id.clone(), label: held.label.clone(), rows: held.rows.clone(), follows: held.follows.clone() }).collect();
         Self { book: Book::new(crate::contacts::merge(&sources)), held }
     }
 
@@ -131,7 +136,61 @@ impl Data {
     }
 
     fn accounts(&self) -> Vec<sidebar::Account<'_>> {
-        self.held.iter().map(|held| sidebar::Account { user_id: &held.user_id, label: &held.label, paid: held.paid, groups: &held.groups, follows: None, own: 0, copying: false }).collect()
+        self.held
+            .iter()
+            .map(|held| sidebar::Account {
+                user_id: &held.user_id,
+                label: &held.label,
+                paid: held.paid,
+                groups: &held.groups,
+                follows: held.follows.as_deref(),
+                own: held.rows.len(),
+                copying: held.copying,
+            })
+            .collect()
+    }
+
+    /// Whether the account `user_id` holds copies of another's now (copies are on): its contacts are "Only in Work".
+    pub(super) fn follows(&self, user_id: &str) -> bool {
+        self.held.iter().any(|held| held.user_id == user_id && held.follows.is_some())
+    }
+
+    /// The name of the group `id` of the account `user_id`.
+    pub(super) fn group_name(&self, user_id: &str, id: &str) -> Option<String> {
+        self.held.iter().find(|held| held.user_id == user_id)?.groups.iter().find(|group| group.id == id).map(|group| group.name.clone())
+    }
+
+    /// The follower the place `only:<account>` lists, where it is one.
+    fn only_in(&self, place: &str) -> Option<&Held> {
+        let user = place.strip_prefix("only:")?;
+        self.held.iter().find(|held| held.user_id == user && held.follows.is_some())
+    }
+
+    /// What a list row's menu is made from with the contacts `keys` chosen (`contacts::window::row_menu`).
+    pub(super) fn chosen(&self, keys: &[String]) -> crate::contacts::window::Chosen {
+        let entries: Vec<&Entry> = keys.iter().filter_map(|key| self.book.get(key)).collect();
+        let one_account = entries.first().map(|first| first.user_id.as_str()).filter(|first| entries.iter().all(|entry| entry.user_id == *first));
+        crate::contacts::window::Chosen {
+            count: entries.len(),
+            addressed: entries.len() == 1 && entries.iter().all(|entry| !entry.emails.is_empty()),
+            can_group: one_account.is_some_and(|user| self.grouping(user)),
+            mergeable: entries.len() > 1 && one_account.is_some(),
+        }
+    }
+
+    /// The account's label, and the name of its group `key` names and whether the plan allows groups, for a drop on the
+    /// sidebar's row `key` (`account:<account>` or `group:<account>/<id>`): its account and the target the drop rule reads.
+    pub(super) fn drop_target(&self, key: &str) -> Option<(String, Option<String>, crate::drag::CardsOnto)> {
+        if let Some(user) = key.strip_prefix("account:") {
+            let held = self.held.iter().find(|held| held.user_id == user)?;
+            return Some((held.user_id.clone(), None, crate::drag::CardsOnto { account: held.label.clone(), group: None }));
+        }
+        let rest = key.strip_prefix("group:")?;
+        self.held.iter().find_map(|held| {
+            let id = rest.strip_prefix(held.user_id.as_str())?.strip_prefix('/')?;
+            let group = held.groups.iter().find(|group| group.id == id)?;
+            Some((held.user_id.clone(), Some(group.id.clone()), crate::drag::CardsOnto { account: held.label.clone(), group: Some((group.name.clone(), held.paid)) }))
+        })
     }
 }
 
@@ -146,7 +205,11 @@ async fn read_account(user_id: &str, label: &str, open: &OpenAccount) -> Held {
             members.insert(sidebar::group_key(user_id, &group.id), ids.into_iter().collect());
         }
     }
-    Held { user_id: user_id.to_owned(), label: label.to_owned(), paid, groups, rows, members }
+    // Whether copies are on (from the store), and whether the first is under way, as GNOME's window reads them.
+    let follows = open.in_area_of();
+    let copying = follows.is_some()
+        && matches!(crate::contacts::bond::standing(open).await, Ok(crate::contacts::bond::Standing::Follows { phase, .. }) if phase != crate::contacts::bond::Phase::Following);
+    Held { user_id: user_id.to_owned(), label: label.to_owned(), paid, groups, rows, members, follows, copying }
 }
 
 /// Keeps the contacts current from the stores: read when an account comes or goes, and, for the account whose store
@@ -215,7 +278,16 @@ async fn keep(mut accounts: watch::Receiver<Arc<Vec<Served>>>, sender: watch::Se
                         if old.user_id == now.user_id {
                             continue;
                         }
-                        held.push(Held { user_id: old.user_id.clone(), label: old.label.clone(), paid: old.paid, groups: old.groups.clone(), rows: old.rows.clone(), members: old.members.clone() });
+                        held.push(Held {
+                            user_id: old.user_id.clone(),
+                            label: old.label.clone(),
+                            paid: old.paid,
+                            groups: old.groups.clone(),
+                            rows: old.rows.clone(),
+                            members: old.members.clone(),
+                            follows: old.follows.clone(),
+                            copying: old.copying,
+                        });
                     }
                     held.push(now);
                     // The accounts in the order they are served.
@@ -248,12 +320,12 @@ fn sidebar_rows(data: &Data) -> Vec<SidebarRow> {
         .into_iter()
         .enumerate()
         .map(|(at, line)| match line {
-            sidebar::Line::All => SidebarRow { key: "all".into(), kind: "all".into(), name: "All Contacts".into(), count: None, account: None, colour: None },
-            sidebar::Line::Heading(name) => SidebarRow { key: format!("heading:{at}"), kind: "heading".into(), name, count: None, account: None, colour: None },
+            sidebar::Line::All => SidebarRow { key: "all".into(), kind: "all".into(), name: "All Contacts".into(), count: None, account: None, colour: None, menu: Vec::new(), settings: None },
+            sidebar::Line::Heading(name) => SidebarRow { key: format!("heading:{at}"), kind: "heading".into(), name, count: None, account: None, colour: None, menu: Vec::new(), settings: None },
             sidebar::Line::AccountHeading { text, user_id } => {
-                SidebarRow { key: format!("account:{user_id}"), kind: "account".into(), name: text, count: None, account: Some(user_id), colour: None }
+                SidebarRow { key: format!("account:{user_id}"), kind: "account".into(), name: text, count: None, account: Some(user_id), colour: None, menu: Vec::new(), settings: None }
             }
-            sidebar::Line::Note(name) => SidebarRow { key: format!("note:{at}"), kind: "note".into(), name: name.into(), count: None, account: None, colour: None },
+            sidebar::Line::Note(name) => SidebarRow { key: format!("note:{at}"), kind: "note".into(), name: name.into(), count: None, account: None, colour: None, menu: Vec::new(), settings: None },
             sidebar::Line::Group { key, name, color, members } => {
                 let account = data.held.iter().find(|held| key.strip_prefix("group:").and_then(|rest| rest.strip_prefix(held.user_id.as_str())).is_some_and(|rest| rest.starts_with('/')));
                 SidebarRow {
@@ -263,18 +335,41 @@ fn sidebar_rows(data: &Data) -> Vec<SidebarRow> {
                     count: Some(members as u64),
                     account: account.map(|held| held.user_id.clone()),
                     colour: Some(color),
+                    menu: crate::contacts::window::commands(&crate::contacts::window::group_menu()),
+                    settings: None,
                 }
             }
             sidebar::Line::NewGroup(user_id) => {
-                SidebarRow { key: format!("new-group:{user_id}"), kind: "new-group".into(), name: "New Group…".into(), count: None, account: Some(user_id), colour: None }
+                SidebarRow { key: format!("new-group:{user_id}"), kind: "new-group".into(), name: crate::contacts::window::NEW_GROUP.into(), count: None, account: Some(user_id), colour: None, menu: Vec::new(), settings: None }
             }
-            // Only while copies are on, which this process does not yet tell the list of (`Source::follows` is none).
+            // Only while copies are on: a follower's own contacts, and the foot line that opens Settings at Copy Contacts To.
             sidebar::Line::OnlyIn { key, text, user_id, count } => {
-                SidebarRow { key, kind: "only-in".into(), name: text, count: Some(count as u64), account: Some(user_id), colour: None }
+                SidebarRow { key, kind: "only-in".into(), name: text, count: Some(count as u64), account: Some(user_id), colour: None, menu: Vec::new(), settings: None }
             }
-            sidebar::Line::Copies(name) => SidebarRow { key: format!("copies:{at}"), kind: "copies".into(), name, count: None, account: None, colour: None },
+            sidebar::Line::Copies(name) => SidebarRow {
+                key: format!("copies:{at}"),
+                kind: "copies".into(),
+                name,
+                count: None,
+                account: None,
+                colour: None,
+                menu: Vec::new(),
+                settings: crate::settings_page::go_to_target("set:copy-contacts-to"),
+            },
         })
         .collect()
+}
+
+/// A list row's menu as the Mac draws it (`contacts::window::row_menu`): Show Mail only where the Mac serves it
+/// (`mac_menus::CARD_ACTS`), as the card's buttons.
+pub(super) fn row_commands(chosen: &crate::contacts::window::Chosen) -> Vec<String> {
+    let served = crate::mac_menus::CARD_ACTS.contains(&"show-mail");
+    let menu: Vec<Vec<crate::contacts::window::Item>> = crate::contacts::window::row_menu(chosen)
+        .into_iter()
+        .map(|group| group.into_iter().filter(|item| served || *item != crate::contacts::window::SHOW_MAIL).collect::<Vec<_>>())
+        .filter(|group| !group.is_empty())
+        .collect();
+    crate::contacts::window::commands(&menu)
 }
 
 /// The list's rows for `place` (`all` or a group's key) and `find`, under their letter headings; one note row, in the
@@ -289,13 +384,35 @@ fn list_rows(data: &Data, place: &str, find: &str, order: ListOrder, style: Name
         NameStyle::LastFirst => Style::LastFirst,
     };
     let group = data.held.iter().find_map(|held| held.members.get(place).map(|members| (held.user_id.as_str(), members)));
+    let only = data.only_in(place);
     let in_group = place != "all";
-    let keep = |entry: &Entry| match group {
-        Some((user, members)) => entry.user_id == user && members.contains(&entry.id),
+    // A follower's own contacts are listed apart ("Only in Work"), never under All Contacts.
+    let apart: HashSet<&str> = data.held.iter().filter(|held| held.follows.is_some()).map(|held| held.user_id.as_str()).collect();
+    let keep = |entry: &Entry| match (group, only) {
+        (Some((user, members)), _) => entry.user_id == user && members.contains(&entry.id),
+        (None, Some(follower)) => entry.user_id == follower.user_id,
         // A group that is gone lists nothing; the window is told by the sidebar.
-        None => !in_group,
+        (None, None) => !in_group && !apart.contains(entry.user_id.as_str()),
     };
     let mut rows = Vec::new();
+    // "Only in Work"'s notice over its list, whose Bring In and Delete… act on the contacts selected.
+    if let Some(follower) = only {
+        let main = follower.follows.as_deref().and_then(|main| data.held.iter().find(|held| held.user_id == main)).map(|held| held.label.as_str()).unwrap_or_default();
+        let words = crate::contacts::bond::say::only_in_note(main, &follower.label);
+        rows.push(ContactRow {
+            key: "only-in".into(),
+            kind: "only-in".into(),
+            account: follower.user_id.clone(),
+            id: 0,
+            heading: String::new(),
+            title: words.clone(),
+            detail: None,
+            whose: None,
+            spoken: words,
+            initials: None,
+            menu: Vec::new(),
+        });
+    }
     // The banner atop All Contacts, read from the stores (GNOME's "Possible duplicates").
     let sets = data.duplicate_count();
     if sets > 0 && !in_group && find.trim().is_empty() {
@@ -310,6 +427,7 @@ fn list_rows(data: &Data, place: &str, find: &str, order: ListOrder, style: Name
             whose: None,
             spoken: crate::contacts::words::banner(sets),
             initials: None,
+            menu: Vec::new(),
         });
     }
     for section in data.book.sections(order, find, keep) {
@@ -328,6 +446,7 @@ fn list_rows(data: &Data, place: &str, find: &str, order: ListOrder, style: Name
                 whose: entry.whose.clone(),
                 spoken,
                 initials: Some(crate::initials::initials(&crate::initials::avatar_name(&entry.title(Style::FirstLast)))),
+                menu: row_commands(&data.chosen(std::slice::from_ref(&entry.key()))),
             });
         }
     }
@@ -345,6 +464,7 @@ fn list_rows(data: &Data, place: &str, find: &str, order: ListOrder, style: Name
             whose: None,
             spoken: format!("{title}. {words}"),
             initials: None,
+            menu: Vec::new(),
         });
     }
     rows
@@ -459,6 +579,7 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
             if !matches!(line.kind, LineKind::Plain | LineKind::Logo { .. }) {
                 row.acts.insert(0, "copy".into());
             }
+            row.helps = row.acts.iter().map(|act| line_help(act, &line.kind).to_owned()).collect();
             rows.push(row);
         }
     }
@@ -473,6 +594,7 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
                 row.value = group.name.clone();
                 row.group = Some(sidebar::group_key(&entry.user_id, &group.id));
                 row.acts.push("leave-group".into());
+                row.helps.push(crate::contacts::window::LEAVE_GROUP.into());
                 row.dimmed = !part.paid;
                 rows.push(row);
             }
@@ -512,6 +634,17 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
         }
     }
     rows
+}
+
+/// What a card line's button for `act` is called: "Copy Address" on an address's line, "Copy" on another's.
+fn line_help(act: &str, kind: &LineKind) -> &'static str {
+    use crate::contacts::window;
+    match act {
+        "copy" if matches!(kind, LineKind::Address) => window::COPY_THE_ADDRESS,
+        "new-message" => window::WRITE,
+        "open-link" => window::OPEN_WEBSITE,
+        _ => window::COPY,
+    }
 }
 
 /// Where a line opens on the Mac: a message in Cera Mail's conversation pane at it, as a search's found message opens,
@@ -770,6 +903,8 @@ mod tests {
             groups,
             rows: rows.into_iter().map(|(id, name, emails)| StoredRow { id, name: name.into(), emails: emails.iter().map(|email| (*email).to_owned()).collect() }).collect(),
             members: members.into_iter().map(|(group, ids)| (sidebar::group_key(user, group), ids.into_iter().collect())).collect(),
+            follows: None,
+            copying: false,
         }
     }
 
@@ -869,6 +1004,55 @@ mod tests {
         assert_eq!((group.account.as_deref(), group.count), (Some("u1"), Some(1)));
     }
 
+    /// While Work holds copies of Private's contacts the window is one account, as GNOME's is: All Contacts lists
+    /// Private's alone, Work's own are "Only in Work" with its notice over them, the foot says "Copied to Work", and a
+    /// group row and a contact row carry the core's menus.
+    #[test]
+    fn with_copies_on_the_window_is_one_account_and_the_rows_carry_their_menus() {
+        let mut work = held("w", "Work", true, vec![], vec![(1, "Newcomer", &["new@example.org"])], vec![]);
+        work.follows = Some("p".into());
+        let data = Data::new(vec![held("p", "Private", true, vec![group("g", "Friends")], vec![(1, "Anna Berg", &["anna@example.org"]), (2, "Bo", &[])], vec![]), work]);
+        let side = sidebar_rows(&data);
+        let kinds: Vec<(&str, &str)> = side.iter().map(|row| (row.kind.as_str(), row.name.as_str())).collect();
+        assert!(kinds.contains(&("only-in", "Only in Work (1)")) && kinds.contains(&("copies", "Copied to Work")), "{kinds:?}");
+        assert!(!side.iter().any(|row| row.kind == "account"), "one address book: no account headings");
+        let friends = side.iter().find(|row| row.kind == "group").expect("the group");
+        assert_eq!(friends.menu, ["rename-group", "", "delete-group"]);
+        assert!(side.iter().filter(|row| row.kind != "group").all(|row| row.menu.is_empty()));
+
+        let all = list_rows(&data, "all", "", ListOrder::FirstName, NameStyle::FirstLast);
+        assert_eq!(all.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(), ["p/1", "p/2"], "Work's own are listed apart");
+        let served = crate::mac_menus::CARD_ACTS.contains(&"show-mail");
+        assert_eq!(all[0].menu[0], if served { "show-mail-with" } else { "new-message-to" }, "Show Mail only where the Mac serves it");
+        assert!(all[0].menu.contains(&"copy-address".to_owned()));
+        assert_eq!(all[1].menu[0], "edit-contact", "no address: nothing to write to");
+        let only = list_rows(&data, "only:w", "", ListOrder::FirstName, NameStyle::FirstLast);
+        assert_eq!(only.iter().map(|row| row.kind.as_str()).collect::<Vec<_>>(), ["only-in", "contact"]);
+        assert_eq!(only[0].title, crate::contacts::bond::say::only_in_note("Private", "Work"));
+        assert!(data.follows("w") && !data.follows("p"));
+        let copies = side.iter().find(|row| row.kind == "copies").expect("the foot line");
+        assert_eq!(copies.settings.as_deref(), Some("sync|copy-contacts-to|"), "it opens Settings at Copy Contacts To");
+    }
+
+    #[test]
+    fn several_chosen_and_a_drop_read_the_rules_from_the_rows() {
+        let data = Data::new(vec![
+            held("u1", "Work", true, vec![group("g", "Team")], vec![(1, "Anna", &["a@example.org"]), (2, "Bo", &[])], vec![]),
+            held("u2", "Home", false, vec![group("h", "Old")], vec![(1, "Cy", &[])], vec![]),
+        ]);
+        let same = data.chosen(&["u1/1".into(), "u1/2".into()]);
+        assert_eq!((same.count, same.addressed, same.can_group, same.mergeable), (2, false, true, true));
+        let across = data.chosen(&["u1/1".into(), "u2/1".into()]);
+        assert_eq!((across.can_group, across.mergeable), (false, false));
+        let (user, group, target) = data.drop_target("group:u1/g").expect("a group");
+        assert_eq!((user.as_str(), group.as_deref(), target.group), ("u1", Some("g"), Some(("Team".to_owned(), true))));
+        let (_, _, free) = data.drop_target("group:u2/h").expect("a free plan's group");
+        assert_eq!(free.group, Some(("Old".to_owned(), false)));
+        let (user, group, heading) = data.drop_target("account:u2").expect("a heading");
+        assert_eq!((user.as_str(), group, heading.account.as_str()), ("u2", None, "Home"));
+        assert!(data.drop_target("all").is_none());
+    }
+
     #[test]
     fn a_card_not_yet_read_is_its_name_and_the_addresses_the_list_knows() {
         let entry = Entry { user_id: "u".into(), id: 1, name: "Anna Berg".into(), emails: vec!["anna@example.org".into()], whose: None };
@@ -881,6 +1065,7 @@ mod tests {
         assert_eq!(rows[0].value, "Anna Berg");
         assert_eq!(rows[0].initials.as_deref(), Some("AB"));
         assert_eq!(rows[4].acts, ["copy", "new-message"]);
+        assert_eq!(rows[4].helps, ["Copy Address", "New Message"], "each act's words, in its order");
     }
 
     /// Recent Mail and Upcoming Events as rows: each line opens where the core says, an empty list says so, and Show All Mail is

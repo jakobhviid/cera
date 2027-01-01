@@ -386,6 +386,14 @@ async fn over(inner: &Inner, carried: &[Carried], onto: &DropOnto, held: DragMod
             Err(why) => not(&why),
         },
         (DropOnto::AddPeople { .. }, _) => not("Only contacts can be dropped here, to invite them"),
+        (DropOnto::Contacts { key }, DragKind::Contacts) => {
+            let keys: Vec<String> = carried.iter().map(|item| item.key.clone()).collect();
+            match super::contacts_window::over(inner, &keys, key, held) {
+                Ok(words) => DragAnswer::Over { words, refused: false },
+                Err(why) => not(&why),
+            }
+        }
+        (DropOnto::Contacts { .. }, _) => not("Only contacts can be dropped here"),
     }
 }
 
@@ -474,7 +482,7 @@ async fn dropped_in_app(inner: &Inner, carried: &[Carried], onto: &DropOnto, hel
             Ok((_, text)) => (DragAnswer::Dropped { then: DropThen::People { text } }, Vec::new()),
             Err(why) => (refused(why), Vec::new()),
         },
-        DropOnto::Place { .. } | DropOnto::Calendar { .. } => (refused("That drop is asked another way"), Vec::new()),
+        DropOnto::Place { .. } | DropOnto::Calendar { .. } | DropOnto::Contacts { .. } => (refused("That drop is asked another way"), Vec::new()),
         _ => dropped_plain(inner, carried, onto).await,
     }
 }
@@ -482,7 +490,7 @@ async fn dropped_in_app(inner: &Inner, carried: &[Carried], onto: &DropOnto, hel
 async fn dropped_plain(inner: &Inner, carried: &[Carried], onto: &DropOnto) -> (DragAnswer, Vec<u8>) {
     match onto {
         DropOnto::Grid { .. } => (refused("A drop on the grid is Calendar's"), Vec::new()),
-        DropOnto::TokenField { .. } | DropOnto::Place { .. } | DropOnto::Calendar { .. } | DropOnto::AddPeople { .. } => (refused("That drop is asked another way"), Vec::new()),
+        DropOnto::TokenField { .. } | DropOnto::Place { .. } | DropOnto::Calendar { .. } | DropOnto::AddPeople { .. } | DropOnto::Contacts { .. } => (refused("That drop is asked another way"), Vec::new()),
         DropOnto::Field { field } => {
             let (_, people) = people(inner, carried);
             let text = people.iter().map(|(name, address)| if name.trim().is_empty() { address.clone() } else { format!("{} <{address}>", name.trim()) }).collect::<Vec<_>>().join(", ");

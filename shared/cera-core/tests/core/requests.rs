@@ -867,6 +867,152 @@ const BRING_IN_REQUESTS: (usize, usize) = (1, 1);
 /// Requests of Delete… for one contact made in Work.
 const DELETE_OWN_REQUESTS: usize = 1;
 
+/// Private and Work served by a core process's service, Save Contacts In at Private, and the Contacts app connected:
+/// the fakes kept for counting, the accounts for what the test makes.
+struct ContactsServed {
+    private: FakeProton,
+    work: FakeProton,
+    contacts: cera_client::Client,
+    _service: cera_core::remote::Service,
+    _events: tokio::sync::mpsc::UnboundedReceiver<cera_client::Event>,
+    _kept: (crate::bond::Book, crate::bond::Book, cera_core::core::Core, cera_core::core::Core, [std::sync::Arc<cera_core::core::OpenAccount>; 2]),
+}
+
+async fn contacts_served(two: crate::bond::Two) -> ContactsServed {
+    use cera_core::remote::{SOCKET, Served, Service, Serving};
+    use std::sync::Arc;
+    let crate::bond::Two { private, work, private_book, work_book, _private_core, work_core, main, follower } = two;
+    let data = private.paths().data;
+    std::fs::create_dir_all(&data).expect("the data folder");
+    cera_core::preferences::Preferences { save_contacts_in: Some(crate::bond::PRIVATE.to_owned()), ..Default::default() }
+        .save(&data.join(cera_core::preferences::FILE))
+        .expect("kept");
+    let mut serving = Serving::new(cera_core::remote::Identity::this(None), crate::remote::clock());
+    serving.data = Some(data);
+    let service = Service::start(&private.folder().join("contacts").join(SOCKET), true, serving, &tokio::runtime::Handle::current()).expect("serves");
+    let (main, follower) = (Arc::new(main), Arc::new(follower));
+    let served = |label: &str, open: &Arc<cera_core::core::OpenAccount>| Served {
+        account: cera_core::core::Account { user_id: open.user_id.clone(), name: label.to_lowercase(), display_name: None, address: Some(format!("{}@example.com", label.to_lowercase())) },
+        label: label.to_owned(),
+        tint: None,
+        open: Some(Arc::clone(open)),
+    };
+    service.serve(vec![served("Private", &main), served("Work", &follower)]);
+    let (contacts, _events) = cera_client::Client::connect(service.path(), cera_wire::hello::App::Contacts, None).await.expect("connects");
+    ContactsServed { private, work, contacts, _service: service, _events, _kept: (private_book, work_book, _private_core, work_core, [main, follower]) }
+}
+
+/// The list at `place` once `test` holds of it.
+async fn listed(contacts: &cera_client::Client, place: &str, test: impl Fn(&[cera_wire::views::ContactRow]) -> bool) -> (cera_client::Subscription, Vec<cera_wire::views::ContactRow>) {
+    use cera_wire::views::{ListOrder, NameStyle, Rows, View};
+    let mut list = contacts.open(View::Contacts { place: place.into(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast }).await.expect("open");
+    let rows = crate::remote::until(&mut list, |rows| matches!(rows, Rows::Contacts(rows) if test(rows))).await;
+    let Rows::Contacts(rows) = rows else { panic!("not the list") };
+    (list, rows)
+}
+
+/// The Mac's Contacts as one account through the core process (DESIGN.md, "Accounts"): its sidebar and lists are the
+/// stores' alone, and "Only in Work"'s Bring In and Delete… ([`ContactsRequest::OnlyIn`]) are the bond's own writes, the
+/// same requests as GNOME's window makes ([`BRING_IN_REQUESTS`], [`DELETE_OWN_REQUESTS`]); Delete…'s question asks none.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mac_contacts_as_one_account_reads_the_stores_and_only_in_work_is_counted() {
+    use cera_core::contacts::{area, bond::{self, OwnContacts}};
+    use cera_wire::messages::{ContactsAnswer, ContactsRequest};
+    use cera_wire::views::{Rows, View};
+    use crate::bond::{backed_up, make, options, run_through, two};
+    let two = two(false).await;
+    make(&two.main, "Friend", 2).await;
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+    run_through(&two, &options()).await;
+    make(&two.follower, "Newcomer", 3).await;
+    area::settle(&[&two.main, &two.follower]).await;
+    let served = contacts_served(two).await;
+    let (private, work) = (&served.private, &served.work);
+
+    let (private_before, work_before) = (private.settled_exactly().await, work.settled_exactly().await);
+    let mut sidebar = served.contacts.open(View::ContactsSidebar).await.expect("open");
+    let rows = crate::remote::until(&mut sidebar, |rows| matches!(rows, Rows::ContactsSidebar(rows) if rows.iter().any(|row| row.kind == "only-in"))).await;
+    let Rows::ContactsSidebar(rows) = rows else { panic!("not the sidebar") };
+    let only = rows.iter().find(|row| row.kind == "only-in").expect("Only in Work");
+    assert_eq!((only.name.as_str(), only.key.as_str()), ("Only in Work (3)", format!("only:{}", crate::bond::WORK).as_str()));
+    assert!(rows.iter().any(|row| row.kind == "copies" && row.name == "Copied to Work"), "{rows:?}");
+    let (_all, all) = listed(&served.contacts, "all", |rows| rows.iter().any(|row| row.kind == "contact")).await;
+    assert!(all.iter().filter(|row| row.kind == "contact").all(|row| row.account == crate::bond::PRIVATE), "Work's own are listed apart: {all:?}");
+    let (_only, own) = listed(&served.contacts, &only.key, |rows| rows.iter().filter(|row| row.kind == "contact").count() == 3).await;
+    assert_eq!(own[0].kind, "only-in", "the notice over the list");
+    assert_eq!(private.settled_exactly().await - private_before, 0, "{:#?}", private.requests_after(private_before).await);
+    assert_eq!(work.settled_exactly().await - work_before, 0, "{:#?}", work.requests_after(work_before).await);
+
+    let keys: Vec<String> = own.iter().filter(|row| row.kind == "contact").map(|row| row.key.clone()).collect();
+    let (private_before, work_before) = (private.settled_exactly().await, work.settled_exactly().await);
+    let brought = served.contacts.contacts(ContactsRequest::OnlyIn { keys: keys[..2].to_vec(), delete: false, asked: false }).await.expect("answer");
+    assert!(matches!(&brought, ContactsAnswer::Done { .. }), "{brought:?}");
+    let (private_asked, work_asked) = (private.requests_after(private_before).await, work.requests_after(work_before).await);
+    assert_eq!(private.settled_exactly().await - private_before, private_asked.len(), "{private_asked:#?}");
+    assert_eq!(work.settled_exactly().await - work_before, work_asked.len(), "{work_asked:#?}");
+    assert_eq!((private_asked.len(), work_asked.len()), BRING_IN_REQUESTS, "Private: {private_asked:#?}\nWork: {work_asked:#?}");
+    assert_eq!(private_asked[0], "POST /api/contacts/v4/contacts", "{private_asked:#?}");
+    assert_eq!(work_asked[0], "PUT /api/contacts/v4/contacts/delete", "{work_asked:#?}");
+
+    let (private_before, work_before) = (private.settled_exactly().await, work.settled_exactly().await);
+    let asked = served.contacts.contacts(ContactsRequest::OnlyIn { keys: keys[2..].to_vec(), delete: true, asked: false }).await.expect("answer");
+    assert!(matches!(&asked, ContactsAnswer::Ask { question } if question.confirm == "Delete"), "{asked:?}");
+    assert_eq!(work.settled_exactly().await - work_before, 0, "the question asks nothing");
+    let deleted = served.contacts.contacts(ContactsRequest::OnlyIn { keys: keys[2..].to_vec(), delete: true, asked: true }).await.expect("answer");
+    assert!(matches!(&deleted, ContactsAnswer::Done { .. }), "{deleted:?}");
+    let (private_asked, work_asked) = (private.requests_after(private_before).await, work.requests_after(work_before).await);
+    assert_eq!(work.settled_exactly().await - work_before, work_asked.len(), "{work_asked:#?}");
+    assert!(private_asked.is_empty(), "Private is not asked: {private_asked:#?}");
+    assert_eq!(work_asked.len(), DELETE_OWN_REQUESTS, "{work_asked:#?}");
+    assert_eq!(work_asked[0], "PUT /api/contacts/v4/contacts/delete", "{work_asked:#?}");
+}
+
+/// Requests of a contact dropped on another account's heading, as `(from, to)`: the card read from the store it came
+/// from, made in the other in one request.
+const COPIED_ACROSS_REQUESTS: (usize, usize) = (0, 1);
+
+/// Contacts dropped on Contacts' sidebar through the core process ([`ContactsRequest::Onto`],
+/// `docs/design/drag-and-drop.md`, 6): onto another account's heading a contact is copied there
+/// ([`COPIED_ACROSS_REQUESTS`]), asked again the same; the words while it hovers, and a move refused, ask nothing. Onto a
+/// group of its own account it joins it through Add to Group's own request (`contacts_files::add_to_group`).
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_dropped_on_the_sidebar_are_counted() {
+    use cera_wire::drag::{Carried, DragAnswer, DragKind, DragModifier, DragRequest, DropOnto};
+    use cera_wire::messages::{ContactsAnswer, ContactsRequest};
+    use cera_wire::views::{Rows, View};
+    let two = crate::bond::two(true).await;
+    crate::bond::make(&two.main, "Friend", 2).await;
+    let served = contacts_served(two).await;
+    let (private, work) = (&served.private, &served.work);
+    let mut sidebar = served.contacts.open(View::ContactsSidebar).await.expect("open");
+    crate::remote::until(&mut sidebar, |rows| matches!(rows, Rows::ContactsSidebar(rows) if rows.iter().any(|row| row.kind == "account"))).await;
+    let (_all, all) = listed(&served.contacts, "all", |rows| rows.iter().filter(|row| row.kind == "contact").count() == 2).await;
+    let friend = all.iter().find(|row| row.kind == "contact").expect("a friend").clone();
+    let heading = format!("account:{}", crate::bond::WORK);
+
+    let (private_before, work_before) = (private.settled_exactly().await, work.settled_exactly().await);
+    let carried = vec![Carried { kind: DragKind::Contacts, account: friend.account.clone(), key: friend.key.clone() }.write()];
+    let (over, _) = served.contacts.drag(DragRequest::Over { carried: carried.clone(), onto: DropOnto::Contacts { key: heading.clone() }, modifier: DragModifier::Plain }).await.expect("answer");
+    assert_eq!(over, DragAnswer::Over { words: "Copy 1 contact to Work".into(), refused: false });
+    let onto = |modifier| ContactsRequest::Onto { carried: carried.clone(), onto: heading.clone(), modifier };
+    let refused = served.contacts.contacts(onto(DragModifier::Move)).await.expect("answer");
+    assert!(matches!(&refused, ContactsAnswer::Refused { .. }), "never a move: {refused:?}");
+    assert_eq!((private.settled_exactly().await - private_before, work.settled_exactly().await - work_before), (0, 0), "hovering and a refusal ask nothing");
+
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        let (private_before, work_before) = (private.settled_exactly().await, work.settled_exactly().await);
+        let copied = served.contacts.contacts(onto(DragModifier::Plain)).await.expect("answer");
+        assert!(matches!(&copied, ContactsAnswer::Done { said, undo: true, .. } if said.starts_with("Copied Friend")), "{copied:?}");
+        let work_asked = work.requests_after(work_before).await;
+        assert_eq!(work.settled_exactly().await - work_before, work_asked.len(), "{work_asked:#?}");
+        assert_eq!(work_asked[0], "POST /api/contacts/v4/contacts", "{work_asked:#?}");
+        counts.push((private.settled_exactly().await - private_before, work_asked.len()));
+    }
+    assert_eq!(counts, [COPIED_ACROSS_REQUESTS; 2], "the first time and again");
+}
+
 /// The calendar's fill over two calendars, as a start makes it (docs/design/caching.md): the warm-up (the list, the
 /// settings, each calendar's bootstrap and change log's start, the mini month's weeks and the invitations' half year),
 /// then the wider range, three months back and twelve ahead, four kinds of event for each 62-day part the store lacks;
