@@ -119,8 +119,8 @@ async fn the_key_pressed_opens_the_one_go_to_over_the_app_in_front_or_alone() {
     process.quit();
 }
 
-/// A plain start of one app opens the others that were open when Cera quit, not the one started and never twice; a start
-/// that carries a place, or follows a login, opens none.
+/// A plain start of one app opens the others that were open when Cera quit, not the one started and never twice; a login
+/// start opens none and keeps the list for the next plain start (D-0061).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plain_start_opens_the_apps_that_were_open_at_quit_again() {
     let (fake, _) = remote::kept_inbox(&["m-0"]).await;
@@ -142,11 +142,23 @@ async fn a_plain_start_opens_the_apps_that_were_open_at_quit_again() {
     assert!(tokio::time::timeout(Duration::from_millis(300), second.asked()).await.is_err(), "once");
     second.quit();
 
-    // A login start: the core opens none and keeps none, so the next plain start opens only the app the person started.
+    // A login start opens none and leaves what was kept as it was (D-0061), so the person's first plain start after it, an
+    // app opened with the core already running, opens what was open at the last quit.
     let mut third = remote::process(&fake).await;
+    let before = cera_core::windows::Windows::load(&file).open().to_vec();
     third.started_at_login();
+    assert_eq!(cera_core::windows::Windows::load(&file).open(), before.as_slice(), "a login start keeps the list");
     let (_mail, _) = remote::app(&third, App::Mail).await;
-    assert!(tokio::time::timeout(Duration::from_millis(300), third.asked()).await.is_err(), "nothing else was open");
+    let others: Vec<App> = before
+        .iter()
+        .filter_map(|kind| match kind {
+            cera_core::windows::Kind::Mail | cera_core::windows::Kind::Viewer => None,
+            cera_core::windows::Kind::Calendar => Some(App::Calendar),
+            cera_core::windows::Kind::Contacts => Some(App::Contacts),
+        })
+        .collect();
+    assert!(!others.is_empty(), "something besides Mail was kept: {before:?}");
+    assert_eq!(next_asked(&mut third).await, Asked::OpenApps(others), "what was open at the last quit, after a login start too");
     third.quit();
 }
 
