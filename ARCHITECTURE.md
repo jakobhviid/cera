@@ -4018,8 +4018,12 @@ and drag and drop between the apps and out to others.
   (`Settled`: sent, undone, replaced by a later answer, or refused, in the words of `calendar::not_sent`); `InvitationUndo`
   takes it back inside the wait; `InvitationRemove` takes a cancelled copy out of the calendar, mailing no one. Reading a
   card asks what GNOME's card asks and showing it again nothing (`guard.rs`,
-  `a_messages_calendar_card_over_the_wire_asks_what_gnomes_card_does`). Reply with a Note is not on the card (GNOME's has
-  none: the note is the Calendar's, `CalendarRequest::Note`).
+  `a_messages_calendar_card_over_the_wire_asks_what_gnomes_card_does`). Reply with a Note on Mail's card on the Mac is
+  `ReadingRequest::InvitationNote { view, message, note, answer }`, answered `InvitationNote { count, ready }` from
+  the store with no request (`invitation_card::note_state`: the count `invitee::note_count` says and whether
+  `can_send_note` lets Send go, for the answer typed or the one on the card); Send is the answer itself
+  (`ReadingAsk::InvitationAnswerNoted`), one write. The card's date names are the words the Mac serves
+  (`serving.names`), never English defaults. The note in the Calendar is still `CalendarRequest::Note`.
 - **A Proton Meet meeting** (MN2; wire protocol 29; `cera_wire::meeting`, `remote::meeting`, `cera_core::meeting`):
   `ToCore::Meeting { ask, request }` opens a meeting from a link for an account (`Open`, answered `Opened` with the
   meeting's key, or `Refused` with the core's words) and carries the person's acts on it (`Join` with a name and the
