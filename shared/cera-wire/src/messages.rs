@@ -1021,6 +1021,15 @@ pub enum Route {
     Present,
     /// Bring your window forward at the place `key` (`cera_wire::views::PlaceRow::key`): Go To's "Go to Inbox".
     ShowPlace { key: String },
+    /// Mail's window as it was kept: the conversation of the list's row `key` shown beside the list, and the row selected
+    /// where the list shows it (`cera_core::windows`, the place restored; GNOME selects the message where the list has
+    /// it). Taken after the [`Route::ShowPlace`] that opens the list.
+    ShowRow { key: String },
+    /// Go To from anywhere (the Mac's global key, set in Settings; DESIGN.md, "Go To from anywhere"). With `outside`, Go
+    /// To in a window of its own, for no Cera window is in front: the one list with nothing in view
+    /// (`cera_core::one_list::Here::Outside`), over no window of the app. Without, one of the app's windows is in front:
+    /// that window's own Go To, the same as ⌘K.
+    GoTo { outside: bool },
     /// Quit Cera: the app quits (a composer saves its draft as closing does), before the core does, since an app
     /// whose core went away starts it again (docs/design/mac-process-model.md, 5).
     Quit,

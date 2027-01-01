@@ -142,6 +142,13 @@ pub trait Platform: Send + Sync {
     fn install_update(&self);
     /// The apps that had a window shown before a restart for an update: opened again, without bringing them forward.
     fn reopen(&self, apps: Vec<AppKind>);
+    /// Go To from Anywhere's key as it is kept (`cera_core::hotkey`, written as the Mac writes a key: `⌃⌥Space`), empty
+    /// where the person has none: the process registers it with the system, and registers none for an empty one. Told
+    /// once as the core starts and again each time Settings changes it.
+    fn set_go_to_key(&self, key: String);
+    /// The key Go To from Anywhere has was pressed with no app of Cera's running: `app` is started for Go To alone, shows
+    /// it, and opens no window of its own (`-goToOnly YES`).
+    fn open_for_go_to(&self, app: AppKind);
 }
 
 /// One item of Sparkle's feed, as Get Beta Versions' default is decided from them.
@@ -1000,6 +1007,12 @@ enum Updating {
 enum Switch {
     /// A setting the menu bar item shows changed: it reads again at once.
     MenuBar,
+    /// The core was started at login: no window is open.
+    AtLogin,
+    /// The system is powering off or logging out: the apps going are not the person closing them.
+    PoweringOff,
+    /// Go To from Anywhere's key was pressed, with this app of Cera's in front (none: another app).
+    GoToPressed(Option<cera_wire::hello::App>),
 }
 
 #[uniffi::export]
@@ -1264,6 +1277,28 @@ impl CoreProcess {
         on
     }
 
+    /// The core was started at login, with no app (`keyAELaunchedAsLogInItem`): no window is open, and what is kept
+    /// says so.
+    pub fn started_at_login(&self) {
+        let _ = self.switches.send(Switch::AtLogin);
+    }
+
+    /// The system is powering off or logging out: the apps going are not the person closing their windows.
+    pub fn powering_off(&self) {
+        let _ = self.switches.send(Switch::PoweringOff);
+    }
+
+    /// Go To from Anywhere's key as it is kept (empty: none), for the process to register once the core has started.
+    pub fn go_to_key(&self) -> String {
+        Preferences::load(&self.settings).go_to_key
+    }
+
+    /// The key Go To from Anywhere has was pressed, `front` the app of Cera's in front (none: another app's window, or
+    /// none): the core says which app shows Go To, and how (`cera_core::remote::go_to_anywhere`).
+    pub fn go_to_pressed(&self, front: Option<AppKind>) {
+        let _ = self.switches.send(Switch::GoToPressed(front.map(Into::into)));
+    }
+
     /// Quit Cera: every app is asked to quit, and once they have gone (or [`QUIT_PATIENCE`] has passed) the core
     /// closes, notes a clean end and says it has ended.
     pub fn quit_cera(&self) {
@@ -1373,6 +1408,16 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
                         platform.check_for_updates();
                         Ok(())
                     }
+                    // A plain start of one app: the others that were open when Cera quit open again, behind it.
+                    // Go To from Anywhere's key changed in Settings: the process registers what is kept.
+                    Asked::GoToKey => {
+                        platform.set_go_to_key(Preferences::load(&asks.settings).go_to_key);
+                        Ok(())
+                    }
+                    Asked::OpenApps(apps) => {
+                        platform.reopen(apps.into_iter().filter_map(AppKind::of).collect());
+                        Ok(())
+                    }
                 };
                 if let Err(error) = done {
                     tracing::error!(%error, "Cera's core process could not open again");
@@ -1400,6 +1445,15 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
             Some((app, route)) = asks.routing.recv() => process.service().route(app, route),
             Some(switch) = asks.switching.recv() => match switch {
                 Switch::MenuBar => process.menu_bar().refresh(),
+                Switch::AtLogin => process.started_at_login(),
+                Switch::PoweringOff => process.powering_off(),
+                Switch::GoToPressed(front) => {
+                    if let cera_core::remote::go_to_anywhere::Pressed::Start(app) = process.go_to_pressed(front)
+                        && let Some(app) = AppKind::of(app)
+                    {
+                        platform.open_for_go_to(app);
+                    }
+                }
             },
             Some(target) = asks.answering.recv() => {
                 let work = process.answer(target);
@@ -1487,6 +1541,8 @@ mod tests {
         fn check_for_updates(&self) {}
         fn install_update(&self) {}
         fn reopen(&self, _apps: Vec<AppKind>) {}
+        fn set_go_to_key(&self, _key: String) {}
+        fn open_for_go_to(&self, _app: AppKind) {}
     }
 
     struct Unindexed;

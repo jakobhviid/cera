@@ -78,7 +78,7 @@ async fn a_window_is_put_back_where_it_was_and_what_is_gone_is_left_out() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let routes = mail.restore().await.expect("answered");
-    assert_eq!(routes, vec![Route::ShowPlace { key: "all:inbox".into() }, Route::Found { key: key.clone() }]);
+    assert_eq!(routes, vec![Route::ShowPlace { key: "all:inbox".into() }, Route::ShowRow { key: key.clone() }]);
     let (calendar, _events) = remote::app(&process, App::Calendar).await;
     let routes = calendar.restore().await.expect("answered");
     assert_eq!(routes, vec![Route::ShowDay { view: CalendarView::Month, date: earlier.to_string() }], "left a moment ago, so the day it was on");

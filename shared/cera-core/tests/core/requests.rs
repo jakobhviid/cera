@@ -1170,3 +1170,57 @@ const EVENT_COPIED_TO_A_CALENDAR_REQUESTS: usize = 1 + 1 + EVENT_KINDS;
 /// (`PUT calendar/v1/{calendar}/events/sync`), and its calendar read again (`modelevents/latest` and [`EVENT_KINDS`] reads
 /// of its events).
 const PEOPLE_ADDED_REQUESTS: usize = 4 + 1 + 1 + EVENT_KINDS;
+
+/// The Mac's frame, the rest (MR2): a window put back where it was kept, Go To from
+/// anywhere (the key's row, its press and its list with nothing in view), and what another app shares opened as a message
+/// to write, ask Proton nothing beyond what the windows' own opening asks (the apps opened again at a plain start ask what
+/// each app's opening asks, counted with its window): each reads the stores and `windows.json` alone, and a share is a
+/// draft begun on this computer, asking what any composer's opening asks (the booking pages, once: 1, then 0) and nothing
+/// more until it is sent (AGENTS.md, "Never more requests than the person's own use").
+#[tokio::test(flavor = "multi_thread")]
+async fn the_frames_rest_asks_nothing() {
+    use cera_wire::composer::{ComposerOpening, ComposerRequest};
+    use cera_wire::hello::App;
+    use cera_wire::kept::KeptRequest;
+    use cera_wire::messages::{GoTo, Value};
+    use cera_wire::views::View;
+    let (fake, _) = crate::remote::kept_inbox(&["m-0", "m-1"]).await;
+    crate::remote::recounts_the_inbox(&fake).await;
+    let mut process = crate::remote::process(&fake).await;
+    let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = crate::remote::until(&mut inbox, |rows| crate::remote::messages(rows).len() == 2).await;
+    let key = crate::remote::messages(&rows)[0].key.clone();
+    fake.settled_exactly().await;
+
+    for time in ["first", "again"] {
+        let before = fake.settled_exactly().await;
+        // Said where Mail is, and given back at its next opening; the list and its row selected from the store.
+        mail.keep(KeptRequest::Mail { list: Some("all:inbox".into()), shown: Some(key.clone()) }).await.expect("said");
+        let routes = mail.restore().await.expect("answered");
+        assert_eq!(routes.len(), 2, "{time}: the place and its row: {routes:?}");
+        // Go To's key recorded and taken away, pressed with none in front, and its list with nothing in view.
+        mail.change(crate::mac_settings::change("go-to-key", None, Value::Text("⌃⌥J".into()))).await.expect("answered");
+        let _ = process.asked().await;
+        let _ = process.go_to_pressed(None);
+        let listed = mail.go_to(GoTo::Open { here: "outside".into(), text: "inbox".into() }).await.expect("answered");
+        assert!(crate::remote::listed(&listed).0.contains(&"Go to Inbox"), "{time}");
+        mail.go_to(GoTo::Back).await.expect("answered");
+        mail.change(crate::mac_settings::change("go-to-key", None, Value::Text(String::new()))).await.expect("answered");
+        let _ = process.asked().await;
+        // A share opened as a message to write, and thrown away.
+        let request = ComposerRequest::Open { how: ComposerOpening::Share { title: "A page".into(), text: "Read this".into(), link: "https://example.org/".into() } };
+        let (opened, _heard) = mail.composer(request, Vec::new()).await.expect("answered");
+        assert!(matches!(opened, cera_wire::composer::ComposerAnswer::Opened { .. }), "{time}: {opened:?}");
+        // Everything but the composer's own opening asks nothing; a composer reads the booking pages once, whatever opens
+        // it (a share is a new message as New Message's is), and not again.
+        let asked = fake.settled_exactly().await - before;
+        let wanted = usize::from(time == "first");
+        assert_eq!(asked, wanted, "{time}: the frame's rest asks what a composer's opening asks: {:#?}", fake.requests_after(before).await);
+        if wanted == 1 {
+            assert_eq!(fake.requests_after(before).await, ["GET /api/calendar/v1/booking"], "the composer's booking pages, read once");
+        }
+    }
+    drop(inbox);
+    process.quit();
+}

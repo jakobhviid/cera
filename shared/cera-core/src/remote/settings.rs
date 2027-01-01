@@ -416,6 +416,11 @@ fn follow(inner: &Inner, before: &Preferences, after: &Preferences) {
     {
         let _ = owner.send(super::Asked::MenuBar);
     }
+    if follow.go_to_key
+        && let Some(owner) = &inner.serving.asked
+    {
+        let _ = owner.send(super::Asked::GoToKey);
+    }
 }
 
 /// A change of the computer's own stores (`remote::system`): Serve to Other Apps and New Password…, an address book

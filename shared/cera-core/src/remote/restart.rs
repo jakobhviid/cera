@@ -159,6 +159,8 @@ impl Process {
         }
         if !reopen.apps.is_empty() {
             tracing::info!(apps = ?reopen.apps, "restarted for an update: the apps that were shown open again");
+            // They open on their own: the first of them to connect is not a plain start.
+            self.service.inner.restarted();
         }
         reopen.apps
     }

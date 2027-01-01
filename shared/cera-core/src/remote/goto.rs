@@ -400,6 +400,8 @@ fn here_of(app: App, here: Option<&str>) -> Here {
     match (here, app) {
         (Some("calendar"), _) | (None, App::Calendar) => Here::Calendar,
         (Some("contacts"), _) | (None, App::Contacts) => Here::Contacts,
+        // Go To from anywhere: in a window of its own, with nothing in view (`one_list::Here::Outside`).
+        (Some("outside"), _) => Here::Outside,
         _ => Here::Mail,
     }
 }

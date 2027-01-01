@@ -167,6 +167,7 @@ setting_ids! {
     ShowInMenuBar = "show-in-menu-bar",
     ShowNextEventInMenuBar = "show-next-event-in-menu-bar",
     OpenAtLogin = "open-at-login",
+    GoToKey = "go-to-key",
     UnreadCount = "unread-count",
     TopBarColour = "top-bar-colour",
     NewestFirst = "newest-first",
@@ -276,6 +277,7 @@ pub const SYSTEM_CALENDAR: &str = "System Calendar";
 pub const BACKGROUND: &str = "Background";
 pub const TOP_BAR: &str = "Top Bar";
 pub const MENU_BAR: &str = "Menu Bar";
+pub const GO_TO_ANYWHERE: &str = "Outside Cera";
 pub const BLOCKED_SENDERS: &str = "Blocked Senders";
 pub const MAIL: &str = "Mail";
 pub const LAUNCH: &str = "Launch";
@@ -334,6 +336,12 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "quit, stay open, core",
         platforms: MAC,
         ..row(SettingId::KeepRunning, Page::General, BACKGROUND, "Keep Running in the Background", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "A key that opens Go To from any app, in a window of its own. Off until you press a key for it; Cera has none of its own",
+        keywords: "hotkey, shortcut, global key, anywhere, spotlight",
+        platforms: MAC,
+        ..row(SettingId::GoToKey, Page::General, GO_TO_ANYWHERE, "Go To from Anywhere", Owner::Cera)
     },
     SettingRow {
         meaning: "Cera opens when you log in, with no window, and keeps checking your mail and calendar",

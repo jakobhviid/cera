@@ -23,7 +23,7 @@ const CONTACTS_WAIT: Duration = Duration::from_secs(5);
 
 /// Runs `change` on what is kept, and keeps the result on this computer (whole or not at all); none where there is no
 /// folder to keep it in.
-fn keeping<T>(inner: &Inner, change: impl FnOnce(&mut Windows) -> T) -> Option<T> {
+pub(super) fn keeping<T>(inner: &Inner, change: impl FnOnce(&mut Windows) -> T) -> Option<T> {
     let path = inner.serving.data.as_ref()?.join(crate::windows::FILE);
     let mut kept = inner.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let windows = kept.get_or_insert_with(|| Windows::load(&path));
@@ -35,7 +35,7 @@ fn keeping<T>(inner: &Inner, change: impl FnOnce(&mut Windows) -> T) -> Option<T
 }
 
 /// What is kept of where the windows were.
-fn kept(inner: &Inner) -> Option<Windows> {
+pub(super) fn kept(inner: &Inner) -> Option<Windows> {
     let path = inner.serving.data.as_ref()?.join(crate::windows::FILE);
     let mut kept = inner.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     Some(kept.get_or_insert_with(|| Windows::load(&path)).clone())
@@ -108,7 +108,7 @@ async fn mail(inner: &Arc<Inner>, place: &MailPlace) -> Vec<Route> {
         && let Some((.., open)) = now.iter().find(|(user, ..)| *user == shown.account)
         && (shown.conversation || open.locate(shown.id).await.ok().flatten().is_some())
     {
-        routes.push(Route::Found { key: super::mailbox::row_key(&shown.account, *at, shown.conversation, shown.id) });
+        routes.push(Route::ShowRow { key: super::mailbox::row_key(&shown.account, *at, shown.conversation, shown.id) });
     }
     routes
 }

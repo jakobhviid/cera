@@ -33,6 +33,8 @@ pub enum Refused {
     Malformed,
     /// A file that is neither an `.ics` nor a `.vcf`.
     NotOpened,
+    /// A share with nothing in it to write.
+    NothingShared,
 }
 
 impl Refused {
@@ -45,6 +47,7 @@ impl Refused {
             Self::NoHost => "The calendar link has no address in it",
             Self::Credentials => "A calendar link with a user name or password is not opened from outside Cera; enter it in Subscribe to Calendar… yourself",
             Self::NotOpened => "Cera opens .ics and .vcf files only",
+            Self::NothingShared => "There was nothing in what was shared to write in a message",
         }
     }
 }
@@ -106,6 +109,51 @@ pub fn mailto(uri: &str) -> Result<Mailto, Refused> {
     link.subject = one_line(&subject.unwrap_or_default());
     link.body = text(&body.unwrap_or_default());
     Ok(link)
+}
+
+/// The longest a line of a share's text is taken for a subject when the share has no title, in characters.
+const SUBJECT_FROM_TEXT: usize = 78;
+
+/// A new message as another app's Share menu, or Services' "New Message with Selection", describes it (ARCHITECTURE.md,
+/// "Opening from outside"): a `title` (a page's, as Safari shares it), the `text` selected or shared, and a `link` (a web
+/// page's address). Read as strictly as a `mailto:` link, once, here, for both platforms: what is shared is another
+/// app's, so it acts on nothing. It makes a message to no one, from no chosen sender, with no attachment: the subject is
+/// the title (else the text's first line, when that is short), the text is the body, and the link follows it on a line of
+/// its own unless the text holds it already; a link that is not a web address (`http:` or `https:`, no spaces) is left out
+/// and counted. Nothing is sent and nothing asked of Proton until the person sends it.
+pub fn share(title: &str, text_shared: &str, link: &str) -> Result<Mailto, Refused> {
+    if title.len() + text_shared.len() + link.len() > LONGEST {
+        return Err(Refused::TooLong);
+    }
+    let mut shared = Mailto::default();
+    let link = link.trim();
+    let web = scheme_rest(link, "https").or_else(|| scheme_rest(link, "http")).is_some_and(|rest| rest.starts_with("//") && rest.len() > 2)
+        && !link.chars().any(|character| character.is_control() || character.is_whitespace());
+    let link = if web {
+        link
+    } else {
+        shared.left_out += usize::from(!link.is_empty());
+        ""
+    };
+    let body = text(text_shared);
+    let body = body.trim_matches(|character: char| character == '\n' || character.is_whitespace());
+    shared.subject = one_line(title);
+    if shared.subject.is_empty() {
+        // No title: the first line of the text is the subject when it is short enough to be one.
+        let first = body.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+        if first.chars().count() <= SUBJECT_FROM_TEXT {
+            shared.subject = one_line(first);
+        }
+    }
+    shared.body = match (body.is_empty(), link.is_empty() || body.contains(link)) {
+        (true, _) => link.to_owned(),
+        (false, true) => body.to_owned(),
+        (false, false) => format!("{body}\n{link}"),
+    };
+    if shared.subject.is_empty() && shared.body.is_empty() {
+        return Err(Refused::NothingShared);
+    }
+    Ok(shared)
 }
 
 #[derive(Clone, Copy)]
@@ -341,6 +389,35 @@ fn scheme_of(text: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_share_makes_a_message_to_no_one_from_its_title_its_text_and_its_link() {
+        let page = share("Cera: Proton on the Mac", "", "https://example.org/cera?a=1").expect("a page");
+        assert_eq!((page.subject.as_str(), page.body.as_str()), ("Cera: Proton on the Mac", "https://example.org/cera?a=1"));
+        assert!(page.to.is_empty() && page.cc.is_empty() && page.bcc.is_empty(), "a share chooses no recipient");
+        let selection = share("", "Lunch on Friday?\nI booked at noon.", "").expect("a selection");
+        assert_eq!((selection.subject.as_str(), selection.body.as_str()), ("Lunch on Friday?", "Lunch on Friday?\nI booked at noon."));
+        let both = share("A page", "Read this", "https://example.org/").expect("both");
+        assert_eq!(both.body, "Read this\nhttps://example.org/", "the link follows the text on a line of its own");
+        let held = share("A page", "See https://example.org/ now", "https://example.org/").expect("held");
+        assert_eq!(held.body, "See https://example.org/ now", "a link the text holds is not said twice");
+    }
+
+    #[test]
+    fn a_share_is_read_strictly() {
+        let not_web = share("t", "text", "file:///etc/passwd").expect("the text still goes");
+        assert_eq!((not_web.body.as_str(), not_web.left_out), ("text", 1), "a link that is not a web address is left out, and counted");
+        for bad in ["javascript:alert(1)", "https://exa mple.org", "https://", "https://a\nb", "ftp://example.org/"] {
+            assert_eq!(share("t", "x", bad).expect("text").left_out, 1, "{bad}");
+        }
+        assert_eq!(share("", "", ""), Err(Refused::NothingShared));
+        assert_eq!(share("  ", " \n ", "mailto:a@b.c"), Err(Refused::NothingShared), "a link of another kind alone is nothing");
+        assert_eq!(share(&"x".repeat(LONGEST), "y", ""), Err(Refused::TooLong));
+        let long_first = share("", &"word ".repeat(40), "").expect("text");
+        assert_eq!(long_first.subject, "", "a long first line is no subject");
+        let tricky = share("Re:\r\nBcc: x@y.z", "a\u{7}b\tc", "").expect("controls");
+        assert_eq!((tricky.subject.as_str(), tricky.body.as_str()), ("Re: Bcc: x@y.z", "ab\tc"), "a title is one line, a text holds no control characters");
+    }
+
     use super::*;
 
     fn link(uri: &str) -> Mailto {

@@ -468,6 +468,25 @@ impl Windows {
         &self.open
     }
 
+    /// The windows open are exactly `kinds` (the Mac's apps with a window shown, as the core last heard them); whether
+    /// that changed what was kept.
+    pub fn set_open_to(&mut self, kinds: &[Kind]) -> bool {
+        let before = self.open.clone();
+        self.open.clear();
+        for kind in kinds {
+            self.set_open(*kind, true);
+        }
+        before != self.open
+    }
+
+    /// What a plain start of the app of `started` opens beside it on the Mac, where each of the three is an app of its
+    /// own: the windows open when Cera quit, but the one the person has just opened (DESIGN.md, "Where the windows
+    /// were is kept": the windows open at quit come back at the next plain start, as they do on GNOME). The app the
+    /// person started always shows its own window, whether or not it was open; with none kept, nothing else opens.
+    pub fn also_at_start(&self, started: Kind) -> Vec<Kind> {
+        self.open.iter().copied().filter(|kind| *kind != started).collect()
+    }
+
     /// Where the person was inside each window.
     pub fn inside(&self) -> &Inside {
         &self.inside
@@ -729,6 +748,19 @@ mod tests {
         assert!(windows.open().is_empty());
         assert!(!Kind::Viewer.reopens());
         assert!(Kind::MAIN.iter().all(|kind| kind.reopens()));
+    }
+
+    #[test]
+    fn a_plain_start_of_one_app_opens_the_others_that_were_open_and_never_the_viewers() {
+        let mut windows = Windows::default();
+        assert!(windows.also_at_start(Kind::Mail).is_empty(), "nothing kept: only the app started shows a window");
+        assert!(windows.set_open_to(&[Kind::Mail, Kind::Contacts, Kind::Viewer]), "a viewer is never kept, the rest are");
+        assert_eq!(windows.open(), [Kind::Mail, Kind::Contacts]);
+        assert_eq!(windows.also_at_start(Kind::Mail), [Kind::Contacts], "the app started is not opened twice");
+        assert_eq!(windows.also_at_start(Kind::Calendar), [Kind::Mail, Kind::Contacts], "Calendar was not open, and is still started");
+        assert!(!windows.set_open_to(&[Kind::Contacts, Kind::Mail]), "the same set in another order is no change");
+        assert!(windows.set_open_to(&[]));
+        assert!(windows.also_at_start(Kind::Calendar).is_empty());
     }
 
     #[test]

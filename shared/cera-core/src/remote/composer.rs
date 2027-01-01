@@ -695,6 +695,22 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
                 Err(error) => return refused(SaveState::CannotOpen(error.to_string()).words()),
             }
         }
+        ComposerOpening::Share { title, text, link } => {
+            // What another app shared is read strictly, once, here (`outside::share`), and acts on nothing by itself: the
+            // message opens for the person to address, and send or throw away. Nothing is asked of Proton for it.
+            let shared = match crate::outside::share(title, text, link) {
+                Ok(shared) => shared,
+                Err(why) => return refused(why.words()),
+            };
+            let (user_id, open) = match open_account(inner, None) {
+                Ok(found) => found,
+                Err(words) => return refused(words),
+            };
+            match open.new_draft_from_link(&shared).await {
+                Ok(draft) => (user_id, open, Some(draft)),
+                Err(error) => return refused(SaveState::CannotOpen(error.to_string()).words()),
+            }
+        }
         ComposerOpening::Reply { account, id, how } => {
             let (user_id, open) = match open_account(inner, Some(account)) {
                 Ok(found) => found,

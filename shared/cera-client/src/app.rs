@@ -1655,6 +1655,7 @@ pub enum Control {
     Text { value: String, placeholder: String },
     Button { title: String, act: Option<String>, url: Option<String>, words: Option<String>, destructive: bool, asks: Option<Question> },
     Note { words: String },
+    Hotkey { key: String, words: String },
     Pictures { options: Vec<ChoicePicture>, selected: String },
     Area { value: String, placeholder: String, mono: bool },
     Date { value: String },
@@ -1708,6 +1709,8 @@ impl From<SettingChange> for Change {
 pub enum Route {
     Present,
     ShowPlace { key: String },
+    ShowRow { key: String },
+    GoTo { outside: bool },
     Quit,
     Inbox,
     Message { account: String, id: u64 },
@@ -1738,6 +1741,7 @@ pub enum Route {
 pub enum ComposerOpening {
     New { account: Option<String>, to: Vec<String>, subject: String },
     Link { link: String },
+    Share { title: String, text: String, link: String },
     Reply { account: String, id: u64, how: String },
     Draft { account: String, id: u64 },
 }

@@ -509,6 +509,10 @@ pub struct Preferences {
     /// The window a start with no window asked for opens (Preferences, General: Open at Launch).
     #[serde(default)]
     pub launch_window: LaunchWindow,
+    /// The Mac's global key for Go To from Anywhere, as the Mac writes a key (`cera_core::hotkey`); empty until the person
+    /// records one in Settings: Cera binds none by itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub go_to_key: String,
     /// The App Icon's ground chosen for the desktop's light style and for its dark style (Preferences, Appearance); none
     /// until chosen, which is Ivory ([`Preferences::app_icon`]). A look of an earlier icon reads as none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -619,6 +623,7 @@ impl Default for Preferences {
             notify_reminders: true,
             notify_invitations: true,
             launch_window: LaunchWindow::default(),
+            go_to_key: String::new(),
             app_icon_light: None,
             app_icon_dark: None,
             seal_wax: Wax::default(),
@@ -685,6 +690,7 @@ impl Preferences {
             notify_reminders: field(&kept, "notifyReminders", defaults.notify_reminders),
             notify_invitations: field(&kept, "notifyInvitations", defaults.notify_invitations),
             launch_window: field(&kept, "launchWindow", defaults.launch_window),
+            go_to_key: field(&kept, "goToKey", defaults.go_to_key),
             app_icon_light: field(&kept, "appIconLight", defaults.app_icon_light),
             app_icon_dark: field(&kept, "appIconDark", defaults.app_icon_dark),
             seal_wax: field(&kept, "sealWax", defaults.seal_wax),
@@ -866,6 +872,7 @@ mod tests {
             notify_reminders: false,
             notify_invitations: false,
             launch_window: LaunchWindow::Calendar,
+            go_to_key: "⌃⌥J".to_owned(),
             app_icon_light: Some(Ground::Red),
             app_icon_dark: Some(Ground::Ink),
             seal_wax: Wax::Violet,
@@ -915,6 +922,7 @@ mod tests {
         assert_eq!(read.seal_wax, Wax::Red);
         assert_eq!(read.app_icon_frame, Frame::Object);
         assert_eq!(read.launch_window, LaunchWindow::Contacts);
+        assert_eq!(read.go_to_key, "", "no key of Cera's own: none until the person records one");
         // A look of the earlier icon (the tablets and envelopes, before 2026-12-29) is no ground: the default shows.
         let old = Preferences::from_json(br#"{"appIconLight": "tablet-rounded", "appIconDark": "envelope-blue-night", "sealWax": "violet"}"#);
         assert_eq!((old.app_icon_light, old.app_icon_dark), (None, None));

@@ -561,6 +561,11 @@ pub enum Control {
     Button { title: String, act: Option<String>, url: Option<String>, words: Option<String>, destructive: bool, asks: Option<crate::messages::Question> },
     /// Words alone, where the setting cannot be changed now.
     Note { words: String },
+    /// A key the person records, written as the Mac writes a key (`⌃⌥Space`, `cera_core::hotkey`), none (empty) until
+    /// they do: Go To from Anywhere. `words` is what the row shows ("Not Set" or the key). The window records the key
+    /// pressed and sends it as a [`Value::Text`]; an empty text takes the key away. The core refuses a key it may not
+    /// be, in its words.
+    Hotkey { key: String, words: String },
     /// A choice among pictures, each drawn as the app has it: the App Icon's grounds. `selected` is a [`ChoicePicture`]'s key.
     Pictures { options: Vec<ChoicePicture>, selected: String },
     /// Several lines of text, as typed (a filter's Sieve script, an auto-reply's message, a signature): `mono` in a

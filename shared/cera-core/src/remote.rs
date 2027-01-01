@@ -31,6 +31,7 @@ mod conversation;
 mod conversation_more;
 mod drag;
 mod frame;
+pub mod go_to_anywhere;
 mod goto;
 mod kept;
 pub mod lock;
@@ -41,6 +42,7 @@ mod meet;
 mod meeting;
 pub mod menu_bar;
 pub mod notices;
+mod open_again;
 mod refresh;
 mod restart;
 mod search;
@@ -117,6 +119,11 @@ pub enum Asked {
     /// Check for Updates… (an app's app menu) or Update Cera… (a window's notice): the platform shows Sparkle's
     /// window, the app having yielded its activation to the core (`updates::CHECK_FOR_UPDATES`).
     CheckForUpdates,
+    /// Go To from Anywhere's key was set, changed or taken away in Settings (kept): the platform registers what is kept.
+    GoToKey,
+    /// A plain start of one app: the others that were open when Cera quit are to open again, without coming forward
+    /// (`open_again`).
+    OpenApps(Vec<App>),
 }
 
 /// The core process's own commands, by their names on the wire.
@@ -286,6 +293,8 @@ pub(crate) struct Inner {
     updating: Arc<frame::Updating>,
     /// Where the person was in each window, kept across runs (`kept`), loaded when first asked.
     kept: Mutex<Option<crate::windows::Windows>>,
+    /// What this run knows for opening the apps that were open again (`open_again`).
+    run: Mutex<open_again::Run>,
 }
 
 impl Inner {
@@ -332,6 +341,7 @@ impl Inner {
             sessions: watch::channel(0).0,
             updating: Arc::new(frame::Updating::new()),
             kept: Mutex::new(None),
+            run: Mutex::default(),
         }
     }
 
@@ -409,9 +419,13 @@ impl Inner {
             return Vec::new();
         }
         let mut routes = self.routes();
+        let connected: Vec<App> = routes.open.iter().map(|(_, app, _)| *app).collect();
         routes.open.push((connection, app, sender.clone()));
-        let (theirs, others) = routes.waiting.drain(..).partition(|(to, _)| *to == app);
-        routes.waiting = others;
+        let (theirs, others): (Vec<_>, Vec<_>) = routes.waiting.drain(..).partition(|(to, _)| *to == app);
+        routes.waiting = others.into();
+        drop(routes);
+        // The first app with nothing carried to it is the person's plain start (`open_again`).
+        self.connected_app(app, connected.is_empty() && theirs.is_empty(), &connected);
         theirs.into_iter().map(|(_, route)| route).collect()
     }
 
@@ -490,6 +504,7 @@ impl Inner {
         let most = all.values().map(|said| said.unwrap_or(Windows::InUse)).max_by_key(|windows| rank(*windows)).unwrap_or(Windows::Closed);
         drop(all);
         self.windows.send_if_modified(|now| std::mem::replace(now, most) != most);
+        self.keep_open();
     }
 }
 
@@ -581,6 +596,8 @@ impl Service {
     /// Asks every app connected to quit (Quit Cera, an update's restart), and waits for each to close its connection,
     /// `patience` at most: an app whose core went away starts it again, so the apps go first.
     pub async fn quit_apps(&self, patience: std::time::Duration) {
+        // The apps going is not the person closing their windows: the windows open stay as they were (`open_again`).
+        self.inner.quitting();
         let open: Vec<App> = self.inner.routes().open.iter().map(|(_, app, _)| *app).collect();
         for app in [App::Mail, App::Calendar, App::Contacts] {
             if open.contains(&app) {
@@ -1023,6 +1040,18 @@ impl Process {
                 }
             }
         }
+    }
+
+    /// The core was started at login, with no app: no window is open, and what is kept says so, as GNOME's start with
+    /// none asked for does (`windows::Windows::none_open`).
+    pub fn started_at_login(&self) {
+        self.service.inner.none_open();
+    }
+
+    /// The system is powering off or logging out: the apps going are not the person closing their windows, so the
+    /// windows open stay as they were (`open_again`).
+    pub fn powering_off(&self) {
+        self.service.inner.quitting();
     }
 
     /// Quit Cera: stops serving and closes the core, noting a clean end.

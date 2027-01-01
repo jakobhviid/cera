@@ -407,6 +407,7 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
     use SettingId::*;
     Some(match id {
         KeepRunning => switch(now.run_in_background),
+        GoToKey => Control::Hotkey { key: now.go_to_key.clone(), words: crate::hotkey::words(&now.go_to_key) },
         // Off until it is decided, the first time Sparkle reads the feed (`updates::beta_by_default`).
         GetBetaVersions => switch(now.get_beta_versions.unwrap_or(false)),
         AppIconLight | AppIconDark => {
@@ -1271,6 +1272,8 @@ pub struct Follow {
     pub contacts_first: bool,
     /// What the Mac's menu bar item shows changed (it, or its next event's words).
     pub menu_bar: bool,
+    /// Go To from Anywhere's key was set, changed or taken away: the process that registers it does so again.
+    pub go_to_key: bool,
     /// Calendar Reminders or New Invitations changed: what the notifications running are to post now (reminders,
     /// invitations).
     pub notifications: Option<(bool, bool)>,
@@ -1293,6 +1296,7 @@ pub fn follow(before: &Preferences, after: &Preferences) -> Follow {
         site_icons: changed(before.website_icons, after.website_icons),
         contacts_first: before.save_contacts_in != after.save_contacts_in,
         menu_bar: before.show_in_top_bar != after.show_in_top_bar || before.next_event_in_menu_bar != after.next_event_in_menu_bar,
+        go_to_key: before.go_to_key != after.go_to_key,
         notifications: (before.notify_reminders != after.notify_reminders || before.notify_invitations != after.notify_invitations)
             .then_some((after.notify_reminders, after.notify_invitations)),
     }
@@ -1314,6 +1318,11 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
     let number = |value: &Value, key: &str| chosen(value).and_then(|chosen| chosen.parse::<i64>().map_err(|_| format!("Cera has no choice {key}.")));
     match id {
         KeepRunning => after.run_in_background = on(value)?,
+        GoToKey => {
+            let Value::Text(key) = value else { return Err("That setting is a key.".to_owned()) };
+            // Empty takes the key away (Go To from Anywhere is off); any other must be a key Go To may have.
+            after.go_to_key = if key.trim().is_empty() { String::new() } else { crate::hotkey::check(key).map_err(|refused| refused.words())? };
+        }
         GetBetaVersions => after.get_beta_versions = Some(on(value)?),
         ShowInMenuBar => after.show_in_top_bar = on(value)?,
         ShowNextEventInMenuBar => after.next_event_in_menu_bar = on(value)?,

@@ -59,6 +59,7 @@ pub mod filters;
 pub mod finding;
 pub mod forwarding;
 pub mod goto;
+pub mod hotkey;
 pub mod guard;
 pub mod hover;
 pub mod core;
