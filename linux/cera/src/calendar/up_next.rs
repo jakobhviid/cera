@@ -193,11 +193,7 @@ mod tests {
         if let Some(label) = root.downcast_ref::<gtk::Label>() {
             found.push(label.label().to_string());
         }
-        if let Some(button) = root.downcast_ref::<gtk::Button>()
-            && let Some(label) = button.label()
-        {
-            found.push(label.to_string());
-        }
+        // A button's own label is a child label too, so it is met there.
         let mut child = root.first_child();
         while let Some(widget) = child {
             texts(&widget, found);
