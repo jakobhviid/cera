@@ -167,7 +167,13 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
   (`merge-WORKTREE.log`) are in `~/.local/state/cera-agents/` (`CERA_AGENTS_STATE` moves the folder, `CERA_GATE_LOCK`
   the gate's lock alone), never in `~/scratch`, which is wiped now and then; the scripts make the folder.
   Background commands that wait on the gate lock need a long limit (`timeout` up to 7200000 ms); the default 30
-  minutes killed queued gates.
+  minutes killed queued gates. A `merge.sh` started from the orchestrator's Bash tool runs the whole queue, later branches'
+  merges too, and can outlive the tool's limit: the limit's SIGTERM then kills a gate midway ("Terminated", 2027-01-01,
+  a stack of two). Start it detached (`setsid nohup tools/agents/merge.sh ... > LOG 2>&1 &`) and wait on its log or
+  pid in a command of its own.
+- **The build Mac at each heartbeat:** `ci/mac.sh audit` from the main checkout; `ci/mac.sh audit --clean` unregisters
+  what agents' builds left registered (it deletes no source and never touches the maintainer's own install in
+  /Applications, which it lists as theirs). An agent's build outside `mac/dev-app.sh` leaves records: tell it.
 
 ## Flaky tests
 

@@ -416,6 +416,9 @@ it off once it is checked.
 - **Trust This Key** (GD, built on GNOME 2027-01-01; the Mac with ME): on mail from outside Proton from a PGP sender
   whose key is published (WKD or KOO), the lock's popover offers Trust This Key; trusted, the key is pinned in the
   sender's contact (made in one request if none), and Undo takes it back.
+- **A start after a day away** (GT, patch 0033, 2027-01-01): on the next beta, on Mac test VM 1 with its kept session
+  after a day or more, the first minute asks each label counter and `core/v4/settings` once; the rest of that minute is
+  the event pages, new mail by ID with its fetch ahead, and the calendar's changed events (2.5.0 asked about 205).
 - **Calendar sharing** (2B): Share… with a Proton user and by link, the invitation accepted, a link's access changed
   and revoked; then, as the one it was shared with (read-only and with Edit), Calendar Settings… changing its name,
   colour, description and notifications, the owner's own unchanged (built on GNOME, 2026-12-29; seen on the VM on a
@@ -487,8 +490,11 @@ refreshing two counts (`conversations/count`, `messages/count`) for each page of
 "Refresh stats"). Guarded in `cera-core` ("Guard every trap in Proton's SDK") and shown by the start-after-a-day
 scenario.
 
-**GT** (Opus, high; worktree claude-four, started 2026-12-31): first the measurement and the properties beside the old
-tests, merged alone; then the per-flow tests the properties cover removed, with AGENTS.md's rule ("Every path that
+**GT** (Opus, high; worktree claude-four, started 2026-12-31). Merged (2027-01-01): the measurement
+(`cera_core::settle`: the core says when its work is done, the test holds the event loops' clock; patches 0031 to
+0033), the properties and scenarios (`tests/core/requests.rs`), the start after a day away asking each counter and the
+settings once (122 requests on the fake before, 90 after), and `cera-call`'s two tests by what they count. Left, phase
+2 (running): the per-flow tests the properties cover removed, with AGENTS.md's rule ("Every path that
 reads from Proton has a request-budget test"), ARCHITECTURE.md's "The request guard" and "Using the SDK", and the
 `orchestrate` skill's briefs rewritten to match. Wire protocol: none expected (38 reserved).
 
@@ -1891,11 +1897,12 @@ Trust This Key, the Proton badge and the person pane; the Mac draws them from th
 7A, 7B, 7C and 7D; then 8A, then 8B, 8C and 8E (8D beside them); then 9A to 9D; then 10A, then 10B and 10C, 10D then
 10E, 10F, and 10G last; then 11A to 11C.
 
-**The build Mac kept clean** (maintainer, 2026-12-31; the first package after the Mac beta, before the catch-up's next wave). The build Mac is the maintainer's work computer, carried to work: it compiles, signs and notarises, and nothing else; running, installing and clicking through the apps is the test VMs' ("it has to be clean, which is why i kept the VMs for the testing"). After any amount of agents' work it shows nothing of Cera's but the checkouts' sources. On 2026-12-31 Spotlight there listed some sixty Cera apps from seven agents' checkouts and a release's unpacked copies, and one run of `dev-app.command` had installed and started the Dev app; they were removed that day. Done since: builds go into `mac/build.noindex`, reached as `mac/build` (`mac/build-folder.sh`), which Spotlight skips; `dev-app.sh --build-only` unregisters what it built from Launch Services; `dev-app.command` without its args file only builds; the rule is in `.claude/skills/orchestrate/mac-brief.md`. Left, in order:
-1. **Nothing installed or started there:** a dev script installs or opens an app only with an explicit flag the maintainer gives, never by default and never from a Terminal command file run over SSH. For Cera: `dev-app.sh` installs only with `--install-here`.
-2. **Nothing left behind:** a checkout on the Mac goes when its worktree or slot is released (its apps unregistered, the folder deleted), and a release's checkout keeps only the disk image after a build. For Cera: `tools/agents/worktree.sh release` runs a new `ci/mac.sh drop`.
-3. **An audit that proves it:** a script lists any app of the project's that Spotlight finds, any of its bundles in Launch Services, a running process of it, and a checkout with no worktree; every Mac package runs it before its report, and anything it finds is cleaned at once. For Cera: `ci/mac.sh audit`, also run by the orchestrator at each heartbeat.
-Not chosen: a separate macOS user for building (the maintainer, 2026-12-31: no). Considered by the maintainer: a build VM just for building, which would take the builds off the work computer altogether. Vox Nubis and Verso have the same exposure and the same items in their ROADMAPs.
+**The build Mac kept clean** (maintainer, 2026-12-31): the build Mac is the maintainer's work computer; it compiles,
+signs and notarises, and nothing of Cera's is installed, started or left findable there (the rules: mac-brief.md, the
+`orchestrate` skill, "The machine"; built 2027-01-01: `dev-app.sh` builds only, `ci/mac.sh drop`, `trim` and `audit
+[--clean]`). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
+archive now builds into `mac/build.noindex/ReleaseData`). Not chosen: a separate macOS user for building (the
+maintainer, 2026-12-31: no). Considered by the maintainer: a build VM just for building.
 
 **The first Mac beta is out:** 2.5.0 (build 202612312139), published on beta with GNOME's from one build
 (2026-12-31), after its checks on a GNOME VM (tarball and Flatpak) and Mac test VM 1 (the notarised disk image).
@@ -2046,8 +2053,6 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
 race the event loops and the prefetch wait for GT ("Request tests" above), which replaces them. A test fixed leaves
 this list.
 
-- `cera-call`'s `frames::tests::a_vp9_frame_keeps_nothing_clear` fails about 1 time in 256, not by load: `Ivs::new()`
-  is random, and the sealed first byte then equals the clear one (round 3, 2027-01-01; GT makes it deterministic).
 - `accounts::proton_ending_the_session_is_told_and_the_account_kept` panicked "failed to create core context" (the
   SDK's `test_context.rs:240`) in MF's merge gate (2027-01-01), on a tree that did not touch it: likely a resource
   limit under load (EAGAIN, the memory lock); the error's cause should be printed to know.
@@ -2065,6 +2070,11 @@ this list.
   time (`RUST_BACKTRACE=1`).
 
 ## To decide with the maintainer
+
+- **The fetch ahead after a day away** (GT, 2027-01-01): on a start after a day away the SDK fetches each new unread
+  message's conversation and body ahead, two requests per new mail (30 for 15 on the fake). It counts as the allowed
+  fetch-ahead of the newest unread mail, but it is not held to "a few at a time". Cap it (the newest few, the rest when
+  opened or by the paced fill), or keep it as Proton's apps do?
 
 - **Faster builds and less disk, without sweeping** (a suggestion, 2027-01-01; not approved, no package; nothing in
   `tools/agents/` changes until it is). Measured that day: a busy worktree's `target/` (nano, 41 GB: 21 GB
