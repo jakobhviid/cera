@@ -581,6 +581,12 @@ PRINCIPLES.md, 13: Cera's traffic looks like the person using Proton's own web a
 (the rule above), and the request guard in `cera-core` (`guard`) is the net under it: should a bug make a loop of
 requests all the same, the core stops it before it runs on a person's account.
 
+**No limit on the person's own use** (decided 2026-12-25: a human is slow, and Proton limits accounts itself).
+`muon` already honours Proton's "slow down": a `429` waits for its `Retry-After` and tries again, as do server
+errors and dropped connections, each within the request's retry policy. Cera adds only the agents' budget (below),
+and fixes waste where it is seen (AGENTS.md: guard every trap). When the retries run out, the window says Proton
+asked to slow down ("Using the SDK", the SDK's errors).
+
 **Where it sits:** every request an account's session sends passes `Session::send_impl` in the SDK's
 `mail-api-session`, the SDK's own and Cera's (`send_with(context.session())`) alike. Patch 0015 lets Cera ask a guard
 there: `Core::open` gives one to the SDK's context (`set_request_guard`), and each session made for an account carries
@@ -788,7 +794,8 @@ opened, a week never fetched) pretends to work.
   on GNOME and on the Mac (`docs/shortcuts.md`), and when it applies (what is selected, which window). Go To, the
   menus and the shortcuts window all read it, so none drifts from another, as in Vox Nubis; the AI agents' acting
   tools are to read it too, once built (ROADMAP.md, "Cera for AI agents (MCP)"). The table
-  records each command's places outside Go To, and the `every_command_has_a_place_outside_go_to` test enforces it.
+  records each command's places outside Go To, and the `every_command_has_a_place_outside_go_to` test enforces it. **Every
+  command has a place outside Go To** (maintainer, 2026-12-27): Go To is a shortcut to commands, never their only home.
 - **Go To's engine is a copy of Vox Nubis's `quickpick`** (folding, matching, ranking, the registry, the store of
   recent picks), kept as its own crate in `shared/quickpick` with its tests, its MIT notice, and the Vox Nubis
   revision it came from (`shared/quickpick/NOTICE.md`; it keeps Vox Nubis's Rust edition so the copy stays verbatim).
@@ -1343,6 +1350,9 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   row selected once rows leave (`follows`, by Preferences' After Archiving or Deleting; `MAY_LEAVE`, a minute, for a
   message acted on in the pane) and every toast's words. GNOME's window draws the toasts, the dialog and the
   selection (`linux/cera/src/triage.rs`, `message_list.rs`); the Mac's will draw the same from the same calls.
+- **Each row's pending mark** (decided 2026-12-25): a window marks the rows it acted on while it holds their
+  `Pending`; the SDK keeps no per-message flag, only its queue's private keys, so the core adds none (reversible: a
+  queued action that outlives a restart then shows no mark).
 - **Undo is bounded and checked against the store** (review-mail-robustness.md, R12). A window's one Undo is the
   core's `triage::Undos`: the last thirty changes Ctrl+Z can take back (`triage::KEPT`), each with the time it was
   made, dropped after `actions::UNDO_FOR`, ten minutes (`undo_expired`; a send's own entry is not timed), and with an
@@ -2705,6 +2715,8 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   {alarm}`, `invitation/{account}/{calendar}/{event}`), so the one posted is the one withdrawn. The platform posts,
   withdraws and answers the buttons through the core's own paths (`act` for Archive and Mark as Read, `answer_event`
   for Accept, Maybe and Decline), with their own budgets.
+- **Decided (2026-12-26):** a message read and marked unread again is not news; the next run starts from the newest
+  notified (`Notifications::newest`).
 - **Deciding asks Proton nothing.** The notifiers (`Notifier` for mail, `CalendarNotifier`) read the store whenever it
   rings, which the event loop and the calendar's own steps keep current; `deciding_notifications_asks_nothing`
   (`tests/core/guard.rs`) holds their every reading to no request. The one fetch for notifications is apart from the
@@ -4480,6 +4492,10 @@ tag's GitHub release with `gh`, then move the Homebrew casks. The build Mac is a
 away: a `--mac` build with no answer from it is Linux's files alone and says so, in its output and in its
 manifest's `mac`, and a Mac build that fails keeps its log; neither fails the Linux build, which is the release that was
 asked for. Nothing runs on GitHub's runners.
+
+- **Provisioning profiles** are copied into `~/Library/Developer/Xcode/UserData/Provisioning Profiles` on the Mac and
+  named by UUID, never installed by opening them.
+- No Linux aarch64 builds unless a need shows.
 
 ## Proton's code, and what Cera builds on
 

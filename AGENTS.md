@@ -94,7 +94,7 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [PRINCIPLES.md](PRINCIPLES.md) | The invariants. Changed only after discussing it with the maintainer |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The model and every design decision with its reason |
 | [DESIGN.md](DESIGN.md) | How each window looks and behaves on both platforms, made from `docs/design/`; the maintainer's decisions dated |
-| [ROADMAP.md](ROADMAP.md) | Only what is left: to build, to check, to decide. Finished work leaves it |
+| [ROADMAP.md](ROADMAP.md) | Only what is left: to build, to check, to decide. Finished work leaves it; `tools/roadmap-open.py` lists its open items, and with `--diff` those a cleanup took out |
 | [docs/parity.md](docs/parity.md) | Every user-facing feature on GNOME and the Mac, and why they differ. A change to one updates its row in the same commit |
 | [docs/shortcuts.md](docs/shortcuts.md) | Every keyboard shortcut on both platforms, its source and status. A key changes here first |
 | `docs/design/` | The design notes each platform's designer wrote, from which DESIGN.md is made, and `drag-and-drop.md`, every drag in, out and between the windows |

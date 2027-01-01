@@ -3713,6 +3713,8 @@ port, turn this off and on again." and Cera serves nowhere else; "Starting…" w
   small drawing). It comes last among the apps' pages, after Mail and Calendar; the Contacts page it replaces was
   left with nothing once Save Contacts In and Contacts from the System moved here, so there is none. A Contacts
   window asks Preferences at this page. Nothing else in Preferences grows to explain itself (maintainer, 2026-12-30).
+  - **Privacy** (approved 2026-12-30): copying private contacts into a company account is the person's choice and
+    responsibility; the preview says where they go, plainly, and nothing more.
   - **Between Your Accounts** (two accounts or more; "One of your accounts is the main one: new contacts are saved
     there and its cards are read first. The others can hold a copy of its contacts, for their own web interface."):
     **Main Contacts Account** (the row Save Contacts In was: The Account in Use, or an account by its label), and under
