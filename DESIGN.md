@@ -459,11 +459,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   Move Down** in a Favorite's own row menu (the first dimmed on the first Favorite, the second on the last; the same act
   as a drag one line over, `Favorites::place_at`, and the same two items, from the core's menu, on the Mac). The
   Favorites heading is always drawn (its tooltip, while none is pinned, says to drag a place to it). Flatpak impact: the
-  file is in Cera's own data folder; none otherwise. **Planned** (the maintainer, 2027-01-01, D-0068: "i think
-  everyone keeps favorites first. keep it first, but follow the rest."): Favorites stays first, and shows only while a
-  place is pinned; while a place is dragged, an empty Favorites appears at the top as the drop target; Add to
-  Favorites stays in a place's menu and the nine keys are unchanged. The Mac heads the merged mailboxes "Mailboxes",
-  as Apple's Mail does; GNOME leaves its first section unheaded, as GNOME's own apps do (on purpose).
+  file is in Cera's own data folder; none otherwise.
   **On GNOME (GF, 2027-01-01):** the section is the first in the sidebar, above the places, headed like the accounts'
   sections (a dim caption heading, collapsible, its rows lined up with the places'), open at first; it is drawn even
   with nothing pinned, as a heading alone with the hint for a tooltip. A Favorite is its place's row drawn again, with
