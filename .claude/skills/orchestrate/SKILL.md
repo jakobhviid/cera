@@ -34,7 +34,13 @@ ROADMAP.md, which holds only what is left:
 - **Unsteady tests:** "Tests unsteady under load", fixed in rounds.
 
 Small items ride with the package nearest them (the maintainer: "pair it with some real work that's close instead of
-making tasks too small"); a check alone is never a task; within a wave, packages touch different files.
+making tasks too small"); a check alone is never a task; within a wave, packages touch different files. **An item is
+not a package** (maintainer, 2027-01-01: "a package is grouped related work (or stuff that touches the same files), so
+we have more effective merges and agents and dont loose tokens on wind up"): cut a batch by the reasoning in
+paseo-wave-work-planning, "Cutting packages": each item with its files, existing packages first, then shared files,
+then area, the model's fit, sizes, and waves that may be a single package. "The found work's next waves" in ROADMAP.md
+(2027-01-01) is the worked example: Meeting links joined the invitations for the same links and Join, the drafts'
+requests the composer, MK split into the Mac packages that already touch its windows.
 
 **The other platform's half is planned at the merge.** A feature built on one platform is approved for both
 (maintainer, 2026-12-31). When a package merges that leaves docs/parity.md's other column behind ("Designed", "not
