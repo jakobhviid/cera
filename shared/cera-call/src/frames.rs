@@ -275,8 +275,10 @@ mod tests {
     fn a_vp9_frame_keeps_nothing_clear() {
         let keys = ring([FrameKey::derive(GROUP_KEY, 1).expect("a key")]);
         let frame = [0x82, 0x49, 0x83, 0x42, 0x20, 0x07, 0xf0, 0x05, 0xf6, 0x00];
-        let sealed = keys.seal(Kind::Vp9, &frame, &mut Ivs::new()).expect("sealed");
-        assert_ne!(sealed[0], frame[0]);
+        // A fixed IV, so the sealed bytes are the same each run: with a random one, any one byte of the sealed frame
+        // equals the clear one once in 256 runs.
+        let sealed = keys.seal(Kind::Vp9, &frame, &mut Ivs { prefix: [0; 4], counter: 0 }).expect("sealed");
+        assert!(sealed[..frame.len()].iter().zip(&frame).all(|(sealed, clear)| sealed != clear), "{sealed:?}");
         assert_eq!(keys.open(Kind::Vp9, &sealed, b""), Ok(Opened::Frame(frame.to_vec())));
     }
 
