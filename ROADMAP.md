@@ -667,10 +667,9 @@ The app is built on GNOME (DESIGN.md's "Built on GNOME" notes, docs/parity.md). 
 
 In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2026-12-26):
 
-
 1. **Contacts and calendars synced one way into Proton** (built on GNOME and the Mac, 5E, 6H and MP; ARCHITECTURE.md,
    "Contacts in from the system" and "Calendars in from the system", the rules of `docs/design/system-calendars.md`,
-   the orchestrator's choice pending the maintainer's word). Left: KDE Plasma's Akonadi, and what 5E's row names; how
+   confirmed by the maintainer, 2027-01-01, D-0035). Left: KDE Plasma's Akonadi, and what 5E's row names; how
    EDS's backends write "this and following" (a CalDAV or Google calendar on the VM; Cera's split is tested on the
    fake only); following the calendar's changes as they happen (EDS's view signals) instead of every 15 minutes;
    Contacts from the System's row says "Waiting for the first sync" after every start, as the calendars' did.
