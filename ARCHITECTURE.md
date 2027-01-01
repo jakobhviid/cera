@@ -3881,9 +3881,11 @@ and drag and drop between the apps and out to others.
   did, now one function (`goto::drop_on_row`): `drag::answer` over the rows' groups, the folder or label moves or
   labels them each account's rows to its own place, its one request what Move to… and Label As… ask, its Undo on ⌘Z,
   answered `DropThen::Done { said }` with Proton's later refusal as `FromCore::Failed`; hovering asks nothing
-  (`rows_dropped_on_a_folder_ask_a_moves_one_request_and_hovering_asks_nothing`). An event on a calendar's row
+  (`requests::a_row_dropped_on_a_folder_asks_a_moves_one_request_and_hovering_asks_nothing`). An event on a calendar's row
   (`DropOnto::Calendar`, asked `CalendarRequest::Onto`) is `drag::event_onto`'s move, copy or copy across accounts, made
-  as the card's Calendar line and Duplicate make them. Contacts on Add People (`DropOnto::AddPeople`) answer
+  as the card's Calendar line and Duplicate make them (a copy is 6 requests: the write and the calendar read again; Add People
+  held for the Undo Send delay, then 10: the address, the time zone, the keys, the invitation, the write and the read again;
+  `requests::an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_card_asks`). Contacts on Add People (`DropOnto::AddPeople`) answer
   `DropThen::People { text }`, which the app sends as typed addresses (`EventEdit::AddPeople`), refused for an event only
   the organiser changes or a contact already invited. Over the grid, contacts answer `DragAnswer::Ghost` with the
   time the event would take (`grid_times`, the seed's own) for the ghost drawn there. A recipient token

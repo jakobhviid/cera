@@ -876,3 +876,248 @@ async fn a_second_mail_window_and_a_viewer_ask_nothing_more() {
 /// What the first Mail window asks the first time, started on an account kept: its list opened again after the start
 /// asks what a list reopened does ([`LIST_REOPENED`]); the places and the message's conversation are in the store.
 const FIRST_MAIL_WINDOW: usize = LIST_REOPENED;
+
+/// Mail's rows dropped on the sidebar's places, and files hovering over Calendar and Contacts
+/// (`cera_core::remote::drag`, `docs/design/drag-and-drop.md`, sections 2 and 7): hovering says what the drop would do or
+/// why not from the store and the names alone and asks Proton nothing; the drop is a move's one request, the one Move
+/// to… asks ([`a_large_move_asks_in_batches`] counts the same request in its batches).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_dropped_on_a_folder_asks_a_moves_one_request_and_hovering_asks_nothing() {
+    use cera_wire::drag::{DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, FilesOnto};
+    use cera_wire::hello::App;
+    use cera_wire::views::{Rows, View};
+    use mail_core_api::services::proton::LabelType;
+    let fake = crate::pickers::threads_with(vec![crate::pickers::label("f-receipts", "Receipts", LabelType::Folder)]).await;
+    crate::pickers::proton_labels(&fake).await;
+    {
+        let (core, account) = fake.sign_in().await;
+        account.threads(10, WAIT).await.expect("the threads");
+        fake.settled_exactly().await;
+        drop(account);
+        drop(core);
+    }
+    let process = crate::remote::process(&fake).await;
+    let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+    let mut places = mail.open(View::Places).await.expect("open");
+    let rows = crate::remote::until(&mut places, |rows| matches!(rows, Rows::Places(rows) if rows.iter().any(|row| row.name == "Receipts"))).await;
+    let Rows::Places(rows) = rows else { panic!("the places") };
+    let receipts = rows.iter().find(|row| row.name == "Receipts").expect("Receipts").key.clone();
+    let mut list = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let listed = crate::remote::until(&mut list, |rows| crate::remote::messages(rows).len() == 2).await;
+    let second = crate::remote::messages(&listed)[0].key.clone();
+    let (out, _) = mail.drag(DragRequest::Out { kind: DragKind::Messages, keys: vec![second] }).await.expect("answered");
+    let DragAnswer::Out { carried, .. } = out else { panic!("a drag: {out:?}") };
+
+    let before = fake.settled_exactly().await;
+    let over = async |onto: DropOnto, modifier: DragModifier| {
+        let (answer, _) = mail.drag(DragRequest::Over { carried: carried.clone(), onto, modifier }).await.expect("answered");
+        let DragAnswer::Over { words, refused } = answer else { panic!("words: {answer:?}") };
+        (words, refused)
+    };
+    let (words, refused) = over(DropOnto::Place { key: receipts.clone() }, DragModifier::Plain).await;
+    assert_eq!((words.as_str(), refused), ("Move to Receipts", false));
+    let (words, refused) = over(DropOnto::Place { key: "all:inbox".into() }, DragModifier::Plain).await;
+    assert_eq!((words.as_str(), refused), ("Already in Inbox", true));
+    let (words, refused) = over(DropOnto::Place { key: receipts.clone() }, DragModifier::Copy).await;
+    assert_eq!((words.as_str(), refused), (cera_core::drag::ONE_FOLDER, true), "Proton keeps a message in one folder");
+    let (_, refused) = over(DropOnto::Calendar { calendar: "u/none".into() }, DragModifier::Plain).await;
+    assert!(refused, "messages are not dropped on a calendar");
+    let names = |files: &[&str]| files.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    for (files, onto, refused) in [
+        (names(&["a.ics"]), FilesOnto::Calendar, false),
+        (names(&["a.png"]), FilesOnto::Calendar, true),
+        (names(&["a.vcf", "b.vcf"]), FilesOnto::ContactsList, false),
+        (names(&["a.png"]), FilesOnto::ContactsList, true),
+    ] {
+        let (answer, _) = mail.drag(DragRequest::Files { names: files, onto }).await.expect("answered");
+        assert!(matches!(&answer, DragAnswer::Over { refused: r, .. } if *r == refused), "{answer:?}");
+    }
+    assert_eq!(fake.settled_exactly().await - before, 0, "hovering asks Proton nothing: {:#?}", fake.requests_after(before).await);
+
+    let (dropped, _) = mail
+        .drag(DragRequest::Drop { carried, onto: DropOnto::Place { key: receipts }, modifier: DragModifier::Plain })
+        .await
+        .expect("answered");
+    assert!(matches!(&dropped, DragAnswer::Dropped { then: DropThen::Done { said } } if said.contains("Receipts")), "{dropped:?}");
+    crate::remote::until(&mut list, |rows| crate::remote::messages(rows).len() == 1).await;
+    let moved = fake.settled_exactly().await;
+    let asked = fake.requests_after(before).await;
+    assert_eq!(asked.len(), moved - before, "{asked:#?}");
+    assert_eq!(asked.len(), DROP_ON_A_FOLDER_REQUESTS, "{asked:#?}");
+    assert!(asked[0].starts_with("PUT /api/mail/v4/messages/label"), "the move, as Move to… asks it: {asked:#?}");
+    process.quit();
+}
+
+/// Requests for [`a_row_dropped_on_a_folder_asks_a_moves_one_request_and_hovering_asks_nothing`]: the move of one
+/// message, `PUT mail/v4/messages/label`.
+const DROP_ON_A_FOLDER_REQUESTS: usize = 1;
+
+/// A token dragged between a composer's fields (`cera_core::remote::drag`): moved within its composer, copied with ⌥ or
+/// into another composer, nothing onto its own field; said from the key alone, and asking Proton nothing at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_dragged_between_fields_moves_or_copies_and_asks_nothing() {
+    use cera_wire::composer::RecipientField;
+    use cera_wire::drag::{Carried, DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, recipient_key};
+    use cera_wire::hello::App;
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    drop((account, core));
+    let process = crate::remote::process(&fake).await;
+    let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+    let key = recipient_key(3, RecipientField::To, 0, "Anna Berg <anna@example.com>");
+    let before = fake.settled_exactly().await;
+    let (out, _) = mail.drag(DragRequest::Out { kind: DragKind::Recipients, keys: vec![key.clone()] }).await.expect("answered");
+    let DragAnswer::Out { carried, files, text, .. } = out else { panic!("a drag: {out:?}") };
+    assert_eq!((files.len(), text.as_str()), (0, "Anna Berg <anna@example.com>"));
+    assert_eq!(Carried::read(&carried[0]).map(|item| item.kind), Some(DragKind::Recipients));
+    let ask = async |composer: u64, field: RecipientField, modifier: DragModifier| {
+        let onto = DropOnto::TokenField { composer, field };
+        let (over, _) = mail.drag(DragRequest::Over { carried: carried.clone(), onto: onto.clone(), modifier }).await.expect("answered");
+        let (dropped, _) = mail.drag(DragRequest::Drop { carried: carried.clone(), onto, modifier }).await.expect("answered");
+        (over, dropped)
+    };
+    let (over, dropped) = ask(3, RecipientField::To, DragModifier::Plain).await;
+    assert!(matches!(&over, DragAnswer::Over { refused: true, words } if words == "It is in To already"), "{over:?}");
+    assert!(matches!(dropped, DragAnswer::Refused { .. }), "{dropped:?}");
+    let (over, dropped) = ask(3, RecipientField::Cc, DragModifier::Plain).await;
+    assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words == "Move to Cc"), "{over:?}");
+    assert!(matches!(dropped, DragAnswer::Dropped { then: DropThen::Move { composer: 3, field: RecipientField::To, at: 0, to: RecipientField::Cc } }), "{dropped:?}");
+    let (over, dropped) = ask(3, RecipientField::Bcc, DragModifier::Copy).await;
+    assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words == "Copy to Bcc"), "{over:?}");
+    assert!(matches!(&dropped, DragAnswer::Dropped { then: DropThen::Tokens { field: RecipientField::Bcc, text } } if text == "Anna Berg <anna@example.com>"), "{dropped:?}");
+    let (over, _) = ask(4, RecipientField::To, DragModifier::Plain).await;
+    assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words == "Copy to To"), "another composer's field takes a copy: {over:?}");
+    assert_eq!(fake.settled_exactly().await - before, 0, "dragging tokens asks Proton nothing: {:#?}", fake.requests_after(before).await);
+    process.quit();
+}
+
+/// An event dropped on a calendar's row of the sidebar (`remote::calendar_edit::onto_calendar`, `drag::event_onto`) and
+/// contacts dropped on the inspector's Add People: each is the write the same act asks from the card's menus, and
+/// hovering over the row asks nothing. The counts are what the fake Proton has had of each, and what each was.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_card_asks() {
+    use cera_wire::drag::{DragAnswer, DragKind, DragModifier, DragRequest, DropOnto};
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, EventEdit};
+    use cera_wire::views::{Rows, View};
+    let fake = crate::remote::kept_calendars().await;
+    // The other calendar of the account, answering as the first does: its key, and the one sync a copy makes there.
+    let mut bootstrap = serde_json::to_value(crate::calendar::bootstrap()).expect("JSON");
+    bootstrap["Code"] = json!(1000);
+    Mock::given(method("GET")).and(path("/api/calendar/v1/cal2/bootstrap")).respond_with(ResponseTemplate::new(200).set_body_json(bootstrap)).mount(fake.server()).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/calendar/v1/cal2/events/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev2" } } }] })))
+        .mount(fake.server())
+        .await;
+    crate::calendar::latest(&fake, "cal2").await;
+    // An invited address is asked of Proton as canonical, as the calendar tests' fake answers it.
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/addresses/canonical"))
+        .respond_with(|request: &wiremock::Request| {
+            let responses: Vec<serde_json::Value> = request
+                .url
+                .query_pairs()
+                .filter(|(key, _)| key == "Emails[]")
+                .map(|(_, email)| json!({ "Email": email, "Response": { "Code": 1000, "CanonicalEmail": email.to_lowercase() } }))
+                .collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .mount(fake.server())
+        .await;
+    let mut outside = mail_core_common::test_utils::addresses_public::testdata_address_keys_other_user();
+    outside.address_keys.keys.clear();
+    outside.address_keys.signed_key_list = None;
+    outside.proton_mx = false;
+    fake.proton.mock_get_keys_all("anna@example.com", outside).await;
+    let mut sent_message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    sent_message.metadata.label_ids = vec![
+        mail_core_api::services::proton::LabelId::from("2".to_owned()),
+        mail_core_api::services::proton::LabelId::from("7".to_owned()),
+    ];
+    let mut answer = json!({ "Code": 1000, "Sent": serde_json::to_value(&sent_message).expect("JSON") });
+    answer["Sent"]["Attachments"] = json!([]);
+    Mock::given(method("POST")).and(path("/api/mail/v4/messages/send/direct")).respond_with(ResponseTemplate::new(200).set_body_json(answer)).mount(fake.server()).await;
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/vtimezones"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Timezones": {} })))
+        .mount(fake.server())
+        .await;
+    let process = crate::remote::process(&fake).await;
+    let (app, _events) = crate::remote::app(&process, App::Calendar).await;
+    let (_period, key) = crate::guard::the_event_row(&app, "Lab review").await;
+    let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
+    let listed = crate::remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().filter(|row| row.kind == "calendar").count() == 2)).await;
+    let Rows::CalendarSidebar(rows) = listed else { panic!("the sidebar") };
+    let other = rows.iter().find(|row| row.name == "cal2").and_then(|row| row.calendar.clone()).expect("cal2's key");
+    let (out, _) = app.drag(DragRequest::Out { kind: DragKind::Events, keys: vec![key.clone()] }).await.expect("answered");
+    let DragAnswer::Out { carried, .. } = out else { panic!("a drag: {out:?}") };
+
+    // Hovering over the other calendar's row says what the drop would do, from the store.
+    let before = fake.settled_exactly().await;
+    let (over, _) = app.drag(DragRequest::Over { carried: carried.clone(), onto: DropOnto::Calendar { calendar: other.clone() }, modifier: DragModifier::Copy }).await.expect("answered");
+    assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words.starts_with("Copy ")), "{over:?}");
+    assert_eq!(fake.settled_exactly().await - before, 0, "hovering asks nothing: {:#?}", fake.requests_after(before).await);
+
+    // The copy with ⌥: the event made in the other calendar, and that calendar read again as after any write.
+    let reads = async |calendar: &str| fake.requests("GET", &format!("/calendar/v1/{calendar}/events")).await.len();
+    let (cal2_read, cal1_read) = (reads("cal2").await, reads("cal1").await);
+    let copied = app.calendar(CalendarRequest::Onto { carried: carried.clone(), calendar: other.clone(), modifier: DragModifier::Copy }).await.expect("answer");
+    assert!(matches!(&copied, CalendarAnswer::Done { undo: true, .. }), "{copied:?}");
+    fake.waits_for_count("cal2's events read again", cal2_read + EVENT_KINDS, |request| request.url.path().ends_with("/calendar/v1/cal2/events")).await;
+    let after = fake.settled_exactly().await;
+    let asked = fake.requests_after(before).await;
+    assert_eq!(asked.len(), after - before, "{asked:#?}");
+    assert_eq!(asked.len(), EVENT_COPIED_TO_A_CALENDAR_REQUESTS, "{asked:#?}");
+    for (tail, times) in [("PUT /api/calendar/v1/cal2/events/sync", 1), ("GET /api/calendar/v1/cal2/modelevents/latest", 1), ("GET /api/calendar/v1/cal2/events", EVENT_KINDS)] {
+        assert_eq!(asked_of(&asked, tail), times, "{tail}: {asked:#?}");
+    }
+
+    // Contacts dropped on Add People: the people of the event changed at once on the card, the change held for the
+    // account's Undo Send delay (nothing asked while it waits, and Undo asks nothing), then the address looked up, the
+    // invitation mailed and the event written, and its calendar read again.
+    let writes = fake.requests("PUT", "/calendar/v1/cal1/events/sync").await.len();
+    let before = fake.settled_exactly().await;
+    let added = app.calendar(CalendarRequest::Edit { key: key.clone(), edit: EventEdit::AddPeople { text: "anna@example.com".into() }, scope: None }).await.expect("answer");
+    let CalendarAnswer::Done { said, undo: true, seconds, .. } = added else { panic!("not held: {added:?}") };
+    assert!(said.contains("anna@example.com") && seconds >= 5, "{said}, {seconds} s");
+    assert_eq!(fake.settled_exactly().await - before, 0, "held, nothing asked: {:#?}", fake.requests_after(before).await);
+    fake.waits_for_count("the held change's write", writes + 1, |request| request.url.path().ends_with("/calendar/v1/cal1/events/sync")).await;
+    fake.waits_for_count("cal1's events read again", cal1_read + EVENT_KINDS, |request| request.url.path().ends_with("/calendar/v1/cal1/events")).await;
+    let after = fake.settled_exactly().await;
+    let asked = fake.requests_after(before).await;
+    assert_eq!(asked.len(), after - before, "{asked:#?}");
+    assert_eq!(asked.len(), PEOPLE_ADDED_REQUESTS, "{asked:#?}");
+    for (tail, times) in [
+        ("GET /api/core/v4/addresses/canonical", 1),
+        ("GET /api/calendar/v1/vtimezones", 1),
+        ("GET /api/core/v4/keys/all", 1),
+        ("POST /api/mail/v4/messages/send/direct", 1),
+        ("PUT /api/calendar/v1/cal1/events/sync", 1),
+        ("GET /api/calendar/v1/cal1/modelevents/latest", 1),
+        ("GET /api/calendar/v1/cal1/events", EVENT_KINDS),
+    ] {
+        assert_eq!(asked_of(&asked, tail), times, "{tail}: {asked:#?}");
+    }
+    process.quit();
+}
+
+/// How many times `requests` holds a request whose method and path (no query) are `tail`.
+fn asked_of(requests: &[String], tail: &str) -> usize {
+    requests.iter().filter(|request| request.split('?').next().is_some_and(|at| at == tail)).count()
+}
+
+/// The reads of a calendar's events a write makes again: one for each kind of event (Proton's four types), after the
+/// calendar's `modelevents/latest`.
+const EVENT_KINDS: usize = 4;
+
+/// Requests for [`an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_card_asks`]: an event copied to
+/// another calendar of its account, one `PUT calendar/v1/{calendar}/events/sync`, then that calendar read again
+/// (`modelevents/latest` and [`EVENT_KINDS`] reads of its events).
+const EVENT_COPIED_TO_A_CALENDAR_REQUESTS: usize = 1 + 1 + EVENT_KINDS;
+
+/// Requests for the same test's Add People once its hold is over: the address made canonical, the time zone's rules, the
+/// address's keys, the invitation mailed (`POST mail/v4/messages/send/direct`), the event written
+/// (`PUT calendar/v1/{calendar}/events/sync`), and its calendar read again (`modelevents/latest` and [`EVENT_KINDS`] reads
+/// of its events).
+const PEOPLE_ADDED_REQUESTS: usize = 4 + 1 + 1 + EVENT_KINDS;

@@ -5048,115 +5048,6 @@ async fn pinning_and_reordering_favorites_ask_nothing_and_move_to_a_favorite_ask
     process.quit();
 }
 
-/// Mail's rows dropped on the sidebar's places, and files hovering over Calendar and Contacts
-/// (`cera_core::remote::drag`, `docs/design/drag-and-drop.md`, sections 2 and 7): hovering says what the drop would do or
-/// why not from the store and the names alone, and asks Proton nothing; the drop is the one request of any move, which
-/// is what Move to… asks.
-const A_DROP_ON_A_FOLDER: Budget = Budget { first: 1, again: 0 };
-
-#[tokio::test(flavor = "multi_thread")]
-async fn rows_dropped_on_a_folder_ask_a_moves_one_request_and_hovering_asks_nothing() {
-    use cera_wire::drag::{DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, FilesOnto};
-    use cera_wire::hello::App;
-    use cera_wire::views::{Rows, View};
-    use mail_core_api::services::proton::LabelType;
-    let fake = crate::pickers::threads_with(vec![crate::pickers::label("f-receipts", "Receipts", LabelType::Folder)]).await;
-    crate::pickers::proton_labels(&fake).await;
-    {
-        let (core, account) = fake.sign_in().await;
-        account.threads(10, WAIT).await.expect("the threads");
-        fake.settled_count().await;
-        drop(account);
-        drop(core);
-    }
-    let process = remote::process(&fake).await;
-    let (mail, _events) = remote::app(&process, App::Mail).await;
-    let mut places = mail.open(View::Places).await.expect("open");
-    let rows = remote::until(&mut places, |rows| matches!(rows, Rows::Places(rows) if rows.iter().any(|row| row.name == "Receipts"))).await;
-    let Rows::Places(rows) = rows else { panic!("the places") };
-    let receipts = rows.iter().find(|row| row.name == "Receipts").expect("Receipts").key.clone();
-    let mut list = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
-    let listed = remote::until(&mut list, |rows| remote::messages(rows).len() == 2).await;
-    let second = remote::messages(&listed)[0].key.clone();
-    let (out, _) = mail.drag(DragRequest::Out { kind: DragKind::Messages, keys: vec![second.clone()] }).await.expect("answered");
-    let DragAnswer::Out { carried, .. } = out else { panic!("a drag: {out:?}") };
-
-    let before = settled_count(&fake).await;
-    let over = async |onto: DropOnto, modifier: DragModifier| {
-        let (answer, _) = mail.drag(DragRequest::Over { carried: carried.clone(), onto, modifier }).await.expect("answered");
-        let DragAnswer::Over { words, refused } = answer else { panic!("words: {answer:?}") };
-        (words, refused)
-    };
-    let (words, refused) = over(DropOnto::Place { key: receipts.clone() }, DragModifier::Plain).await;
-    assert_eq!((words.as_str(), refused), ("Move to Receipts", false));
-    let (words, refused) = over(DropOnto::Place { key: "all:inbox".into() }, DragModifier::Plain).await;
-    assert_eq!((words.as_str(), refused), ("Already in Inbox", true));
-    let (words, refused) = over(DropOnto::Place { key: receipts.clone() }, DragModifier::Copy).await;
-    assert_eq!((words.as_str(), refused), (cera_core::drag::ONE_FOLDER, true), "Proton keeps a message in one folder");
-    let (_, refused) = over(DropOnto::Calendar { calendar: "u/none".into() }, DragModifier::Plain).await;
-    assert!(refused, "messages are not dropped on a calendar");
-    let names = |files: &[&str]| files.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
-    for (files, onto, refused) in [
-        (names(&["a.ics"]), FilesOnto::Calendar, false),
-        (names(&["a.png"]), FilesOnto::Calendar, true),
-        (names(&["a.vcf", "b.vcf"]), FilesOnto::ContactsList, false),
-        (names(&["a.png"]), FilesOnto::ContactsList, true),
-    ] {
-        let (answer, _) = mail.drag(DragRequest::Files { names: files, onto }).await.expect("answered");
-        assert!(matches!(&answer, DragAnswer::Over { refused: r, .. } if *r == refused), "{answer:?}");
-    }
-    assert_eq!(settled_count(&fake).await - before, DRAGS_ASK_NOTHING.first, "hovering asks Proton nothing");
-
-    let (dropped, _) = mail
-        .drag(DragRequest::Drop { carried: carried.clone(), onto: DropOnto::Place { key: receipts.clone() }, modifier: DragModifier::Plain })
-        .await
-        .expect("answered");
-    assert!(matches!(&dropped, DragAnswer::Dropped { then: DropThen::Done { said } } if said.contains("Receipts")), "{dropped:?}");
-    remote::until(&mut list, |rows| remote::messages(rows).len() == 1).await;
-    fake.waits_for_count("the move", 1, |request| request.url.path().ends_with("/mail/v4/messages/label")).await;
-    within("a drop on a folder", &A_DROP_ON_A_FOLDER, settled_count(&fake).await - before, 0);
-    process.quit();
-}
-
-/// A token dragged between a composer's fields (`cera_core::remote::drag`): moved within its composer, copied with ⌥ or
-/// into another composer, nothing onto its own field; said from the key alone, and asking Proton nothing.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_token_dragged_between_fields_moves_or_copies_and_asks_nothing() {
-    use cera_wire::composer::RecipientField;
-    use cera_wire::drag::{Carried, DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, recipient_key};
-    use cera_wire::hello::App;
-    let fake = FakeProton::new().await;
-    let (core, account) = fake.sign_in().await;
-    drop((account, core));
-    let process = remote::process(&fake).await;
-    let (mail, _events) = remote::app(&process, App::Mail).await;
-    let key = recipient_key(3, RecipientField::To, 0, "Anna Berg <anna@example.com>");
-    let before = fake.settled_count().await;
-    let (out, _) = mail.drag(DragRequest::Out { kind: DragKind::Recipients, keys: vec![key.clone()] }).await.expect("answered");
-    let DragAnswer::Out { carried, files, text, .. } = out else { panic!("a drag: {out:?}") };
-    assert_eq!((files.len(), text.as_str()), (0, "Anna Berg <anna@example.com>"));
-    assert_eq!(Carried::read(&carried[0]).map(|item| item.kind), Some(DragKind::Recipients));
-    let ask = async |composer: u64, field: RecipientField, modifier: DragModifier| {
-        let onto = DropOnto::TokenField { composer, field };
-        let (over, _) = mail.drag(DragRequest::Over { carried: carried.clone(), onto: onto.clone(), modifier }).await.expect("answered");
-        let (dropped, _) = mail.drag(DragRequest::Drop { carried: carried.clone(), onto, modifier }).await.expect("answered");
-        (over, dropped)
-    };
-    let (over, dropped) = ask(3, RecipientField::To, DragModifier::Plain).await;
-    assert!(matches!(&over, DragAnswer::Over { refused: true, words } if words == "It is in To already"), "{over:?}");
-    assert!(matches!(dropped, DragAnswer::Refused { .. }), "{dropped:?}");
-    let (over, dropped) = ask(3, RecipientField::Cc, DragModifier::Plain).await;
-    assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words == "Move to Cc"), "{over:?}");
-    assert!(matches!(dropped, DragAnswer::Dropped { then: DropThen::Move { composer: 3, field: RecipientField::To, at: 0, to: RecipientField::Cc } }), "{dropped:?}");
-    let (over, dropped) = ask(3, RecipientField::Bcc, DragModifier::Copy).await;
-    assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words == "Copy to Bcc"), "{over:?}");
-    assert!(matches!(&dropped, DragAnswer::Dropped { then: DropThen::Tokens { field: RecipientField::Bcc, text } } if text == "Anna Berg <anna@example.com>"), "{dropped:?}");
-    let (over, _) = ask(4, RecipientField::To, DragModifier::Plain).await;
-    assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words == "Copy to To"), "another composer's field takes a copy: {over:?}");
-    assert_eq!(fake.settled_count().await - before, 0, "dragging tokens asks Proton nothing");
-    process.quit();
-}
-
 /// A hover action is the key's act on one row (`cera_core::hover`): one archive from a row's button is the one request
 /// the key makes (`PUT mail/v4/conversations/label`), however the buttons were chosen and shown, and one snooze the one
 /// request of `snooze`. Choosing and showing the buttons asks nothing: it reads the row and the place in hand.
@@ -10672,7 +10563,7 @@ async fn an_invitations_own_copy_keeps_to_its_budget() {
 const WIRE_UNDONE: Budget = Budget { first: 1, again: 1 };
 
 /// An event row of the week of 2026-12-28 titled `title`, once the week shows it, in the Calendar app `app`.
-async fn the_event_row(app: &cera_client::Client, title: &str) -> (cera_client::Subscription, String) {
+pub(crate) async fn the_event_row(app: &cera_client::Client, title: &str) -> (cera_client::Subscription, String) {
     use cera_wire::calendar::{CalendarView, MonthRoom};
     use cera_wire::views::{Rows, View};
     let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");

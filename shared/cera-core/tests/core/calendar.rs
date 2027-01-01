@@ -102,7 +102,7 @@ pub(crate) async fn calendar_with(fake: FakeProton, bootstrap: &CalendarBootstra
 }
 
 /// The newest point in a calendar's change log, which the store follows from its first fetch on.
-async fn latest(fake: &FakeProton, calendar: &str) {
+pub(crate) async fn latest(fake: &FakeProton, calendar: &str) {
     Mock::given(method("GET"))
         .and(path(format!("/api/calendar/v1/{calendar}/modelevents/latest")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m1" })))
