@@ -3862,6 +3862,12 @@ toolbar of tabs, for a modern look and the same shape as on Linux (the maintaine
 the setings that look like the mac settings panel (for the OS, not apps), as that looks much more modern", and "on
 the settings. A."). Built in the Mac revamp (D-0049).
 
+**A search field at the top of the sidebar, on both platforms** (the maintainer, 2027-01-01, D-0059: "Yes. Go to also
+stays. They are complimentary for different purposes and scope."): as System Settings has on the Mac, it filters the
+pages and their rows by their words, the core's catalog of titles (`cera_core::settings_rows`), so both platforms find
+the same. Go To keeps its settings rows as they are: Settings' field searches the settings alone, Go To the whole app.
+Planned. Flatpak impact: none.
+
 | Group | Settings |
 |---|---|
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders (its own page behind Mail Rules), Security (opens Proton's page), Sign Out… |
