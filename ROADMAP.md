@@ -160,6 +160,12 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **From MV (New Viewer Window and tabs on the Mac, merged 2027-01-01, wire protocol 44):** the search field, Go To's
   card and the place menus' sheets are the app's, not a window's, so their results show in the front window; Forward
   as Attachment is not handled in a viewer's Message menu.
+- **From MP (the system's contacts and the local DAV server on the Mac, merged 2027-01-01):** GNOME's Contacts from
+  the System still runs its own sync (`linux/cera/src/system_contacts.rs`); it should run on the core's
+  `system_contacts::Runner`, as the Mac does (the state and words are shared already). On a Mac VM: Contacts from the
+  System syncing a test card made in On My Mac into lab account A (made, changed, deleted), then the copy of the VM
+  user's own card deleted through Cera Contacts; Contacts.app's CardDAV account against the local server. The build
+  Mac: a Dev build's nested apps come back in Launch Services seconds after `ci/mac.sh audit --clean`.
 - **From MB2 (Favorites and Colour on the Mac, merged 2027-01-01, wire protocol 39):** on GNOME, the key and Go To
   rows for Move to Favorite 1 to 9 (the core command exists) and Favorites reordered by drag; a way to reorder
   Favorites without dragging (Move Up and Move Down in the row's menu, as `docs/design/drag-and-drop.md` says); to
@@ -434,6 +440,8 @@ it off once it is checked.
 - **The Mac's mail rules and Proton's settings** (MG2, 2027-01-01): the Sieve editor, Apply to Existing Mail, the
   auto-reply (a paid plan), unblocking a sender, Search Message Content's progress with Pause and Resume, and a
   Secondary Time Zone picked and written (the lab account has no way back to none, so not tried there).
+- **EventKit's local source with iCloud on** (MP, 2027-01-01): on a Mac with iCloud's calendars on, "On My Mac" is
+  still offered, so the mirror (MP2) has a place that is not iCloud's (the test VMs have no iCloud).
 - **A start after a day away** (GT, patch 0033, 2027-01-01): on the next beta, on Mac test VM 1 with its kept session
   after a day or more, the first minute asks each label counter and `core/v4/settings` once; the rest of that minute is
   the event pages, new mail by ID with its fetch ahead, and the calendar's changed events (2.5.0 asked about 205).
@@ -1856,12 +1864,12 @@ the beta.
 | MG3 | **Sync and Folders and Labels on the Mac** (left by MG1 and MG2; started 2027-01-01, built, merging after MP; no wire change) | The Sync page's Copy Contacts To on or off with its preview sheet, Restore and Remove a backup, and moving or deleting what was added outside (the core's `contacts::bond::page`, GNOME's `preferences/sync.rs`; MG2's `View::Rules` way can carry them); Folders and Labels on the Mac (GNOME's `preferences/folders.rs`) | `mac/Shared/Settings/` | MG2 | M | Sonnet, high |
 | MR2 | **The frame, the rest** (left by MR) | Go To from anywhere on the Mac (a global hotkey set in Settings, off by default, no key of Cera's own: docs/shortcuts.md); Cera in other apps' Share menu (a new target in `mac/project.yml`) and Services; Calendar's Dock date while the app is not running (a Dock tile plug-in); the restored Mail conversation's row selected in the list; which windows were open, restored | `mac/Core/CoreApp.swift`, `mac/Shared/Frame/`, `mac/project.yml`, a Settings row | MG3 | M | Sonnet, high |
 | MH | **Calendar's grid, completed** (merged 2026-12-31, wire protocol 28: the zoom of the hours served by the core, `cera_wire::zoom`, ⌃⌘+, ⌃⌘− and ⌃⌘0 and pinch; Refresh on ⌥⌘R as GNOME's; tiles' heights and lines from the core; the Maybe, unanswered, declined, waiting and refused marks; ⌥⌘-click Show Only; dates in the person's language, `DateWords`, GNOME following its locale too) | | `mac/Calendar/` | none | yes | Sonnet |
-| MP | **The system's calendars and contacts, and the local DAV server** (started 2027-01-01, wire protocol 46, the spike first) | EventKit and the Contacts framework into the Mac's local source only (mac-process-model.md, 6), the guards of GNOME's 5E and 6H, the local CalDAV and CardDAV server | `mac/Core/SystemCalendars/`, `mac/Core/SystemContacts/`, `mac/Core/Dav/`, `shared/cera-bridge/`; core `contacts::sync`, `dav` | MG1 | L | Opus, high; a spike on the VM first (permissions, the sandbox) |
+| MP2 | **The system's calendars on the Mac** (left by MP, merged 2027-01-01; started 2027-01-01, wire protocol 49) | The mirror of Proton's events into a calendar of EventKit's local source ("On My Mac"), taken by its kind only, and Calendars from the System, with GNOME's 5E and 6H guards. MP's spike (docs/design/system-calendars.md, "On the Mac"): Swift gives EventKit's records, the bridge writes and reads iCalendar, a deleted occurrence is found by expanding the rule, the copy's mark kept in a mapping file | `mac/Core/SystemCalendars/`, `shared/cera-bridge/`; core `calendar::from_system`, `calendar::mirror` | MP | L | Opus, high |
 | MK | **Areas, states and accessibility** | Moving between the areas by keyboard; empty, loading and one-failed states with Retry; the request guard's "Trying again at" in each window; reduced motion, focus rings, VoiceOver over Mail's list and cards (rows added to docs/parity.md first) | every window's views, `mac/Shared/States/` | all above | L | Sonnet, high |
 
 | MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31; started 2027-01-01, wire protocol 48) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MP (merging; MA, MH, MC and MG1 merged); **P2** MG3 (merging), then MR2 (MI, MB, MD, MB2, MG2, MI2, MR and MV merged) (each after the P1 package that owns its files); **P3**
+Waves: **P1** MP2 (MA, MH, MC, MG1 and MP merged); **P2** MG3 (merging), then MR2 (MI, MB, MD, MB2, MG2, MI2, MR and MV merged) (each after the P1 package that owns its files); **P3**
 (ME and MF merged); **P4** MM (started); **P5** MK alone, since it touches every window.
 
 **The Mac's halves on GNOME:** GF, Favorites on GNOME (the core's `favorites` in GNOME's sidebar: pinning by drag
@@ -1869,7 +1877,7 @@ and by menu, reordering by drag and by Move Up and Move Down, Ctrl+1 to Ctrl+9, 
 sign-in page's menu), started 2027-01-01, Sonnet high, no wire change.
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45, MP 46, MR2 47, MM 48 (reserved); the next free is 49.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45, MP 46, MR2 47, MM 48, MP2 49 (reserved); the next free is 50.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
 composer (out of 10G, 2026-12-31: the core's rule first). Recent Mail and Upcoming Events on the contact card are
