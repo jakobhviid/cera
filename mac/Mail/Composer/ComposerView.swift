@@ -611,7 +611,7 @@ private struct FreeTimesSheet: View {
                 .onKeyPress(.rightArrow) { move(1, 0); return .handled }
                 .onKeyPress(.space) { toggle(cursor.day, cursor.cell); return .handled }
             }
-            .frame(height: 340)
+            .frame(height: 452)
             Text(model.freeWords).font(.callout).foregroundStyle(.secondary).lineLimit(2).frame(minHeight: 34, alignment: .topLeading)
             HStack {
                 Spacer()

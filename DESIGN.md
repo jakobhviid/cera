@@ -3410,7 +3410,11 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    message's or the contact's), else where a new event goes; its Proton Meet line makes it a meeting.
 6. **Calendar into a message:** Insert ▸ Free Times… in the composer opens a small week; the person marks free slots
    and the text is inserted ("Tuesday 14:00 to 15:00 (Copenhagen)"). No server needed. Insert ▸ Booking Link where
-   the account has a booking page.
+   the account has a booking page. On the Mac the week is a sheet over the composer (built 2027-01-01, seen on the test
+   VM): the core's note under the title, the days as columns of half hours with the hours down the side, busy cells
+   shaded and past ones blank, a drag or a click marking cells, the arrows and Space for the keyboard; the words the
+   marks make show under the grid, Insert is on only when there are some, and the words go in at the caret after a space
+   where a word comes before it.
 7. **Drag and drop,** each with a menu item or key (`docs/design/drag-and-drop.md` has every drag): messages onto
    folders move, onto labels add, onto another account are refused until Proton's import exists, then copied, never
    moved; a message onto the grid makes an event at that time, titled by the subject (it mails no one; ⌘Z undoes);
