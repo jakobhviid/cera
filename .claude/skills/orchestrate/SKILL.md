@@ -363,7 +363,9 @@ the register and the project's memory; `~/scratch` and `/tmp` are wiped. On star
    `Cera [Model] task` has an agent at work; `[merge]` waits in the train; `[spare]` is free), and `git log` on
    `develop` against `origin/develop` and `main`. An agent you did not start is yours to review and merge when it
    reports; its brief is in its first message (`get_agent_activity`). Subscribe to every running builder
-   (`subscribe_agent`).
+   (`subscribe_agent`). Archive every Cera agent that is closed or idle with its work merged (`list_agents`, its
+   branch an ancestor of `develop`): left in the sidebar, it reads as forgotten work to the maintainer (2027-01-01,
+   "unsteady tests round 3 has been sitting there for a while? is it forgotten?").
 3. Read the usage (`paseo usage --refresh --json`: a list of sources, the Claude one's `report.windows` a list of
    `{id, usedPct, resetsAt}`, times UTC) and pace by the project memory's rule (the week must last).
 4. Away mode only when the maintainer asks, or when the one before you ran in it: one Paseo heartbeat with the text
