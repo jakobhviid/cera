@@ -71,6 +71,7 @@ pub(super) async fn run(inner: &Arc<Inner>, command: Command) -> Ran {
             drop(_one_at_a_time);
             Ran { outcome: super::refresh::all(inner).await, pending: Vec::new() }
         }
+        super::calendar::SHOW_UP_NEXT => Ran { outcome: super::calendar::toggle_up_next(inner), pending: Vec::new() },
         name if crate::calendar_window::ZOOM_COMMANDS.contains(&name) => Ran { outcome: super::calendar::zoom(inner, name), pending: Vec::new() },
         name if super::calendar::COMMANDS.contains(&name) => {
             drop(_one_at_a_time);

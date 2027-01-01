@@ -125,6 +125,9 @@ pub(super) struct Reading {
     hidden: usize,
     /// Counts the minutes, so the rows are made again as an event ends.
     minute: u64,
+    /// Today's events when the days read do not include today, from the store alone (Up Next is today's whatever
+    /// period is shown, D-0072); empty when `items` hold today.
+    today: Vec<Item>,
 }
 
 /// A period's reading, shared by every view of the same days while one is open, and how many show them.
@@ -863,6 +866,7 @@ async fn read_days(lists: &Lists, days: (Date, Date), wanted: Arc<dyn Fn() -> bo
             }
         }
     }
+    let today = today_outside(lists, days, &zone, several).await;
     Reading {
         items,
         held,
@@ -871,7 +875,31 @@ async fn read_days(lists: &Lists, days: (Date, Date), wanted: Arc<dyn Fn() -> bo
         secondary: lists.secondary(),
         hidden: lists.hidden(),
         minute: 0,
+        today,
     }
+}
+
+/// Today's events of the shown calendars, as the store holds them with **no request to Proton**
+/// (`OpenAccount::held_period`), where `days` do not hold today: Up Next's list is today's whatever period is shown.
+async fn today_outside(lists: &Lists, days: (Date, Date), zone: &TimeZone, several: bool) -> Vec<Item> {
+    let today = jiff::Timestamp::now().to_zoned(zone.clone()).date();
+    if days.0 <= today && today <= days.1 {
+        return Vec::new();
+    }
+    let (Ok(from), Ok(to)) = (today.to_zoned(zone.clone()), today.tomorrow().unwrap_or(today).to_zoned(zone.clone())) else { return Vec::new() };
+    let mut items = Vec::new();
+    for account in lists.accounts() {
+        let visible: Vec<CalendarInfo> = account.calendars.iter().flatten().filter(|calendar| lists.shows(&account.user_id, calendar)).cloned().collect();
+        if visible.is_empty() {
+            continue;
+        }
+        let Ok(found) = account.open.held_period(&visible, &from, &to).await else { continue };
+        for occurrence in found {
+            let Some(calendar) = visible.iter().find(|calendar| calendar.id == occurrence.calendar_id).cloned() else { continue };
+            items.push(Item { user_id: account.user_id.clone(), calendar, whose: several.then(|| account.label.clone()), occurrence });
+        }
+    }
+    items
 }
 
 fn view_of(view: CalendarView) -> View {
@@ -992,6 +1020,7 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
         move |(reading, _)| {
             let preferences = settings.as_deref().map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default();
             let show_declined = preferences.show_declined;
+            let up_next = preferences.show_up_next;
             let day_hours = (preferences.day_starts, preferences.day_ends);
             let hours = preferences.calendar_hours;
             let vivid = preferences.colours == crate::preferences::Colours::Vivid;
@@ -1021,6 +1050,11 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
                 day_hours,
                 hours,
                 vivid,
+                up_next: up_next.then(|| {
+                    // Today's events: those read, else the store's for today (`Reading::today`).
+                    let mine: &[Item] = if reading.today.is_empty() { &items } else { &reading.today };
+                    (window::up_next_candidates(mine, &zone), now.clone())
+                }),
             };
             Some(window::period_rows(&look, &items))
         },
@@ -1216,6 +1250,23 @@ pub(super) fn zoom(inner: &Arc<super::Inner>, name: &str) -> Outcome {
     Outcome::Done { changed: Vec::new() }
 }
 
+/// Show Up Next and Hide Up Next (D-0072): the sidebar's list turned on or off as Settings' switch does, kept on this
+/// computer and shown at once in every Calendar window; nothing is asked of Proton.
+pub(super) fn toggle_up_next(inner: &Arc<super::Inner>) -> Outcome {
+    let Some(data) = inner.serving.data.as_deref() else { return Outcome::Refused { words: "Cera keeps no settings here.".into() } };
+    let path = data.join(crate::preferences::FILE);
+    let before = Preferences::load(&path);
+    if let Err(error) = (Preferences { show_up_next: !before.show_up_next, ..before }).save(&path) {
+        tracing::warn!(%error, "Cera could not keep Show Up Next");
+        return Outcome::Refused { words: "Cera could not keep Show Up Next.".into() };
+    }
+    super::settings::touched(inner, false);
+    Outcome::Done { changed: Vec::new() }
+}
+
+/// The command that turns Up Next on and off.
+pub(super) const SHOW_UP_NEXT: &str = "show-up-next";
+
 // ---- which calendars show ----
 
 /// The commands of the sidebar and Go To that show and hide calendars: `calendar-show`, `calendar-hide`,
@@ -1406,6 +1457,7 @@ pub(super) async fn go_to(inner: &Arc<super::Inner>, facts: &cera_wire::messages
         undo,
         invited: title.as_deref().zip(invited),
         hours: matches!(view, View::Day | View::Week).then(|| crate::calendar_zoom::snap(preferences.calendar_hours)),
+        up_next: Some(preferences.show_up_next),
         ..crate::calendar_commands::Context::default()
     };
     let commands = crate::calendar_commands::rows(crate::commands::Platform::Mac, &context)

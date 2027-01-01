@@ -208,6 +208,7 @@ setting_ids! {
     WeekNumbers = "week-numbers",
     CalendarsOnEveryDevice = "calendars-on-every-device",
     ShowDeclined = "show-declined",
+    ShowUpNext = "show-up-next",
     DefaultCalendar = "default-calendar",
     WeekStart = "week-start",
     DaysPerWeek = "days-per-week",
@@ -455,6 +456,11 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Invitations you declined stay in the grid, struck through; off, they are hidden",
         keywords: "declined invitations, rejected, hidden events",
         ..row(SettingId::ShowDeclined, Page::Calendar, VIEW, "Show Declined Events", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "A list in the sidebar of today's events still to come, with Join where an event has a meeting link; off until you turn it on",
+        keywords: "next meeting, todays events, coming up",
+        ..row(SettingId::ShowUpNext, Page::Calendar, VIEW, "Show Up Next", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, this computer keeps its own checks; on, a calendar shown or hidden here is shown or hidden in Proton's apps too",

@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
+use cera_wire::calendar::{BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodJoin, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
 use cera_wire::composer::{
     ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FreeCell, FreeDay, FreeWeek, FlightOffer, MentionRow, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -114,6 +114,14 @@ pub struct PeriodRow {
     pub height: u32,
     pub soft: Vec<Tint>,
     pub vivid: Vec<VividFill>,
+    pub join: Option<PeriodJoin>,
+}
+
+#[uniffi::remote(Record)]
+pub struct PeriodJoin {
+    pub title: String,
+    pub link: String,
+    pub prominent: bool,
 }
 
 #[uniffi::remote(Record)]

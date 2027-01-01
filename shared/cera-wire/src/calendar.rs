@@ -105,6 +105,17 @@ pub struct CalendarAct {
 /// - `mini`: the sidebar's mini month, `title` its month and year, `labels` its weekdays' letters, `cells` its 42 days,
 ///   `secondary` its weeks' numbers where they show, `steps` the month before's day and the month after's.
 /// - `month`: one of the Year's twelve months (`row` 0 to 11), `title` its name, `cells` its days with their heat.
+/// - `up-next`: the sidebar's Up Next list (D-0072), present only while Show Up Next is on, the rows before `mini`'s
+///   (the sidebar draws it above the mini month): `title` its
+///   heading ("Up Next"), `detail` what it says while today holds nothing more ("Nothing more today"), `count` how many
+///   `up-next-event` rows follow it.
+/// - `up-next-event`: one of today's events still to come, in the list's order: `key` as an event's is
+///   (`e:up-next:0:<occurrence key>`, so opening and selecting it are an event's), `title`, `detail` its time ("14:00 to
+///   15:00", with " · in 8 min" or " · now" on the next event alone; "All Day"), `lines` its place where it has one,
+///   `colour` its calendar's, `states`: `begun` (running now) and `next` (the one the countdown is for), `spoken` what a
+///   screen reader says, and `join` its Join where the meeting has a link: the button's words by its service, the link
+///   (opened by the core's one route, `ToCore::Link`) and whether it is the prominent one. The list is today's whatever
+///   period is shown, read from the store alone, and made again as a minute passes and as the store changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeriodRow {
     pub key: String,
@@ -174,6 +185,18 @@ pub struct PeriodRow {
     /// Vivid fills it, the light style's then the dark style's (`cera_core::colours::Fill::styled`). Empty otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vivid: Vec<VividFill>,
+    /// An Up Next event's Join, where its meeting has a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<PeriodJoin>,
+}
+
+/// A meeting's Join on an Up Next row: its words by the service, the link it opens and whether it is the prominent
+/// button (from ten minutes before a meeting Cera can name until it ends).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeriodJoin {
+    pub title: String,
+    pub link: String,
+    pub prominent: bool,
 }
 
 /// How Vivid fills an event in one style: the fill, the fill hovered and the edge on its leading side (`#rrggbb`), and

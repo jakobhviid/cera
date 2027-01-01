@@ -47,6 +47,7 @@ mod share;
 mod sidebar;
 mod step_title;
 mod style;
+mod up_next;
 mod views;
 mod when;
 pub mod with_mail;
@@ -185,6 +186,8 @@ pub struct Inner {
     tight: Cell<bool>,
     bottom: gtk::CenterBox,
     sidebar: sidebar::Sidebar,
+    /// Up Next in the sidebar (`up_next`), made with the window's parts.
+    up_next: RefCell<Option<up_next::UpNext>>,
     model: RefCell<Option<Rc<Model>>>,
     accounts: RefCell<Vec<Calendars>>,
     shown: RefCell<Shown>,
@@ -429,6 +432,7 @@ impl CalendarWindow {
             tight: Cell::new(false),
             bottom: gtk::CenterBox::builder().margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).build(),
             sidebar: sidebar::Sidebar::new(),
+            up_next: RefCell::new(None),
             model: RefCell::default(),
             accounts: RefCell::default(),
             shown: RefCell::new(shown_path().map(|path| Shown::load(&path)).unwrap_or_default()),
@@ -543,6 +547,10 @@ impl CalendarWindow {
         finding.append(Some("Search Events"), Some("win.find-events"));
         finding.append(Some("Go to Date…"), Some("win.go-to-date"));
         menu.append_section(None, &finding);
+        // View: Up Next in the sidebar (D-0072), a check; GNOME's window has no View menu, so it is the main menu's.
+        let viewing = gio::Menu::new();
+        viewing.append(Some("Show Up Next"), Some("win.show-up-next"));
+        menu.append_section(None, &viewing);
         let calendars = gio::Menu::new();
         calendars.append(Some("Show All Calendars"), Some("win.show-all-calendars"));
         let adding = gio::Menu::new();
@@ -593,6 +601,7 @@ impl CalendarWindow {
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
         sidebar_toolbar.set_content(Some(inner.sidebar.widget()));
+        inner.up_next.replace(Some(up_next::UpNext::new(inner.sidebar.up_next().clone())));
         inner.split.set_sidebar(Some(&sidebar_toolbar));
         {
             let this = self.clone();
@@ -1082,6 +1091,17 @@ impl CalendarWindow {
         }
     }
 
+    /// Show Up Next changed (here, in Preferences or in another window of Cera's): the list is shown or hidden, and the
+    /// main menu's check says which.
+    pub fn up_next_changed(&self) {
+        if let Some(action) = self.inner().window.lookup_action("show-up-next").and_downcast::<gio::SimpleAction>() {
+            action.set_state(&crate::settings::get().show_up_next.to_variant());
+        }
+        if let Some(up_next) = self.inner().up_next.borrow().as_ref() {
+            up_next.apply();
+        }
+    }
+
     /// The hours in view changed (here, or in another window of Cera's): the grid takes its new height, keeping the hour
     /// at the pointer or at the view's centre where it is, and the events are drawn again for the room they now have.
     pub fn hours_changed(&self) {
@@ -1163,6 +1183,12 @@ impl CalendarWindow {
             split.set_show_sidebar(!split.shows_sidebar());
         });
         plain("show-all-calendars", |this| this.show_all_calendars());
+        // Show Up Next: a check in the main menu and Go To's command, beside Preferences' switch (D-0072).
+        {
+            let action = gio::SimpleAction::new_stateful("show-up-next", None, &crate::settings::get().show_up_next.to_variant());
+            action.connect_activate(|_, _| crate::settings::change(|kept| kept.show_up_next = !kept.show_up_next));
+            self.inner().window.add_action(&action);
+        }
         plain("new-calendar", manage::new_calendar);
         plain("subscribe-calendar", |this| manage::subscribe(this, None));
         plain("add-holidays", manage::add_holidays);
@@ -2406,6 +2432,7 @@ impl CalendarWindow {
             joinable: joinable.as_deref(),
             may_make_booking_page: booking::may_make(),
             hours: self.has_hours().then(|| crate::settings::get().calendar_hours),
+            up_next: Some(crate::settings::get().show_up_next),
         };
         let mut parts = crate::one_list::gather(Here::Calendar);
         parts.calendars = cera_core::goto::calendar_rows(&places);

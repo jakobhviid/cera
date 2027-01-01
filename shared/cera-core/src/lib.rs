@@ -29,6 +29,7 @@ pub mod colours;
 pub mod calendar_busy;
 pub mod calendar_commands;
 pub mod calendar_sidebar;
+pub mod calendar_up_next;
 pub mod calendar_edits;
 pub mod calendar_invitations;
 pub mod calendar_pane;

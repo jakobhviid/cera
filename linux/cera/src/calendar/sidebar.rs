@@ -54,6 +54,8 @@ struct Inner {
     dates: RefCell<Vec<Date>>,
     shown: RefCell<Option<Date>>,
     calendars: gtk::Box,
+    /// Up Next above the mini month (`up_next`), shown while Show Up Next is on.
+    up_next: gtk::Box,
     /// The Booking Pages under the calendars (`booking`).
     bookings: gtk::Box,
     /// The Invitations row under the mini month, with its count, shown while any wait.
@@ -119,6 +121,9 @@ impl Sidebar {
         let invitations = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).selection_mode(gtk::SelectionMode::None).margin_top(6).visible(false).build();
         invitations.append(&invitations_row);
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(6).build();
+        // Up Next above the mini month (D-0072); hidden until the person turns it on.
+        let up_next = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
+        column.append(&up_next);
         column.append(&bar);
         column.append(&grid);
         column.append(&invitations);
@@ -135,6 +140,7 @@ impl Sidebar {
             dates: RefCell::default(),
             shown: RefCell::default(),
             calendars,
+            up_next,
             bookings,
             invitations,
             invitations_row,
@@ -200,6 +206,11 @@ impl Sidebar {
         inner.invitations_count.set_label(&count.to_string());
         let spoken = if count == 1 { "Invitations, 1 waiting".to_owned() } else { format!("Invitations, {count} waiting") };
         inner.invitations_row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    }
+
+    /// The box Up Next is drawn in, above the mini month (`up_next`).
+    pub fn up_next(&self) -> &gtk::Box {
+        &self.0.up_next
     }
 
     /// The column the Booking Pages are listed in, under the calendars.

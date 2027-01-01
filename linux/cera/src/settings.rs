@@ -62,6 +62,11 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
             calendar.redraw();
         }
     }
+    if before.show_up_next != after.show_up_next
+        && let Some(calendar) = crate::calendar::open_window()
+    {
+        calendar.up_next_changed();
+    }
     if before.calendar_hours != after.calendar_hours
         && let Some(calendar) = crate::calendar::open_window()
     {

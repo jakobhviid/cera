@@ -424,6 +424,9 @@ pub struct Preferences {
     /// Invitations the person declined show in the Calendar window, faded; off (as DESIGN.md has it), they are hidden.
     /// Cera's own: Proton's web calendar keeps no such setting.
     pub show_declined: bool,
+    /// Up Next in the Calendar's sidebar: today's events still to come, Join where there is a link (D-0072). Off until
+    /// the person turns it on, from View or Settings; Cera's own, on this computer.
+    pub show_up_next: bool,
     /// Days a week shows in Week: 5 (the working week, Monday to Friday) or 7 (Cera's own; Proton's `WeekLength` is
     /// the web calendar's and not followed).
     pub days_per_week: u8,
@@ -578,6 +581,7 @@ impl Default for Preferences {
             ask_links: AskLinks::default(),
             calendars_on_every_device: false,
             show_declined: false,
+            show_up_next: false,
             days_per_week: 7,
             day_starts: DAY_STARTS,
             day_ends: DAY_ENDS,
@@ -643,6 +647,7 @@ impl Preferences {
             ask_links: field(&kept, "askLinks", defaults.ask_links),
             calendars_on_every_device: field(&kept, "calendarsOnEveryDevice", defaults.calendars_on_every_device),
             show_declined: field(&kept, "showDeclined", defaults.show_declined),
+            show_up_next: field(&kept, "showUpNext", defaults.show_up_next),
             days_per_week: field(&kept, "daysPerWeek", defaults.days_per_week),
             day_starts: field(&kept, "dayStarts", defaults.day_starts),
             day_ends: field(&kept, "dayEnds", defaults.day_ends),
@@ -747,6 +752,7 @@ mod tests {
         assert_eq!(defaults.ask_links, AskLinks::OnlyWhenSuspicious);
         assert!(!defaults.calendars_on_every_device, "the checks are this computer's (maintainer, 2026-12-27)");
         assert!(!defaults.show_declined, "declined invitations hidden");
+        assert!(!defaults.show_up_next, "Up Next off until turned on (D-0072)");
         assert_eq!((defaults.days_per_week, defaults.day_starts, defaults.day_ends), (7, 8, 18));
         assert!(defaults.run_in_background && defaults.show_in_top_bar, "the tray on, closing the window keeps Cera running");
         assert!(!defaults.told_running, "the one notice not yet given");
@@ -825,6 +831,7 @@ mod tests {
             ask_links: AskLinks::Always,
             calendars_on_every_device: true,
             show_declined: true,
+            show_up_next: true,
             days_per_week: 5,
             day_starts: 9,
             day_ends: 17,
@@ -1056,6 +1063,7 @@ mod tests {
             ask_links: AskLinks::Always,
             calendars_on_every_device: true,
             show_declined: true,
+            show_up_next: true,
             message_zoom: 130,
             ..Preferences::default()
         };

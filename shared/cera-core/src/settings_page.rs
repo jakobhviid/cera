@@ -448,6 +448,7 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
         SpotlightEvents => switch(now.spotlight_events),
         SpotlightMessages => switch(now.spotlight_messages),
         ShowDeclined => switch(now.show_declined),
+        ShowUpNext => switch(now.show_up_next),
         CalendarsOnEveryDevice => switch(now.calendars_on_every_device),
         DaysPerWeek => Control::Choice {
             options: [5u8, 7].iter().map(|days| Choice { key: days.to_string(), title: format!("{days} Days") }).collect(),
@@ -1369,6 +1370,7 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
         SpotlightEvents => after.spotlight_events = on(value)?,
         SpotlightMessages => after.spotlight_messages = on(value)?,
         ShowDeclined => after.show_declined = on(value)?,
+        ShowUpNext => after.show_up_next = on(value)?,
         CalendarsOnEveryDevice => after.calendars_on_every_device = on(value)?,
         DaysPerWeek => {
             let days = number(value, "days per week")?;

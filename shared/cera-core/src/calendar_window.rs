@@ -300,6 +300,33 @@ impl Item {
     }
 }
 
+/// The events of `items` Up Next may list, as its list reads them: not cancelled, not declined. Their keys are the
+/// items' (`Item::key`).
+#[must_use]
+pub fn up_next_candidates(items: &[Item], zone: &TimeZone) -> Vec<crate::calendar_up_next::Candidate> {
+    items
+        .iter()
+        .filter(|item| !item.occurrence.cancelled && !declined(&item.occurrence))
+        .filter_map(|item| {
+            let occurrence = &item.occurrence;
+            let (start, end, all_day) = match &occurrence.occurrence.when {
+                When::Timed { start, end } => (start.clone(), end.clone(), false),
+                When::AllDay { first, last } => (first.to_zoned(zone.clone()).ok()?, last.tomorrow().ok()?.to_zoned(zone.clone()).ok()?, true),
+            };
+            Some(crate::calendar_up_next::Candidate {
+                key: item.key(zone),
+                title: title_words(&occurrence.summary),
+                start,
+                end,
+                all_day,
+                link: occurrence.link.clone(),
+                place: occurrence.location.as_ref().map(|place| place.trim().to_owned()).filter(|place| !place.is_empty()),
+                colour: Some(item.calendar.color.clone()).filter(|colour| !colour.is_empty()),
+            })
+        })
+        .collect()
+}
+
 /// What a period's rows are made from beside its events.
 pub struct Look<'a> {
     pub period: Period,
@@ -334,6 +361,8 @@ pub struct Look<'a> {
     pub hours: i32,
     /// The person chose Vivid for calendars' colours (Preferences, Appearance: Colours).
     pub vivid: bool,
+    /// Up Next's events, today's, and the moment they are said at, while Show Up Next is on (D-0072); none while off.
+    pub up_next: Option<(Vec<crate::calendar_up_next::Candidate>, jiff::Zoned)>,
 }
 
 fn iso(date: Date) -> String {
@@ -627,6 +656,10 @@ pub fn period_rows(look: &Look<'_>, items: &[Item]) -> Vec<PeriodRow> {
     if let Some(words) = &look.held {
         rows.push(PeriodRow { key: "note".into(), kind: "note".into(), title: words.clone(), spoken: words.clone(), ..PeriodRow::default() });
     }
+    // Up Next above the mini month, where D-0072 puts it in the sidebar.
+    if let Some((candidates, now)) = &look.up_next {
+        up_next_rows(look, candidates, now, &mut rows);
+    }
     rows.push(mini_row(look, &events));
     match period.view {
         View::Day | View::Week => days_rows(look, items, &events, &mut rows),
@@ -634,6 +667,43 @@ pub fn period_rows(look: &Look<'_>, items: &[Item]) -> Vec<PeriodRow> {
         View::Year => year_rows(look, &events, &mut rows),
     }
     rows
+}
+
+/// Up Next's head and its events (`cera_core::calendar_up_next`), the sidebar's rows above the mini month.
+fn up_next_rows(look: &Look<'_>, candidates: &[crate::calendar_up_next::Candidate], now: &jiff::Zoned, rows: &mut Vec<PeriodRow>) {
+    use crate::calendar_up_next as list;
+    let clock = |time: &jiff::Zoned| (look.clock)(time.time());
+    let listed = list::rows(candidates, now, &clock);
+    rows.push(PeriodRow {
+        key: "up-next".into(),
+        kind: "up-next".into(),
+        title: list::HEADING.into(),
+        detail: listed.is_empty().then(|| list::NOTHING.to_owned()),
+        spoken: if listed.is_empty() { format!("{}: {}", list::HEADING, list::NOTHING) } else { list::HEADING.to_owned() },
+        count: u32::try_from(listed.len()).unwrap_or(0),
+        ..PeriodRow::default()
+    });
+    for row in listed {
+        let mut states = Vec::new();
+        if row.begun {
+            states.push("begun".to_owned());
+        }
+        if row.next {
+            states.push("next".to_owned());
+        }
+        rows.push(PeriodRow {
+            key: format!("e:up-next:0:{}", row.key),
+            kind: "up-next-event".into(),
+            title: row.title,
+            detail: Some(row.when),
+            spoken: row.spoken,
+            colour: row.colour,
+            states,
+            lines: row.place.into_iter().collect(),
+            join: row.join.map(|join| cera_wire::calendar::PeriodJoin { title: join.title, link: join.link, prominent: join.prominent }),
+            ..PeriodRow::default()
+        });
+    }
 }
 
 fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::Event], rows: &mut Vec<PeriodRow>) {
@@ -1120,6 +1190,7 @@ mod tests {
             day_hours: (8, 18),
             hours: 12,
             vivid: false,
+            up_next: None,
         }
     }
 
@@ -1337,6 +1408,47 @@ mod tests {
         assert_eq!(review.vivid[1].fill, "#5265c1", "the dark style's lifted colour");
         assert!(tile("Standup").vivid.is_empty(), "ended at noon: Soft's paler fill");
         assert!(tile("Offsite").vivid.is_empty(), "an invitation not answered keeps its hatching");
+    }
+
+    /// Up Next's rows come only while it is on (D-0072), under the mini month: today's events not over, in the list's
+    /// order, each with the key an event row has, its Join where the meeting has a link, and the list says when today
+    /// holds nothing more. A declined or cancelled event is not in it.
+    #[test]
+    fn up_next_rows_are_the_lists_and_only_while_it_is_on() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let wednesday = date(2026, 12, 30);
+        let mut meeting = timed("Review", &zone, wednesday, (14, 0), (15, 0));
+        meeting.occurrence.link = Some("https://meet.proton.me/join/id".into());
+        meeting.occurrence.location = Some(" Room 4 ".into());
+        let mut declined_one = timed("Declined", &zone, wednesday, (15, 0), (16, 0));
+        declined_one.occurrence.invited = Some(crate::calendar::Invited { answer: Some(Answer::No) });
+        let mut cancelled = timed("Cancelled", &zone, wednesday, (16, 0), (17, 0));
+        cancelled.occurrence.cancelled = true;
+        let items = [timed("Standup", &zone, wednesday, (9, 0), (9, 30)), meeting, declined_one, cancelled];
+        let now: jiff::Zoned = "2026-12-30T12:00:00[UTC]".parse().expect("a time");
+        let off = period_rows(&look(View::Week, wednesday, &zone, &names), &items);
+        assert!(off.iter().all(|row| !row.kind.starts_with("up-next")), "off by default");
+        let on = Look { up_next: Some((up_next_candidates(&items, &zone), now.clone())), ..look(View::Week, wednesday, &zone, &names) };
+        let rows = period_rows(&on, &items);
+        let at = rows.iter().position(|row| row.kind == "up-next").expect("the list's head");
+        assert_eq!(rows.iter().position(|row| row.kind == "mini"), Some(at + 2), "above the mini month, the head and its one event first");
+        assert_eq!((rows[at].title.as_str(), rows[at].count, rows[at].detail.clone()), ("Up Next", 1, None));
+        let row = &rows[at + 1];
+        assert_eq!((row.kind.as_str(), row.title.as_str()), ("up-next-event", "Review"), "the standup is over, the declined and the cancelled are not listed");
+        assert_eq!(row.detail.as_deref(), Some("14:00 to 15:00 · in 2 h"));
+        assert_eq!(row.lines, ["Room 4"]);
+        assert!(row.states.iter().any(|state| state == "next"));
+        assert!(row.key.starts_with("e:up-next:0:") && item_key(&row.key) == items[1].key(&zone), "a key an event's commands take");
+        let join = row.join.as_ref().expect("a meeting link, a Join");
+        assert_eq!((join.title.as_str(), join.link.as_str(), join.prominent), ("Join Proton Meet", "https://meet.proton.me/join/id", false));
+        // Nothing more today: the head says so.
+        let late: jiff::Zoned = "2026-12-30T20:00:00[UTC]".parse().expect("a time");
+        let done = Look { up_next: Some((up_next_candidates(&items, &zone), late)), ..look(View::Week, wednesday, &zone, &names) };
+        let rows = period_rows(&done, &items);
+        let head = rows.iter().find(|row| row.kind == "up-next").expect("the head");
+        assert_eq!((head.count, head.detail.as_deref()), (0, Some("Nothing more today")));
+        assert!(rows.iter().all(|row| row.kind != "up-next-event"));
     }
 
     /// A Maybe's tile says "?" before its time, as GNOME's tile does (`invitee::maybe_time`), and a Yes's does not.

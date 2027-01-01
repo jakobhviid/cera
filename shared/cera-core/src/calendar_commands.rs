@@ -42,6 +42,9 @@ pub struct Context<'a> {
     /// How many hours of the day the time grid shows, where the view has one (Day and Week); the zoom commands apply
     /// only then (`crate::calendar_zoom`).
     pub hours: Option<i32>,
+    /// Whether Up Next shows in the sidebar (Preferences, Calendar: Show Up Next), where the window says (D-0072): the
+    /// command is offered as what Enter does, "Show Up Next" or "Hide Up Next"; none, and it is not offered.
+    pub up_next: Option<bool>,
 }
 
 
@@ -99,6 +102,7 @@ impl Definition {
             "view-month" => "Month View",
             "view-year" => "Year View",
             "sidebar" => "Show or Hide Sidebar",
+            "show-up-next" => "Show or Hide Up Next",
             "pane" => "Show or Hide Details",
             "join-meeting" => "Join Meeting",
             "zoom-in" => "Zoom In (Fewer Hours)",
@@ -424,6 +428,14 @@ pub const COMMANDS: &[Definition] = &[
         title: |context| plain(if context.sidebar { "Hide Sidebar" } else { "Show Sidebar" }),
     },
     Definition {
+        name: "show-up-next",
+        aliases: &["up next", "meetings today", "todays meetings"],
+        linux: &[],
+        mac: None,
+        // The View menu's entry on GNOME (the main menu's) and Go To's row, beside Preferences' and Settings' switch (D-0072).
+        title: |context| context.up_next.map(|on| if on { "Hide Up Next" } else { "Show Up Next" }.to_owned()),
+    },
+    Definition {
         name: "pane",
         aliases: &["details", "inspector", "event pane", "info"],
         linux: &["<Control><Alt>i"],
@@ -742,6 +754,16 @@ mod tests {
         assert!(shown.contains(&"Next View: Month".to_owned()) && shown.contains(&"Previous View: Day".to_owned()));
         assert!(narrow.contains(&"Next View: Agenda".to_owned()), "narrow, Week's place is Agenda's");
         assert!(shown.contains(&"Import…".to_owned()));
+    }
+
+    /// The Up Next row says what Enter does, by the setting now, and is there only where the window says it (D-0072).
+    #[test]
+    fn the_up_next_row_says_show_or_hide_by_the_setting() {
+        let off = titles(&Context { up_next: Some(false), ..Context::default() });
+        assert!(off.contains(&"Show Up Next".to_owned()) && !off.contains(&"Hide Up Next".to_owned()));
+        let on = titles(&Context { up_next: Some(true), ..Context::default() });
+        assert!(on.contains(&"Hide Up Next".to_owned()) && !on.contains(&"Show Up Next".to_owned()));
+        assert!(!titles(&Context::default()).iter().any(|title| title.contains("Up Next")), "a window that does not say has no row");
     }
 
     #[test]

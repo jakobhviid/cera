@@ -34,6 +34,10 @@ const EVERY: u32 = cera_core::running::SUMMARY_EVERY.as_secs() as u32;
 /// A follower of the Next event row: told the new row, it answers whether it lives.
 type NextFollower = Box<dyn Fn(Option<NextRow>) -> bool>;
 
+/// A follower of the events the summary holds (the Calendar's Up Next): told them at each reading, it answers whether
+/// it lives.
+type EventsFollower = Box<dyn Fn(&[cera_core::tray::Event]) -> bool>;
+
 thread_local! {
     /// Where the views go: the task on the runtime that keeps the icon up to date.
     static VIEWS: RefCell<Option<tokio::sync::watch::Sender<View>>> = const { RefCell::new(None) };
@@ -47,6 +51,8 @@ thread_local! {
     /// answers whether it lives.
     static NEXT: RefCell<Option<NextRow>> = const { RefCell::new(None) };
     static NEXT_FOLLOWERS: RefCell<Vec<NextFollower>> = const { RefCell::new(Vec::new()) };
+    /// The Calendar's Up Next: told the summary's events at each reading, from the store alone.
+    static EVENT_FOLLOWERS: RefCell<Vec<EventsFollower>> = const { RefCell::new(Vec::new()) };
     /// The hold that keeps the application running with no window (Run in Background).
     static HOLD: RefCell<Option<gio::ApplicationHoldGuard>> = const { RefCell::new(None) };
 }
@@ -166,7 +172,18 @@ fn compose(model: &Rc<Model>, readings: &[Reading]) -> Summary {
     let summary = Summary::compose(readings, &accounts);
     LAST.with(|last| last.replace(summary.clone()));
     tell_next_row(&summary);
+    EVENT_FOLLOWERS.with(|followers| followers.borrow_mut().retain(|follow| follow(&summary.events)));
     summary
+}
+
+/// The events the tray last read (today's and tomorrow's not over, from the store alone).
+pub fn events() -> Vec<cera_core::tray::Event> {
+    LAST.with(|last| last.borrow().events.clone())
+}
+
+/// Calls `follow` with the events each time the store is read again, until it answers false.
+pub fn follow_events(follow: impl Fn(&[cera_core::tray::Event]) -> bool + 'static) {
+    EVENT_FOLLOWERS.with(|followers| followers.borrow_mut().push(Box::new(follow)));
 }
 
 /// The Next event row as last read: the first timed event not over, today's or tomorrow's.
@@ -190,7 +207,7 @@ pub(crate) fn tell_next_row(summary: &Summary) {
 }
 
 /// A time of day as the desktop's clock shows it, in the time's own zone.
-fn clock(time: &jiff::Zoned) -> String {
+pub(crate) fn clock(time: &jiff::Zoned) -> String {
     glib::DateTime::from_local(i32::from(time.year()), i32::from(time.month()), i32::from(time.day()), i32::from(time.hour()), i32::from(time.minute()), 0.0)
         .map(|time| crate::clock::clock_of(&time))
         .unwrap_or_default()

@@ -997,6 +997,7 @@ fn calendar_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
         add_proton(&view, host, accounts, SettingId::WeekNumbers, Value::Switch(|now| now.week_numbers.unwrap_or(false), ProtonSetting::WeekNumbers));
     }
     view.add(&own_switch(SettingId::ShowDeclined, |kept| kept.show_declined, |kept, on| kept.show_declined = on));
+    view.add(&own_switch(SettingId::ShowUpNext, |kept| kept.show_up_next, |kept, on| kept.show_up_next = on));
     page.add(&view);
     if !accounts.is_empty() {
         let time = adw::PreferencesGroup::builder().title(TIME_ZONE).build();

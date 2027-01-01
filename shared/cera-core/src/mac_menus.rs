@@ -244,6 +244,7 @@ pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
     "go-to-date",
     "sidebar",
     "show-all-calendars",
+    "show-up-next",
     "find-events",
     "new-event",
     "edit-event",
@@ -606,6 +607,8 @@ fn calendar_menus() -> Vec<MenuRow> {
                 separator(),
                 c("sidebar"),
                 c("show-all-calendars"),
+                // Titled by the state (Show or Hide Up Next), so left out until the window says which (D-0072).
+                c("show-up-next"),
                 separator(),
                 command_titled(Table::Calendar, "zoom-in", Some("Zoom In")),
                 command_titled(Table::Calendar, "zoom-out", Some("Zoom Out")),
