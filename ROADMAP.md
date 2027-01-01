@@ -115,6 +115,9 @@ not found).
   after a move in Mail, Chosen Folders with real folders.
 - **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** on a Mac VM, Compact and Relaxed, Back to the List and the
   label chip after Label As (MB2's VM check).
+- **From MN7 (following Meet's core, merged 2027-01-01):** `cera-upstream check --clones` finds `shared/cera-core/src/settle.rs`
+  recording `project/mail/rust/core/core-common/src/background_work.rs`, absent from the SDK at 2ecb794d (the gate's
+  offline check passes). With the next `follow-proton` round.
 - **From W21P2 (the composer on the Mac, merged 2027-01-01, wire protocol 65):** text typed at the edge of the kept
   footer block (a click below the text puts the caret at the footer line's end) joins the kept paragraph and is lost
   from the document, so a mention typed there adds no one to To (`BodyText.lines()`); the key chip's tooltip unseen (the VM's screenshots catch no tooltip; the core's `file_tip` test holds its text); the mention rows' pictures by DESIGN.md's rule (the contact's photo, else what the list drew, else initials), Backspace over a mention asked of the core's shortened instead of Swift's loose address check, and the mention panel checked with VoiceOver (W21P2's gaps, the maintainer, 2027-01-01, D-0096). Flatpak impact: none. With the next Mac composer work.
@@ -420,13 +423,13 @@ switch and route):
      offered in the Mac's "Open Meet links in" once it is built.
    - *MN6, screen share and devices* (Sonnet, medium): screen share through the portal and the Mac's picker, device
      choice, the camera and microphone permissions, the Flatpak's portals.
-   - *MN7, following Meet's core* (Sonnet, medium): `cera-upstream` and the `follow-proton` skill taught the Meet core
-     and the Meet web client as sources; the first round worked through.
    **The release that first ships native Meet is 3.0.0** (maintainer, 2026-12-31: "once meet is released natively,
    that will be a marker for v3.0"): built with `ci/release.sh build --version 3.0.0`, whatever the commit subjects
    since the last stable would count to.
-   Later for native Meet, after MN7: the audio-level header extension (who is speaking), simulcast layers, resuming
-   after a dropped signalling socket, LiveKit's protocol 20 (Cera speaks 16, the web client 20).
+   Later for native Meet: the audio-level header extension (who is speaking), simulcast layers, resuming
+   after a dropped signalling socket, LiveKit's protocol 20 (Cera speaks 16, the web client 20); and when Meet's mirror
+   moves, `cera-upstream report meet`, then each dependency its lock moved (`pinned_by`), through the `follow-proton`
+   skill's Meet section (MN7, merged 2027-01-01, taught the tool Meet's sources; its first round changed nothing).
    The web route stays the fallback, not planned: *MT1b* (the Mac's WKWebView window, from `meet/web-window-parked`)
    and *MT2* (GNOME's Electron helper), if MN1's live try fails or the maintainer chooses again.
 
