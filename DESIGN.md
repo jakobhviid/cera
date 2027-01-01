@@ -3466,7 +3466,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    VM): the core's note under the title, the days as columns of half hours with the hours down the side, busy cells
    shaded and past ones blank, a drag or a click marking cells, the arrows and Space for the keyboard; the words the
    marks make show under the grid, Insert is on only when there are some, and the words go in at the caret after a space
-   where a word comes before it.
+   where a word comes before it. A time is busy where an event of a calendar whose "Show others when I'm busy" is on holds it, of
+   every kind, a subscription switched on too and one switched off not (the maintainer, 2027-01-01, D-0086: "Agree.
+   Approved").
 7. **Drag and drop,** each with a menu item or key (`docs/design/drag-and-drop.md` has every drag): messages onto
    folders move, onto labels add, onto another account are refused until Proton's import exists, then copied, never
    moved; a message onto the grid makes an event at that time, titled by the subject (it mails no one; ⌘Z undoes);
