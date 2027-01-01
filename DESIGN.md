@@ -990,6 +990,10 @@ address.
 - **Notices between head and body,** one line each with its button, in this order: Proton's phishing
   or spam verdict (Not Spam); "Expires on 2 January at 14:00"; "Remote content is blocked" (Load, fetched through
   Proton's proxy, each picture once a run: kept in memory, a body shown again asks nothing); Unsubscribe where the message offers one (the button leaves the list; when it is done, "Unsubscribed from this mailing list"). Never a yellow banner.
+  **Planned: a read receipt asked for** (the maintainer, 2027-01-01, D-0058): a message that asks for one
+  (`Disposition-Notification-To`) shows a notice after Unsubscribe, in Proton's web app's words, with Send Read
+  Receipt, on GNOME and the Mac; the receipt is sent only on that press, never by itself, one request per receipt
+  (counted in `tests/core/requests.rs`). The other half of the composer's Request Read Receipt. Flatpak impact: none.
   **A notice with a button is never left out**: those without one (Expires, Auto-deleted, the sender not verified)
   fill what is left of three lines, so Spam, a failed check and Auto-deleted never take Load away. Remote content and
   pictures both hidden are one line, "Remote content and pictures in this message are hidden", with Load and Show.
