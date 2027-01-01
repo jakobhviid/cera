@@ -628,9 +628,9 @@ const MEASURE: &str = "(() => { window.scrollTo(0, 0); const e = document.docume
 /// How often a measure waits for the page to take the view's new width, 60 ms apart.
 const TRIES: u8 = 20;
 
-/// The smallest fit factor a wide body is shrunk to; past it, the reader zooms in or the body scrolls sideways. The
-/// person's size is multiplied after this factor.
-const LEAST_ZOOM: f64 = 0.5;
+/// The smallest fit factor a wide body is shrunk to (`cera_core::body_fit`, which the Mac reads too).
+#[cfg(test)]
+const LEAST_ZOOM: f64 = cera_core::body_fit::LEAST_FIT;
 
 /// Makes the view as tall as its body, and shrinks a body laid out wider than the view (a newsletter's fixed
 /// 600-pixel table, say) to fit it, as Apple Mail and Geary do. It measures again after a zoom, until the two agree,
@@ -749,11 +749,7 @@ fn fitting_zoom(zoom: f64, content: f64, inner: f64) -> f64 {
 /// The total WebKit zoom: the fit multiplied by the person's size. `zoom` and `inner` describe the current total;
 /// dividing by `person` finds the fit alone, so the same measurement works at every saved size.
 fn fitting_zoom_with_person(zoom: f64, content: f64, inner: f64, person: f64) -> f64 {
-    if content <= 0.0 || inner <= 0.0 || person <= 0.0 {
-        return zoom;
-    }
-    let fit = (zoom * inner / content / person).clamp(LEAST_ZOOM, 1.0);
-    fit * person
+    cera_core::body_fit::fitting_zoom(zoom, content, inner, person)
 }
 
 /// Opens `uri`, a link of a message of `account`, as a click on it would (Go To's "Open Link"): `warnings` and

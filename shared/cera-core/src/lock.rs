@@ -54,6 +54,21 @@ pub enum Glyph {
     OpenWarning,
 }
 
+impl Glyph {
+    /// Its name on the wire (`cera_wire::reading::LockShown::glyph`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Glyph::Closed => "closed",
+            Glyph::ClosedTick => "closed-tick",
+            Glyph::ClosedPen => "closed-pen",
+            Glyph::ClosedWarning => "closed-warning",
+            Glyph::OpenPen => "open-pen",
+            Glyph::OpenTick => "open-tick",
+            Glyph::OpenWarning => "open-warning",
+        }
+    }
+}
+
 /// Proton's colour for the lock: green where the sender is verified, blue where it is encrypted end to end and not
 /// verified, plain where it is stored with zero-access encryption. Shape and words carry the meaning too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +76,17 @@ pub enum Tone {
     Plain,
     Blue,
     Green,
+}
+
+impl Tone {
+    /// Its name on the wire (`cera_wire::reading::LockShown::tone`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Tone::Plain => "plain",
+            Tone::Blue => "blue",
+            Tone::Green => "green",
+        }
+    }
 }
 
 /// How the sender came out of the signature check, for the popover.
@@ -226,7 +252,32 @@ impl MessageLock {
     pub fn spoken(&self) -> String {
         format!("Encryption: {}", self.lock.words())
     }
+
+    /// What an app that draws no GTK widgets is told: the lock, its popover and the badge, in words.
+    pub fn shown(&self) -> cera_wire::reading::LockShown {
+        let popover = self.popover();
+        cera_wire::reading::LockShown {
+            glyph: self.lock.glyph.key().to_owned(),
+            tone: self.lock.tone.key().to_owned(),
+            words: popover.title,
+            spoken: self.spoken(),
+            detail: popover.detail.map(str::to_owned),
+            sender: self.sender.clone(),
+            key_heading: popover.fingerprint.as_ref().map(|(heading, _)| (*heading).to_owned()),
+            fingerprint: popover.fingerprint.map(|(_, print)| print),
+            trusted: popover.trusted.map(str::to_owned),
+            trust: popover.trust.map(str::to_owned),
+            badge: self.proton_badge.then(|| cera_wire::reading::BadgeShown { title: PROTON_BADGE.to_owned(), said: PROTON_BADGE_SAID.to_owned() }),
+            pane_heading: crate::person_pane::ENCRYPTION.to_owned(),
+        }
+    }
 }
+
+/// The words after Undo on a key trusted: the toast's button, and what it says once the key is taken back.
+pub const UNDO: &str = cera_wire::reading::UNDO;
+pub const UNTRUSTED: &str = "Key no longer trusted";
+/// The toast while the key is looked for.
+pub const LOOKING: &str = "Looking for the sender's key…";
 
 /// A key as Proton's apps show a fingerprint: upper case, in groups of four.
 pub fn shown(fingerprint: &str) -> String {
@@ -424,9 +475,16 @@ mod tests {
         assert_eq!(popover.title, "Encrypted with PGP");
         assert_eq!(popover.fingerprint, Some((FINGERPRINT, "AB12 CD34 EF56 AB12 CD34 EF56 AB12 CD34 EF56 AB12".to_owned())));
         assert_eq!((popover.trusted, popover.trust), (None, Some("Trust This Key")));
-        let pinned = MessageLock { key: Some(KeyFacts { fingerprint: "AB12".into(), trusted: true }), trust: false, ..facts };
+        let pinned = MessageLock { key: Some(KeyFacts { fingerprint: "AB12".into(), trusted: true }), trust: false, ..facts.clone() };
         let popover = pinned.popover();
         assert_eq!((popover.trusted, popover.trust), (Some(TRUSTED), None), "a trusted key offers no button");
         assert_eq!(pinned.spoken(), "Encryption: Encrypted with PGP");
+        let shown = facts.shown();
+        assert_eq!((shown.glyph.as_str(), shown.tone.as_str()), ("closed", "blue"));
+        assert_eq!(shown.trust.as_deref(), Some("Trust This Key"));
+        assert_eq!(shown.key_heading.as_deref(), Some("Key fingerprint"));
+        assert!(shown.badge.is_none());
+        let badge = MessageLock { proton_badge: true, ..facts.clone() }.shown().badge.expect("the badge");
+        assert_eq!((badge.title.as_str(), badge.said.as_str()), ("Proton", "Verified mail from Proton"));
     }
 }

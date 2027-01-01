@@ -571,17 +571,19 @@ pub(super) async fn subscribe_conversation(
     out: mpsc::Sender<Frame>,
 ) {
     let clock = Arc::clone(&inner.serving.clock);
-    let current = conversation.current.clone();
+    // Worded again when a setting changes (the text size, the order), as GNOME's pane follows them.
+    let kept = inner.views.settings(&inner, false);
+    let current = joined(conversation.current.clone(), kept.current.clone());
     feed(
         view,
         current,
-        move |state| super::conversation::rows(state, &clock, &super::settings::preferences(&inner)),
+        move |(state, _)| super::conversation::rows(state, &clock, &super::settings::preferences(&inner)),
         Rows::Conversation,
         ViewChanges::Conversation,
         out,
     )
     .await;
-    drop(conversation);
+    drop((conversation, kept));
 }
 
 /// `a` and `b` as one, changing when either does, for as long as it is read.

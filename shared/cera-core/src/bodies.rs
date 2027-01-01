@@ -89,6 +89,9 @@ impl Background {
     }
 }
 
+/// The switcher's tooltip.
+pub const BACKGROUND_TIP: &str = "Message Background";
+
 /// The file's name in the data folder: what the person chose of [`Background`] for each sender.
 pub const BACKGROUNDS_FILE: &str = "message-backgrounds.json";
 

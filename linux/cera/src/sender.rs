@@ -54,18 +54,18 @@ fn ask(window: &MailWindow, title: &str, text: &str, answer: &str, then: impl Fn
 pub fn report_phishing(window: &MailWindow) {
     let Some((account, id)) = window.shown_message() else { return };
     let target = window.clone();
+    let (title, words, confirm) = cera_core::sender_actions::REPORT_PHISHING_ASKS;
     ask(
         window,
-        "Report Phishing?",
-        "Cera sends this message, with everything in it, to Proton's phishing report and moves it to Spam. \
-         This cannot be undone.",
-        "_Report Phishing",
+        title,
+        words,
+        confirm,
         move || {
             let (window, account) = (target.clone(), Arc::clone(&account));
             leave_list(&window);
             tasks::run(async move { account.report_phishing(id).await }, move |reported| match reported {
                 Ok(pending) => {
-                    window.toast("Reported as phishing and moved to Spam");
+                    window.toast(cera_core::sender_actions::REPORTED);
                     triage::hear(&window, pending);
                 }
                 Err(error) => window.toast(&format!("Could not report the message: {error}")),
@@ -96,15 +96,12 @@ pub fn block_sender(window: &MailWindow) {
                 Err(error) => return target.toast(&format!("Could not read the sender: {error}")),
             };
             let (window, address) = (target.clone(), sender.address.clone());
-            let shown = if sender.name.is_empty() { sender.address.clone() } else { format!("{} ({})", sender.name, sender.address) };
+            let (title, words, confirm) = cera_core::sender_actions::block_asks(&sender);
             ask(
                 &target,
-                "Block This Sender?",
-                &format!(
-                    "Proton deletes everything {shown} sends from now on, before it reaches any of your mailboxes. \
-                     Mail already here stays. Preferences, Accounts lists blocked senders, and Undo unblocks."
-                ),
-                "_Block Sender",
+                title,
+                &words,
+                confirm,
                 move || {
                     let (window, account, address) = (window.clone(), Arc::clone(&account), address.clone());
                     let taken = address.clone();
@@ -116,7 +113,7 @@ pub fn block_sender(window: &MailWindow) {
                         move |blocked| match blocked {
                             Ok(pending) => {
                                 window.push_undo(Undo::Again(Again::new(account, What::Unblock { address: address.clone() })));
-                                window.toast_with_undo(&format!("Blocked {address}"));
+                                window.toast_with_undo(&cera_core::sender_actions::blocked_words(&address));
                                 triage::hear(&window, vec![pending]);
                             }
                             Err(error) => window.toast(&format!("Could not block the sender: {error}")),

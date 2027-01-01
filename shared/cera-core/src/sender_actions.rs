@@ -27,6 +27,40 @@ use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 use crate::places::Kind;
 
+/// What a window asks before Report Phishing…: its heading, its words and the destructive button (`_` marks a GTK
+/// mnemonic: [`plain`] drops it for a window that has none).
+pub const REPORT_PHISHING_ASKS: (&str, &str, &str) = (
+    "Report Phishing?",
+    "Cera sends this message, with everything in it, to Proton's phishing report and moves it to Spam. This cannot be undone.",
+    "_Report Phishing",
+);
+
+/// What it says once Proton has it.
+pub const REPORTED: &str = "Reported as phishing and moved to Spam";
+
+/// What a window asks before Block Sender…: the heading, the words for `sender` and the destructive button.
+pub fn block_asks(sender: &Sender) -> (&'static str, String, &'static str) {
+    let shown = if sender.name.is_empty() { sender.address.clone() } else { format!("{} ({})", sender.name, sender.address) };
+    (
+        "Block This Sender?",
+        format!(
+            "Proton deletes everything {shown} sends from now on, before it reaches any of your mailboxes. \
+             Mail already here stays. Preferences, Accounts lists blocked senders, and Undo unblocks."
+        ),
+        "_Block Sender",
+    )
+}
+
+/// What it says once the address is blocked.
+pub fn blocked_words(address: &str) -> String {
+    format!("Blocked {address}")
+}
+
+/// `label` without its GTK mnemonic mark.
+pub fn plain(label: &str) -> String {
+    label.replace('_', "")
+}
+
 /// Who sent a message, as its metadata has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sender {
@@ -160,5 +194,22 @@ impl OpenAccount {
             .await
             .map_err(|error| MailError::Sdk(error.to_string()))?;
         Ok(Pending::new(finished, queued, failed::<UnsubscribeNewsletter>))
+    }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::*;
+
+    #[test]
+    fn the_questions_say_who_is_blocked_and_that_a_report_cannot_be_taken_back() {
+        let named = Sender { name: "Ana".into(), address: "ana@example.com".into() };
+        let (title, words, confirm) = block_asks(&named);
+        assert_eq!((title, confirm), ("Block This Sender?", "_Block Sender"));
+        assert!(words.contains("Ana (ana@example.com) sends"), "{words}");
+        assert!(block_asks(&Sender { name: String::new(), address: "a@b.c".into() }).1.contains("everything a@b.c sends"));
+        assert_eq!(plain(confirm), "Block Sender");
+        assert!(REPORT_PHISHING_ASKS.1.ends_with("cannot be undone."));
+        assert_eq!(blocked_words("a@b.c"), "Blocked a@b.c");
     }
 }

@@ -255,7 +255,7 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 }
                 // Its own task, so a command on its way when the app goes is done, its answer going nowhere, and
                 // never done again (rule 7).
-                tokio::spawn(command_run(Arc::clone(&inner), ask, command, out.clone()));
+                tokio::spawn(command_run(Arc::clone(&inner), ask, command, hello.app, out.clone()));
             }
             ToCore::Change { ask, change } => {
                 // The setting's name alone: its value may be a person's (an account's name).
@@ -485,8 +485,13 @@ impl Drop for Open {
     }
 }
 
-async fn command_run(inner: Arc<Inner>, ask: u64, command: cera_wire::messages::Command, out: mpsc::Sender<Frame>) {
-    let ran = super::commands::run(&inner, command).await;
+async fn command_run(inner: Arc<Inner>, ask: u64, command: cera_wire::messages::Command, app: cera_wire::hello::App, out: mpsc::Sender<Frame>) {
+    // Zoom In, Zoom Out and Reset Zoom are the hours of the grid in Calendar, and the text size of a message in Mail.
+    let ran = if app == cera_wire::hello::App::Mail && crate::calendar_window::ZOOM_COMMANDS.contains(&command.name.as_str()) {
+        super::commands::Ran { outcome: super::conversation_more::zoom(&inner, &command.name), pending: Vec::new() }
+    } else {
+        super::commands::run(&inner, command).await
+    };
     if let Ok(frame) = Frame::of(&FromCore::Answer { ask, outcome: ran.outcome }) {
         let _ = out.send(frame).await;
     }

@@ -81,7 +81,9 @@ type Links = (Vec<(String, crate::links::Warning)>, bool);
 pub(super) struct Conversation {
     pub(super) current: watch::Receiver<Arc<State>>,
     /// Its bodies' turns: four at once.
-    turns: Arc<Semaphore>,
+    pub(super) turns: Arc<Semaphore>,
+    /// What it keeps between asks: the keys trusted (`conversation_more`).
+    pub(super) kept: super::conversation_more::Kept,
     /// What each body shown said of its links (the warnings and whether the message is suspect), for a click.
     links: Mutex<HashMap<u64, Links>>,
     /// The answers held on a card, by the hold's number, until the view asks how each ended
@@ -121,6 +123,7 @@ impl Conversations {
         let made = Arc::new(Conversation {
             current,
             turns: Arc::new(Semaphore::new(reading::BODIES_AT_ONCE)),
+            kept: super::conversation_more::Kept::default(),
             links: Mutex::default(),
             settling: Mutex::default(),
             task,
@@ -289,6 +292,8 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
         kind: "head".to_owned(),
         title: Some(if subject.is_empty() { crate::mail_window::NO_SUBJECT.to_owned() } else { subject }),
         words: state.label.clone(),
+        zoom: Some(preferences.message_zoom),
+        backgrounds: Some(backgrounds()),
         ..ReadingRow::default()
     });
     let gone = reading::gone(state.conversation, false);
@@ -351,6 +356,17 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
     Some(rows)
 }
 
+/// The switcher of a message's background: its tooltip and its three choices (`bodies::Background`).
+fn backgrounds() -> cera_wire::views::Backgrounds {
+    cera_wire::views::Backgrounds {
+        tooltip: crate::bodies::BACKGROUND_TIP.to_owned(),
+        choices: Background::ALL
+            .into_iter()
+            .map(|choice| cera_wire::views::BackgroundChoice { key: choice.key().to_owned(), title: choice.title().to_owned() })
+            .collect(),
+    }
+}
+
 /// A message's card.
 fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, folded: &[u64]) -> MessageCard {
     let names = state.names.clone().unwrap_or_default();
@@ -409,6 +425,13 @@ fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, f
         let served = crate::mac_menus::SERVED.contains(&name);
         menu.push(item(name, served.then_some(name), served));
     }
+    // The shield's popover, where GNOME's menu has Show Trackers and Cleaned Links.
+    menu.push(MenuItem {
+        title: crate::one_list::BodyAct::Trackers.title().to_owned(),
+        act: Some(crate::one_list::BodyAct::Trackers.key().to_owned()),
+        served: true,
+        ..MenuItem::default()
+    });
     let others = crate::mail::has_others_to_reply_to(&message.from, &message.recipients, &state.own);
     MessageCard {
         key,
@@ -520,6 +543,7 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
                 quote,
                 light: opened.light,
                 on_window,
+                background: asked.background.key().to_owned(),
                 files_title: (!cards.is_empty()).then(|| reading::files_title(cards.len())),
                 save_all: (cards.len() > 1).then(|| reading::SAVE_ALL.0.to_owned()),
                 files: cards,
@@ -592,6 +616,14 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
         ReadingRequest::InvitationSettle { hold, .. } => Box::pin(invitation_settled(inner, conversation, &state, &open, message, hold)).await,
         ReadingRequest::InvitationUndo { hold, .. } => invitation_undone(&open, message, hold).await,
         ReadingRequest::InvitationRemove { .. } => invitation_removed(inner, &state, &open, message).await,
+        request @ (ReadingRequest::Lock { .. }
+        | ReadingRequest::TrustKey { .. }
+        | ReadingRequest::UntrustKey { .. }
+        | ReadingRequest::Shield { .. }
+        | ReadingRequest::Background { .. }
+        | ReadingRequest::Print { .. }
+        | ReadingRequest::SaveAsFile { .. }
+        | ReadingRequest::Sender { .. }) => super::conversation_more::answer(inner, conversation, &state, &open, message, request).await,
         ReadingRequest::EditScheduled { .. } => match open.cancel_scheduled(message).await {
             Ok(_) => (ReadingAnswer::Done { said: Some(reading::EDITED_SCHEDULED.to_owned()) }, Vec::new()),
             Err(error) => refused(reading::edit_scheduled_refused(&error), false),

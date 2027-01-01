@@ -5,19 +5,19 @@
 
 /// The window's width, in logical pixels, from which four panes (the places, the list, the conversation, the person)
 /// fit side by side. Under it the pane has no place and the person popover serves.
-pub const MIN_WIDTH: u32 = 1400;
+pub const MIN_WIDTH: u32 = cera_wire::reading::PANE_MIN_WIDTH;
 
 /// The pane's width, in logical pixels.
-pub const WIDTH: u32 = 320;
+pub const WIDTH: u32 = cera_wire::reading::PANE_WIDTH;
 
 /// The pane's name to a screen reader.
-pub const HEADING: &str = "Person";
+pub const HEADING: &str = cera_wire::reading::PANE_HEADING;
 
 /// What the pane says before a conversation is shown.
-pub const NOTHING: &str = "Choose a message to see its sender here";
+pub const NOTHING: &str = cera_wire::reading::PANE_NOTHING;
 
 /// What it calls the key section, where the sender's mail has a lock to read.
-pub const ENCRYPTION: &str = "Encryption";
+pub const ENCRYPTION: &str = cera_wire::reading::PANE_ENCRYPTION;
 
 /// Whether a window `width` logical pixels wide has room for the pane.
 pub const fn fits(width: u32) -> bool {

@@ -43,6 +43,20 @@ pub fn cut(text: &str, most: usize) -> (&str, bool) {
     (&text[..end], true)
 }
 
+/// The head a printed message begins with (Print…, DESIGN.md, "The conversation"): its subject, who it is from and to, and
+/// when, `when` worded by the window with the person's clock. Plain black on white, whatever the window's colours: paper.
+pub fn print_head(subject: &str, from_name: &str, from: &str, to: &str, when: &str) -> String {
+    let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let from = if from_name.is_empty() { escape(from) } else { format!("{} &lt;{}&gt;", escape(from_name), escape(from)) };
+    let to = if to.is_empty() { String::new() } else { format!("<div>To: {}</div>", escape(to)) };
+    format!(
+        "<div style=\"font-family:sans-serif;font-size:11pt;color:#000;border-bottom:1px solid #888;margin:0 0 16px;padding:0 0 10px\">\
+         <div style=\"font-size:14pt;font-weight:bold\">{}</div><div>From: {from}</div>{to}<div>{}</div></div>",
+        escape(subject),
+        escape(when)
+    )
+}
+
 /// What a screen reader hears on a message's head: who it is from, its subject where it has one, and when.
 pub fn head_words(name: &str, subject: &str, when: &str) -> String {
     if subject.trim().is_empty() { format!("From {name}, {when}") } else { format!("From {name}, {subject}, {when}") }
@@ -374,6 +388,12 @@ pub fn long_time(seconds: u64, now: &jiff::Zoned, clock: &dyn Fn(&jiff::Zoned) -
     format!("{} at {}", at.strftime("%-d %B"), clock(&at))
 }
 
+/// A printed message's date, as paper says it: "Friday 1 January 2027, 14:05", the time of day in the person's clock.
+pub fn print_when(seconds: u64, now: &jiff::Zoned, clock: &dyn Fn(&jiff::Zoned) -> String) -> String {
+    let Some(at) = zoned(seconds, now) else { return String::new() };
+    format!("{}, {}", at.strftime("%A %-d %B %Y"), clock(&at))
+}
+
 fn zoned(seconds: u64, now: &jiff::Zoned) -> Option<jiff::Zoned> {
     let at = jiff::Timestamp::from_second(i64::try_from(seconds).ok()?).ok()?;
     Some(at.to_zoned(now.time_zone().clone()))
@@ -381,7 +401,23 @@ fn zoned(seconds: u64, now: &jiff::Zoned) -> Option<jiff::Zoned> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_printed_head_names_the_message_and_escapes_what_it_is_given() {
+        let head = super::print_head("Lunch <now>", "Ana & Co", "ana@example.com", "bob@example.com", "Friday 1 January 2027, 14:05");
+        assert!(head.contains("Lunch &lt;now&gt;") && head.contains("Ana &amp; Co &lt;ana@example.com&gt;"), "{head}");
+        assert!(head.contains("<div>To: bob@example.com</div>") && head.contains("Friday 1 January 2027, 14:05"));
+        assert!(!super::print_head("s", "", "a@b.c", "", "w").contains("To:"), "no recipients, no line");
+        assert!(super::print_head("s", "", "a@b.c", "", "w").contains("From: a@b.c"));
+    }
+
     use super::*;
+
+    #[test]
+    fn a_printed_date_names_the_weekday_and_the_year() {
+        let now: jiff::Zoned = "2027-01-01T12:00:00+00:00[UTC]".parse().expect("a time");
+        let clock = |at: &jiff::Zoned| at.strftime("%H:%M").to_string();
+        assert_eq!(print_when(1_798_812_300, &now, &clock), "Friday 1 January 2027, 14:05");
+    }
 
     #[test]
     fn a_head_is_heard_by_sender_subject_and_time() {

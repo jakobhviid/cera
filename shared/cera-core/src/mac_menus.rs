@@ -63,6 +63,16 @@ pub const SERVED: &[&str] = &[
     "open-in-window",
     "show-headers",
     "show-original",
+    "save-as-file",
+    "print",
+    "light-or-dark",
+    "report-phishing",
+    "block-sender",
+    "zoom-in",
+    "zoom-out",
+    "zoom-reset",
+    "show-person-pane",
+    "hide-person-pane",
     "new-event-from-message",
     "move-to",
     "label-as",
@@ -115,6 +125,16 @@ const ON_SELECTION: &[&str] = &[
     "open-in-window",
     "show-headers",
     "show-original",
+    "save-as-file",
+    "print",
+    "light-or-dark",
+    "report-phishing",
+    "block-sender",
+    "zoom-in",
+    "zoom-out",
+    "zoom-reset",
+    "show-person-pane",
+    "hide-person-pane",
     "new-event-from-message",
     "move-to",
     "label-as",
@@ -404,6 +424,8 @@ fn mail_menus() -> Vec<MenuRow> {
             "View",
             vec![
                 command(Table::Mail, "show-sidebar"),
+                command(Table::Mail, "show-person-pane"),
+                command(Table::Mail, "hide-person-pane"),
                 separator(),
                 command(Table::Mail, "filter"),
                 command(Table::Mail, "show-unread"),
@@ -460,22 +482,26 @@ fn mail_menus() -> Vec<MenuRow> {
         menu("message", "Message", message),
         menu("window", "Window", apps(None)),
         help(),
-        conversation_toolbar(),
+        conversation_toolbar(false),
+        conversation_toolbar(true),
     ]
 }
 
-/// The toolbar over Mail's conversation (docs/design/mac.md, 3.1, "The toolbar"), not a menu: its three groups in the
-/// order GNOME's header bar has them, each item dimmed until its command is served, as the menus' are.
-fn conversation_toolbar() -> MenuRow {
-    let groups: [&[&str]; 3] = [&["reply", "reply-all", "forward"], &["archive", "trash"], &["move-to", "label-as", "snooze"]];
+/// The toolbar over Mail's conversation (docs/design/mac.md, 3.1, "The toolbar"), not a menu: its groups in the order
+/// GNOME's header bar has them, and the steps to the previous and next message (ME), each item dimmed until its command
+/// is served, as the menus' are. A viewer's is `viewer-toolbar`, without the steps.
+fn conversation_toolbar(viewer: bool) -> MenuRow {
+    let groups: [&[&str]; 4] =
+        [&["reply", "reply-all", "forward"], &["archive", "trash"], &["move-to", "label-as", "snooze"], &["previous-message", "next-message"]];
     let mut items = Vec::new();
-    for (at, group) in groups.iter().enumerate() {
+    // A viewer has no list, so no steps between its messages (`mail_window::NEEDS_LIST`): its row is the first three.
+    for (at, group) in groups.iter().filter(|group| !(viewer && group.iter().any(|name| crate::mail_window::NEEDS_LIST.contains(name)))).enumerate() {
         if at > 0 {
             items.push(separator());
         }
         items.extend(group.iter().map(|name| command(Table::Mail, name)));
     }
-    menu("toolbar", "", items)
+    menu(if viewer { "viewer-toolbar" } else { "toolbar" }, "", items)
 }
 
 fn calendar_menus() -> Vec<MenuRow> {

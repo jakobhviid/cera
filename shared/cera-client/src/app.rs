@@ -31,8 +31,9 @@ use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, Meeting
 use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
+use cera_wire::reading::{BadgeShown, LockShown, ShieldGroup, ShieldRow, ShieldShown};
 use cera_wire::tree::Placement;
-use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
+use cera_wire::views::{BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -1142,6 +1143,70 @@ pub struct ReadingRow {
     pub spoken: Option<String>,
     pub unfolds: Vec<String>,
     pub message: Option<MessageCard>,
+    pub zoom: Option<i32>,
+    pub backgrounds: Option<Backgrounds>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Backgrounds {
+    pub tooltip: String,
+    pub choices: Vec<BackgroundChoice>,
+}
+
+#[uniffi::remote(Record)]
+pub struct BackgroundChoice {
+    pub key: String,
+    pub title: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct LockShown {
+    pub glyph: String,
+    pub tone: String,
+    pub words: String,
+    pub spoken: String,
+    pub detail: Option<String>,
+    pub sender: String,
+    pub key_heading: Option<String>,
+    pub fingerprint: Option<String>,
+    pub trusted: Option<String>,
+    pub trust: Option<String>,
+    pub badge: Option<BadgeShown>,
+    pub pane_heading: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct BadgeShown {
+    pub title: String,
+    pub said: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShieldShown {
+    pub filled: bool,
+    pub count: String,
+    pub accent: bool,
+    pub title: String,
+    pub spoken: String,
+    pub description: Option<String>,
+    pub turn_on: Option<String>,
+    pub trackers: Option<ShieldGroup>,
+    pub links: Option<ShieldGroup>,
+    pub more: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShieldGroup {
+    pub title: String,
+    pub rows: Vec<ShieldRow>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShieldRow {
+    pub title: String,
+    pub detail: String,
+    pub copy: Option<String>,
+    pub copy_tip: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -1195,6 +1260,7 @@ pub struct BodyShown {
     pub quote: Option<BodyOffer>,
     pub light: bool,
     pub on_window: bool,
+    pub background: String,
     pub files_title: Option<String>,
     pub save_all: Option<String>,
     pub files: Vec<FileCard>,
@@ -1356,6 +1422,11 @@ pub enum ReadingAnswer {
     Invitation { card: Option<InvitationCard>, line: Option<String> },
     InvitationHeld { said: String, seconds: u32, hold: u64, card: InvitationCard },
     InvitationSettled { outcome: Settled, card: InvitationCard, said: Option<String> },
+    Lock { lock: LockShown },
+    Trusted { said: String, undo: String, token: u64 },
+    Shield { shield: ShieldShown },
+    Print { title: String },
+    Asks { question: Question },
 }
 
 #[uniffi::remote(Record)]
@@ -1439,6 +1510,14 @@ pub enum ReadingAsk {
     InvitationSettle { message: u64, hold: u64 },
     InvitationUndo { message: u64, hold: u64 },
     InvitationRemove { message: u64 },
+    Lock { message: u64 },
+    TrustKey { message: u64 },
+    UntrustKey { message: u64, token: u64 },
+    Shield { message: u64, wait: bool },
+    Background { message: u64, background: String },
+    Print { message: u64 },
+    SaveAsFile { message: u64, confirmed: bool },
+    Sender { message: u64, act: String, confirmed: bool },
 }
 
 impl ReadingAsk {
@@ -1456,6 +1535,14 @@ impl ReadingAsk {
             Self::InvitationSettle { message, hold } => ReadingRequest::InvitationSettle { view, message, hold },
             Self::InvitationUndo { message, hold } => ReadingRequest::InvitationUndo { view, message, hold },
             Self::InvitationRemove { message } => ReadingRequest::InvitationRemove { view, message },
+            Self::Lock { message } => ReadingRequest::Lock { view, message },
+            Self::TrustKey { message } => ReadingRequest::TrustKey { view, message },
+            Self::UntrustKey { message, token } => ReadingRequest::UntrustKey { view, message, token },
+            Self::Shield { message, wait } => ReadingRequest::Shield { view, message, wait },
+            Self::Background { message, background } => ReadingRequest::Background { view, message, background },
+            Self::Print { message } => ReadingRequest::Print { view, message },
+            Self::SaveAsFile { message, confirmed } => ReadingRequest::SaveAsFile { view, message, confirmed },
+            Self::Sender { message, act, confirmed } => ReadingRequest::Sender { view, message, act, confirmed },
         }
     }
 }
@@ -3476,4 +3563,57 @@ mod tests {
         let offers: Vec<&str> = page.offers.iter().map(|offer| offer.title.as_str()).collect();
         assert_eq!(offers, ["Show in Finder", "Quit Cera Calendar Dev"]);
     }
+}
+
+/// How wide a message's column may grow at the person's text size `percentage`, and where it starts to tighten, in
+/// logical pixels (`cera_wire::reading::column_width`, which GNOME's pane reads too).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ColumnWidth {
+    pub widest: i32,
+    pub tightening: i32,
+}
+
+#[uniffi::export]
+pub fn message_column_width(percentage: i32) -> ColumnWidth {
+    let (widest, tightening) = cera_wire::reading::column_width(percentage);
+    ColumnWidth { widest, tightening }
+}
+
+/// The total zoom of a body: the fit that shrinks a wide body to its view, times the person's size
+/// (`cera_wire::reading::fitting_zoom`).
+#[uniffi::export]
+pub fn message_fitting_zoom(zoom: f64, content: f64, inner: f64, person: f64) -> f64 {
+    cera_wire::reading::fitting_zoom(zoom, content, inner, person)
+}
+
+/// The person pane's rules and words (`cera_core::person_pane`, which GNOME's pane reads): the window width from which
+/// it has a place, its width, its heading, what it says before a conversation is shown, and whether a window of `width`
+/// logical pixels has room for it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PanePlace {
+    pub min_width: u32,
+    pub width: u32,
+    pub heading: String,
+    pub nothing: String,
+}
+
+#[uniffi::export]
+pub fn person_pane_place() -> PanePlace {
+    PanePlace {
+        min_width: cera_wire::reading::PANE_MIN_WIDTH,
+        width: cera_wire::reading::PANE_WIDTH,
+        heading: cera_wire::reading::PANE_HEADING.to_owned(),
+        nothing: cera_wire::reading::PANE_NOTHING.to_owned(),
+    }
+}
+
+#[uniffi::export]
+pub fn person_pane_fits(width: u32) -> bool {
+    width >= cera_wire::reading::PANE_MIN_WIDTH
+}
+
+/// The title of the button that takes back a key trusted or a sender blocked (`cera_wire::reading::UNDO`).
+#[uniffi::export]
+pub fn reading_undo_words() -> String {
+    cera_wire::reading::UNDO.to_owned()
 }

@@ -1963,8 +1963,7 @@ fn when_long(seconds: u64) -> String {
 /// below, growing above it, so a larger text keeps about as many words to a line and a wide screen is used. The pane
 /// is the limit: a clamp is never wider than what it is given.
 fn column_width(percentage: i32) -> (i32, i32) {
-    let percentage = percentage.clamp(100, cera_core::preferences::MAX_MESSAGE_ZOOM);
-    (900 * percentage / 100, 700 * percentage / 100)
+    cera_core::body_fit::column_width(percentage)
 }
 
 #[cfg(test)]

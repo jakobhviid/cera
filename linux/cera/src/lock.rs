@@ -134,16 +134,16 @@ impl Lock {
     fn trust(&self, window: &MailWindow, account: &Arc<OpenAccount>, id: u64) {
         let (lock, window, held) = (self.clone(), window.clone(), Arc::clone(account));
         let asked = Arc::clone(account);
-        window.toast("Looking for the sender's key…");
+        window.toast(cera_core::lock::LOOKING);
         tasks::run(async move { asked.trust_sender_key(id).await }, move |trusted| match trusted {
             Ok(trusted) => {
                 let (undo_window, undo_account, undo_lock, undone) = (window.clone(), Arc::clone(&held), lock.clone(), trusted.clone());
-                window.toast_with(&cera_core::lock::trusted_words(&trusted.address), "Undo", move || {
+                window.toast_with(&cera_core::lock::trusted_words(&trusted.address), cera_core::lock::UNDO, move || {
                     let (window, account, lock, trusted) = (undo_window.clone(), Arc::clone(&undo_account), undo_lock.clone(), undone.clone());
                     let again = Arc::clone(&account);
                     tasks::run(async move { again.untrust_sender_key(&trusted).await }, move |taken| match taken {
                         Ok(()) => {
-                            window.toast("Key no longer trusted");
+                            window.toast(cera_core::lock::UNTRUSTED);
                             lock.read(&window, &account, id);
                         }
                         Err(error) => window.toast(&format!("Could not take the key back: {error}")),

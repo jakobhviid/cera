@@ -794,17 +794,9 @@ fn print(window: &MailWindow, account: &Arc<OpenAccount>, row: &MessageRow, show
 
 /// The head a printed message begins with: its subject, who it is from and to, and when.
 fn print_head(row: &MessageRow) -> String {
-    let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let from = if row.from_name.is_empty() { escape(&row.from) } else { format!("{} &lt;{}&gt;", escape(&row.from_name), escape(&row.from)) };
     let when = glib::DateTime::from_unix_local(row.time as i64)
         .ok()
         .and_then(|time| time.format("%A %e %B %Y").ok().map(|day| format!("{}, {}", day.replace("  ", " ").trim(), crate::clock::clock_of(&time))))
         .unwrap_or_default();
-    let to = if row.to.is_empty() { String::new() } else { format!("<div>To: {}</div>", escape(&row.to)) };
-    format!(
-        "<div style=\"font-family:sans-serif;font-size:11pt;color:#000;border-bottom:1px solid #888;margin:0 0 16px;padding:0 0 10px\">\
-         <div style=\"font-size:14pt;font-weight:bold\">{}</div><div>From: {from}</div>{to}<div>{}</div></div>",
-        escape(&row.subject),
-        escape(&when)
-    )
+    cera_core::reading::print_head(&row.subject, &row.from_name, &row.from, &row.to, &when)
 }

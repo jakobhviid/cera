@@ -385,7 +385,7 @@ impl Density {
 /// The message text sizes, as percentages. The first and last are the limits for a value kept on this computer.
 pub const ZOOM_STEPS: &[i32] = &[50, 67, 80, 90, 100, 110, 120, 133, 150, 170, 200, 240, 300];
 pub const MIN_MESSAGE_ZOOM: i32 = 50;
-pub const MAX_MESSAGE_ZOOM: i32 = 300;
+pub const MAX_MESSAGE_ZOOM: i32 = cera_wire::reading::MAX_MESSAGE_ZOOM;
 pub const DEFAULT_MESSAGE_ZOOM: i32 = 100;
 
 const fn default_calendar_hours() -> i32 {

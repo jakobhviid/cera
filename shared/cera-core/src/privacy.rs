@@ -21,7 +21,7 @@ pub struct Tracker {
 }
 
 /// A link cleaned of tracking: as the message had it, and as it opens now.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CleanedLink {
     pub original: String,
     pub cleaned: String,
@@ -86,6 +86,42 @@ impl Privacy {
             1 => "1 link cleaned".to_owned(),
             count => format!("{count} links cleaned"),
         }
+    }
+}
+
+/// The button that opens the setting while the protection is off.
+pub const BLOCK_TRACKERS: &str = "Block Email Trackers…";
+/// A cleaned link's Copy button's tooltip.
+pub const COPY_CLEANED_LINK: &str = "Copy Cleaned Link";
+
+impl Privacy {
+    /// The number beside the shield ("99+" past 99); empty for none.
+    pub fn count_label(&self) -> String {
+        match self.count() {
+            0 => String::new(),
+            count if count > 99 => "99+".to_owned(),
+            count => count.to_string(),
+        }
+    }
+
+    /// The shield is in the accent: the protection is on and found something.
+    pub fn accent(&self) -> bool {
+        self.protected && self.count() > 0
+    }
+
+    /// What a screen reader says for the shield's button.
+    pub fn spoken(&self) -> String {
+        format!("Tracker protection: {}", self.title())
+    }
+
+    /// A cleaned link's second line: what it was before.
+    pub fn was(original: &str) -> String {
+        format!("Was {original}")
+    }
+
+    /// What the store may still be told: the protection is on and the pictures were not checked yet.
+    pub fn more(&self) -> bool {
+        self.protected && !self.checked
     }
 }
 
@@ -163,5 +199,11 @@ mod tests {
         assert_eq!(found.title(), "We protected you from 3 trackers");
         assert_eq!(found.description(), None);
         assert_eq!((found.trackers_words().as_str(), found.links_words().as_str()), ("2 trackers blocked", "1 link cleaned"));
+        assert_eq!((found.count_label().as_str(), none.count_label().as_str()), ("3", ""));
+        assert!(found.accent() && !none.accent() && !off.accent());
+        assert_eq!(found.spoken(), "Tracker protection: We protected you from 3 trackers");
+        assert_eq!(Privacy::was("https://b.example/?utm_source=x"), "Was https://b.example/?utm_source=x");
+        assert!(!found.more() && Privacy { protected: true, ..Privacy::default() }.more() && !off.more());
+        assert_eq!(Privacy { protected: true, checked: true, links: vec![CleanedLink::default(); 120], ..Privacy::default() }.count_label(), "99+");
     }
 }

@@ -153,6 +153,31 @@ pub enum ReadingRequest {
     /// Remove from Calendar on a cancelled invitation still in the calendar, mailing no one:
     /// [`ReadingAnswer::Invitation`] with the card saying it is removed, or a refusal.
     InvitationRemove { view: ViewId, message: u64 },
+    /// The message's lock, its popover and the Proton badge, read once its body shows (`cera_core::lock`):
+    /// [`ReadingAnswer::Lock`]. Asks Proton what the SDK asks to check a signature, once per sender.
+    Lock { view: ViewId, message: u64 },
+    /// Trust This Key in the lock's popover: the sender's key pinned in their contact; [`ReadingAnswer::Trusted`], whose
+    /// `token` [`Self::UntrustKey`] takes back.
+    TrustKey { view: ViewId, message: u64 },
+    /// Undo on the toast of Trust This Key: the key unpinned, and the contact deleted where Trust This Key made it.
+    UntrustKey { view: ViewId, message: u64, token: u64 },
+    /// What the protection did to the message, for its shield (`cera_core::privacy`): [`ReadingAnswer::Shield`], read
+    /// from the store, asking Proton nothing. `wait` answers only when it changed (or after a while), for a shield
+    /// whose answer said `more`.
+    Shield { view: ViewId, message: u64, wait: bool },
+    /// The message shown on `background` (`standard`, `light`, `dark`), remembered for its sender
+    /// (`cera_core::bodies::BySender`): [`ReadingAnswer::Done`]; the body is then asked for again.
+    Background { view: ViewId, message: u64, background: String },
+    /// Print…: the message as paper has it, its head over its body opened light, as a page: [`ReadingAnswer::Print`],
+    /// the HTML its tail.
+    Print { view: ViewId, message: u64 },
+    /// Save as File…: the message as an `.eml`, [`ReadingAnswer::File`], its bytes the tail; a message that expires is
+    /// asked about first ([`ReadingAnswer::Asks`]) unless `confirmed`.
+    SaveAsFile { view: ViewId, message: u64, confirmed: bool },
+    /// Report Phishing… or Block Sender… (`act`: `report-phishing`, `block-sender`) on the message's sender: asked first
+    /// ([`ReadingAnswer::Asks`]) unless `confirmed`, then done ([`ReadingAnswer::Done`]); Block Sender's Undo is the
+    /// core's one Undo (`undo`).
+    Sender { view: ViewId, message: u64, act: String, confirmed: bool },
 }
 
 impl ReadingRequest {
@@ -179,7 +204,15 @@ impl ReadingRequest {
             | Self::InvitationAnswer { view, message, .. }
             | Self::InvitationSettle { view, message, .. }
             | Self::InvitationUndo { view, message, .. }
-            | Self::InvitationRemove { view, message } => (*view, *message),
+            | Self::InvitationRemove { view, message }
+            | Self::Lock { view, message }
+            | Self::TrustKey { view, message }
+            | Self::UntrustKey { view, message, .. }
+            | Self::Shield { view, message, .. }
+            | Self::Background { view, message, .. }
+            | Self::Print { view, message }
+            | Self::SaveAsFile { view, message, .. }
+            | Self::Sender { view, message, .. } => (*view, *message),
         }
     }
 }
@@ -226,6 +259,16 @@ pub enum ReadingAnswer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         said: Option<String>,
     },
+    /// The lock, its popover and the badge.
+    Lock { lock: crate::reading::LockShown },
+    /// A key trusted: `said` the toast's words, `undo` its button's title, `token` what takes it back.
+    Trusted { said: String, undo: String, token: u64 },
+    /// What the protection did to the message.
+    Shield { shield: crate::reading::ShieldShown },
+    /// A page to print: `title` its job's name, the HTML its tail.
+    Print { title: String },
+    /// Asked before it is done: the question with its two buttons.
+    Asks { question: Question },
 }
 
 /// A body as its card shows it besides its HTML: the lines of notices over it, its quote's button, its files, and how
@@ -240,6 +283,10 @@ pub struct BodyShown {
     pub light: bool,
     /// On the window's own background, in its style: the page is transparent.
     pub on_window: bool,
+    /// The background it was asked on: `standard`, `light` or `dark` (the one remembered for its sender, or the one the
+    /// switcher chose), for the switcher to mark.
+    #[serde(default)]
+    pub background: String,
     /// "2 Attachments", where it has files to show; Save All… over two or more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_title: Option<String>,

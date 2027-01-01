@@ -108,12 +108,12 @@ const SHIELD_OFF: &str = "cera-shield-off-symbolic";
 fn show(button: &gtk::MenuButton, icon: &gtk::Image, count: &gtk::Label, popover: &gtk::Popover, privacy: &Privacy, user_id: &str) {
     icon.set_icon_name(Some(if privacy.protected { SHIELD } else { SHIELD_OFF }));
     let number = privacy.count();
-    count.set_label(&if number > 99 { "99+".to_owned() } else { number.to_string() });
+    count.set_label(&privacy.count_label());
     count.set_visible(number > 0);
     let tooltip = privacy.title();
     button.set_tooltip_text(Some(&tooltip));
-    button.update_property(&[gtk::accessible::Property::Label(&format!("Tracker protection: {tooltip}"))]);
-    if privacy.protected && number > 0 {
+    button.update_property(&[gtk::accessible::Property::Label(&privacy.spoken())]);
+    if privacy.accent() {
         button.add_css_class("accent");
     } else {
         button.remove_css_class("accent");
@@ -135,7 +135,7 @@ fn popover_content(privacy: &Privacy, popover: &gtk::Popover, user_id: &str) -> 
         column.append(&words);
     }
     if !privacy.protected {
-        let turn_on = gtk::Button::builder().label("Block Email Trackers…").halign(gtk::Align::Start).build();
+        let turn_on = gtk::Button::builder().label(cera_core::privacy::BLOCK_TRACKERS).halign(gtk::Align::Start).build();
         turn_on.add_css_class("pill");
         let (popover, user_id) = (popover.downgrade(), user_id.to_owned());
         turn_on.connect_clicked(move |_| {
@@ -165,11 +165,11 @@ fn popover_content(privacy: &Privacy, popover: &gtk::Popover, user_id: &str) -> 
         for link in &privacy.links {
             let cleaned = adw::ActionRow::builder()
                 .title(glib::markup_escape_text(&link.cleaned))
-                .subtitle(glib::markup_escape_text(&format!("Was {}", link.original)))
+                .subtitle(glib::markup_escape_text(&Privacy::was(&link.original)))
                 .title_selectable(true)
                 .subtitle_selectable(true)
                 .build();
-            let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").valign(gtk::Align::Center).tooltip_text("Copy Cleaned Link").build();
+            let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").valign(gtk::Align::Center).tooltip_text(cera_core::privacy::COPY_CLEANED_LINK).build();
             copy.add_css_class("flat");
             let address = link.cleaned.clone();
             copy.connect_clicked(move |button| button.clipboard().set_text(&address));

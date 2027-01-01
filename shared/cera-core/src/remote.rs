@@ -28,6 +28,7 @@ mod contacts;
 mod contacts_files;
 mod contacts_write;
 mod conversation;
+mod conversation_more;
 mod drag;
 mod goto;
 pub mod lock;

@@ -1310,6 +1310,92 @@ async fn a_conversation_over_the_wire_asks_what_gnomes_pane_does_in_one_app_or_t
     process.quit();
 }
 
+/// A message's tools in the Mac's Mail over the wire ask Proton what GNOME's window asks for the same things: the lock
+/// what GNOME's head asks of the same message (`LOCK_READ` for a sender the fake has keys for; this sender has none,
+/// so each read asks again, as it does there); the shield, the background kept for the sender, Print and Save as
+/// File read what the body opened already and ask nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_messages_tools_over_the_wire_keep_to_gnomes_budgets() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{ReadingAnswer, ReadingRequest};
+    use cera_wire::views::View;
+    // GNOME's head on the same store: the lock read twice.
+    let (gnome, key, kept) = conversation_kept(1, false, true).await;
+    let (core, account) = kept.expect("kept open");
+    let id: u64 = key.rsplit_once("/c").expect("a conversation's key").1.parse().expect("its ID");
+    let thread = account.thread(id).await.expect("the conversation");
+    account.open(thread[0].id, Showing::default()).await.expect("opened");
+    let before = settled_count(&gnome).await;
+    account.message_lock(thread[0].id).await.expect("the lock");
+    let alone_first = settled_count(&gnome).await - before;
+    account.message_lock(thread[0].id).await.expect("the lock again");
+    let alone_again = settled_count(&gnome).await - before - alone_first;
+    drop((account, core));
+
+    let (fake, key, _) = conversation_kept(1, false, false).await;
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Mail).await;
+    let mut opened = app.open(View::Conversation { key, whole: false }).await.expect("open");
+    let rows = remote::until(&mut opened, |rows| remote::cards(rows).len() == 1).await;
+    let message = remote::cards(&rows)[0].id;
+    let view = opened.view();
+    bodies_read(&app, view, &[message]).await;
+
+    let before = settled_count(&fake).await;
+    let (answer, _) = app.reading(ReadingRequest::Lock { view, message }).await.expect("the lock");
+    assert!(matches!(answer, ReadingAnswer::Lock { .. }), "{answer:?}");
+    let first = settled_count(&fake).await - before;
+    let (answer, _) = app.reading(ReadingRequest::Lock { view, message }).await.expect("the lock again");
+    assert!(matches!(answer, ReadingAnswer::Lock { .. }), "{answer:?}");
+    let again = settled_count(&fake).await - before - first;
+    within("a message's lock read over the wire", &Budget { first: alone_first, again: alone_again }, first, again);
+
+    let quiet = settled_count(&fake).await;
+    let (answer, _) = app.reading(ReadingRequest::Shield { view, message, wait: false }).await.expect("the shield");
+    assert!(matches!(answer, ReadingAnswer::Shield { .. }), "{answer:?}");
+    let (answer, _) = app.reading(ReadingRequest::Background { view, message, background: "dark".into() }).await.expect("background");
+    assert!(matches!(answer, ReadingAnswer::Done { .. }), "{answer:?}");
+    let (answer, page) = app.reading(ReadingRequest::Print { view, message }).await.expect("print");
+    assert!(matches!(answer, ReadingAnswer::Print { .. }), "{answer:?}");
+    assert!(String::from_utf8_lossy(&page).contains("Message 0"), "the page holds the body");
+    let (answer, eml) = app.reading(ReadingRequest::SaveAsFile { view, message, confirmed: true }).await.expect("save as file");
+    assert!(matches!(answer, ReadingAnswer::File { .. }), "{answer:?}");
+    assert!(!eml.is_empty(), "the message's file is the tail");
+    let tools = settled_count(&fake).await - quiet;
+    within("a message's shield, background, print and file over the wire", &Budget { first: 0, again: 0 }, tools, 0);
+    drop(opened);
+    process.quit();
+}
+
+/// The text size changed by Mail's Zoom In reaches every open conversation's head at once, asks Proton nothing, and
+/// is Mail's own: Calendar's Zoom In is the time grid's, not the text's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_text_size_changes_a_conversations_head_without_asking_proton() {
+    use cera_wire::hello::App;
+    use cera_wire::views::{Rows, View};
+    let (fake, key, _) = conversation_kept(1, false, false).await;
+    let process = remote::process(&fake).await;
+    let (mail, _events) = remote::app(&process, App::Mail).await;
+    let mut opened = mail.open(View::Conversation { key, whole: false }).await.expect("open");
+    let zoom = |rows: &Rows| match rows {
+        Rows::Conversation(all) => all.iter().find(|row| row.kind == "head").and_then(|head| head.zoom),
+        _ => None,
+    };
+    let rows = remote::until(&mut opened, |rows| zoom(rows).is_some()).await;
+    assert_eq!(zoom(&rows), Some(100), "the default size");
+    let before = settled_count(&fake).await;
+    let command = |name: &str| cera_wire::messages::Command { name: name.into(), ..Default::default() };
+    mail.command(command("zoom-in")).await.expect("answered");
+    let rows = remote::until(&mut opened, |rows| zoom(rows) != Some(100)).await;
+    assert_eq!(zoom(&rows), Some(110), "one step up");
+    mail.command(command("zoom-reset")).await.expect("answered");
+    let rows = remote::until(&mut opened, |rows| zoom(rows) == Some(100)).await;
+    assert_eq!(zoom(&rows), Some(100));
+    assert_eq!(settled_count(&fake).await, before, "a text size asks Proton nothing");
+    drop(opened);
+    process.quit();
+}
+
 /// A message's calendar card read in the Mac's Mail over the wire asks Proton what GNOME's card asks of the same message
 /// (`OpenAccount::in_message`: the message's calendar part through the SDK, an attendee's answer put into the event),
 /// no more; asked for again as a body is shown again (the quote, Load, the light or dark switch), nothing; and the

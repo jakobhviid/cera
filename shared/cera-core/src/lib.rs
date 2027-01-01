@@ -37,6 +37,9 @@ pub mod calendar_sheets;
 pub mod calendar_window;
 /// The time grid's zoom, which lives in `cera_wire::zoom` so the Mac's app, which links the wire alone, reads the same sums.
 pub use cera_wire::zoom as calendar_zoom;
+/// The message column's width and the fit of a wide body at the person's text size, which live in `cera_wire::reading`
+/// for the same reason.
+pub use cera_wire::reading as body_fit;
 pub mod contacts_commands;
 pub mod content_search;
 pub mod composer_commands;

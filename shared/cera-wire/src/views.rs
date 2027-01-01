@@ -819,6 +819,28 @@ pub struct ReadingRow {
     pub unfolds: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<MessageCard>,
+    /// On the head: the person's message text size in percent, which bodies are drawn at (`zoom-in`, `zoom-out` and
+    /// `zoom-reset` change it, in every window at once), and the steps' words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<i32>,
+    /// On the head: the message backgrounds' switcher is offered (the dark style only, which the window knows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backgrounds: Option<Backgrounds>,
+}
+
+/// The switcher of a message's background (`cera_core::bodies::Background`): its tooltip and the three choices in the
+/// order they are offered, each by the key the wire carries and the title it shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backgrounds {
+    pub tooltip: String,
+    pub choices: Vec<BackgroundChoice>,
+}
+
+/// One of the three: `standard`, `light` or `dark`, and its title.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundChoice {
+    pub key: String,
+    pub title: String,
 }
 
 impl Keyed for ReadingRow {
