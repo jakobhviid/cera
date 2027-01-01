@@ -2504,7 +2504,10 @@ dragging mail in.
   the pane then staying shown; while it shows, a click on an event, Return or Go To's Open shows it there instead of
   in a popover (decided by the agent, 2026-12-30: the pane is the card, so two at once would say one thing twice).
   With nothing chosen it says "Choose an event to see it here", and in Day today the event going on now, else the
-  next to start ("Up next today"; "Nothing more today" with none). **What it holds** (`cera_calendar::pane::ORDER`):
+  next to start ("Up next today"; "Nothing more today" with none), **only while the sidebar's Up Next is off** (the maintainer,
+  2027-01-01, D-0098, built W21P4): with the sidebar's on, one Up Next shows on the screen, so the pane in Day with
+  nothing chosen says "Details" and "Choose an event to see it here", as it does in the other views, and turning the
+  sidebar's on or off changes it at once. **What it holds** (`cera_calendar::pane::ORDER`):
   the card's lines in the card's order, with the groups the card leaves out: Title, the answer, When, **Time Zone**
   ("Time Zone · Copenhagen", or "Copenhagen to Tokyo" for a flight; a sub-page with Time Zone, or Start Time Zone and
   End Time Zone, each a row of the time zone picker, and Set End Time Zone; a zone chosen keeps the clock, 19:00
@@ -2589,13 +2592,21 @@ dragging mail in.
   cannot give (someone outside Proton, or one who does not share them) says "Availability unknown" after their
   answer ("Going · Availability unknown"); the person's sub-page says their busy times in words, "Tue 09:00 to 10:30",
   "Wed all day", at most eight lines, "Free in the days shown", "Asking Proton…" while asked, or "Availability
-  unknown". The new event's card's rows say nothing of them: the grid behind it shows them. No switch turns them off
-  and no "Find a Time" is offered (Proton has no such query; decided by the agent, 2027-01-01, to confirm: they show
-  only while inviting, so a switch would only hide what was asked for). **Planned on GNOME** (the maintainer, 2027-01-01,
-  D-0077; built on the Mac, FE): the new event's card's rows get the dot and "Availability unknown" as the pane's have; **Show Busy Times**
-  and **Hide Busy Times** for one person in their row's menu and their sub-page, as Proton's web calendar offers, with
-  no switch for all; **Find a Time** (the earliest time everyone is free, from the slots already fetched, no request
-  more) after the first release's basics; on the Mac the person's sub-page is a page inside the event's popover.
+  unknown". The new event's card's rows say them as the pane's do, once the
+  people its sentence names are settled: the dot in their colour and "Availability unknown" after their address
+  (`Card::said_busy`, built 2027-01-01, W21P4, D-0077). **Show Busy Times and Hide Busy Times** (the maintainer,
+  2027-01-01, D-0077; the web calendar's own for each participant, `BusyParticipantRow.tsx`), for one person alone and
+  never for all: first in the menu of their row (the organiser's ⋮, in the pane and on the new event's card) and as a
+  line of their sub-page ("Hide Busy Times" while shown, "Show Busy Times" once hidden: each says the action it does,
+  and Enter on it does exactly that), offered only where their times are drawn (none for someone Proton cannot give
+  times for, nor past the ten drawn). Hidden, the person's blocks leave the grid and their dot becomes a ring in the
+  same colour; the others' stay where they were, and nothing is asked of Proton (a view choice, kept while the same
+  event is invited to; `cera_calendar::busy::toggle_words`). No switch turns them all off (the maintainer, D-0077) and
+  no "Find a Time" is offered yet (it goes after the first release's basics, from the slots already fetched, no request
+  more). **On the Mac** the same words come with each person's words (`BusyPerson::hide` and `show`, set where their
+  times are drawn; the app keeps which people it has hidden and shows the one of the two the state needs); the Mac Calendar
+  draws them on its card's rows and person page with W21P7 (D-0081), and the person's page inside the event's popover
+  was built by FE.
   **Requests:** the plan's entitlements once,
   on a plan that may have busy slots (none on a free plan); then for each person and days shown four requests, one
   for each kind of busy slot, as the web calendar asks (`tests/core/requests.rs`, "busy times"): two people, a week,
@@ -3122,8 +3133,10 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     Show All Mail on the Mac since FM2, Cera Mail's search for the person's first address. Flatpak impact: none.
   - **The card uses its width, planned** (the maintainer, 2027-01-01, D-0072): two columns when the window is wide, the
     person's fields on the left and their history on the right (Recent Mail, Upcoming Events and what follows), one
-    column when narrow; part of the designer's pass below. A contact's row in the list names its account with a short
-    dim label at the row's end, as Mail's rows do, where accounts are several and not bound, never a third line.
+    column when narrow; part of the designer's pass below. **A contact's row in the list names its account with a short
+    dim label at the end of the name's line, as Mail's rows do** (built on GNOME and the Mac, 2027-01-01, W21P4), at
+    most 14 characters and cut at its end, the name keeping the width it needs, where accounts are several and not
+    bound, never a third line.
   - **A person's history, planned** (the maintainer, 2027-01-01, D-0041 and D-0062): everything the card shows is
     derived from Proton's data alone, nothing kept on one machine, so every computer shows the same; Cera is not a
     relationship manager ("It must be derivable from the data we have"). No settings of its own; it asks Proton
@@ -3240,8 +3253,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   raised when asked for again. Every open account's contacts merged, each row an avatar (the contact's own picture
   from its card, or the one it names on the web as the fill kept it, else initials; drawing the list never asks Proton, and every card is kept on this computer once the
   background fill after start-up has fetched it, so the pictures appear as it goes and a card opens at once,
-  docs/design/caching.md), the name, the first address under it and the account's label with two accounts or
-  more; letter headings (Danish letters after Z, a name with no letter under "#"); the search field above the list
+  docs/design/caching.md), the name, the first address under it and the account's label, short and dim at the end of the
+  name's line, with two accounts or more; letter headings (Danish letters after Z, a name with no letter under "#"); the search field above the list
   (Ctrl+F) finds every word typed in a name or an address, Danish letters typed plainly. The main menu chooses Sort by
   First Name or Surname and Write Names as First Last or Last, First (kept for the window's life). It sits at the end
   of the Groups sidebar's header, as in Mail and Calendar, which shows no title (maintainer, 2026-12-28); the list pane's
@@ -4495,7 +4508,10 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
     Parent Folder shown as a note ("Turn on Use Folder Colors first") while folder colours are off, where GNOME dims it.
     **A new place's colour offers Automatic on both platforms** (the maintainer, 2027-01-01, D-0060: "A."): beside
     Proton's twenty, the colour Cera picks from the name (the sidebar's choice by name), saved to Proton as the place's
-    colour; kept on the Mac, to be added to GNOME's editor and its New Folder… and New Label…. Flatpak impact: none.
+    colour. **On GNOME** (built 2027-01-01, W21P4) the editor's Colour row has **Automatic** first, chosen to begin with for a
+    new folder or label (an existing one is changed among Proton's twenty), and New Folder… and New Label… in the sidebar
+    carry a Colour choice under the name, Automatic first; Save makes the colour from the name as the sidebar does.
+    Flatpak impact: none.
   - **Blocked Senders:** the account's list as on the Accounts page.
 
 ## Sign-in and accounts

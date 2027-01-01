@@ -11,7 +11,7 @@
 //! Year and Agenda, and under 600sp, where the grid has no hours beside the pane, nothing is drawn or asked.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use cera_calendar::busy::{self as words, Slot};
@@ -45,6 +45,9 @@ struct State {
     asking: bool,
     /// Each person's colour, by address in lower case, kept while the same event is invited to.
     colours: HashMap<String, String>,
+    /// The people whose busy times are hidden on the grid (Hide Busy Times), by address in lower case, kept while the same
+    /// event is invited to: the web calendar's own, one person at a time, never for all.
+    hidden: HashSet<String>,
 }
 
 /// What a person's row and sub-page say of their busy times.
@@ -56,8 +59,9 @@ pub enum Said {
     NotHere,
     Asking,
     Unknown,
-    /// Known, in the person's colour where drawn (at most [`words::MOST_DRAWN`] are).
-    Known { colour: Option<String>, slots: Vec<Slot> },
+    /// Known, in the person's colour where drawn (at most [`words::MOST_DRAWN`] are), `hidden` while the person chose Hide
+    /// Busy Times for them: the dot a ring, nothing drawn on the grid.
+    Known { colour: Option<String>, slots: Vec<Slot>, hidden: bool },
 }
 
 /// The days the grid shows busy times for, where it shows them: Day and Week, beside the pane (not the sheet under
@@ -86,6 +90,7 @@ pub fn invite(window: &CalendarWindow, user_id: &str, event: &str, people: Vec<S
         let mut state = window.busy().0.borrow_mut();
         if state.user_id.as_deref() != Some(user_id) || state.event.as_deref() != Some(event) {
             state.colours.clear();
+            state.hidden.clear();
             state.range = None;
             state.times.clear();
             state.listeners.clear();
@@ -144,6 +149,7 @@ pub fn stop(window: &CalendarWindow) {
         state.times.clear();
         state.asking = false;
         state.colours.clear();
+        state.hidden.clear();
         had
     };
     if had {
@@ -238,7 +244,11 @@ pub fn said(window: &CalendarWindow, email: &str) -> Said {
     let drawn = drawn(&state);
     match state.times.iter().position(|times| times.email.eq_ignore_ascii_case(email)) {
         Some(at) if !state.times[at].accessible => Said::Unknown,
-        Some(at) => Said::Known { colour: drawn[at].then(|| state.colours.get(&email.to_lowercase()).cloned()).flatten(), slots: state.times[at].slots.clone() },
+        Some(at) => Said::Known {
+            colour: drawn[at].then(|| state.colours.get(&email.to_lowercase()).cloned()).flatten(),
+            slots: state.times[at].slots.clone(),
+            hidden: state.hidden.contains(&email.to_lowercase()),
+        },
         None if state.asking => Said::Asking,
         None => Said::Hidden,
     }
@@ -272,6 +282,8 @@ pub fn blocks(window: &CalendarWindow, period: &Period) -> Vec<Block> {
     let days: Vec<jiff::civil::Date> = (0..period.days).map(|day| period.day(day)).collect();
     words::blocks(&people, &days, &zone)
         .into_iter()
+        // Hidden: no block, the person's place among the others kept (the core's lanes) so their edges stay where they were.
+        .filter(|block| !state.hidden.contains(&state.times[block.person].email.to_lowercase()))
         .map(|block| Block {
             day: i64::try_from(block.day).unwrap_or(0),
             start: block.start,
@@ -280,6 +292,28 @@ pub fn blocks(window: &CalendarWindow, period: &Period) -> Vec<Block> {
             lane: block.lane,
         })
         .collect()
+}
+
+/// Hide Busy Times or Show Busy Times for `email` alone (their row's menu, their sub-page): their blocks leave the grid or
+/// come back, their dot a ring while hidden; the others' stay as they are, and nothing is asked of Proton.
+pub fn toggle(window: &CalendarWindow, email: &str) {
+    {
+        let mut state = window.busy().0.borrow_mut();
+        let key = email.to_lowercase();
+        if !state.hidden.remove(&key) {
+            state.hidden.insert(key);
+        }
+    }
+    tell(window);
+}
+
+/// The line of the row's menu and the sub-page that changes the person's busy times: the action it does, where their times
+/// are drawn (said known and in a colour), else none.
+pub fn toggle_words(said: &Said) -> Option<&'static str> {
+    match said {
+        Said::Known { colour: Some(_), hidden, .. } => Some(words::toggle_words(*hidden)),
+        _ => None,
+    }
 }
 
 /// The words a person's row adds for their busy times, after their answer: "Availability unknown" where Proton cannot
@@ -307,5 +341,70 @@ pub fn sub_page_words(window: &CalendarWindow, said: &Said) -> Option<String> {
             );
             Some(if lines.is_empty() { words::FREE_WHILE_SHOWN.to_owned() } else { lines.join("\n") })
         }
+    }
+}
+
+/// What a test sets of the busy times of `people` (each with whether Proton can give their times) being invited to
+/// `event` of `user_id`, as if the plan had busy slots and the core had read them for the days shown: one slot each for
+/// those it can give.
+#[cfg(test)]
+pub(super) fn set_for_test(window: &CalendarWindow, user_id: &str, event: &str, people: &[(&str, bool)]) {
+    let range = range_of(window).expect("Day or Week beside the pane");
+    let mut state = window.busy().0.borrow_mut();
+    state.user_id = Some(user_id.to_owned());
+    state.event = Some(event.to_owned());
+    state.people = people.iter().map(|(email, _)| (*email).to_owned()).collect();
+    state.offered.insert(user_id.to_owned(), true);
+    state.colours.clear();
+    state.hidden.clear();
+    for (email, colour) in people.iter().zip(words::colours(people.len(), &CALENDAR_COLOURS, &[])) {
+        state.colours.insert(email.0.to_lowercase(), colour);
+    }
+    state.times = people
+        .iter()
+        .map(|(email, accessible)| BusyTimes {
+            email: (*email).to_owned(),
+            accessible: *accessible,
+            slots: if *accessible { vec![Slot { start: range.from + 9 * 3600, end: range.from + 10 * 3600, all_day: false }] } else { Vec::new() },
+        })
+        .collect();
+    state.range = Some(range);
+    state.asking = false;
+}
+
+#[cfg(test)]
+mod tests {
+    use gtk::gio::prelude::ApplicationExt as _;
+    use gtk::prelude::GtkWindowExt as _;
+
+    use super::*;
+
+    /// A person's busy times hide and show alone: hidden, their blocks leave the grid and the others' stay, the row's
+    /// dot becomes a ring, and nothing changes for anyone else; the same again shows them.
+    #[test]
+    fn hiding_one_persons_busy_times_takes_their_blocks_off_the_grid_alone() {
+        crate::gtk_test::run("hiding_one_persons_busy_times_takes_their_blocks_off_the_grid_alone", || {
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.calendar.busy.hide").build();
+            let _ = app.register(gtk::gio::Cancellable::NONE);
+            let window = CalendarWindow::new(&app);
+            window.window().set_default_size(1280, 800);
+            window.present();
+            crate::gtk_test::spin(std::time::Duration::from_millis(300));
+            set_for_test(&window, "u", "e", &[("anna@example.com", true), ("bo@example.com", true), ("cy@example.org", false)]);
+            let period = window.period();
+            let shown = |window: &CalendarWindow| blocks(window, &period).iter().map(|block| block.lane).collect::<Vec<_>>();
+            assert_eq!(shown(&window), [0, 1], "two people drawn, the one Proton cannot give is not");
+            assert!(matches!(said(&window, "anna@example.com"), Said::Known { hidden: false, colour: Some(_), .. }));
+            assert_eq!(toggle_words(&said(&window, "anna@example.com")), Some("Hide Busy Times"));
+            assert_eq!(toggle_words(&said(&window, "cy@example.org")), None, "nothing to hide where Proton gives no times");
+            toggle(&window, "Anna@example.com");
+            assert_eq!(shown(&window), [1], "Anna's blocks left the grid, Bo's stay where they were");
+            assert!(matches!(said(&window, "anna@example.com"), Said::Known { hidden: true, colour: Some(_), .. }), "still known, in her colour: the dot is a ring");
+            assert_eq!(toggle_words(&said(&window, "anna@example.com")), Some("Show Busy Times"));
+            assert_eq!(toggle_words(&said(&window, "bo@example.com")), Some("Hide Busy Times"), "Bo's is his own");
+            toggle(&window, "anna@example.com");
+            assert_eq!(shown(&window), [0, 1]);
+            window.window().close();
+        });
     }
 }

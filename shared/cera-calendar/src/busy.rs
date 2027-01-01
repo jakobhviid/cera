@@ -26,6 +26,16 @@ pub const MOST_DRAWN: usize = 10;
 pub const AVAILABILITY_UNKNOWN: &str = "Availability unknown";
 /// The line of the person's sub-page, and the grid's blocks to a screen reader.
 pub const BUSY_TIMES: &str = "Busy Times";
+/// One person's busy times shown or hidden on the grid, in their row's menu and their sub-page (the web calendar's
+/// "Show busy times" and "Hide busy times" of each participant, `BusyParticipantRow.tsx`), never for all at once.
+pub const SHOW_BUSY_TIMES: &str = "Show Busy Times";
+pub const HIDE_BUSY_TIMES: &str = "Hide Busy Times";
+
+/// What a person's Show or Hide line says, given whether their busy times are hidden now: the action it does.
+pub fn toggle_words(hidden: bool) -> &'static str {
+    if hidden { SHOW_BUSY_TIMES } else { HIDE_BUSY_TIMES }
+}
+
 /// The sub-page's line while the days shown have no busy time for them.
 pub const FREE_WHILE_SHOWN: &str = "Free in the days shown";
 /// The sub-page's line while their times are asked.
@@ -221,6 +231,13 @@ mod tests {
         assert!(!drawn[0], "availability unknown");
         assert_eq!(drawn.iter().filter(|shown| **shown).count(), MOST_DRAWN);
         assert!(!drawn[11], "the eleventh that can be drawn is listed only");
+    }
+
+    /// The line says the action it does: Hide while the times are shown, Show once hidden.
+    #[test]
+    fn the_toggle_says_what_it_does() {
+        assert_eq!(toggle_words(false), "Hide Busy Times");
+        assert_eq!(toggle_words(true), "Show Busy Times");
     }
 
     /// Each person gets a colour none of the person's calendars has and no one before them has, then the palette again.

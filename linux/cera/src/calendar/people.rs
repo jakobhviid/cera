@@ -35,6 +35,67 @@ enum Act {
     Remove,
 }
 
+/// What a person's row keeps to say their busy times again: their address, the colour dot at the row's end, the words
+/// under their name before busy times add theirs, and for the organiser's menu the section that holds Show Busy Times or
+/// Hide Busy Times. The pane's rows and the new event's card's are alike.
+pub(super) struct RowDot {
+    pub(super) email: String,
+    pub(super) dot: gtk::Label,
+    pub(super) base: String,
+    pub(super) menu: Option<gio::Menu>,
+}
+
+/// The dot of a person's busy times: a disc in their colour while shown, a ring while hidden (the web calendar's).
+pub(super) fn dot_glyph(hidden: bool) -> &'static str {
+    if hidden { "○" } else { "●" }
+}
+
+/// A person's dot, hidden until their times are drawn (`say_busy`).
+pub(super) fn busy_dot() -> gtk::Label {
+    let dot = gtk::Label::builder().label(dot_glyph(false)).css_classes(["cera-glyph"]).valign(gtk::Align::Center).visible(false).build();
+    dot.set_tooltip_text(Some(cera_calendar::busy::BUSY_TIMES));
+    dot.update_property(&[gtk::accessible::Property::Label(cera_calendar::busy::BUSY_TIMES)]);
+    dot
+}
+
+/// Says what is known of a person's busy times on their row `line`: a dot in their colour where drawn (a ring while
+/// hidden), "Availability unknown" after their words where Proton cannot give them, and Hide Busy Times or Show Busy
+/// Times in their menu where their times are drawn.
+pub(super) fn say_busy(row: &RowDot, said: &super::busy::Said, line: Option<&Line>) {
+    let RowDot { dot, base, menu, .. } = row;
+    let (colour, hidden) = match said {
+        super::busy::Said::Known { colour: Some(colour), hidden, .. } => (Some(colour.clone()), *hidden),
+        _ => (None, false),
+    };
+    for class in dot.css_classes() {
+        if class.starts_with("cera-cal-") {
+            dot.remove_css_class(&class);
+        }
+    }
+    if let Some(colour) = &colour {
+        dot.add_css_class(&super::style::class(colour));
+    }
+    dot.set_label(dot_glyph(hidden));
+    dot.set_visible(colour.is_some());
+    // The dot says the action the row's menu and the person's page offer for their busy times.
+    dot.set_tooltip_text(Some(super::busy::toggle_words(said).unwrap_or(cera_calendar::busy::BUSY_TIMES)));
+    if let Some(menu) = menu {
+        menu.remove_all();
+        if let Some(words) = super::busy::toggle_words(said) {
+            menu.append(Some(words), Some("person.busy"));
+        }
+    }
+    let under = match super::busy::row_words(said) {
+        Some(words) => format!("{base} · {words}"),
+        None => base.clone(),
+    };
+    if let Some(line) = line
+        && line.secondary_text() != under
+    {
+        line.set_secondary(&under);
+    }
+}
+
 struct PeopleInner {
     window: CalendarWindow,
     item: Item,
@@ -55,7 +116,7 @@ struct PeopleInner {
     /// `told`, each row's dot and words (its answer's words, before busy times add theirs) kept to be said again.
     busy_wanted: Cell<bool>,
     told: RefCell<Option<Rc<dyn Fn()>>>,
-    dots: RefCell<Vec<(String, gtk::Label, String)>>,
+    dots: RefCell<Vec<RowDot>>,
     /// What an open sub-page says of its person's busy times, told as they change.
     page_told: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -240,30 +301,10 @@ impl People {
     fn said_busy(&self) {
         let inner = &self.0;
         let rows = inner.rows.borrow();
-        for (email, dot, base) in inner.dots.borrow().iter() {
-            let said = super::busy::said(&inner.window, email);
-            let colour = match &said {
-                super::busy::Said::Known { colour: Some(colour), .. } => Some(colour.clone()),
-                _ => None,
-            };
-            for class in dot.css_classes() {
-                if class.starts_with("cera-cal-") {
-                    dot.remove_css_class(&class);
-                }
-            }
-            if let Some(colour) = &colour {
-                dot.add_css_class(&super::style::class(colour));
-            }
-            dot.set_visible(colour.is_some());
-            let under = match super::busy::row_words(&said) {
-                Some(words) => format!("{base} · {words}"),
-                None => base.clone(),
-            };
-            if let Some((_, line)) = rows.iter().find(|(each, _)| each.eq_ignore_ascii_case(email))
-                && line.secondary_text() != under
-            {
-                line.set_secondary(&under);
-            }
+        for row in inner.dots.borrow().iter() {
+            let said = super::busy::said(&inner.window, &row.email);
+            let line = rows.iter().find(|(each, _)| each.eq_ignore_ascii_case(&row.email)).map(|(_, line)| line);
+            say_busy(row, &said, line);
         }
     }
 
@@ -291,25 +332,41 @@ impl People {
             });
         }
         self.goes_to_people(line.row().upcast_ref());
+        // The organiser's menu: Show or Hide Busy Times for this person first, where their times are drawn (said again
+        // as they change, `said_busy`), then Make Optional or Required and Remove.
+        let busy_section = changes.then(gio::Menu::new);
         if !person.organiser {
             // The person's colour where their busy times are drawn (`said_busy`).
-            let dot = gtk::Label::builder().label("●").css_classes(["cera-glyph"]).valign(gtk::Align::Center).visible(false).build();
-            dot.set_tooltip_text(Some(cera_calendar::busy::BUSY_TIMES));
-            dot.update_property(&[gtk::accessible::Property::Label(cera_calendar::busy::BUSY_TIMES)]);
+            let dot = busy_dot();
             line.add_end(&dot);
-            self.0.dots.borrow_mut().push((person.email.clone(), dot, secondary.clone()));
+            self.0.dots.borrow_mut().push(RowDot { email: person.email.clone(), dot, base: secondary.clone(), menu: busy_section.clone() });
         }
         if !changes {
             return line;
         }
         let menu = gio::Menu::new();
+        if let Some(section) = &busy_section {
+            menu.append_section(None, section);
+        }
+        let changing = gio::Menu::new();
+        menu.append_section(None, &changing);
         let actions = gio::SimpleActionGroup::new();
+        {
+            let action = gio::SimpleAction::new("busy", None);
+            let (weak, email) = (Rc::downgrade(&self.0), person.email.clone());
+            action.connect_activate(move |_, _| {
+                if let Some(inner) = weak.upgrade() {
+                    super::busy::toggle(&inner.window, &email);
+                }
+            });
+            actions.add_action(&action);
+        }
         let choices: [(Act, &str, &str); 2] = [
             if person.optional { (Act::Required, "required", "Make Required") } else { (Act::Optional, "optional", "Make Optional") },
             (Act::Remove, "remove", "Remove"),
         ];
         for (act, name, words) in choices {
-            menu.append(Some(words), Some(&format!("person.{name}")));
+            changing.append(Some(words), Some(&format!("person.{name}")));
             let action = gio::SimpleAction::new(name, None);
             let (weak, email) = (Rc::downgrade(&self.0), person.email.clone());
             action.connect_activate(move |_, _| {
@@ -399,9 +456,15 @@ impl People {
             let dot = gtk::Label::builder().label("●").css_classes(["cera-glyph"]).valign(gtk::Align::Center).visible(false).build();
             busy.add_prefix(&dot);
             group.add(&busy);
-            let (window, email, weak_row, weak_dot) = (inner.window.clone(), person.email.clone(), busy.downgrade(), dot.downgrade());
+            // Hide Busy Times or Show Busy Times for this person alone, where their times are drawn: the row says the
+            // action it does (Enter on it does exactly that).
+            let toggle = adw::ButtonRow::builder().visible(false).build();
+            let (window_for, email_for) = (inner.window.clone(), person.email.clone());
+            toggle.connect_activated(move |_| super::busy::toggle(&window_for, &email_for));
+            group.add(&toggle);
+            let (window, email, weak_row, weak_dot, weak_toggle) = (inner.window.clone(), person.email.clone(), busy.downgrade(), dot.downgrade(), toggle.downgrade());
             let told: Rc<dyn Fn()> = Rc::new(move || {
-                let (Some(busy), Some(dot)) = (weak_row.upgrade(), weak_dot.upgrade()) else { return };
+                let (Some(busy), Some(dot), Some(toggle)) = (weak_row.upgrade(), weak_dot.upgrade(), weak_toggle.upgrade()) else { return };
                 let said = super::busy::said(&window, &email);
                 let words = super::busy::sub_page_words(&window, &said);
                 busy.set_visible(words.is_some());
@@ -411,9 +474,13 @@ impl People {
                         dot.remove_css_class(&class);
                     }
                 }
+                let action = super::busy::toggle_words(&said);
+                toggle.set_visible(action.is_some());
+                toggle.set_title(action.unwrap_or_default());
                 match &said {
-                    super::busy::Said::Known { colour: Some(colour), .. } => {
+                    super::busy::Said::Known { colour: Some(colour), hidden, .. } => {
                         dot.add_css_class(&super::style::class(colour));
+                        dot.set_label(dot_glyph(*hidden));
                         dot.set_visible(true);
                     }
                     _ => dot.set_visible(false),

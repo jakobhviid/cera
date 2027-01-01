@@ -1100,6 +1100,8 @@ impl CalendarWindow {
         if let Some(up_next) = self.inner().up_next.borrow().as_ref() {
             up_next.apply();
         }
+        // One Up Next on the screen at a time: the pane's own goes while the sidebar's is on (D-0098).
+        pane::up_next_changed(self);
     }
 
     /// The hours in view changed (here, or in another window of Cera's): the grid takes its new height, keeping the hour

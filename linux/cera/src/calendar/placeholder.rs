@@ -182,8 +182,10 @@ pub type MovedFn = dyn Fn(&Times, &str, bool);
 pub type OverlapsFn = dyn Fn(&Times) -> Option<String>;
 /// What the When line adds for times outside the period shown.
 pub type AwayFn = dyn Fn(&Times) -> Option<&'static str>;
-/// The people invited, by address.
-pub type InvitedFn = dyn Fn(&[String]);
+/// The people invited, by address, and what to tell as what is said of their busy times changes (their rows).
+pub type InvitedFn = dyn Fn(&[String], &Rc<dyn Fn()>);
+/// What is said of one person's busy times (`busy::said`), by address.
+pub type BusySaidFn = dyn Fn(&str) -> super::busy::Said;
 /// The account's contacts and groups, for Add People.
 pub type PeopleFn = dyn Fn() -> Rc<Vec<cera_core::recipients::Suggestion>>;
 
@@ -204,6 +206,10 @@ pub struct Hooks {
     /// The people invited, once the sentence's last word is settled or one is added or removed in the card: their busy
     /// times are shown where the plan has them (`busy`).
     pub invited: Rc<InvitedFn>,
+    /// What is said of a person's busy times, for their row's dot and words, and Hide Busy Times or Show Busy Times for
+    /// one person (their row's menu).
+    pub busy: Rc<BusySaidFn>,
+    pub busy_toggle: Rc<dyn Fn(&str)>,
     /// The account the event goes to, whose contacts' cards name people first.
     pub account: String,
     /// Proton's Add Proton Meet Links Automatically is on for the account.
@@ -229,6 +235,10 @@ struct Inner {
     repeat: Line,
     /// Each person invited, and their row, before Add People.
     people: RefCell<Vec<(Person, Line)>>,
+    /// Each row's busy dot, its words under the name and the section of its menu for Hide or Show Busy Times, said again as
+    /// their busy times are read (`said_busy`); and what the window tells as they change.
+    busy_rows: RefCell<Vec<super::people::RowDot>>,
+    told: RefCell<Option<Rc<dyn Fn()>>>,
     add_people: Line,
     reminders: Line,
     calendar: Line,
@@ -354,6 +364,8 @@ impl Card {
             clash,
             repeat,
             people: RefCell::default(),
+            busy_rows: RefCell::default(),
+            told: RefCell::default(),
             add_people,
             reminders,
             calendar,
@@ -652,7 +664,32 @@ impl Card {
         // Never as a word is typed: a name half typed may be someone else.
         if settled {
             let emails: Vec<String> = people.iter().map(|person| person.email.clone()).collect();
-            (inner.hooks.invited)(&emails);
+            let told = inner
+                .told
+                .borrow_mut()
+                .get_or_insert_with(|| {
+                    let weak = self.downgrade();
+                    Rc::new(move || {
+                        if let Some(inner) = weak.upgrade() {
+                            Card(inner).said_busy();
+                        }
+                    }) as Rc<dyn Fn()>
+                })
+                .clone();
+            (inner.hooks.invited)(&emails, &told);
+        }
+    }
+
+    /// Each row says what is known of its person's busy times, as the pane's rows do: a dot in their colour where drawn
+    /// (a ring while hidden), "Availability unknown" after their address where Proton cannot give them, and Hide Busy
+    /// Times or Show Busy Times first in their menu where drawn.
+    fn said_busy(&self) {
+        let inner = &self.0;
+        let rows = inner.people.borrow();
+        for dot in inner.busy_rows.borrow().iter() {
+            let said = (inner.hooks.busy)(&dot.email);
+            let line = rows.iter().find(|(person, _)| person.email.eq_ignore_ascii_case(&dot.email)).map(|(_, line)| line);
+            super::people::say_busy(dot, &said, line);
         }
     }
 
@@ -666,6 +703,7 @@ impl Card {
         for (_, line) in inner.people.take() {
             inner.lines.remove(&line);
         }
+        inner.busy_rows.borrow_mut().clear();
         let mut rows = Vec::new();
         for person in people {
             let line = self.person_line(person);
@@ -673,6 +711,7 @@ impl Card {
             rows.push((person.clone(), line));
         }
         inner.people.replace(rows);
+        self.said_busy();
     }
 
     /// A person's row: their name over their address, and its menu (Make Optional or Make Required, Remove), which
@@ -681,14 +720,32 @@ impl Card {
         let (primary, secondary) = person.words();
         let line = Line::new(Icon::Named("avatar-default-symbolic", "Invited"), &primary, Some(&secondary), Does::Acts);
         let menu = gio::Menu::new();
+        // Hide Busy Times or Show Busy Times for this person alone first, where their times are drawn (`said_busy`).
+        let busy_section = gio::Menu::new();
+        menu.append_section(None, &busy_section);
+        let changing = gio::Menu::new();
+        menu.append_section(None, &changing);
+        let dot = super::people::busy_dot();
+        line.add_end(&dot);
+        self.0.busy_rows.borrow_mut().push(super::people::RowDot { email: person.email.clone(), dot, base: secondary.clone(), menu: Some(busy_section) });
         let actions = gio::SimpleActionGroup::new();
+        {
+            let action = gio::SimpleAction::new("busy", None);
+            let (weak, email) = (self.downgrade(), person.email.clone());
+            action.connect_activate(move |_, _| {
+                if let Some(inner) = weak.upgrade() {
+                    (inner.hooks.busy_toggle)(&email);
+                }
+            });
+            actions.add_action(&action);
+        }
         for (act, words) in person.menu() {
             let name = match act {
                 PersonAct::Optional => "optional",
                 PersonAct::Required => "required",
                 PersonAct::Remove => "remove",
             };
-            menu.append(Some(words), Some(&format!("person.{name}")));
+            changing.append(Some(words), Some(&format!("person.{name}")));
             let action = gio::SimpleAction::new(name, None);
             let (weak, email) = (self.downgrade(), person.email.clone());
             action.connect_activate(move |_, _| {
@@ -1391,17 +1448,24 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
         },
         invited: {
             let (window, user_id) = (window.clone(), user_id.clone());
-            // The card's rows say nothing of busy times: the grid behind it shows them.
-            let told: Rc<dyn Fn()> = Rc::new(|| {});
-            Rc::new(move |emails: &[String]| {
+            // The card's rows say their person's busy times (`Card::said_busy`), as the pane's rows do.
+            Rc::new(move |emails: &[String], told: &Rc<dyn Fn()>| {
                 if emails.is_empty() {
                     if super::busy::invites(&window, NEW_EVENT) {
                         super::busy::stop(&window);
                     }
                 } else {
-                    super::busy::invite(&window, &user_id, NEW_EVENT, emails.to_vec(), &told);
+                    super::busy::invite(&window, &user_id, NEW_EVENT, emails.to_vec(), told);
                 }
             })
+        },
+        busy: {
+            let window = window.clone();
+            Rc::new(move |email: &str| super::busy::said(&window, email))
+        },
+        busy_toggle: {
+            let window = window.clone();
+            Rc::new(move |email: &str| super::busy::toggle(&window, email))
         },
         account: user_id.clone(),
         meet_automatically: window.calendar_settings_of(&user_id).is_some_and(|settings| settings.meet_links_automatically),
@@ -1650,6 +1714,11 @@ mod tests {
     }
 
     fn card_with(told: &Rc<Told>, text: &str, automatic: bool) -> Card {
+        card_made(told, text, automatic, Rc::new(|_| super::super::busy::Said::Hidden))
+    }
+
+    /// A card whose window says `busy` of each person's busy times.
+    fn card_made(told: &Rc<Told>, text: &str, automatic: bool, busy: Rc<super::BusySaidFn>) -> Card {
         let read = |text: &str, chosen: Option<&quick::Chosen>, dismissed: &[Dismissed]| -> Reading {
             let now = jiff::civil::date(2027, 1, 30).at(9, 0, 0, 0).to_zoned(zone()).expect("now");
             let directory = Directory::new(vec![Contact { name: "Jane Doe".into(), email: "jane@example.com".into() }]);
@@ -1668,7 +1737,9 @@ mod tests {
                 _ => None,
             }),
             people: Rc::new(Rc::default),
-            invited: Rc::new(|_| {}),
+            invited: Rc::new(|_, _| {}),
+            busy,
+            busy_toggle: Rc::new(|_| {}),
             account: "u".to_owned(),
             meet_automatically: automatic,
             on_return: {
@@ -1746,6 +1817,43 @@ mod tests {
             assert_eq!(card.said().2, "Add and Invite Ann");
             assert_eq!(card.title().text(), "Sync with Jane", "the words stay");
             assert_eq!(card.state().fields().expect("Ann").title, "Sync with Jane");
+        });
+    }
+
+    /// The card's person rows say their busy times as the pane's do (D-0077): a dot in the person's colour where their times
+    /// are drawn, "Availability unknown" after the address of one whose times Proton cannot give, and Hide Busy Times in the
+    /// menu of the row whose times are drawn, none in the other's; nothing at all where the plan has none.
+    #[test]
+    fn the_cards_person_rows_say_their_busy_times() {
+        crate::gtk_test::run("the_cards_person_rows_say_their_busy_times", || {
+            use super::super::busy::Said;
+            let told = Rc::new(Told::default());
+            let said = Rc::new(RefCell::new(Said::Hidden));
+            let card = {
+                let said = Rc::clone(&said);
+                card_made(&told, "Sync with Jane", false, Rc::new(move |email| if email == "jane@example.com" { said.borrow().clone() } else { Said::Unknown }))
+            };
+            card.add_people(vec![cera_core::recipients::Address { name: "Ann Berg".into(), email: "ann@example.org".into() }]);
+            let row_dots = |card: &Card| card.0.busy_rows.borrow().iter().map(|row| (row.email.clone(), row.dot.is_visible(), row.dot.label().to_string())).collect::<Vec<_>>();
+            assert_eq!(row_dots(&card), [("jane@example.com".to_owned(), false, "●".to_owned()), ("ann@example.org".to_owned(), false, "●".to_owned())], "no plan with busy slots: no dot");
+            *said.borrow_mut() = Said::Known { colour: Some("#273EB2".to_owned()), slots: Vec::new(), hidden: false };
+            card.said_busy();
+            let dots = row_dots(&card);
+            assert_eq!((dots[0].1, dots[0].2.as_str()), (true, "●"), "Jane's times are drawn in a colour: {dots:?}");
+            assert!(!dots[1].1, "Ann's are not: she has no dot");
+            let under: Vec<String> = card.0.people.borrow().iter().map(|(_, line)| line.secondary_text()).collect();
+            assert!(!under[0].contains("Availability unknown"), "{under:?}");
+            assert!(under[1].ends_with(" · Availability unknown"), "Ann's row says it after her address: {under:?}");
+            let section = |at: usize| {
+                let menu = card.0.busy_rows.borrow()[at].menu.clone().expect("a busy section");
+                (0..menu.n_items()).filter_map(|item| menu.item_attribute_value(item, "label", None).and_then(|label| label.get::<String>())).collect::<Vec<_>>()
+            };
+            assert_eq!(section(0), ["Hide Busy Times"]);
+            assert!(section(1).is_empty(), "nothing to hide where Proton gives no times");
+            *said.borrow_mut() = Said::Known { colour: Some("#273EB2".to_owned()), slots: Vec::new(), hidden: true };
+            card.said_busy();
+            assert_eq!(row_dots(&card)[0].2, "○", "hidden: a ring");
+            assert_eq!(section(0), ["Show Busy Times"]);
         });
     }
 

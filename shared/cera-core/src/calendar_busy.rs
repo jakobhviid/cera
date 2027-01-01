@@ -50,7 +50,12 @@ pub fn people(emails: &[String], read: &[BusyTimes], taken: &[String], days: &[D
         .zip(found)
         .zip(drawn.into_iter().zip(colours))
         .zip(blocks)
-        .map(|(((email, times), (drawn, colour)), blocks)| BusyPerson { colour: drawn.then_some(colour).filter(|colour| !colour.is_empty()), blocks, ..person(email, times, days, zone, clock) })
+        .map(|(((email, times), (drawn, colour)), blocks)| {
+            let colour = drawn.then_some(colour).filter(|colour| !colour.is_empty());
+            // Where their times are drawn they can be hidden and shown again, each person alone.
+            let (hide, show) = if colour.is_some() { (words::toggle_words(false).to_owned(), words::toggle_words(true).to_owned()) } else { Default::default() };
+            BusyPerson { colour, blocks, hide, show, ..person(email, times, days, zone, clock) }
+        })
         .collect()
 }
 
@@ -105,6 +110,8 @@ mod tests {
         let taken = vec![crate::calendar::CALENDAR_COLOURS[0].to_owned()];
         let said = people(&emails, &read, &taken, &days, &zone, &clock);
         assert_eq!(said[0].colour.as_deref(), Some(crate::calendar::CALENDAR_COLOURS[1]), "the first the person's calendars have not");
+        assert_eq!((said[0].hide.as_str(), said[0].show.as_str()), ("Hide Busy Times", "Show Busy Times"), "drawn: can be hidden, and shown again");
+        assert_eq!((said[1].hide.as_str(), said[1].show.as_str()), ("", ""), "not drawn: nothing to hide");
         assert_eq!(said[1].colour, None, "unknown: not drawn, said on their row");
         assert_eq!(said[1].after_answer, words::AVAILABILITY_UNKNOWN);
         assert_eq!(said[2].colour.as_deref(), Some(crate::calendar::CALENDAR_COLOURS[3]), "one colour to each, the unknown one's kept");

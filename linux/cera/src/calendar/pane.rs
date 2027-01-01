@@ -251,7 +251,8 @@ fn leave(window: &CalendarWindow) {
 /// What the pane says with no event: in Day, nothing more today; elsewhere, how to show one.
 fn show_nothing(window: &CalendarWindow) {
     let pane = window.pane();
-    let day = window.view() == View::Day;
+    // "Nothing more today" is the pane's own Up next: with the sidebar's on, it is the sidebar's to say (D-0098).
+    let day = window.view() == View::Day && !sidebar_has_up_next();
     // Said once: the grid drawn again leaves it as it is.
     let title = if day { words::NOTHING_MORE_TODAY } else { words::DETAILS };
     let same = matches!(*pane.showing.borrow(), Showing::Nothing) && pane.holder.first_child().and_downcast::<adw::StatusPage>().is_some_and(|page| page.title() == title);
@@ -368,11 +369,43 @@ pub fn follow(window: &CalendarWindow) {
     }
 }
 
-/// In Day, today, nothing chosen: the event going on now, else the next to start (`cera_calendar::pane::up_next`).
+/// The sidebar's Up Next is on (D-0072): the pane keeps no "Up next today" then, so one Up Next shows at a time
+/// (DESIGN.md, the pane; the maintainer, 2027-01-01, D-0098).
+fn sidebar_has_up_next() -> bool {
+    #[cfg(test)]
+    if let Some(on) = SIDEBAR_UP_NEXT.with(Cell::get) {
+        return on;
+    }
+    crate::settings::get().show_up_next
+}
+
+// What a test says the setting is, so it never writes the person's settings.
+#[cfg(test)]
+thread_local! {
+    static SIDEBAR_UP_NEXT: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Show Up Next changed: the pane's own "Up next today" goes while the sidebar's is on and comes back when it is off,
+/// as it is on the grid's next drawing (an event the person chose is left as it is).
+pub fn up_next_changed(window: &CalendarWindow) {
+    if !is_shown(window) {
+        return;
+    }
+    let by_itself = matches!(&*window.pane().showing.borrow(), Showing::Event(shown) if shown.up_next);
+    if by_itself && sidebar_has_up_next() {
+        leave(window);
+        show_nothing(window);
+    } else if matches!(*window.pane().showing.borrow(), Showing::Nothing) || by_itself {
+        follow(window);
+    }
+}
+
+/// In Day, today, nothing chosen: the event going on now, else the next to start (`cera_calendar::pane::up_next`), while
+/// the sidebar's Up Next is off.
 fn show_up_next(window: &CalendarWindow, items: &[Item]) {
     let zone = window.zone_of();
     let now = jiff::Zoned::now().with_time_zone(zone.clone());
-    if window.view() != View::Day || window.period().first != now.date() {
+    if window.view() != View::Day || window.period().first != now.date() || sidebar_has_up_next() {
         show_nothing(window);
         return;
     }
@@ -590,6 +623,35 @@ pub fn zone_page(when: &When, changed: Rc<dyn Fn(When)>) -> gtk::Widget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One Up Next on the screen at a time (D-0098): in Day, today, with nothing chosen, the pane says "Nothing more today"
+    /// (its own Up next) while the sidebar's Up Next is off, and what it says for a pane with nothing chosen elsewhere
+    /// while the sidebar's is on; turning the sidebar's off brings its own back.
+    #[test]
+    fn the_panes_up_next_is_there_only_while_the_sidebars_is_off() {
+        crate::gtk_test::run("the_panes_up_next_is_there_only_while_the_sidebars_is_off", || {
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.calendar.pane.up-next").build();
+            let _ = app.register(gtk::gio::Cancellable::NONE);
+            let window = CalendarWindow::new(&app);
+            window.window().set_default_size(1400, 800);
+            window.present();
+            window.show_day(jiff::Zoned::now().date());
+            set_shown(&window, true, false);
+            crate::gtk_test::spin(std::time::Duration::from_millis(400));
+            let title = |window: &CalendarWindow| window.pane().holder.first_child().and_downcast::<adw::StatusPage>().map(|page| page.title().to_string());
+            SIDEBAR_UP_NEXT.with(|on| on.set(Some(false)));
+            up_next_changed(&window);
+            assert_eq!(title(&window).as_deref(), Some(words::NOTHING_MORE_TODAY), "the pane's own Up next, with the sidebar's off");
+            SIDEBAR_UP_NEXT.with(|on| on.set(Some(true)));
+            up_next_changed(&window);
+            assert_eq!(title(&window).as_deref(), Some(words::DETAILS), "the sidebar's is the one Up Next now");
+            SIDEBAR_UP_NEXT.with(|on| on.set(Some(false)));
+            up_next_changed(&window);
+            assert_eq!(title(&window).as_deref(), Some(words::NOTHING_MORE_TODAY));
+            SIDEBAR_UP_NEXT.with(|on| on.set(None));
+            window.window().close();
+        });
+    }
 
     /// The zone line says the event's zone, and both where it ends in another.
     #[test]

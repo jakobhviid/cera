@@ -1894,6 +1894,57 @@ mod tests {
         });
     }
 
+    /// Busy Times per person (D-0077): where a person's times are drawn, their row's menu and their sub-page offer Hide Busy
+    /// Times, and once it is done Show Busy Times, for that person alone; their dot is a ring while hidden and Proton's
+    /// "Availability unknown" stays on the row of one whose times it cannot give, with no line to hide.
+    #[test]
+    fn a_persons_busy_times_are_hidden_and_shown_from_their_row_and_their_page() {
+        crate::gtk_test::run("a_persons_busy_times_are_hidden_and_shown_from_their_row_and_their_page", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("busy-toggle");
+            let item = meeting(false);
+            super::super::busy::set_for_test(&window, "u", &item.event_key(), &[("anna@example.com", true), ("bo@example.com", false)]);
+            let pending: Pending = Rc::default();
+            let card = Card::new(&window, &item, &pending, Place::Pane, None);
+            let nav = adw::NavigationView::new();
+            nav.add(&adw::NavigationPage::builder().title("Details").tag("details").child(&card.content).build());
+            let shown = gtk::Window::builder().child(&nav).default_width(360).default_height(800).build();
+            shown.present();
+            crate::gtk_test::spin(std::time::Duration::from_millis(300));
+            let dots = |widget: &gtk::Box| all::<gtk::Label>(widget).into_iter().filter(|label| label.has_css_class("cera-glyph") && (label.label() == "●" || label.label() == "○")).collect::<Vec<_>>();
+            let visible: Vec<String> = dots(&card.content).iter().filter(|dot| dot.is_visible()).map(|dot| dot.label().to_string()).collect();
+            assert_eq!(visible, ["●"], "Anna's times are drawn, Bo's are not known: {visible:?}");
+            let words: Vec<String> = all::<gtk::Label>(&card.content).iter().map(|label| label.label().to_string()).collect();
+            assert!(words.iter().any(|words| words.contains("Availability unknown")), "Bo's row says so: {words:?}");
+            let menus: Vec<gtk::MenuButton> = all::<gtk::MenuButton>(&card.content).into_iter().filter(|button| button.tooltip_text().as_deref() == Some("Make Optional or Required, Remove")).collect();
+            let first_of = |menu: &gtk::MenuButton| {
+                let model = menu.menu_model().expect("a menu");
+                let section = model.item_link(0, "section").expect("the busy section first");
+                (section.n_items() > 0).then(|| section.item_attribute_value(0, "label", None).and_then(|label| label.get::<String>()).unwrap_or_default())
+            };
+            assert_eq!(first_of(&menus[0]), Some("Hide Busy Times".to_owned()), "Anna's menu");
+            assert_eq!(first_of(&menus[1]), None, "Bo's menu has no line about busy times");
+
+            let row = all::<gtk::ListBoxRow>(&card.content).into_iter().find(|row| all::<gtk::Label>(row).iter().any(|label| label.label() == "Anna Berg")).expect("Anna's row");
+            row.emit_by_name::<()>("activate", &[]);
+            spin();
+            let page = nav.visible_page().expect("her page");
+            let toggle = |page: &adw::NavigationPage| all::<adw::ButtonRow>(page).into_iter().find(|row| row.is_visible() && row.title().ends_with("Busy Times"));
+            let row = toggle(&page).expect("a line that hides her busy times");
+            assert_eq!(row.title(), "Hide Busy Times");
+            row.emit_by_name::<()>("activated", &[]);
+            crate::gtk_test::spin(std::time::Duration::from_millis(200));
+            assert_eq!(toggle(&page).expect("the line").title(), "Show Busy Times", "it says the action that undoes it");
+            nav.pop();
+            crate::gtk_test::spin(std::time::Duration::from_millis(200));
+            let visible: Vec<String> = dots(&card.content).iter().filter(|dot| dot.is_visible()).map(|dot| dot.label().to_string()).collect();
+            assert_eq!(visible, ["○"], "hidden: a ring: {visible:?}");
+            assert_eq!(first_of(&menus[0]), Some("Show Busy Times".to_owned()), "her menu says so too");
+            shown.destroy();
+            window.window().close();
+        });
+    }
+
     /// The pane's held bar keeps its words wide at 360: Discard and Send Now are a row of their own under them, so the
     /// words are not squeezed to a few letters a line beside two buttons (seen on the VM, EV3b).
     #[test]

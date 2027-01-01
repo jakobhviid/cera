@@ -360,6 +360,8 @@ pub struct BusyPerson {
     pub after_answer: String,
     pub colour: Option<String>,
     pub blocks: Vec<BusyBlock>,
+    pub hide: String,
+    pub show: String,
 }
 
 #[uniffi::remote(Record)]

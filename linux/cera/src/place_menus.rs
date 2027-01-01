@@ -170,7 +170,6 @@ fn create(window: &MailWindow, target: &Selected, kind: Kind, inside: Option<(us
     }
     let one = (accounts.len() == 1 && window.open_account_count() > 1).then(|| window.account_label(accounts[0].0));
     let prompt = cera_core::place_menus::create_prompt(kind == Kind::Label, inside.map(|_| target.title.as_str()), one.as_deref(), accounts.len() > 1);
-    let (heading, body) = (prompt.heading, prompt.body);
     let places: Vec<Places> = window.account_places();
     let held: Vec<usize> = accounts.iter().map(|(account, _)| *account).collect();
     let problem = {
@@ -184,7 +183,8 @@ fn create(window: &MailWindow, target: &Selected, kind: Kind, inside: Option<(us
     };
     let window_for = window.clone();
     let parent = inside.map(|(_, parent)| parent);
-    ask_name(window, &heading, &body, "", "_Create", problem, move |name| {
+    // The colour offers Automatic (the name's own, as the sidebar makes one) beside Proton's twenty (D-0060).
+    ask_name(window, &prompt, true, problem, move |name, chosen| {
         let name = name.trim().to_owned();
         let accounts = accounts.clone();
         let made_in = window_for.clone();
@@ -197,7 +197,7 @@ fn create(window: &MailWindow, target: &Selected, kind: Kind, inside: Option<(us
                     if existing.get(account).and_then(|places| name_problem(places, kind, &name, None)).is_some() {
                         continue;
                     }
-                    let colour = colour_for(&name);
+                    let colour = chosen.unwrap_or_else(|| colour_for(&name));
                     let created = if kind == Kind::Label {
                         open.create_label(&name, colour).await
                     } else {
@@ -228,7 +228,7 @@ fn rename(window: &MailWindow, target: &Selected) {
     let problem = move |name: &str| places.get(account).and_then(|places| name_problem(places, kind, name, Some(id)));
     let prompt = cera_core::place_menus::rename_prompt(kind == Kind::Label, &target.title);
     let window_for = window.clone();
-    ask_name(window, &prompt.heading, &prompt.body, &prompt.initial, "_Rename", problem, move |name| {
+    ask_name(window, &prompt, false, problem, move |name, _| {
         let window = window_for.clone();
         tasks::run(async move { open.rename_place(id, &name).await.map_err(|error| error.to_string()) }, move |result| match result {
             Ok(pending) => triage::hear(&window, vec![pending]),
@@ -425,18 +425,18 @@ fn empty(window: &MailWindow, target: &Selected) {
 }
 
 /// A small dialog asking for a name (a folder's or label's), its button off while `problem` says the name cannot be
-/// used (and saying why); `then` gets the name when the button is pressed or Return is.
+/// used (and saying why); `then` gets the name when the button is pressed or Return is, and with `coloured` the colour
+/// chosen beside it: Proton's colour, or none for Automatic, the name's own (DESIGN.md, Preferences' Folders and Labels).
 fn ask_name(
     window: &MailWindow,
-    heading: &str,
-    body: &str,
-    initial: &str,
-    button: &str,
+    prompt: &cera_core::place_menus::NamePrompt,
+    coloured: bool,
     problem: impl Fn(&str) -> Option<&'static str> + 'static,
-    then: impl FnOnce(String) + 'static,
+    then: impl FnOnce(String, Option<&'static str>) + 'static,
 ) {
+    let (heading, body, initial) = (prompt.heading.as_str(), prompt.body.as_str(), prompt.initial.as_str());
     let dialog = adw::AlertDialog::new(Some(heading), (!body.is_empty()).then_some(body));
-    dialog.add_responses(&[("cancel", "_Cancel"), ("ok", button)]);
+    dialog.add_responses(&[("cancel", "_Cancel"), ("ok", &format!("_{}", prompt.button))]);
     dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("ok"));
     dialog.set_close_response("cancel");
@@ -446,6 +446,17 @@ fn ask_name(
     let extra = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
     extra.append(&entry);
     extra.append(&why);
+    // Colour: Automatic first, then Proton's twenty by their names; Return in the name still makes it.
+    let palette = cera_core::places::palette();
+    let colour = coloured.then(|| {
+        let mut names = vec!["Automatic"];
+        names.extend(palette.iter().map(|(name, _)| *name));
+        let drop = gtk::DropDown::from_strings(&names);
+        drop.update_property(&[gtk::accessible::Property::Label("Colour")]);
+        drop.set_tooltip_text(Some("Colour"));
+        extra.append(&drop);
+        drop
+    });
     dialog.set_extra_child(Some(&extra));
     let check = {
         let (dialog, why) = (dialog.clone(), why.clone());
@@ -464,7 +475,9 @@ fn ask_name(
         if response == "ok"
             && let Some(then) = then.borrow_mut().take()
         {
-            then(entered.text().to_string());
+            // Index 0 is Automatic; the others are Proton's colours in the palette's order.
+            let chosen = colour.as_ref().and_then(|drop| (drop.selected() as usize).checked_sub(1)).and_then(|at| palette.get(at)).map(|(_, hex)| *hex);
+            then(entered.text().to_string(), chosen);
         }
     });
     dialog.set_focus(Some(&entry));

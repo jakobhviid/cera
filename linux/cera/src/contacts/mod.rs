@@ -809,11 +809,15 @@ impl ContactsWindow {
                 let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
                 let subtitle = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["caption", "dimmed"]).build();
                 let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).hexpand(true).build();
-                text.append(&title);
+                // The account's label as a short dim one at the end of the name's line, as Mail's rows have it, with two
+                // accounts or more and not bound: never a line of its own (D-0072).
+                title.set_hexpand(true);
+                let whose = gtk::Label::builder().xalign(1.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(14).css_classes(["caption", "dimmed"]).build();
+                let top = gtk::Box::builder().spacing(6).build();
+                top.append(&title);
+                top.append(&whose);
+                text.append(&top);
                 text.append(&subtitle);
-                // The account's label under the address, with two accounts or more.
-                let whose = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["caption", "dimmed"]).build();
-                text.append(&whose);
                 let row = gtk::Box::builder().spacing(12).margin_top(4).margin_bottom(4).margin_start(6).margin_end(6).build();
                 row.append(&avatar);
                 row.append(&text);
@@ -842,8 +846,8 @@ impl ContactsWindow {
                 else {
                     return;
                 };
-                let labels: Vec<gtk::Label> = std::iter::successors(text.first_child(), |child| child.next_sibling()).filter_map(|child| child.downcast().ok()).collect();
-                let [title, subtitle, whose] = labels.as_slice() else { return };
+                let (Some(top), Some(subtitle)) = (text.first_child().and_downcast::<gtk::Box>(), text.last_child().and_downcast::<gtk::Label>()) else { return };
+                let (Some(title), Some(whose)) = (top.first_child().and_downcast::<gtk::Label>(), top.last_child().and_downcast::<gtk::Label>()) else { return };
                 whose.set_label(item.entry.whose.as_deref().unwrap_or_default());
                 whose.set_visible(item.entry.whose.is_some());
                 whose.set_tooltip_text(item.entry.whose.as_deref());

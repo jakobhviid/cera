@@ -166,27 +166,7 @@ fn editor(page: &Rc<Page>, kind: Kind, place: Option<&Place>) {
     let first = place.and_then(|place| place.color.clone()).map(|hex| cera_core::places::nearest_colour(&hex));
     let chosen = Rc::new(RefCell::new(first.clone()));
     let colour = adw::ActionRow::builder().title("Colour").build();
-    let grid = gtk::FlowBox::builder().max_children_per_line(10).min_children_per_line(5).selection_mode(gtk::SelectionMode::None).valign(gtk::Align::Center).build();
-    let mut group_of: Option<gtk::ToggleButton> = None;
-    for (words, hex) in palette() {
-        let dot = gtk::Label::new(None);
-        dot.set_markup("<span size=\"large\">●</span>");
-        crate::sidebar::colour_glyph(&dot, Some(hex));
-        let own = first.as_deref().is_some_and(|first| first.eq_ignore_ascii_case(hex));
-        let button = gtk::ToggleButton::builder().child(&dot).tooltip_text(words).active(own).css_classes(["flat", "circular"]).build();
-        button.update_property(&[gtk::accessible::Property::Label(words)]);
-        match &group_of {
-            Some(first) => button.set_group(Some(first)),
-            None => group_of = Some(button.clone()),
-        }
-        let (chosen, hex) = (Rc::clone(&chosen), hex.to_owned());
-        button.connect_toggled(move |button| {
-            if button.is_active() {
-                *chosen.borrow_mut() = Some(hex.clone());
-            }
-        });
-        grid.insert(&button, -1);
-    }
+    let grid = colour_grid(place.is_none(), first.as_deref(), &chosen);
     colour.add_suffix(&grid);
     group.add(&colour);
     let places = page.places.borrow().clone();
@@ -252,6 +232,47 @@ fn editor(page: &Rc<Page>, kind: Kind, place: Option<&Place>) {
     });
 }
 
+/// The colours to choose from: Proton's twenty as dots, `first` the one a place has now, and for a new place
+/// (`automatic`) Automatic before them, chosen to begin with: the colour Cera picks from the name (the sidebar's choice),
+/// saved to Proton as the place's colour (D-0060). `chosen` follows the choice: none for Automatic.
+fn colour_grid(automatic: bool, first: Option<&str>, chosen: &Rc<RefCell<Option<String>>>) -> gtk::FlowBox {
+    let grid = gtk::FlowBox::builder().max_children_per_line(10).min_children_per_line(5).selection_mode(gtk::SelectionMode::None).valign(gtk::Align::Center).build();
+    let mut group_of: Option<gtk::ToggleButton> = None;
+    if automatic {
+        let automatic = gtk::ToggleButton::builder().label("Automatic").active(true).css_classes(["flat"]).build();
+        automatic.set_tooltip_text(Some("One of Proton\u{2019}s colours, chosen from the name"));
+        automatic.update_property(&[gtk::accessible::Property::Label("Automatic")]);
+        group_of = Some(automatic.clone());
+        let chosen = Rc::clone(chosen);
+        automatic.connect_toggled(move |button| {
+            if button.is_active() {
+                *chosen.borrow_mut() = None;
+            }
+        });
+        grid.insert(&automatic, -1);
+    }
+    for (words, hex) in palette() {
+        let dot = gtk::Label::new(None);
+        dot.set_markup("<span size=\"large\">●</span>");
+        crate::sidebar::colour_glyph(&dot, Some(hex));
+        let own = first.is_some_and(|first| first.eq_ignore_ascii_case(hex));
+        let button = gtk::ToggleButton::builder().child(&dot).tooltip_text(words).active(own).css_classes(["flat", "circular"]).build();
+        button.update_property(&[gtk::accessible::Property::Label(words)]);
+        match &group_of {
+            Some(first) => button.set_group(Some(first)),
+            None => group_of = Some(button.clone()),
+        }
+        let (chosen, hex) = (Rc::clone(chosen), hex.to_owned());
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                *chosen.borrow_mut() = Some(hex.clone());
+            }
+        });
+        grid.insert(&button, -1);
+    }
+    grid
+}
+
 /// Delete…: asks first, saying what happens to the messages in it, as the sidebar's Delete… asks.
 fn ask_delete(page: &Rc<Page>, place: &Place) {
     let (held, here, place) = (Arc::clone(&page.rules.open), Rc::clone(page), place.clone());
@@ -294,6 +315,33 @@ mod tests {
             let plain = super::dot(None, super::Kind::Label);
             assert_eq!(plain.label(), "●");
             assert!(!plain.has_css_class("cera-glyph"));
+        });
+    }
+
+    fn buttons(grid: &gtk::FlowBox) -> Vec<gtk::ToggleButton> {
+        std::iter::successors(grid.child_at_index(0), |child| grid.child_at_index(child.index() + 1)).filter_map(|child| child.child().and_downcast::<gtk::ToggleButton>()).collect()
+    }
+
+    /// A new folder's or label's colour offers Automatic before Proton's twenty, chosen to begin with, and choosing a
+    /// colour and then Automatic again goes back to the name's own (D-0060); an existing place's has no Automatic.
+    #[test]
+    fn a_new_places_colour_offers_automatic_beside_protons_twenty() {
+        crate::gtk_test::run("a_new_places_colour_offers_automatic_beside_protons_twenty", || {
+            use std::cell::RefCell;
+            use std::rc::Rc;
+            let chosen = Rc::new(RefCell::new(None));
+            let grid = super::colour_grid(true, None, &chosen);
+            let all = buttons(&grid);
+            assert_eq!(all.len(), 21, "Automatic and Proton's twenty");
+            assert_eq!((all[0].label().as_deref(), all[0].is_active()), (Some("Automatic"), true));
+            assert!(all[1..].iter().all(|button| !button.is_active()));
+            all[3].set_active(true);
+            assert_eq!(chosen.borrow().as_deref(), Some(cera_core::places::palette()[2].1), "a colour of Proton's");
+            all[0].set_active(true);
+            assert_eq!(*chosen.borrow(), None, "Automatic: the name's own colour, at Save");
+            let existing = Rc::new(RefCell::new(Some("#273EB2".to_owned())));
+            let grid = super::colour_grid(false, Some("#273EB2"), &existing);
+            assert_eq!(buttons(&grid).len(), 20, "a place that has a colour is changed among Proton's twenty only");
         });
     }
 }

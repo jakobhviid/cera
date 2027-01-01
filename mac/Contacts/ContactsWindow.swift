@@ -287,10 +287,10 @@ private struct ContactsList: View {
                 }
             }
             .listStyle(.inset)
-            // Each row tall enough for its picture and its lines: without it the list kept the one-line height it
-            // measured first, and the rows overlapped with their second line hidden (seen on test VM 2 with 10G); with
-            // two accounts a row has a third, the account's label, which a new identity did not make it measure (FM2).
-            .environment(\.defaultMinListRowHeight, contacts.rows.contains { $0.whose != nil } ? 52 : 38)
+            // Each row tall enough for its picture and its two lines: without it the list kept the one-line height it
+            // measured first, and the rows overlapped with their second line hidden (seen on test VM 2 with 10G). The
+            // account's label is at the end of the name's line, so a row is never taller for it.
+            .environment(\.defaultMinListRowHeight, 38)
             .onDrop(of: ContactsModel.listDrops, delegate: ContactsListDrop(contacts: contacts))
             .overlay(alignment: .bottom) { DragHintLine() }
         }
@@ -411,11 +411,18 @@ private struct ContactLine: View {
         HStack {
             Avatar(picture: picture, initials: row.initials ?? "").padding(.vertical, 3)
             VStack(alignment: .leading, spacing: 1) {
-                Text(row.title).lineLimit(1)
+                // The account's label, with two accounts or more and not bound, is a short dim one at the end of the
+                // name's line, as Mail's rows have it, never a line of its own (D-0072): the name has priority for the
+                // width, the label gets what is left, at most 14 characters, cut at its end.
+                HStack(spacing: 6) {
+                    Text(row.title).lineLimit(1).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    if let whose = row.whose {
+                        Text(whose).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.tail)
+                            .frame(maxWidth: 90, alignment: .trailing)
+                    }
+                }
                 if let detail = row.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                // The account's label, with two accounts or more: a line of its own, as the list's column is narrow
-                // (at the trailing edge it wrapped over three lines).
-                if let whose = row.whose { Text(whose).font(.caption).foregroundStyle(.tertiary).lineLimit(1) }
             }
             Spacer(minLength: 0)
         }

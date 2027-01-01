@@ -501,6 +501,14 @@ pub struct BusyPerson {
     /// (`cera_calendar::busy::blocks`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<BusyBlock>,
+    /// Where they are drawn (`colour` is set): the words of the line that hides their busy times, "Hide Busy Times", and
+    /// the one that shows them again, "Show Busy Times" (`cera_calendar::busy::toggle_words`), for their row's menu and
+    /// their page; which of the two a row says is the app's view state, each person's times hidden or not (the web
+    /// calendar's, `BusyParticipantRow.tsx`); while hidden the dot is a ring and the grid draws none of theirs.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hide: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub show: String,
 }
 
 /// One busy time of a person drawn on the grid (DESIGN.md, "Busy Times"): its day, its minutes from the day's midnight,
