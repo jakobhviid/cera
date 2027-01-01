@@ -81,9 +81,9 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 Defects found in use or review are written here first, each with where it is and how it shows, and built in planned
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
 
-**From the 2.5.0 beta checks (2026-12-31):** GNOME has no way to open About while signed out (the sign-in window has
-no menu, the tray's menu has no About), so the non-affiliation notice is not reachable before signing in; the Mac's
-start after a day away goes into GT ("Request tests" below).
+**From the 2.5.0 beta checks (2026-12-31):** GNOME has no way to open About while signed out (the sign-in page has
+no menu, the tray's menu has no About): the sign-in page shows the non-affiliation notice, but not the version, the
+build number or the licence.
 
 **From the Calendar review** (`docs/design/calendar-review.md`, 2026-12-30), each in its package there:
 
@@ -129,8 +129,7 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   report or patch with MN4.
 - **From MH (the Mac's Calendar grid, merged 2026-12-31):** plain ⌃⌘= does not zoom in on a US keyboard, only ⌃⌘⇧= (`+` is
   unshifted on a Danish one).
-- **From MA (the Mac's Mail sidebar, merged 2026-12-31), with MB:** the Colour submenu's swatches, dragging a row
-  up to pin it and reordering Favorites, and Move to Favorite 1 to 9 are MB2's; Go To's New Folder… left out on the Mac; the Next event row can
+- **From MA (the Mac's Mail sidebar, merged 2026-12-31), with MB:** Go To's New Folder… left out on the Mac; the Next event row can
   come up to a minute after the core starts (it follows the menu bar summary's tick); the account's problem mark is
   built but not seen live (the VM could not be taken offline).
 - **From MC (Go To on the Mac's selection, merged 2026-12-31, wire protocol 31):** a list row showed no label chip
@@ -139,25 +138,40 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   To and a viewer window's selection in Go To are built (MD), to see on a VM.
 - **From MG1 (the Mac's Settings and accounts, merged 2027-01-01, wire protocol 33):** the Mac's Sync page shows the
   read-out and its two options only: turning Copy Contacts To on or off with its preview sheet, Restore and Remove a
-  backup, and moving or deleting what was added outside are left (MG2). On a VM: Sync with both lab accounts, ⌘Z
+  backup, and moving or deleting what was added outside are left (MG3). On a VM: Sync with both lab accounts, ⌘Z
   after a move in Mail, Chosen Folders with real folders. Fixed with it: a new event made after 23:00 on GNOME lost its
   card, its time having no place in the grid shown.
-- **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** a List Density control on the Mac's Settings,
-  Mail page (MG2); GNOME's `list_row` and `pictures` reading
+- **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** GNOME's `list_row` and `pictures` reading
   `Density::chips_below` and `verified_mark`, chips by the core's Soft and Vivid rule, initials in colour (the Mac draws
   them neutral), with the next GNOME package in Mail's list; on a Mac VM, Compact and Relaxed, Back to the List and the
   label chip after Label As (MB2's VM check).
-- **From MF (the Mac's composer, merged 2027-01-01, wire protocol 34):** signatures per address (the account page,
-  MG2); tokens dragged between fields (MM); undo after an automatic link; a kept signature once drawn twice after a few
+- **From MF (the Mac's composer, merged 2027-01-01, wire protocol 34):** tokens dragged between fields (MM); undo after an automatic link; a kept signature once drawn twice after a few
   edits (test VM 2); Show Contact, the booking link (a paid plan) and spelling not yet seen on a VM.
 - **From MD (the Mac's Mail search, merged 2027-01-01, wire protocol 37):** No Results' Search All Mailboxes on the
   Mac (the list's file, with the next Mac list package); the triage keys, Reply and the pickers acting on a message
-  opened from the suggestions, and the focus going to it (GNOME has both; with ME); Search Message Content in the Mac's
-  Settings, off, progress, Pause and Resume (MG2); a person's Show Mail (`act:show-mail`) opening Mail's search
+  opened from the suggestions, and the focus going to it (GNOME has both; with ME); a person's Show Mail (`act:show-mail`) opening Mail's search
   (`Route::Search`, with ME's person Go To level). To check: in Sent, search results show the sender where the Sent
   list shows the recipients (compare with GNOME). On a VM: message mode's card from Calendar and Contacts, `snooze fri
   14` in Go To, Go To over a viewer window, ⌫ taking the last chip off. Search results are not filtered or sorted, as
   DESIGN.md has it.
+- **From MR (the frame, merged 2027-01-01, wire protocol 43):** on a Mac VM, the "Updating…" spinner's look in the
+  title bar (shown about half a second, and the notification banner covers the corner), and Calendar's ⌥⌘R pressed
+  (only the View menu's Refresh was seen to run).
+- **From MB2 (Favorites and Colour on the Mac, merged 2027-01-01, wire protocol 39):** on GNOME, the key and Go To
+  rows for Move to Favorite 1 to 9 (the core command exists) and Favorites reordered by drag; a way to reorder
+  Favorites without dragging (Move Up and Move Down in the row's menu, as `docs/design/drag-and-drop.md` says); to
+  decide: the Mac draws the Favorites heading always (it is the drop target), or another empty state. On a Mac VM: a
+  place dropped between two Favorites, a Favorite dragged within them, the Colour swatches on a folder or label row
+  (the lab accounts have none: make one, then delete it), ⌃⌘1 itself, the "N Selected" pane's buttons, and the
+  list's subtitle count following the sidebar.
+- **From MI2 (Recent Mail and Upcoming Events on the card, merged 2027-01-01, wire protocol 41):** the Mac's person
+  inspector (ME) draws its Recent Mail and Upcoming Events from `cera_core::person_lists`, as DESIGN.md says; the
+  Mac's Show All Mail waits on `show-mail` in `mac_menus::CARD_ACTS`; on test VM 2, the Mac card's lists read again
+  at once on a mail or event change.
+- **From MG2 (the Mac's mail rules and Proton's settings, merged 2027-01-01, wire protocol 40):** GNOME's Preferences
+  asks Proton for the calendars when its list is stale (`open.calendars()` for Default Calendar, 2 requests on the
+  page), where the Mac reads the store (`listed_calendars`): GNOME should read the store too; Search Message Content's
+  progress on the Mac follows the window's 30-second look, not GNOME's 2 seconds.
 - **The Mac build's warnings** (the maintainer, 2026-12-31: warnings mean something is wrong; Linux has none, clippy
   runs with `-D warnings`): in 2.5.0's build, `mac/Calendar/CalendarGrid.swift:750` calls the main actor's `press` and
   `grid` from VoiceOver's non-isolated `accessibilityPerformPress` (twice; an error in Swift 6: `@MainActor`); a `var`
@@ -416,6 +430,9 @@ it off once it is checked.
 - **Trust This Key** (GD, built on GNOME 2027-01-01; the Mac with ME): on mail from outside Proton from a PGP sender
   whose key is published (WKD or KOO), the lock's popover offers Trust This Key; trusted, the key is pinned in the
   sender's contact (made in one request if none), and Undo takes it back.
+- **The Mac's mail rules and Proton's settings** (MG2, 2027-01-01): the Sieve editor, Apply to Existing Mail, the
+  auto-reply (a paid plan), unblocking a sender, Search Message Content's progress with Pause and Resume, and a
+  Secondary Time Zone picked and written (the lab account has no way back to none, so not tried there).
 - **A start after a day away** (GT, patch 0033, 2027-01-01): on the next beta, on Mac test VM 1 with its kept session
   after a day or more, the first minute asks each label counter and `core/v4/settings` once; the rest of that minute is
   the event pages, new mail by ID with its fetch ahead, and the calendar's changed events (2.5.0 asked about 205).
@@ -465,42 +482,21 @@ it off once it is checked.
   `calendar-booking-page` probe of `cera-dev contract`). Each is tested against the fake Proton only, the lab
   accounts being free (a free plan lists none and may make none).
 
-## Request tests: properties, not per-flow budgets (approved 2026-12-31, started)
+## Request tests: what is left (GT merged 2027-01-01)
 
-The maintainer (2026-12-31), on the request guard, the budget tests and the Mac's start burst: "In the tests, and
-guards and the fix, i agree. Approved." What stays: the request guard (`cera-core`'s `guard`, the net under a loop)
-and the rule that a window reads the store only and fetching is its own step. What goes: the per-flow budget tests in
-`tests/core/guard.rs` (about 480 tests, 11,500 lines), each a ceiling for one flow matched to Proton's web app's
-count, which tax every feature, break on any legitimate new request, and fail under load because they measure by
-time (a baseline taken before the SDK's background work, settled by 100 to 400 ms of quiet). In their place,
-properties:
-- **Again asks nothing:** every window and flow opened twice asks Proton nothing the second time.
-- **Idle is quiet:** a running core with nothing happening makes only the event loops' polls.
-- **A few whole scenarios with ceilings:** the first start, a start after a day away, the calendar's fill, a large
-  move.
-- **The guard is never tripped** in any test, as now.
-
-The measurement never depends on time or the machine's load: the counts stay exact, no limit is raised, and the SDK's
-background work (the event loops, the prefetch, the fill) is measured, not hidden. `cera-call`'s tests that count
-frames in a window of time are made the same way.
-
-The fix with it: the Mac's start after a day away (2.5.0 beta checks, test VM 1) asked Proton about 205 times in its
-first minute against about 20 expected, settling at 8 to 9 a minute after; 30 of them were the SDK's mail scroller
-refreshing two counts (`conversations/count`, `messages/count`) for each page of events caught up (`mail_scroller.rs`,
-"Refresh stats"). Guarded in `cera-core` ("Guard every trap in Proton's SDK") and shown by the start-after-a-day
-scenario.
-
-**GT** (Opus, high; worktree claude-four, started 2026-12-31). Merged (2027-01-01): the measurement
-(`cera_core::settle`: the core says when its work is done, the test holds the event loops' clock; patches 0031 to
-0033), the properties and scenarios (`tests/core/requests.rs`), the start after a day away asking each counter and the
-settings once (122 requests on the fake before, 90 after), and `cera-call`'s two tests by what they count. Left, phase
-2 (running): the per-flow tests the properties cover removed, with AGENTS.md's rule ("Every path that
-reads from Proton has a request-budget test"), ARCHITECTURE.md's "The request guard" and "Using the SDK", and the
-`orchestrate` skill's briefs rewritten to match. Wire protocol: none expected (38 reserved).
-
-Where unmerged work is kept: `test/unsteady-round-3-parked` (local, never pushed; round 3, 2027-01-01) holds the
-waits round 3 put before 124 budget tests' baselines, `waits_for_polls(2)` in the settings window's test, an update
-test's fix and a year fix; redundant once GT's phase 2 has replaced those tests, then deleted.
+GT built the counting the maintainer approved on 2026-12-31 (ARCHITECTURE.md, "Counting requests"): the core says
+when its work is done in every core a test opens (`cera_core::settle`, SDK patches 0031 to 0033), the test holds the
+event loops' clock, the properties and scenarios are exact (`tests/core/requests.rs`), and the per-flow read tests
+they cover are gone. Left:
+- **The quiet wait goes** (the maintainer's rule of 2026-12-31: a test never measures by time). `settled_count` in
+  `guard.rs` still ends with a quiet moment, since 11 tests see requests the core does not count yet;
+  `cera-settle-late` names them: the SDK drafts' key lookups and saves; the core process's calendar reads for the
+  Mac's apps (which keep `the_calendar_apps_changes_ask_what_gnomes_window_asks` unsteady, 1 of 9 under load); the
+  calendar settings read; forgetting an account; a held start's first polls. Count each, then remove the wait.
+- **Wasted requests in the SDK** (guarded in `cera-core`, "Guard every trap in Proton's SDK"): a draft's recipient
+  key lookup asks `core/v4/keys/all` twice for each address; a conversation list's second page starts at its last
+  conversation and asks that conversation's messages again (R8, pinned in `requests.rs` as "the threads listed", 4
+  the first time).
 
 ## Priority: following Proton's changes, the API's part
 
@@ -1744,11 +1740,6 @@ package moves these into the core first, with tests and no behaviour change, bef
   words, "…once the event or contact being edited is closed"); the update notice wraps over four lines in Mail's
   narrow sidebar (the build number could go for a stable item). To check on the VM: a composer's draft across an
   update's restart (cleaning up the test draft), and Get Beta Versions switched in the Mac's Settings.
-- *Settings on the Mac, what is left* (from 9A, merged 2026-12-30), for the package nearest each: Secondary Time Zone
-  and Default Calendar pickers (10D); Blocked Senders and the filter rules builder (10A); Auto-Reply (all MG2). And:
-- *9A* (from 9D): Settings' rows and Settings… join Go To once `SERVED` holds "preferences" (Go To's `settings` act
-  opening Settings at the row's id; it calls `showSettingsWindow:` until then); Forget What Go To Has Learned on
-  Privacy, asking first, then sending `forget-go-to`.
 - *10A, left:* the search field with Go To's list under it (search over the wire, `search-messages` served); the
   Move to…, Label As… and Snooze… pickers (dimmed now); Mark All as Read and Empty; the chips drawn as chips; account
   sections as text headings; the merged places' disclosure only on hover and focus; Mail's `Looking.classify` for the
@@ -1758,8 +1749,6 @@ package moves these into the core first, with tests and no behaviour change, bef
 - *10B* (from 9D): Show Mail in a person's Go To level (with MD's `act:show-mail`).
 - *10D* (from 9D): an event's Open, answers, Duplicate, Email Attendees and New Event With… in Go To, the calendars'
   show and hide rows, and the grid's selection for Go To.
-- *10B to 10E* (from 9B): each window takes `ClientModel.place`, the route kept for a window not yet built (inbox, a
-  message, an event, tomorrow, invitations, new message, event or contact, sign-in, settings).
 - *10D, 10E* (from 8B): each window's package adds its commands to `cera_core::mac_menus::SERVED` (Mail's triage is
   there); menu items titled only for what is selected (Accept, Maybe and Decline; Show All Calendars; New Booking
   Page) are left out until their window comes. *10B, 10C:* the notices as list rows.
@@ -1864,26 +1853,24 @@ the beta.
 | ID | Package | Rows (docs/parity.md) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
 | MA | **Mail's sidebar, completed** (merged 2026-12-31, wire protocol 27: `cera_core::place_menus` holding the sidebar's menus and words, GNOME reading them; `cera_core::favorites`, the rule and its file, with `go-to-favorite-1` to `9` on ⌘1 to ⌘9; the Next event row from the core; the Mac's row menus and sheets, Colour as GNOME's, the account's problem mark, foot lines with Undo; docs/parity.md's Mac column checked against the code, 273 rows) | | `mac/Mail/Viewer/` | none | yes | Sonnet |
-| MB2 | **Favorites and Colour** (started 2027-01-01, wire protocol 39) | Move to Favorite 1 to 9 as a core command (⌃⌘1 to 9), dragging a row to pin it and reordering Favorites, the Colour submenu's swatches as an `NSMenu` (left by MA and MB) | `mac/Mail/Viewer/`; core `favorites`, `commands` | none | S | Sonnet, medium |
-| MV | **New Viewer Window and tabs** (left by ME) | A second whole Mail window on the same mailboxes, tabbed ("Prefer tabs"), as GNOME's New Viewer Window; Return on a list row opening a viewer; the Mac's `MailModel` and `MailWindow` made per-window (today one shared model used in about 11 places) | `mac/Mail/Viewer/`, `mac/Mail/MailApp.swift` | MB2 | M | Sonnet, high |
-| MG2 | **Mail rules and Proton's address settings** (started 2027-01-01, wire protocol 40) | Filters, auto-reply, blocked senders; Secondary Time Zone and Default Calendar pickers (10D's left line); the rest of Calendar's settings (left by MI); the Settings leftovers of MG1, MB and MF ("From MG1", "From MB", "From MF") | `mac/Shared/Settings/MailRules/`; core `filters`, `zone_picker` | MG1 | M | Sonnet, high (Opus if the builder's rules must move into the core first) |
+| MG3 | **Sync and Folders and Labels on the Mac** (left by MG1 and MG2) | The Sync page's Copy Contacts To on or off with its preview sheet, Restore and Remove a backup, and moving or deleting what was added outside (the core's `contacts::bond::page`, GNOME's `preferences/sync.rs`; MG2's `View::Rules` way can carry them); Folders and Labels on the Mac (GNOME's `preferences/folders.rs`) | `mac/Shared/Settings/` | MG2 | M | Sonnet, high |
+| MR2 | **The frame, the rest** (left by MR) | Go To from anywhere on the Mac (a global hotkey set in Settings, off by default, no key of Cera's own: docs/shortcuts.md); Cera in other apps' Share menu (a new target in `mac/project.yml`) and Services; Calendar's Dock date while the app is not running (a Dock tile plug-in); the restored Mail conversation's row selected in the list; which windows were open, restored | `mac/Core/CoreApp.swift`, `mac/Shared/Frame/`, `mac/project.yml`, a Settings row | MG3 | M | Sonnet, high |
+| MV | **New Viewer Window and tabs** (left by ME; started 2027-01-01, wire protocol 44) | A second whole Mail window on the same mailboxes, tabbed ("Prefer tabs"), as GNOME's New Viewer Window; Return on a list row opening a viewer; the Mac's `MailModel` and `MailWindow` made per-window (today one shared model used in about 11 places) | `mac/Mail/Viewer/`, `mac/Mail/MailApp.swift` | MB2 | M | Sonnet, high |
 | MH | **Calendar's grid, completed** (merged 2026-12-31, wire protocol 28: the zoom of the hours served by the core, `cera_wire::zoom`, ⌃⌘+, ⌃⌘− and ⌃⌘0 and pinch; Refresh on ⌥⌘R as GNOME's; tiles' heights and lines from the core; the Maybe, unanswered, declined, waiting and refused marks; ⌥⌘-click Show Only; dates in the person's language, `DateWords`, GNOME following its locale too) | | `mac/Calendar/` | none | yes | Sonnet |
-| MI2 | **Recent Mail and Upcoming Events on the contact card**, both platforms (started 2027-01-01, wire protocol 41; left by MI, merged 2026-12-31: booking pages, the 10E3 fixes and the pane's Invitees are built) | The card's two lists (DESIGN.md, the contact card), their rules and store queries in the core with tests first, then GNOME's card and the Mac's; the rest of "Invitees named" ("From MI") | core `contacts`, `cards`; `linux/`'s contact card; `mac/Contacts/` | GD | M | Sonnet, high |
-| MP | **The system's calendars and contacts, and the local DAV server** | EventKit and the Contacts framework into the Mac's local source only (mac-process-model.md, 6), the guards of GNOME's 5E and 6H, the local CalDAV and CardDAV server | `mac/Core/SystemCalendars/`, `mac/Core/SystemContacts/`, `mac/Core/Dav/`, `shared/cera-bridge/`; core `contacts::sync`, `dav` | MG1 | L | Opus, high; a spike on the VM first (permissions, the sandbox) |
-| MR | **The frame** (started 2027-01-01, wire protocol 43) | Refresh and "Updating…" in all three apps, a window's place restored, Go To from anywhere (off by default), the menu bar icon's and the Dock's unread count, Cera in other apps' Share menu and Services, Calendar's Dock icon with today's date; the window switcher only once decision 12 is settled | `mac/Shared/Frame/`, `mac/Shared/Client/`, `mac/Core/`, each `*App.swift` | MC | M | Sonnet, high |
+| MP | **The system's calendars and contacts, and the local DAV server** (started 2027-01-01, wire protocol 46, the spike first) | EventKit and the Contacts framework into the Mac's local source only (mac-process-model.md, 6), the guards of GNOME's 5E and 6H, the local CalDAV and CardDAV server | `mac/Core/SystemCalendars/`, `mac/Core/SystemContacts/`, `mac/Core/Dav/`, `shared/cera-bridge/`; core `contacts::sync`, `dav` | MG1 | L | Opus, high; a spike on the VM first (permissions, the sandbox) |
 | MK | **Areas, states and accessibility** | Moving between the areas by keyboard; empty, loading and one-failed states with Retry; the request guard's "Trying again at" in each window; reduced motion, focus rings, VoiceOver over Mail's list and cards (rows added to docs/parity.md first) | every window's views, `mac/Shared/States/` | all above | L | Sonnet, high |
 
 | MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MP (MA, MH, MC and MG1 merged); **P2** MB2, MG2, MR, MI2, then MV (MI, MB and MD merged) (each after the P1 package that owns its files); **P3**
+Waves: **P1** MP (MA, MH, MC and MG1 merged); **P2** MV (started), MG3, then MR2 (MI, MB, MD, MB2, MG2, MI2 and MR merged) (each after the P1 package that owns its files); **P3**
 (ME and MF merged); **P4** MM; **P5** MK alone, since it touches every window.
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44 (reserved); the next free is 45.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45, MP 46, MR2 47 (reserved); the next free is 48.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
-composer (out of 10G, 2026-12-31: the core's rule first), and Recent Mail and Upcoming Events on the contact card
-(MI2, both platforms, the same lists GNOME's person pane reads). Built on GNOME by GD (merged 2027-01-01), the core's
+composer (out of 10G, 2026-12-31: the core's rule first). Recent Mail and Upcoming Events on the contact card are
+built on both (MI2, `cera_core::person_lists`, the lists GNOME's person pane reads too). Built on GNOME by GD (merged 2027-01-01), the core's
 rules first (`cera_core::mail_window::list_subtitle` and `several_selected`, `cera_core::lock`,
 `cera_core::person_pane`): the list header, "3 Messages Selected" with its actions, the lock's words and popover with
 Trust This Key, the Proton badge and the person pane; the Mac draws them from the same rules: the list header and
@@ -2047,28 +2034,23 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   green since. If it comes back, count `pids.peak` in the toolbox's cgroup.
 Each passes alone and has failed in a gate while other agents built on the machine. A test that fails only under
 load measures by time: it is fixed by what it measures (a signal from the code that its work is done, a clock the
-test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31). The budget tests in `guard.rs` that
-race the event loops and the prefetch wait for GT ("Request tests" above), which replaces them. A test fixed leaves
-this list.
+test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31). A test fixed leaves this list.
 
 - `accounts::proton_ending_the_session_is_told_and_the_account_kept` panicked "failed to create core context" (the
   SDK's `test_context.rs:240`) in MF's merge gate (2027-01-01), on a tree that did not touch it: likely a resource
   limit under load (EAGAIN, the memory lock); the error's cause should be printed to know.
-- `guard::the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes` failed its count once in a merge
-  gate (2026-12-31, round 2's merge, on a tree that did not touch it; guard.rs:413); the baseline race GT replaces.
-- `guard::accounts_and_their_lists_opened_at_once_keep_to_their_budget`,
-  `guard::a_list_held_offline_asks_nothing_and_asks_once_when_back` (MF's gate) and
-  `guard::the_calendar_apps_changes_ask_what_gnomes_window_asks` (guard.rs:417, MG1's and the build-Mac package's),
-  `guard::three_apps_asking_what_one_window_does_make_the_requests_of_one` and
-  `guard::the_menu_bar_item_with_two_accounts_asks_nothing` (2027-01-01) failed their counts in gates; the same race,
-  left for GT's phase 2. `waits_for_first_polls` holds only where mail was listed (the mail loop starts with the
-  first mail view; the contacts loop does not poll a second time after a restart), round 3 found.
+- `guard::the_calendar_apps_changes_ask_what_gnomes_window_asks` failed 1 of 9 under load after GT (2027-01-01), and
+  `guard::the_calendar_apps_move_keys_copy_and_paste_ask_what_gnomes_window_asks` twice in MG2's gate (6 against 1; its
+  two key presses 100 ms apart): the core process's calendar reads are not counted yet ("Request tests: what is left").
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
   time (`RUST_BACKTRACE=1`).
 
 ## To decide with the maintainer
 
+- **The write tests matched to Proton's web app** (GT, 2027-01-01): the approved plan replaced the per-flow budget
+  tests with properties; GT removed the read tests the properties cover and kept each write's test, held to what
+  Proton's web app asks for it (`tests/core/guard.rs`). Keep them, or replace them too?
 - **The fetch ahead after a day away** (GT, 2027-01-01): on a start after a day away the SDK fetches each new unread
   message's conversation and body ahead, two requests per new mail (30 for 15 on the fake). It counts as the allowed
   fetch-ahead of the newest unread mail, but it is not held to "a few at a time". Cap it (the newest few, the rest when
