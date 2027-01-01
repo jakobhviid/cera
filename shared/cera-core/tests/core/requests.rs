@@ -466,6 +466,67 @@ async fn a_search_again_asks_its_page_again() {
     again.checked();
 }
 
+/// The Mac's Settings window and the Mail Rules forms it opens, over the apps' library on a real socket: Settings is
+/// read from the store but for Proton's calendar user settings, once, and Default Calendar chooses among the
+/// calendars the store has (nothing asked); Blocked Senders and Signatures read what the account holds, and the
+/// filter builder asks Proton for the filters once, which Filters then keeps.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mac_settings_and_the_mail_rules_forms_again_ask_nothing() {
+    use cera_wire::hello::App;
+    use cera_wire::views::View;
+    let fake = FakeProton::new().await;
+    crate::guard::two_calendars_listed(&fake).await;
+    crate::filters::mount_filters(&fake, vec![crate::filters::kept("a", "Newsletters", 1, 0, None)]).await;
+    let (core, account) = fake.sign_in_counted().await;
+    drop((account, core));
+    let process = crate::remote::process(&fake).await;
+    let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+    fake.settled_exactly().await;
+    let form = |what: &str| View::Rules {
+        session: 7,
+        what: what.to_owned(),
+        account: mail_common::test_utils::message_body::TEST_USER_ID.to_owned(),
+        id: None,
+    };
+    let mut again = Again::new(&fake);
+    again
+        .flow("the Mac's Settings window", 1, 0, || async {
+            let mut window = mail.open(View::Settings).await.expect("open");
+            crate::remote::until(&mut window, |_| true).await;
+            window
+        })
+        .await;
+    again
+        .flow("Blocked Senders", 0, 0, || async {
+            let mut window = mail.open(form("blocked")).await.expect("open");
+            crate::remote::until(&mut window, |_| true).await;
+            window
+        })
+        .await;
+    again
+        .flow("Signatures", 0, 0, || async {
+            let mut window = mail.open(form("signatures")).await.expect("open");
+            crate::remote::until(&mut window, |_| true).await;
+            window
+        })
+        .await;
+    again
+        .flow("the filter builder, which reads the filters it is put among", 1, 0, || async {
+            let mut window = mail.open(form("filter")).await.expect("open");
+            crate::remote::until(&mut window, |_| true).await;
+            window
+        })
+        .await;
+    again
+        .flow("Filters, kept from the builder", 0, 0, || async {
+            let mut window = mail.open(form("filters")).await.expect("open");
+            crate::remote::until(&mut window, |_| true).await;
+            window
+        })
+        .await;
+    again.checked();
+}
+
 /// The Calendar window's first look over two calendars, on a store with none of them: the list and the settings, and
 /// each calendar's change log, bootstrap, and four kinds of event for each of four parts (the mini month's weeks and
 /// the invitations' half year).
