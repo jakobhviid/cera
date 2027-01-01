@@ -22,6 +22,46 @@ pub enum DragKind {
     Messages,
     Events,
     Contacts,
+    /// A recipient token of a composer's field: its key is `<composer>/<field>/<at>` ([`recipient_key`]).
+    Recipients,
+}
+
+/// The key of a recipient token dragged out of a composer: the composer, its field, the token's place in it and what it
+/// writes (`Anna Berg <anna@example.com>`, the core's own words for it), as `/`-separated parts.
+pub fn recipient_key(composer: u64, field: RecipientField, at: u32, text: &str) -> String {
+    let field = match field {
+        RecipientField::To => "to",
+        RecipientField::Cc => "cc",
+        RecipientField::Bcc => "bcc",
+    };
+    format!("{composer}/{field}/{at}/{text}")
+}
+
+/// A recipient token's key read back: the composer, its field, the token's place and what it writes.
+pub fn read_recipient_key(key: &str) -> Option<(u64, RecipientField, u32, &str)> {
+    let mut parts = key.splitn(4, '/');
+    let composer = parts.next()?.parse().ok()?;
+    let field = match parts.next()? {
+        "to" => RecipientField::To,
+        "cc" => RecipientField::Cc,
+        "bcc" => RecipientField::Bcc,
+        _ => return None,
+    };
+    let at = parts.next()?.parse().ok()?;
+    Some((composer, field, at, parts.next()?))
+}
+
+/// The key the person held down at a drop (rule 2 of the drag rules): ⌥ copies, ⌘ moves, read by the app from the
+/// keyboard's state and said as one word, so the core alone decides what it means.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DragModifier {
+    #[default]
+    Plain,
+    /// ⌥ on the Mac.
+    Copy,
+    /// ⌘ on the Mac.
+    Move,
 }
 
 /// One item in Cera's own type: its kind, its account's user ID, and its key in the app it came from (a Mail row's
@@ -56,11 +96,34 @@ pub enum DragRequest {
     /// the answer's tail. Contacts' `.vcf` is made from the cards the store holds; an event's `.ics` from the store; a
     /// message's `.eml` reads its body as Save as File… does.
     File { kind: DragKind, keys: Vec<String>, index: u32 },
-    /// Cera's items `carried` (as [`DragAnswer::Out`] gave them) over `onto`: what a drop there would do, said while
-    /// they hover ([`DragAnswer::Over`]). Asks nothing.
-    Over { carried: Vec<String>, onto: DropOnto },
-    /// Cera's items `carried` dropped on `onto`: [`DragAnswer::Dropped`], what the app does next.
-    Drop { carried: Vec<String>, onto: DropOnto },
+    /// Cera's items `carried` (as [`DragAnswer::Out`] gave them) over `onto` with `modifier` held: what a drop there
+    /// would do, said while they hover ([`DragAnswer::Over`]). Asks nothing.
+    Over {
+        carried: Vec<String>,
+        onto: DropOnto,
+        #[serde(default)]
+        modifier: DragModifier,
+    },
+    /// Cera's items `carried` dropped on `onto` with `modifier` held: [`DragAnswer::Dropped`], what the app does next.
+    Drop {
+        carried: Vec<String>,
+        onto: DropOnto,
+        #[serde(default)]
+        modifier: DragModifier,
+    },
+    /// Files named `names` (their file names, all a drag over a window can tell) over `onto`: what a drop would do or why
+    /// not, said while they hover ([`DragAnswer::Over`]). Asks nothing.
+    Files { names: Vec<String>, onto: FilesOnto },
+}
+
+/// Where files from other apps hover, in the windows that take them (`docs/design/drag-and-drop.md`, section 7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "onto", rename_all = "kebab-case")]
+pub enum FilesOnto {
+    /// Calendar's grid or a calendar's row: `.ics` files are imported.
+    Calendar,
+    /// Contacts' list, or All Contacts: `.vcf` files are imported.
+    ContactsList,
 }
 
 /// Where Cera's items are dropped.
@@ -77,6 +140,17 @@ pub enum DropOnto {
     Composer,
     /// Mail's New Message: a new message to the contacts dropped.
     NewMessage,
+    /// A row of Mail's sidebar, `key` as the sidebar names it (`crate::places`): Mail's rows move there, gain the label
+    /// or are starred (`cera_core::drag::answer`), each account's rows to its own place. Dropped, the core does it.
+    Place { key: String },
+    /// A calendar of Calendar's sidebar, `calendar` as `<account>/<calendar>`: an event moves there, or is copied
+    /// (`cera_core::drag::event_onto`). Dropped, the app asks [`crate::messages::CalendarRequest::Onto`].
+    Calendar { calendar: String },
+    /// Add People in the inspector of the event `key`: contacts are invited as Add People's typed addresses are.
+    AddPeople { key: String },
+    /// A composer's recipient field, for what a token or a contact is dropped on it: `composer` the one the field is in,
+    /// whose tokens drag between its fields (moved) and to another's (copied).
+    TokenField { composer: u64, field: RecipientField },
 }
 
 /// The core's answer to a [`DragRequest`].
@@ -125,6 +199,12 @@ pub enum DropThen {
     },
     /// A route the app the drop was in takes as one the core carried to it (New Message to the contacts dropped).
     Route { route: crate::messages::Route },
+    /// Done by the core already (Mail's rows moved, labelled or starred): `said` is the toast's words.
+    Done { said: String },
+    /// `text` the addresses to invite, the app sends as Add People's (`EventEdit::AddPeople`).
+    People { text: String },
+    /// The token `at` of `field` of `composer` moved to `to` (`ComposerRequest::Move`).
+    Move { composer: u64, field: RecipientField, at: u32, to: RecipientField },
 }
 
 #[cfg(test)]
@@ -140,8 +220,20 @@ mod tests {
     }
 
     #[test]
+    fn a_request_without_a_modifier_reads_as_plain_and_a_token_key_reads_back() {
+        let old = r#"{"asks":"over","carried":[],"onto":{"onto":"composer"}}"#;
+        assert_eq!(
+            serde_json::from_str::<DragRequest>(old).expect("read"),
+            DragRequest::Over { carried: Vec::new(), onto: DropOnto::Composer, modifier: DragModifier::Plain }
+        );
+        let key = recipient_key(7, RecipientField::Bcc, 2, "Anna Berg <a/b@example.com>");
+        assert_eq!(read_recipient_key(&key), Some((7, RecipientField::Bcc, 2, "Anna Berg <a/b@example.com>")));
+        assert_eq!(read_recipient_key("7/x/2/t"), None);
+    }
+
+    #[test]
     fn the_requests_and_answers_read_back() {
-        let request = DragRequest::Over { carried: vec!["x".into()], onto: DropOnto::Field { field: RecipientField::Cc } };
+        let request = DragRequest::Over { carried: vec!["x".into()], onto: DropOnto::Field { field: RecipientField::Cc }, modifier: DragModifier::Copy };
         assert_eq!(serde_json::from_value::<DragRequest>(serde_json::to_value(&request).expect("JSON")).expect("read"), request);
         let answer = DragAnswer::Dropped {
             then: DropThen::Attach { names: vec!["a.eml".into()], sizes: vec![3], text: None, said: "Attached".into() },

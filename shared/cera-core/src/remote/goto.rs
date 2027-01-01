@@ -1469,20 +1469,9 @@ pub(super) async fn favorite_takes_rows_out(inner: &Inner, number: usize) -> boo
     rows.iter().find(|row| row.key == key).is_some_and(|row| matches!(row.kind.as_str(), "inbox" | "archive" | "spam" | "trash" | "folder"))
 }
 
-/// Move to Favorite 1 to 9 (⌃⌘1 to ⌃⌘9, Go To): the rows of `picking` go where a drop of them on that favorite's row
-/// would, by the drop's own rules (`crate::drag::answer`, docs/design/drag-and-drop.md, section 1): a folder or Inbox,
-/// Archive, Spam or Trash moves them, each account's rows to its own place; a label adds the label and keeps the others;
-/// Starred stars them; Drafts, Sent, Scheduled, Outbox, All Mail and Snoozed refuse, with the drop's reason; so does a
-/// selection with rows of another account for an account's own favorite, whole, and a place the rows are in already.
-/// Only what a move or a label already asks of Proton is asked; pinning and reordering are local.
-///
-/// The words a toast says, or why not; what waits for Proton's answer is the second part.
-pub(super) async fn move_to_favorite(inner: &Inner, picking: &Picking, number: usize) -> (Result<String, String>, Vec<(Arc<crate::core::OpenAccount>, crate::actions::Pending)>) {
-    use crate::drag::{Answer, Does, Modifier};
-    use crate::triage::{self, Dest, Failed, To, Undo};
-    let nothing = Vec::new;
-    let Some(key) = favorite_key(inner, number).await else { return (Err("There is no such Favorite.".to_owned()), nothing()) };
-    let Some(onto) = favorite_onto(&key, picking) else { return (Err("That place is gone.".to_owned()), nothing()) };
+/// The rows of `picking` as a drop takes them (`crate::drag::Dragged`): their groups, what the list shows of them
+/// (a draft, starred, the labels every row has), read from the lists open now.
+fn dragged_of(inner: &Inner, picking: &Picking) -> crate::drag::Dragged {
     let count = picking.keys.len();
     let state_rows: Vec<crate::views::feed::FeedRow> = {
         let states = inner.mailboxes.states();
@@ -1492,23 +1481,71 @@ pub(super) async fn move_to_favorite(inner: &Inner, picking: &Picking, number: u
         let places = picking.places.get(account)?;
         places.system.iter().chain(&places.folders).chain(&places.labels).find(|place| place.id == id).map(|place| place.kind)
     };
-    let dragged = crate::drag::Dragged {
+    // The labels every row has, as the rows' chips name them: a drop on one of them has nothing to add.
+    let labelled: Vec<String> = match state_rows.first() {
+        Some(first) if state_rows.len() == count => first
+            .row
+            .labels
+            .iter()
+            .map(|label| crate::pickers::fold_name(&label.name))
+            .filter(|name| state_rows.iter().all(|row| row.row.labels.iter().any(|label| crate::pickers::fold_name(&label.name) == *name)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    crate::drag::Dragged {
         touched: picking.touched.clone(),
         counts: picking.groups.iter().map(|group| group.ids.len()).collect(),
         threads: picking.threads,
         drafts: picking.touched.iter().any(|group| shown_kind(group.account, group.shown_in) == Some(PlaceKind::Drafts)) || state_rows.iter().any(|row| row.row.draft),
         starred: state_rows.len() == count && state_rows.iter().all(|row| row.row.starred),
-        labelled: Vec::new(),
-    };
+        labelled,
+    }
+}
+
+/// What the rows of `picking` dropped on the sidebar row `key` with `modifier` held do (`crate::drag::answer`), the
+/// target with it: a drop's first choice where it offers several (the Mac has no Ask).
+fn row_drop(inner: &Inner, picking: &Picking, key: &str, modifier: crate::drag::Modifier) -> Result<(crate::drag::Onto, crate::drag::Drop), String> {
+    use crate::drag::Answer;
+    let key = key.strip_prefix("favorite:").unwrap_or(key);
+    let Some(onto) = favorite_onto(key, picking) else { return Err("Drop on a folder or label".to_owned()) };
+    let dragged = dragged_of(inner, picking);
     let accounts: Vec<&Places> = picking.places.iter().collect();
-    let drop = match crate::drag::answer(&dragged, &onto, Modifier::Plain, &accounts, &picking.names) {
-        Answer::Refused(words) => return (Err(words), nothing()),
-        Answer::Drop(drop) => drop,
-        Answer::Ask(drops) => match drops.into_iter().next() {
-            Some(drop) => drop,
-            None => return (Err("Nothing can be dropped here".to_owned()), nothing()),
-        },
+    match crate::drag::answer(&dragged, &onto, modifier, &accounts, &picking.names) {
+        Answer::Refused(words) => Err(words),
+        Answer::Drop(drop) => Ok((onto, drop)),
+        Answer::Ask(drops) => drops.into_iter().next().map(|drop| (onto, drop)).ok_or_else(|| "Nothing can be dropped here".to_owned()),
+    }
+}
+
+/// What the rows of `picking` dropped on the sidebar row `key` would do, as words, or why not. Reads the store only.
+pub(super) fn over_row(inner: &Inner, picking: &Picking, key: &str, modifier: crate::drag::Modifier) -> Result<String, String> {
+    row_drop(inner, picking, key, modifier).map(|(_, drop)| drop.words)
+}
+
+/// Move to Favorite 1 to 9 (⌃⌘1 to ⌃⌘9, Go To): the rows of `picking` go where a drop of them on that favorite's row
+/// would, by the drop's own rules ([`drop_on_row`]).
+///
+/// The words a toast says, or why not; what waits for Proton's answer is the second part.
+pub(super) async fn move_to_favorite(inner: &Inner, picking: &Picking, number: usize) -> (Result<String, String>, Vec<(Arc<crate::core::OpenAccount>, crate::actions::Pending)>) {
+    let Some(key) = favorite_key(inner, number).await else { return (Err("There is no such Favorite.".to_owned()), Vec::new()) };
+    drop_on_row(inner, picking, &key, crate::drag::Modifier::Plain).await
+}
+
+/// The rows of `picking` dropped on the sidebar row `key` with `modifier` held, by the drop's own rules
+/// (`crate::drag::answer`, docs/design/drag-and-drop.md, section 1): a folder or Inbox, Archive, Spam or Trash moves
+/// them, each account's rows to its own place; a label adds the label and keeps the others; Starred stars them;
+/// Drafts, Sent, Scheduled, Outbox, All Mail and Snoozed refuse, with the drop's reason; so does a selection with rows
+/// of another account for an account's own row, whole, and a place the rows are in already. Only what a move or a
+/// label already asks of Proton is asked; pinning and reordering are local.
+pub(super) async fn drop_on_row(inner: &Inner, picking: &Picking, key: &str, modifier: crate::drag::Modifier) -> (Result<String, String>, Vec<(Arc<crate::core::OpenAccount>, crate::actions::Pending)>) {
+    use crate::drag::Does;
+    use crate::triage::{self, Dest, Failed, To, Undo};
+    let nothing = Vec::new;
+    let (onto, drop) = match row_drop(inner, picking, key, modifier) {
+        Ok(found) => found,
+        Err(words) => return (Err(words), nothing()),
     };
+    let count = picking.keys.len();
     let words = crate::drag::done_words(&drop, count, picking.threads);
     let (mut done, failed, undo_name) = match &drop.does {
         Does::Move { each } => {

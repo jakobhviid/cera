@@ -1660,6 +1660,10 @@ pub enum CalendarRequest {
     /// (`cera_core::drag::dropped_when`), in their account's calendar where it takes new events. Nothing is made until
     /// its Add. Reads the store only.
     Dropped { carried: Vec<String>, at: String },
+    /// Cera's events `carried` dropped on the calendar `calendar` (`<account>/<calendar>`) of the sidebar with `modifier`
+    /// held: moved there within their account, copied with ⌥ or into another account, or refused
+    /// (`cera_core::drag::event_onto`); answered as a change is (Done with its Undo) or with the reason.
+    Onto { carried: Vec<String>, calendar: String, modifier: crate::drag::DragModifier },
 }
 
 /// What changed in Share Calendar…'s sheet.

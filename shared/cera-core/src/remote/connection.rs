@@ -386,10 +386,11 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 tracing::debug!("an app's drag");
                 let (inner, out) = (Arc::clone(&inner), out.clone());
                 tokio::spawn(async move {
-                    let (answer, tail) = Box::pin(super::drag::answer(&inner, request)).await;
+                    let (answer, tail, waiting) = Box::pin(super::drag::answer(&inner, request)).await;
                     if let Ok(frame) = Frame::with_tail(&FromCore::Drag { ask, answer }, tail) {
                         let _ = out.send(frame).await;
                     }
+                    hear(ask, waiting, &out).await;
                 });
             }
         }
@@ -521,6 +522,23 @@ async fn command_run(inner: Arc<Inner>, ask: u64, command: cera_wire::messages::
     }
     for (account, pending) in ran.pending {
         // As long as a GNOME window listens (`triage::WAIT`): one not answered by then is still in the SDK's queue.
+        match pending.done(crate::triage::WAIT).await {
+            Ok(()) | Err(crate::mail::MailError::Timeout(_)) => {}
+            Err(error) => {
+                account.note(&error);
+                let words = crate::triage::refused_words(&error.to_string());
+                if let Ok(frame) = Frame::of(&FromCore::Failed { ask, words }) {
+                    let _ = out.send(frame).await;
+                }
+                return;
+            }
+        }
+    }
+}
+
+/// What a drop left waiting for Proton, heard as a command's is: a refusal reaches the app as [`FromCore::Failed`].
+async fn hear(ask: u64, waiting: Vec<(Arc<crate::core::OpenAccount>, crate::actions::Pending)>, out: &mpsc::Sender<Frame>) {
+    for (account, pending) in waiting {
         match pending.done(crate::triage::WAIT).await {
             Ok(()) | Err(crate::mail::MailError::Timeout(_)) => {}
             Err(error) => {

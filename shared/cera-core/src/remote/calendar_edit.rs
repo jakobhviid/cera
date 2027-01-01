@@ -26,12 +26,14 @@ use jiff::tz::TimeZone;
 use tokio::sync::mpsc;
 
 use super::Inner;
-use super::calendar::{Found, zone_shown};
-use crate::calendar::{Asking, Doing, Done, EventFields, HeldTimes, Occurrences, Shown, Telling, Undo, copied, mailing, newly_invited, occurrences_for, series_question};
+use super::calendar::{Found, SheetAccount, zone_shown};
+use crate::calendar::{Asking, CalendarInfo, Doing, Done, EventFields, HeldTimes, Occurrences, Shown, Telling, Undo, copied, mailing, newly_invited, occurrences_for, series_question};
 use crate::calendar_edits::{self as edits, UndoStack};
 use crate::calendar_pane::{self as pane, Making};
 use crate::calendar_window::Item;
 use crate::card_names::CardNames;
+use crate::drag::{CalendarOnto, Carry, EventDragged, Modifier, Outcome, event_done_words, event_onto};
+use cera_wire::drag::DragModifier;
 use crate::core::OpenAccount;
 use crate::invitations::{Answer, Person};
 use crate::mail::MailError;
@@ -383,6 +385,7 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::NewEventWith { name, address, account } => Box::pin(super::calendar_more::new_event_with(inner, &name, &address, account)).await,
         CalendarRequest::FromMessage { account, message } => Box::pin(super::calendar_more::from_message(inner, &account, message)).await,
         CalendarRequest::Dropped { carried, at } => Box::pin(super::drag::on_grid(inner, &carried, &at)).await,
+        CalendarRequest::Onto { carried, calendar, modifier } => Box::pin(onto_calendar(inner, &carried, &calendar, modifier)).await,
         CalendarRequest::Share { calendar } => Box::pin(super::calendar_share::open(inner, &calendar)).await,
         CalendarRequest::ShareEdit { session, edit } => Box::pin(super::calendar_share::edit(inner, session, edit)).await,
         CalendarRequest::ShareClose { session } => super::calendar_share::close(inner, session),
@@ -776,6 +779,76 @@ async fn duplicate(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
     let said = edits::duplicated_said(&title_of(&found.item));
     let when = found.item.occurrence.occurrence.when.clone();
     copy_to(inner, &found, when, ("Copy", said)).await
+}
+
+/// The event `key` dropped on the calendar `calendar` (`<account>/<calendar>`) of the sidebar with `modifier` held: what
+/// it does (`drag::event_onto`, the words GNOME's window shows) with the event and the calendar it is for, or why not.
+pub(super) fn event_dropped(inner: &Inner, key: &str, calendar: &str, modifier: DragModifier) -> Result<(Found, SheetAccount, CalendarInfo, Outcome), String> {
+    let found = inner.calendars.found(crate::calendar_window::item_key(key)).ok_or_else(|| "That event is no longer shown".to_owned())?;
+    let (user, id) = calendar.split_once('/').ok_or_else(|| "That calendar is gone".to_owned())?;
+    let account = inner.calendars.listed().into_iter().flatten().find(|account| account.user_id == user).ok_or_else(|| "That calendar is gone".to_owned())?;
+    let target = account.calendars.iter().find(|each| each.id == id).cloned().ok_or_else(|| "That calendar is gone".to_owned())?;
+    let item = &found.item;
+    let other = item.user_id != user;
+    let event = EventDragged {
+        title: title_of(item),
+        with_people: item.occurrence.invited.is_some() || !item.occurrence.attendees.is_empty(),
+        unchangeable: edits::editable(&item.calendar, &item.occurrence).err().map(str::to_owned),
+        own_copy: edits::owns_copy(&item.calendar, &item.occurrence),
+    };
+    let onto = CalendarOnto { name: target.name.clone(), other_account: other.then(|| account.label.clone()), writable: target.writable, holds_it: !other && item.calendar.id == id };
+    let outcome = event_onto(&event, &onto, match modifier {
+        DragModifier::Plain => Modifier::Plain,
+        DragModifier::Copy => Modifier::Copy,
+        DragModifier::Move => Modifier::Move,
+    });
+    Ok((found, account, target, outcome))
+}
+
+/// Events dropped on a calendar of the sidebar: moved there within their account (every occurrence of one that
+/// repeats), copied with ⌥ held or into another account (a single event, no one invited), as GNOME's window does
+/// (`docs/design/drag-and-drop.md`, 5); the words `drag::event_done_words` says, its Undo kept for ⌘Z.
+async fn onto_calendar(inner: &Arc<Inner>, carried: &[String], calendar: &str, modifier: DragModifier) -> CalendarAnswer {
+    let keys: Vec<String> = carried.iter().filter_map(|text| cera_wire::drag::Carried::read(text)).filter(|item| item.kind == cera_wire::drag::DragKind::Events).map(|item| item.key).collect();
+    if keys.is_empty() {
+        return refused("Nothing here can be dropped on a calendar", false);
+    }
+    // One event at a time, as a calendar's row takes what it is given, each its own change and Undo.
+    let mut last = CalendarAnswer::Nothing;
+    for key in &keys {
+        let (found, account, target, outcome) = match event_dropped(inner, key, calendar, modifier) {
+            Ok(all) => all,
+            Err(why) => return refused(why, false),
+        };
+        let carry = match outcome {
+            Outcome::Refused(why) => return refused(why, false),
+            Outcome::Do(carry, _) => carry,
+        };
+        let title = title_of(&found.item);
+        let other = found.item.user_id != account.user_id;
+        let said = event_done_words(carry, &title, &target.name, other.then_some(account.label.as_str()));
+        let _turn = inner.calendar_edits.turn.lock().await;
+        last = match carry {
+            Carry::Move => {
+                let event_target = edits::target(&found.item.occurrence);
+                made(inner, &found.open, ("Calendar Change", &title), said, found.open.move_to(&event_target, &target.id).await)
+            }
+            _ => {
+                let event_target = edits::target(&found.item.occurrence);
+                let fields = match found.open.read_target(&event_target).await {
+                    Ok(fields) => fields,
+                    Err(problem) => return refused(edits::read_failed(&problem), true),
+                };
+                let copy = EventFields { when: found.item.occurrence.occurrence.when.clone().into(), ..copied(&fields) };
+                let copy_title = copy.title.clone();
+                made(inner, &account.open, ("Copy", &copy_title), said, account.open.make(&target.id, &copy).await)
+            }
+        };
+        if matches!(last, CalendarAnswer::Refused { .. }) {
+            return last;
+        }
+    }
+    last
 }
 
 /// A change made at once: kept for Undo and said, or Proton's refusal said.

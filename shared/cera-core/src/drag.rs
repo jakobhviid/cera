@@ -526,6 +526,18 @@ pub fn files_on_calendar(names: &[String]) -> Result<(), String> {
     }
 }
 
+/// What `.ics` files hovering over Calendar say they do: "Import 2 calendar files".
+pub fn calendar_files_words(names: &[String]) -> String {
+    let count = names.iter().filter(|name| ends_with(name, &[".ics"])).count();
+    format!("Import {count} calendar {}", if count == 1 { "file" } else { "files" })
+}
+
+/// What `.vcf` files hovering over Contacts' list say they do: "Import 3 contact files".
+pub fn contacts_files_words(names: &[String]) -> String {
+    let count = names.iter().filter(|name| ends_with(name, &[".vcf"])).count();
+    format!("Import {count} contact {}", if count == 1 { "file" } else { "files" })
+}
+
 /// What a drop of files on Contacts' list or a group does: `.vcf` files, imported into the account asked (a group's
 /// own, and added to it, when it is one; a free plan has none); a picture or a key belongs on a card.
 pub fn files_on_contacts(names: &[String], group_plan: Option<bool>) -> Result<(), String> {
@@ -1280,6 +1292,8 @@ mod tests {
 
     #[test]
     fn files_dropped_on_calendar_and_contacts_say_what_they_can_be() {
+        assert_eq!(calendar_files_words(&listed(&["a.ics", "b.png"])), "Import 1 calendar file");
+        assert_eq!(contacts_files_words(&listed(&["a.vcf", "B.VCF", "c.png"])), "Import 2 contact files");
         assert_eq!(files_on_calendar(&listed(&["a.ics", "b.png"])), Ok(()));
         assert_eq!(files_on_calendar(&listed(&["A.ICS"])), Ok(()));
         assert!(files_on_calendar(&listed(&["b.png"])).unwrap_err().contains("no attachments"));

@@ -28,7 +28,7 @@ use cera_wire::composer::{
 use cera_wire::hello::{App, Refusal};
 use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, Settled, StripBlock};
 use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, MeetingHead, MeetingNote, MeetingPerson, MeetingRequest, MeetingRow, Waiting};
-use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
+use cera_wire::drag::{DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, FilesOnto};
 use cera_wire::kept::KeptRequest;
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
@@ -411,6 +411,7 @@ pub enum CalendarRequest {
     NewEventWith { name: String, address: String, account: Option<String> },
     FromMessage { account: String, message: u64 },
     Dropped { carried: Vec<String>, at: String },
+    Onto { carried: Vec<String>, calendar: String, modifier: DragModifier },
 }
 
 #[uniffi::remote(Enum)]
@@ -418,14 +419,29 @@ pub enum DragKind {
     Messages,
     Events,
     Contacts,
+    Recipients,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DragModifier {
+    Plain,
+    Copy,
+    Move,
 }
 
 #[uniffi::remote(Enum)]
 pub enum DragRequest {
     Out { kind: DragKind, keys: Vec<String> },
     File { kind: DragKind, keys: Vec<String>, index: u32 },
-    Over { carried: Vec<String>, onto: DropOnto },
-    Drop { carried: Vec<String>, onto: DropOnto },
+    Over { carried: Vec<String>, onto: DropOnto, modifier: DragModifier },
+    Drop { carried: Vec<String>, onto: DropOnto, modifier: DragModifier },
+    Files { names: Vec<String>, onto: FilesOnto },
+}
+
+#[uniffi::remote(Enum)]
+pub enum FilesOnto {
+    Calendar,
+    ContactsList,
 }
 
 #[uniffi::remote(Enum)]
@@ -434,6 +450,10 @@ pub enum DropOnto {
     Field { field: RecipientField },
     Composer,
     NewMessage,
+    Place { key: String },
+    Calendar { calendar: String },
+    AddPeople { key: String },
+    TokenField { composer: u64, field: RecipientField },
 }
 
 #[uniffi::remote(Enum)]
@@ -450,6 +470,9 @@ pub enum DropThen {
     Tokens { field: RecipientField, text: String },
     Attach { names: Vec<String>, sizes: Vec<u64>, text: Option<String>, said: String },
     Route { route: Route },
+    Done { said: String },
+    People { text: String },
+    Move { composer: u64, field: RecipientField, at: u32, to: RecipientField },
 }
 
 #[uniffi::remote(Enum)]

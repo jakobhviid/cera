@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use cera_wire::composer::RecipientField;
-use cera_wire::drag::{Carried, DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
+use cera_wire::drag::{Carried, DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, FilesOnto};
 use cera_wire::messages::Route;
 
 use super::Inner;
@@ -19,14 +19,42 @@ use crate::contacts::words::address_line;
 use crate::contacts::{Entry, Style, export_file_name};
 use crate::core::OpenAccount;
 use crate::drag;
+use crate::drag::Modifier;
+
+/// What a drop left waiting for Proton, heard once its answer is given.
+pub(super) type Waiting = Vec<(Arc<OpenAccount>, crate::actions::Pending)>;
+
+/// The modifier as the core's rules name it.
+fn modifier_of(held: DragModifier) -> Modifier {
+    match held {
+        DragModifier::Plain => Modifier::Plain,
+        DragModifier::Copy => Modifier::Copy,
+        DragModifier::Move => Modifier::Move,
+    }
+}
 
 /// The answer to `request`, a file's bytes with it.
-pub(super) async fn answer(inner: &Arc<Inner>, request: DragRequest) -> (DragAnswer, Vec<u8>) {
+pub(super) async fn answer(inner: &Arc<Inner>, request: DragRequest) -> (DragAnswer, Vec<u8>, Waiting) {
+    let plain = |(answer, tail): (DragAnswer, Vec<u8>)| (answer, tail, Waiting::new());
     match request {
-        DragRequest::Out { kind, keys } => (out(inner, kind, &keys).await, Vec::new()),
-        DragRequest::File { kind, keys, index } => file(inner, kind, &keys, index as usize).await,
-        DragRequest::Over { carried, onto } => (over(inner, &read(&carried), &onto), Vec::new()),
-        DragRequest::Drop { carried, onto } => dropped(inner, &read(&carried), &onto).await,
+        DragRequest::Out { kind, keys } => plain((out(inner, kind, &keys).await, Vec::new())),
+        DragRequest::File { kind, keys, index } => plain(file(inner, kind, &keys, index as usize).await),
+        DragRequest::Over { carried, onto, modifier } => plain((over(inner, &read(&carried), &onto, modifier).await, Vec::new())),
+        DragRequest::Drop { carried, onto, modifier } => dropped(inner, &read(&carried), &onto, modifier).await,
+        DragRequest::Files { names, onto } => plain((files_over(&names, &onto), Vec::new())),
+    }
+}
+
+/// What files from another app hovering over `onto` would do, or why not, by their names (`drag::files_on_calendar`,
+/// `drag::files_on_contacts`): the words the windows say while they hover.
+fn files_over(names: &[String], onto: &FilesOnto) -> DragAnswer {
+    let (found, words) = match onto {
+        FilesOnto::Calendar => (drag::files_on_calendar(names), drag::calendar_files_words(names)),
+        FilesOnto::ContactsList => (drag::files_on_contacts(names, None), drag::contacts_files_words(names)),
+    };
+    match found {
+        Ok(()) => DragAnswer::Over { words, refused: false },
+        Err(why) => DragAnswer::Over { words: why, refused: true },
     }
 }
 
@@ -214,8 +242,23 @@ async fn message_eml(open: &OpenAccount, id: u64, out: bool) -> Result<(String, 
 
 // ---- the requests ----
 
+/// A token dragged out of a composer's field: its text to other apps, and Cera's item for its composer's other fields.
+fn recipients_out(keys: &[String]) -> DragAnswer {
+    let Some(first) = keys.first() else { return refused("Nothing to drag") };
+    let Some((_, _, _, text)) = cera_wire::drag::read_recipient_key(first) else { return refused("That token is gone") };
+    DragAnswer::Out {
+        carried: keys.iter().map(|key| Carried { kind: DragKind::Recipients, account: String::new(), key: key.clone() }.write()).collect(),
+        files: Vec::new(),
+        text: keys.iter().filter_map(|key| cera_wire::drag::read_recipient_key(key).map(|(_, _, _, text)| text)).collect::<Vec<_>>().join(", "),
+        title: text.to_owned(),
+        badge: None,
+        refused: None,
+    }
+}
+
 async fn out(inner: &Inner, kind: DragKind, keys: &[String]) -> DragAnswer {
     match kind {
+        DragKind::Recipients => recipients_out(keys),
         DragKind::Contacts => contacts_out(inner, keys),
         DragKind::Events => events_out(inner, keys),
         DragKind::Messages => messages_out(inner, keys).await,
@@ -224,6 +267,7 @@ async fn out(inner: &Inner, kind: DragKind, keys: &[String]) -> DragAnswer {
 
 async fn file(inner: &Inner, kind: DragKind, keys: &[String], index: usize) -> (DragAnswer, Vec<u8>) {
     match kind {
+        DragKind::Recipients => (refused("A token gives text, not a file"), Vec::new()),
         DragKind::Contacts => contacts_file(inner, keys).await,
         DragKind::Events => {
             let Some(key) = keys.get(index) else { return (refused("Nothing more to give"), Vec::new()) };
@@ -272,9 +316,14 @@ fn contacts_words(entries: &[Entry], people: &[(String, String)], said: impl Fn(
     DragAnswer::Over { words: said(&whom(people)), refused: false }
 }
 
-fn over(inner: &Inner, carried: &[Carried], onto: &DropOnto) -> DragAnswer {
+async fn over(inner: &Inner, carried: &[Carried], onto: &DropOnto, held: DragModifier) -> DragAnswer {
     let not = |words: &str| DragAnswer::Over { words: words.to_owned(), refused: true };
     let Some(kind) = kind_of(carried) else { return not("Nothing here can be dropped") };
+    // A composer's field takes contacts as a field does, and its own tokens (moved or copied).
+    let onto = match onto {
+        DropOnto::TokenField { field, .. } if kind == DragKind::Contacts => &DropOnto::Field { field: *field },
+        other => other,
+    };
     match (onto, kind) {
         (DropOnto::Grid { .. }, DragKind::Contacts) => {
             let (entries, people) = people(inner, carried);
@@ -288,7 +337,11 @@ fn over(inner: &Inner, carried: &[Carried], onto: &DropOnto) -> DragAnswer {
             let (entries, people) = people(inner, carried);
             contacts_words(&entries, &people, |who| format!("Add {who} to {}", field_name(*field)))
         }
-        (DropOnto::Field { .. }, _) => not(FIELDS_TAKE_CONTACTS),
+        (DropOnto::TokenField { composer, field }, DragKind::Recipients) => match token_drop(carried, *composer, *field, held) {
+            Ok((_, words)) => DragAnswer::Over { words, refused: false },
+            Err(why) => not(&why),
+        },
+        (DropOnto::Field { .. } | DropOnto::TokenField { .. }, _) => not(FIELDS_TAKE_CONTACTS),
         (DropOnto::NewMessage, DragKind::Contacts) => {
             let (entries, people) = people(inner, carried);
             contacts_words(&entries, &people, |who| format!("New Message to {who}"))
@@ -296,8 +349,76 @@ fn over(inner: &Inner, carried: &[Carried], onto: &DropOnto) -> DragAnswer {
         (DropOnto::NewMessage, _) => not(FIELDS_TAKE_CONTACTS),
         (DropOnto::Composer, DragKind::Messages) => DragAnswer::Over { words: drag::attach_words(carried.len(), threads(carried)), refused: false },
         (DropOnto::Composer, DragKind::Events) => DragAnswer::Over { words: drag::EVENT_ATTACH_WORDS.to_owned(), refused: false },
-        (DropOnto::Composer, DragKind::Contacts) => not(FIELDS_TAKE_CONTACTS),
+        (DropOnto::Composer, _) => not(FIELDS_TAKE_CONTACTS),
+        (DropOnto::Place { key }, DragKind::Messages) => {
+            let keys: Vec<String> = carried.iter().map(|item| item.key.clone()).collect();
+            let picking = match super::goto::picking_of(inner, &keys, None, false).await {
+                Ok(picking) => picking,
+                Err(why) => return not(&why),
+            };
+            match super::goto::over_row(inner, &picking, key, modifier_of(held)) {
+                Ok(words) => DragAnswer::Over { words, refused: false },
+                Err(why) => not(&why),
+            }
+        }
+        (DropOnto::Place { .. }, _) => not("Only messages can be dropped on a folder or label"),
+        (DropOnto::Calendar { calendar }, DragKind::Events) => {
+            let mut said = String::new();
+            for item in carried {
+                match super::calendar_edit::event_dropped(inner, &item.key, calendar, held) {
+                    Ok((_, _, _, drag::Outcome::Do(_, words))) => {
+                        if said.is_empty() {
+                            said = words;
+                        }
+                    }
+                    Ok((_, _, _, drag::Outcome::Refused(why))) | Err(why) => return not(&why),
+                }
+            }
+            DragAnswer::Over { words: said, refused: false }
+        }
+        (DropOnto::Calendar { .. }, _) => not("Only events can be dropped on a calendar"),
+        (DropOnto::AddPeople { key }, DragKind::Contacts) => match invitees(inner, carried, key) {
+            Ok((people, _)) => DragAnswer::Over { words: format!("Invite {}", whom(&people)), refused: false },
+            Err(why) => not(&why),
+        },
+        (DropOnto::AddPeople { .. }, _) => not("Only contacts can be dropped here, to invite them"),
     }
+}
+
+/// What a token `carried` does dropped on `field` of `composer` with `held`: moved within its composer (⌥ copies), copied
+/// into another's; onto its own field nothing (`docs/design/drag-and-drop.md`, section 3). The act and its words.
+fn token_drop(carried: &[Carried], composer: u64, field: RecipientField, held: DragModifier) -> Result<(DropThen, String), String> {
+    let Some((from, from_field, at, text)) = carried.first().and_then(|item| cera_wire::drag::read_recipient_key(&item.key)) else {
+        return Err(FIELDS_TAKE_CONTACTS.to_owned());
+    };
+    let name = field_name(field);
+    if from == composer && from_field == field {
+        return Err(format!("It is in {name} already"));
+    }
+    if from == composer && held != DragModifier::Copy {
+        return Ok((DropThen::Move { composer, field: from_field, at, to: field }, format!("Move to {name}")));
+    }
+    Ok((DropThen::Tokens { field, text: text.to_owned() }, format!("Copy to {name}")))
+}
+
+/// The people among the contacts `carried` that Add People of the event `key`'s inspector would invite, as "Name
+/// <address>" text, with their words; or why not: only the organiser invites people, and one already invited is not
+/// invited twice.
+fn invitees(inner: &Inner, carried: &[Carried], key: &str) -> Result<(Vec<(String, String)>, String), String> {
+    let found = inner.calendars.found(crate::calendar_window::item_key(key)).ok_or_else(|| "That event is no longer shown".to_owned())?;
+    crate::calendar_edits::editable(&found.item.calendar, &found.item.occurrence).map_err(str::to_owned)?;
+    let (entries, people) = people(inner, carried);
+    if people.is_empty() {
+        let first = entries.first().map(|entry| entry.title(Style::FirstLast)).unwrap_or_default();
+        return Err(drag::no_address(&first));
+    }
+    let invited = |address: &str| found.item.occurrence.attendees.iter().any(|attendee| attendee.person.email.eq_ignore_ascii_case(address));
+    let fresh: Vec<(String, String)> = people.iter().filter(|(_, address)| !invited(address)).cloned().collect();
+    if fresh.is_empty() {
+        return Err(if people.len() == 1 { format!("{} is already invited", whom(&people)) } else { "They are all invited already".to_owned() });
+    }
+    let text = fresh.iter().map(|(name, address)| if name.trim().is_empty() { address.clone() } else { format!("{} <{address}>", name.trim()) }).collect::<Vec<_>>().join(", ");
+    Ok((fresh, text))
 }
 
 /// Whether every message row carried is a conversation, by its key.
@@ -316,12 +437,48 @@ fn field_name(field: RecipientField) -> &'static str {
     }
 }
 
-async fn dropped(inner: &Inner, carried: &[Carried], onto: &DropOnto) -> (DragAnswer, Vec<u8>) {
-    if let DragAnswer::Over { words, refused: true } = over(inner, carried, onto) {
-        return (refused(words), Vec::new());
+/// The drop itself: what [`over`] says it does, done (a Mail row moved, labelled or starred), or what the app does next.
+async fn dropped(inner: &Inner, carried: &[Carried], onto: &DropOnto, held: DragModifier) -> (DragAnswer, Vec<u8>, Waiting) {
+    if let DragAnswer::Over { words, refused: true } = over(inner, carried, onto, held).await {
+        return (refused(words), Vec::new(), Waiting::new());
     }
+    if let DropOnto::Place { key } = onto {
+        let keys: Vec<String> = carried.iter().map(|item| item.key.clone()).collect();
+        let picking = match super::goto::picking_of(inner, &keys, None, true).await {
+            Ok(picking) => picking,
+            Err(why) => return (refused(why), Vec::new(), Waiting::new()),
+        };
+        let (done, waiting) = super::goto::drop_on_row(inner, &picking, key, modifier_of(held)).await;
+        return match done {
+            Ok(said) => (DragAnswer::Dropped { then: DropThen::Done { said } }, Vec::new(), waiting),
+            Err(why) => (refused(why), Vec::new(), waiting),
+        };
+    }
+    let (answer, tail) = dropped_in_app(inner, carried, onto, held).await;
+    (answer, tail, Waiting::new())
+}
+
+/// The drops whose doing is the app's, the core saying what it does.
+async fn dropped_in_app(inner: &Inner, carried: &[Carried], onto: &DropOnto, held: DragModifier) -> (DragAnswer, Vec<u8>) {
+    match onto {
+        DropOnto::TokenField { composer, field } if kind_of(carried) == Some(DragKind::Recipients) => match token_drop(carried, *composer, *field, held) {
+            Ok((then, _)) => (DragAnswer::Dropped { then }, Vec::new()),
+            Err(why) => (refused(why), Vec::new()),
+        },
+        DropOnto::TokenField { field, .. } => Box::pin(dropped_in_app(inner, carried, &DropOnto::Field { field: *field }, held)).await,
+        DropOnto::AddPeople { key } => match invitees(inner, carried, key) {
+            Ok((_, text)) => (DragAnswer::Dropped { then: DropThen::People { text } }, Vec::new()),
+            Err(why) => (refused(why), Vec::new()),
+        },
+        DropOnto::Place { .. } | DropOnto::Calendar { .. } => (refused("That drop is asked another way"), Vec::new()),
+        _ => dropped_plain(inner, carried, onto).await,
+    }
+}
+
+async fn dropped_plain(inner: &Inner, carried: &[Carried], onto: &DropOnto) -> (DragAnswer, Vec<u8>) {
     match onto {
         DropOnto::Grid { .. } => (refused("A drop on the grid is Calendar's"), Vec::new()),
+        DropOnto::TokenField { .. } | DropOnto::Place { .. } | DropOnto::Calendar { .. } | DropOnto::AddPeople { .. } => (refused("That drop is asked another way"), Vec::new()),
         DropOnto::Field { field } => {
             let (_, people) = people(inner, carried);
             let text = people.iter().map(|(name, address)| if name.trim().is_empty() { address.clone() } else { format!("{} <{address}>", name.trim()) }).collect::<Vec<_>>().join(", ");
