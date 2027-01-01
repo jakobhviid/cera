@@ -30,7 +30,7 @@ use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, Settled, StripBl
 use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, MeetingHead, MeetingNote, MeetingPerson, MeetingRequest, MeetingRow, Waiting};
 use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
 use cera_wire::reading::{BadgeShown, LockShown, ShieldGroup, ShieldRow, ShieldShown};
 use cera_wire::tree::Placement;
 use cera_wire::views::{BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
@@ -1570,6 +1570,13 @@ pub struct Selection {
     pub off: Vec<String>,
     pub hidden: Vec<String>,
     pub menu: Vec<MenuItem>,
+    pub several: Option<SeveralSelected>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SeveralSelected {
+    pub title: String,
+    pub actions: Vec<MenuItem>,
 }
 
 #[uniffi::remote(Record)]

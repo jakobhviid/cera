@@ -113,6 +113,8 @@ pub(super) fn read_key(key: &str) -> Option<(&str, u64, bool, u64)> {
 #[derive(Clone, Default)]
 pub(super) struct State {
     pub(super) opening: Opening,
+    /// What the places shown count, for the subtitle (unread, or drafts, scheduled, waiting): read from the stores.
+    pub(super) count: u64,
     /// The kept filter and order, and the words for them.
     pub(super) saved: Saved,
     /// For each of the feed's accounts (its place among `opening.places`): its user ID, its label where the list
@@ -334,6 +336,21 @@ async fn read_cards(accounts: &[Arc<OpenAccount>], data: Option<&std::path::Path
     Arc::new(crate::card_names::CardNames::read(accounts).await.with_save_in(save_in))
 }
 
+/// The count the subtitle names for the places `opened` shows: each place's own number in its account's store, summed.
+/// Read from the store; it asks Proton nothing.
+async fn count_of(opened: &[(Arc<OpenAccount>, u64)]) -> u64 {
+    fn find(places: &[crate::places::Place], id: u64) -> Option<u64> {
+        places.iter().find_map(|place| if place.id == id { Some(place.count) } else { find(&place.children, id) })
+    }
+    let mut total = 0;
+    for (open, place) in opened {
+        let Ok(places) = open.places().await else { continue };
+        let all = [places.system.as_slice(), places.folders.as_slice(), places.labels.as_slice()].concat();
+        total += find(&all, *place).unwrap_or(0);
+    }
+    total
+}
+
 /// Keeps the list of `key` current: opened when it is first asked for and again when the accounts served change, fed
 /// by the core's `Feed`.
 async fn keep(
@@ -384,6 +401,7 @@ async fn keep(
             state.tints.push(served.iter().find(|served| &served.account.user_id == user).and_then(|served| served.tint).map(crate::account_names::Tint::hex));
             state.opened.push((Arc::clone(open), *place));
         }
+        state.count = count_of(&state.opened).await;
         sender.send_replace(Arc::new(state.clone()));
         // Every account's view at once, the same first page each, asked together, as GNOME's list does.
         let opened = futures::future::join_all(
@@ -417,6 +435,7 @@ async fn keep(
                     state.partial = taken.partial;
                     state.held = taken.held;
                     state.late = taken.late;
+                    state.count = count_of(&state.opened).await;
                     for failed in &taken.failed {
                         if let Some((open, _)) = state.opened.get(failed.account) {
                             open.note(&failed.error);
@@ -505,8 +524,9 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
     let only = state.saved.account.as_ref().and_then(|only| {
         state.users.iter().position(|user| user == only).and_then(|at| state.names.get(at).cloned().flatten())
     });
-    let whose = [state.opening.subtitle.clone(), crate::list_views::words(&state.saved, only.as_deref())].into_iter().flatten().collect::<Vec<_>>();
-    let mut head = note("head", "head", Some(&state.opening.title), (!whose.is_empty()).then(|| whose.join(" · ")));
+    let shape = crate::list_views::words(&state.saved, only.as_deref());
+    let whose = mail_window::list_subtitle(state.opening.subtitle.as_deref(), state.opening.kind, state.count, shape.as_deref());
+    let mut head = note("head", "head", Some(&state.opening.title), (!whose.is_empty()).then_some(whose));
     if let MailRow::Note(line) = &mut head {
         line.menu = shape_menu(&state.saved, &state.choosable);
         line.shaped = !state.saved.is_default();
@@ -686,7 +706,23 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool, favorite
             });
         }
     }
-    cera_wire::messages::Selection { on, off, hidden, menu: items }
+    // Several rows selected: the pane's title and the actions for all of them, as the core words them.
+    let several = (rows.len() > 1).then(|| {
+        let several = mail_window::several_selected(&rows, here, &context);
+        let actions = several
+            .actions
+            .iter()
+            .map(|entry| MenuItem {
+                title: entry.title.to_owned(),
+                key: crate::commands::definition(entry.command).and_then(|definition| definition.key(crate::commands::Platform::Mac)),
+                command: Some(entry.command.to_owned()),
+                served: crate::mac_menus::SERVED.contains(&entry.command),
+                ..MenuItem::default()
+            })
+            .collect();
+        cera_wire::messages::SeveralSelected { title: several.title, actions }
+    });
+    cera_wire::messages::Selection { on, off, hidden, menu: items, several }
 }
 
 /// The rows of `keys` the list `state` holds, in the order of the keys.

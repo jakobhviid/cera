@@ -444,6 +444,16 @@ pub struct Selection {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
     pub menu: Vec<crate::views::MenuItem>,
+    /// With more than one row selected: what the pane says and offers (DESIGN.md, "Several selected").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub several: Option<SeveralSelected>,
+}
+
+/// The pane for several rows selected: "3 Messages Selected" and the actions for all of them, the core's words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeveralSelected {
+    pub title: String,
+    pub actions: Vec<crate::views::MenuItem>,
 }
 
 /// What an app asks of Go To (DESIGN.md, "What Go To is for, and its rules"). The rows, their words, their order and

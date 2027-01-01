@@ -60,6 +60,8 @@ struct MailWindow: View {
             Group {
                 if let draft = mail.paneDraft {
                     PaneDraftView(draft: draft).id("\(draft.account)/\(draft.id)")
+                } else if mail.selected.count > 1, let several = mail.selection?.several {
+                    SeveralSelectedPane(mail: mail, several: several)
                 } else if let conversation = mail.conversation {
                     ConversationView(model: conversation).id(conversation.key)
                 } else if let none = model.pages["no-message"] {
@@ -334,3 +336,26 @@ extension Color {
     }
 }
 #endif
+
+/// The pane for several rows selected: how many, in the core's words, and the actions for all of them, each as the
+/// core words it for these rows (`cera_core::mail_window::several_selected`); a button runs the command on the rows
+/// selected, as the menu's item does.
+private struct SeveralSelectedPane: View {
+    let mail: MailModel
+    let several: SeveralSelected
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(several.title).font(.title3).foregroundStyle(.secondary)
+            VStack(spacing: 6) {
+                ForEach(Array(several.actions.enumerated()), id: \.offset) { _, action in
+                    if let command = action.command {
+                        Button(action.title) { mail.run(command, on: mail.selected) }
+                            .disabled(!action.served)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

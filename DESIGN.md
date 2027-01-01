@@ -629,7 +629,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Several selected:** the conversation pane says "3 Messages Selected" ("3 Conversations Selected" for conversations)
   with the actions for all (`cera_core::mail_window::several_selected`; built on GNOME 2026-12-31): Mark as Read or
   Unread, Star or Unstar, Move To…, Label As…, Snooze or Unsnooze, Move to Spam or Not Spam, Archive, Move to Trash and
-  Delete Forever, each the row context menu's entry of the same name and key, a button in a column under the words.
+  Delete Forever, each the row context menu's entry of the same name and key, a button in a column under the words. On the Mac (MB2) the core sends the title and the actions with the selection's reply (`Selection.several`) and the detail pane draws them; a button runs its command on the rows selected.
 - **Context menu:** rows have the selection's commands in sections, in the message's one order, ordered for a menu
   (maintainer, 2026-12-29: a menu opens at the pointer, so its top costs least; the frequent first, the destructive
   last in a group of its own, as GNOME's and Apple's guidelines and Files, Finder and Thunderbird have it): **Open in
