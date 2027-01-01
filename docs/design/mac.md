@@ -280,11 +280,13 @@ release (maintainer, 2027-01-01, D-0042).
 **The toolbar,** over each pane:
 - Sidebar: the system's sidebar button.
 - List: the mailbox's title and count as the window title ("Inbox, 12 unread"), Filter (`line.3.horizontal.decrease`,
-  Mail's: Unread, Starred, Has Attachments, To Me, an account), and New Message (`square.and.pencil`).
+  Mail's: Unread, Starred, Has Attachments, To Me, an account), and New Message (`square.and.pencil`), over the list
+  as Mail places it (mac-revamp.md, "Cera Mail").
 - Conversation, three groups, in the order GNOME's header bar has them ("What is the Mac's, what is Proton's, and
   what is the same on both"; the process model's decision 7): Reply, Reply All, Forward; Archive, Trash; Move To, Label
-  As, Snooze. The search field at the trailing end (Mail's place). Customizable: Move to Spam, Star, Print, Mark as
-  Unread, Block Sender, Person Inspector can be added.
+  As, Snooze, each group a capsule of its own at the trailing end; the steps to the previous and next message stay in
+  the View menu (HIG, Toolbars: three groups at most). The search field, then the person inspector's button, at the
+  trailing end (Mail's place). Customizable: Move to Spam, Star, Print, Mark as Unread, Block Sender can be added.
 
 **The list row.** Mail's: sender (semibold while unread, with the unread dot), date at the trailing edge, subject,
 two lines of preview (Settings: None to 5, Mail's). Proton's additions, in fixed places so the eye learns them:

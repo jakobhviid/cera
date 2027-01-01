@@ -562,6 +562,11 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **On GNOME:** a `GtkListView` over a tree model styled `.navigation-sidebar`; `AdwSidebar` (libadwaita 1.9) has no
   nesting or collapsible sections. The main menu sits above it. An account with a problem shows in the window's
   banner.
+- **On the Mac, in sections (the revamp, D-0049, 2027-01-01; docs/design/mac-revamp.md, "Cera Mail"):** Favorites,
+  then **Mailboxes** (the merged places, under a heading of their own, as Apple's Mail heads them), then one section
+  per account headed by its name, each opening and closing with the system's section disclosure (open at first), its
+  folders and labels under it with their own disclosures (closed at first). A heading closed shows the account's unread
+  count. A drag held over a closed section or folder opens it (spring-loading, none while Reduce Motion is on).
 - **On the Mac:** the system sidebar; an account with a problem shows a symbol of its notice beside its name (the
   short words as its help, the line in a popover; a signed-out account is a row with a key and Sign In…). Favorites
   are a section above the places, open (a place's row stays where it is); Add to Favorites and Remove from Favorites
@@ -692,6 +697,15 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   Ctrl+A. No swipes: GTK lists have no swipe-action pattern.
 - **On the Mac:** unread is semibold with Mail's blue dot. Mail's two-finger swipes (right: read or unread; left:
   archive or trash; chosen in Settings; never deletes for good).
+- **On the Mac, the list's toolbar and states (the revamp, D-0049, 2027-01-01):** Filter
+  (`line.3.horizontal.decrease`, tinted while the list is shaped) and New Message (`square.and.pencil`) sit over the
+  list, as Apple's Mail places New Message; New Message takes files dropped on it, a new message with them attached.
+  An empty, held or loading list is the shared states' view over the list (the system's empty view, its title and
+  words the core's), never a row in it; a search with no results in one mailbox offers Search All Mailboxes there
+  (`NoteLine::offers`, the act `search-all-mailboxes`). The rows' context menu leaves out what does not apply and
+  shows no keys (Apple's Context menus page), while the menu bar dims the same items. Delete Forever… asks first in
+  the core's words (`MenuItem::confirm`, "Delete Forever?"), from the context menu, the Message menu, the pane for
+  several, a message's own menu, a viewer's menu and Go To, which hands it to the window to ask.
 
 ### Sender pictures
 
@@ -880,6 +894,11 @@ address.
   with Back to the List; never an ID ("no thread 123"), never an empty pane. Its row leaving the list does not clear
   the pane; Back to the List does, and shows the list on a narrow window. A conversation merely moved elsewhere still
   exists, so the pane stays as it is; the row leaving the list clears the pane as before.
+- **On the Mac, the conversation's toolbar (the revamp, D-0049, 2027-01-01):** three groups at the trailing end, each
+  a capsule of its own (Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze), then the search field
+  and the person inspector's button, as Apple's Toolbars page asks (three groups at most, search and the inspector at
+  the trailing edge). The steps to the previous and next message are in the View menu on their keys, not the toolbar.
+  No message selected is the system's empty view, "No Message Selected".
 - **Actions over the conversation:** Reply (with Reply All, Forward, Forward as Attachment), Archive, Trash, Move to,
   Label As, Snooze (Proton's times as the day allows: Tomorrow, Later This Week, This Weekend, Next Week; Custom… on
   a paid plan; in conversation mode only, as Proton's SDK offers it), and the rest in menus: Mark as Unread,
@@ -1139,7 +1158,11 @@ address.
   Archive, Delete and Move are the conversation's, in the header bar, and stay out of the head. Ctrl+R, Ctrl+Shift+R
   and Ctrl+Shift+F, and Forward as Attachment, act on the message with focus in the conversation (its head or its
   body), else the newest; the conversation has one inline reply, so one already begun takes the focus whichever
-  message was answered. **On the Mac:** Apple Mail's buttons, shown on hover over the message's head.
+  message was answered. **On the Mac:** Apple Mail's buttons, shown on hover over the message's head or while the
+  message has the focus, with its background switcher and its "…" (`ellipsis`, no circle), the lock and the shield
+  always there (the revamp, 2027-01-01); under Reduce Motion they appear without fading. Reply All is dimmed with "No
+  one else to reply to" in the menus, and left out of Go To, where no one else is on the message (Go To reads it from
+  the store). Forward as Attachment opens a new message in a window of its own, as on GNOME.
 - **A message's own tools, built on GNOME (2026-12-27):** each message's head ends with a "…" menu and, in the dark
   style, the sun or moon of its background ("Message backgrounds"), at the far end of the recipients' line, under the date with their right edge at the date's,
   at every width (on GNOME a grid of the head's two lines, 2026-12-29: the "…" had floated left of the date's edge);
@@ -1229,7 +1252,10 @@ default, remembered per window.
   follows the message with focus in the conversation, else the newest, and holds the card, the key section (the lock's
   words and fingerprint as the head's lock read them) and the popover's rows, on a Go To session of its own so a popover
   beside it never closes it. Left open by the person, it is kept for the next launch and closed while the window is
-  narrow. Its Recent Mail and Upcoming Events are not drawn yet: they should read `cera_core::person_lists`, as the card's do.
+  narrow. Under the actions, Recent Mail and Upcoming Events (FM1): the Contacts card's rows from `cera_core::person_lists`
+  (`ReadingRequest::PersonLists`, the stores alone), each line opening where its route says (a message wherever it
+  is kept, an event in Cera Calendar), a list with none saying the core's words. Show Mail on the person's rows (the
+  pane's, the popover's, Go To's) is Mail's search for their address, as GNOME's.
 
 ### Search
 

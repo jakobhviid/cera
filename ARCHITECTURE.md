@@ -1357,7 +1357,13 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   lacks one, before any row moves, so nothing is half done; `delete`; `hear` Proton's answers for two minutes), the
   row selected once rows leave (`follows`, by Preferences' After Archiving or Deleting; `MAY_LEAVE`, a minute, for a
   message acted on in the pane) and every toast's words. GNOME's window draws the toasts, the dialog and the
-  selection (`linux/cera/src/triage.rs`, `message_list.rs`); the Mac's will draw the same from the same calls.
+  selection (`linux/cera/src/triage.rs`, `message_list.rs`); the Mac's draws the same from the same calls over the
+  wire (`remote::commands`). Delete Forever's question is the core's too (`triage::delete_question`): the Mac's menu
+  items carry it (`MenuItem::confirm`) and the app asks it before it sends the command; Go To hands Delete Forever to
+  the window to ask, never doing it on Enter alone. A row deleted already (a second click, a menu not yet redrawn) is
+  left out before the delete, read from the store (`OpenAccount::existing`), so it asks Proton nothing; a message's
+  own row, which no list shows, takes its place's kind from the store (`OpenAccount::kind_of`). Counted in
+  `tests/core/requests.rs`, `delete_forever_on_the_mac_asks_one_delete_and_again_nothing`.
 - **Each row's pending mark** (decided 2026-12-25): a window marks the rows it acted on while it holds their
   `Pending`; the SDK keeps no per-message flag, only its queue's private keys, so the core adds none (reversible: a
   queued action that outlives a restart then shows no mark).
