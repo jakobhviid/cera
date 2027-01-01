@@ -771,7 +771,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66 and W21P4 67 and W21P5 68 (reserved); the next free is 69.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66 and W21P4 67 and W21P5 68 (reserved); W21P8's 64 stands; the next free is 69.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
