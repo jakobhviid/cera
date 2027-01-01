@@ -430,6 +430,16 @@ mail keys. Left out: a screened or split inbox (it would sort by rules Proton do
 ### The sidebar
 
 Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged places are Cera's point):
+- **Planned: merged places with More, then Pinned, then the accounts** (the maintainer, 2027-01-01, D-0071, replacing
+  Favorites on top: "great, then we agree. make it so."): (1) the merged places first, with no heading on either
+  platform; any but Inbox can be hidden (Hide from Sidebar in its menu) and folds under one **More** row at their end,
+  which opens them in place and reads **Less** while open, Show in Sidebar bringing one back; nothing hidden at first;
+  a drag hovering over More opens it; Go To, the keys and Move to… reach hidden places as before. (2) **Pinned**: the
+  folders, labels and an account's own places the person pins (Pin and Unpin in the menu, a drag into it, reordered
+  by a drag), shown only while something is pinned, an empty Pinned appearing as the drop target during a drag; the
+  keys 1 to 9 open pinned 1 to 9 and Move to… lists them first, as Favorites do now. (3) Each account's section, as
+  below. A view kept on each computer; the rule the core's (`cera_core::favorites` and the places' order), so both
+  platforms draw the same. Until built, the sidebar is as below. Flatpak impact: none.
 - **Places**, merged across accounts: Inbox, Snoozed, Scheduled, Drafts, Outbox, Sent, Starred, Archive, Spam, Trash,
   and All Mail or Almost All Mail as the account's Proton setting names it. Snoozed, Scheduled and Outbox show while an
   account holds mail in them, as in Proton's apps (Outbox: a message queued to send, or refused; built 2026-12-28). Named in Cera's words by kind: Proton's stored
