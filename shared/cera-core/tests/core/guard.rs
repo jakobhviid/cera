@@ -10477,6 +10477,42 @@ async fn the_calendar_apps_refresh_asks_what_gnomes_refresh_asks_and_no_more() {
     process.quit();
 }
 
+/// Refresh from the Mail and Contacts apps (MR) is the same command through the same call as the Calendar app's and
+/// GNOME's (`tests::the_calendar_apps_refresh_…` holds them equal): the poll and the shown calendars' logs, and a
+/// press at once asks the poll alone; here no calendar window has listed any, so the poll is all. The "Updating…" their frames say is
+/// read from what is being asked, and asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mail_and_contacts_apps_refresh_ask_what_the_calendar_apps_ask_and_no_more() {
+    use cera_core::refresh::JUST_ASKED;
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Command, Outcome};
+    use cera_wire::views::View;
+    let mut measured = Vec::new();
+    for kind in [App::Mail, App::Contacts] {
+        let fake = remote::kept_calendars().await;
+        let process = remote::process(&fake).await;
+        let (app, _) = remote::app(&process, kind).await;
+        // The frame's view is open while it runs, as every window's is.
+        let mut frame = app.open(View::Frame).await.expect("open");
+        remote::until(&mut frame, |_| true).await;
+        settled_count(&fake).await;
+        tokio::time::sleep(JUST_ASKED + Duration::from_secs(1)).await;
+        let press = || Command { name: "refresh".into(), ..Command::default() };
+        let before = settled_count(&fake).await;
+        let (_, outcome) = app.command(press()).await.expect("answered");
+        assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+        let first = settled_count(&fake).await - before;
+        let before = settled_count(&fake).await;
+        app.command(press()).await.expect("answered");
+        let again = settled_count(&fake).await - before;
+        within(&format!("the {kind:?} app's Refresh"), &THE_CALENDAR_APPS_REFRESH, first, again);
+        assert!(again <= first, "a press at once asked {again} times, the first {first}");
+        measured.push((first, again));
+        process.quit();
+    }
+    assert_eq!(measured[0], measured[1], "Mail's and Contacts' Refresh ask alike");
+}
+
 /// An invitation's own copy (DESIGN.md, "An invitation is yours"): what the card says of it (what an update changed,
 /// the notes sent with the answers) is read from the store, nothing asked; the person's own reminders are one write
 /// of the copy's personal part and the copy read again, and the same reminders again ask nothing; an answer with a

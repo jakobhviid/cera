@@ -175,6 +175,11 @@ final class CalendarModel {
             date = Self.iso(day)
             toOpen = "\(account)/\(calendar)/\(event)/"
             openIfShown()
+        case .showDay(let shownView, let day):
+            // Where the window was left (the core's `CalendarPlace::opening`: the view kept, on today unless it was left
+            // less than an hour ago).
+            view = shownView
+            date = day
         case .tomorrow:
             view = .day
             date = Self.iso(Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date())

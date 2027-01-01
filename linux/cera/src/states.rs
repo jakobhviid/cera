@@ -24,7 +24,7 @@ const RELEASES: &str = "https://github.com/jakobhviid/cera/releases";
 const LOOK_EVERY: u32 = 2;
 
 /// How long a read that shows what the store had takes before "Updating…" shows (caching.md, step 4).
-pub const UPDATING_AFTER: Duration = Duration::from_secs(1);
+pub const UPDATING_AFTER: Duration = cera_core::states::UPDATING_AFTER;
 
 /// How long after start each account's auto-reply is read for its notice: the core's start-up order (`running`).
 pub const AUTO_REPLY_AFTER: Duration = cera_core::running::AUTO_REPLY_AFTER;

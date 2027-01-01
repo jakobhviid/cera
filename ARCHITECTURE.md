@@ -3946,6 +3946,27 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   allows nowhere else; the kernel's own record of a peer is not vouched for: mac-process-model.md, 3); notifications through `UNUserNotificationCenter`, posted by the core
   process; Spotlight (11C), opt-in
   per kind and off by default, since its index lives outside Cera's encrypted store, with subjects and names only.
+- **The Mac's frame** (MR, protocol 43; `remote::frame`, `remote::kept`, `View::Frame`, `ToCore::Kept`, `ToCore::Restore`).
+  *What is said outside the windows' content:* `View::Frame` has three rows per app, `updating`, `badge` and `date`
+  (`FrameRow { key, on, text, words }`), and the app draws them where only the Mac can (`mac/Shared/Frame/AppFrame.swift`:
+  a title bar accessory, the Dock tile's badge and its drawn date). `updating` follows GNOME's rules, moved into the core
+  so both read one: a Refresh shows it at once in every app while `remote::refresh::all` runs (`Updating::refreshing`),
+  and a read shows it after `states::UPDATING_AFTER` (one second) when the store held rows and Proton is asked afresh
+  (`states::ListUpdating`, which GNOME's list also uses; Mail's `keep` loop and the Calendar's period reads hold a
+  `Reading`). `badge` is the menu bar reading's count, as the `UnreadCount` setting counts it (`Summary::counted`): Mail's
+  unread messages, Calendar's invitations, none in Contacts; read from the store alone. `date` is Calendar's, the day of
+  the month and the weekday, ticking at midnight. None of it asks Proton anything. Flatpak: no change.
+  *Where a window was:* the app says where its window is (`KeptRequest::Mail { list, shown }`, `Calendar { view, date }`,
+  `Contacts { group, contact }`) a moment after each change, and the core keeps it in `windows.json`, the file GNOME
+  keeps, in the form GNOME keeps (`windows::kept_wire_key`). `ToCore::Restore` at an app's first connection of a run is
+  answered with the routes that put the window back, `FromCore::Restored { routes }`: Mail's `ShowPlace` and `Found`
+  (a folder or a message that is gone is left out, never another account's), the Calendar's new `Route::ShowDay` (the
+  view, and the day kept, or today once an hour has passed: `CalendarPlace::opening`), Contacts' `ShowPlace` and
+  `ShowContact` (waiting up to five seconds for the contacts on this computer). A route already carried to the window
+  (a notification's click) wins. The keep is synchronous in the core so keeps stay in order; a window closing stops the
+  app saying, since its model empties as it goes. Requests: none (`tests/core/guard.rs`, the Mail and Contacts Refresh
+  asks what Calendar's and GNOME's asks). Limits: the conversation restored is opened beside the list without its row
+  selected.
 - **The Mac's own integration** (11C; the wire is at `PROTOCOL` 20). *Outside opens:* an app's `application(_:open:)`
   hands the URLs to `Outside.shared`, which holds them until the connection is up and gives them to the window that
   handles them: Cera Mail declares `mailto:` (`CFBundleURLTypes`) and sends `ComposerOpening::Link { link }`, the raw

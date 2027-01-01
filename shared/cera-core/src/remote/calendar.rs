@@ -196,7 +196,7 @@ impl Calendars {
     }
 
     /// The reading of `days`, shared by every view of them, and a view's hold on it ([`Viewing`]).
-    fn reading(&self, lists: &Arc<Shared<Arc<Lists>>>, days: (Date, Date)) -> (Arc<Shared<Arc<Reading>>>, Viewing) {
+    fn reading(&self, lists: &Arc<Shared<Arc<Lists>>>, days: (Date, Date), updating: &Arc<super::frame::Updating>) -> (Arc<Shared<Arc<Reading>>>, Viewing) {
         let mut readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
         readings.retain(|_, (reading, _)| reading.strong_count() > 0);
         // Every step is a step, onto days still read or not: a run of steps through readings kept a moment, and the
@@ -211,7 +211,8 @@ impl Calendars {
         let viewers = Arc::new(Viewers::default());
         let viewing = Viewing::new(Arc::clone(&viewers));
         let watched = Arc::clone(&viewers);
-        let open = shared(&kept, first, move |sender| tokio::spawn(keep_reading(lists_now, days, settle, watched, sender)));
+        let updating = Arc::clone(updating);
+        let open = shared(&kept, first, move |sender| tokio::spawn(keep_reading(lists_now, days, settle, watched, updating, sender)));
         readings.insert(days, (Arc::downgrade(&open), viewers));
         (open, viewing)
     }
@@ -639,6 +640,7 @@ async fn keep_reading(
     days: (Date, Date),
     settle: Duration,
     viewers: Arc<Viewers>,
+    updating: Arc<super::frame::Updating>,
     sender: watch::Sender<Arc<Reading>>,
 ) {
     // The accounts listed first: their calendars are what is read.
@@ -664,6 +666,9 @@ async fn keep_reading(
             // The stores of the accounts listed rung, each watched once.
             rewatch(&now, &rang, &mut watched, &mut watching);
             let still = Arc::clone(&viewers);
+            // A read of days the window already showed from the store asks Proton for newer: "Updating…" if slow. The
+            // first read has nothing shown yet, and says it is loading.
+            let _updating = (!sender.borrow().loading).then(|| updating.reading(cera_wire::hello::App::Calendar));
             // Whether the read was told it was not wanted at any point: a view that closed after the read began (a
             // step passed by the next one, which comes microseconds later) cuts it short as surely as one that had
             // closed already, so what it gave is the store's alone, not what Proton holds.
@@ -924,7 +929,7 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
     let week_start = current.borrow().week_start();
     let (period, mini_period) = periods(asked.view, date, mini, week_start, i64::from(preferences.days_per_week));
     let days = (period.first.min(mini_period.first), period.last().max(mini_period.last()));
-    let (reading, viewing) = inner.calendars.reading(&lists, days);
+    let (reading, viewing) = inner.calendars.reading(&lists, days, &inner.updating);
     let current = reading.current.clone();
     let kept = Linger(Some((reading, lists)));
     let clock = inner.serving.clock.clone();

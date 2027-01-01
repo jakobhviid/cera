@@ -30,7 +30,9 @@ mod contacts_write;
 mod conversation;
 mod conversation_more;
 mod drag;
+mod frame;
 mod goto;
+mod kept;
 pub mod lock;
 mod looks;
 mod places;
@@ -267,6 +269,10 @@ pub(crate) struct Inner {
     sessions: watch::Sender<usize>,
     /// The places pinned to the top of Mail's sidebar (`favorites`), kept in Cera's folder.
     favorites: watch::Sender<Arc<crate::favorites::Favorites>>,
+    /// What is asked of Proton that the person waits on, for the apps' "Updating…" (`frame`).
+    updating: Arc<frame::Updating>,
+    /// Where the person was in each window, kept across runs (`kept`), loaded when first asked.
+    kept: Mutex<Option<crate::windows::Windows>>,
 }
 
 impl Inner {
@@ -308,6 +314,8 @@ impl Inner {
             update: watch::channel(None).0,
             restarting: Mutex::new(None),
             sessions: watch::channel(0).0,
+            updating: Arc::new(frame::Updating::new()),
+            kept: Mutex::new(None),
         }
     }
 

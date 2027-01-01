@@ -245,7 +245,9 @@ General). A start at login opens none, as it always has, and what was kept is no
 window with Run in Background off quits Cera and counts as closing it. A viewer is never opened again: a message
 opened to be read is not what someone returns to. **On GNOME** the compositor places a window itself and GTK 4 cannot
 ask it where, so the size and the maximized state are what is kept; the Mac restores a window's place too, as its
-windows always do. The size is kept a moment after each change and when a window closes or is hidden, so a quit, a
+windows always do (AppKit's frame), and **the place inside it** as well, from the same file: Mail's folder and the
+conversation shown, the Calendar's view and the day (today again after an hour away, as GNOME's), Contacts' group and
+contact, put back at the app's start and left out where what was kept is gone (`cera_core::remote::kept`). The size is kept a moment after each change and when a window closes or is hidden, so a quit, a
 logout or the restart after an update never loses it. **A window kept unmaximized stays so:** GNOME maximizes a new
 window that covers more than four fifths of the screen by itself (mutter's auto-maximize), and unmaximizing it then
 gives a size of its own, so a large Mail window came back maximized at every start and had to be sized again
@@ -4439,6 +4441,10 @@ Show what is there, say what is awaited, never block.
   a calendar period the store already holds) and the answer takes more than a second; gone when the store rings.
   The person's Refresh shows it in every window at once, while it asks ("Refresh"); Contacts' is in its list's header.
   Never for a background fill, never a full-pane spinner. An empty list of contacts offers New Contact….
+  **On the Mac (MR)** the same rules, the core's (`states::ListUpdating`, `remote::frame`), drawn as a small spinner in the
+  title bar of each window of the app, at its trailing edge, with "Updating…" as its tooltip and description: the
+  window has no pane header to hold it. Cera Mail's Dock icon carries the unread count (Inbox Only, All Unread, None)
+  and Cera Calendar's the invitations waiting; Calendar's icon shows today's date while the app runs.
 - **One item failed:** undone in place, with its reason and Retry (a message: Retry, Edit, Delete; an event: Try
   Again, Undo Change).
 - **Signed out:** as "Sign-in and accounts". **No keyring:** Cera keeps nothing and signs in each time, and says so.

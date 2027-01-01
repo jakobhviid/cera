@@ -51,6 +51,29 @@ impl Data {
         Self { book: Book::new(crate::contacts::merge(&sources)), held }
     }
 
+    /// No account's contacts are read yet.
+    pub(super) fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// The routes that put the Contacts window back at `place`: the group if its account still has it, then the contact
+    /// if it is still there (found again by its name and address, since the store numbers contacts anew).
+    pub(super) fn restore(&self, place: &crate::windows::ContactsPlace) -> Vec<cera_wire::messages::Route> {
+        use cera_wire::messages::Route;
+        let mut routes = Vec::new();
+        if let Some(group) = &place.group
+            && self.held.iter().any(|held| held.user_id == group.account && held.groups.iter().any(|known| known.id == group.id))
+        {
+            routes.push(Route::ShowPlace { key: sidebar::group_key(&group.account, &group.id) });
+        }
+        if let Some(at) = &place.contact
+            && let Some(entry) = self.book.find_kept(&at.account, &at.name, at.address.as_deref())
+        {
+            routes.push(Route::ShowContact { card: entry.key(), edit: false });
+        }
+        routes
+    }
+
     /// The contact with `key` (`Entry::key`).
     pub(super) fn entry(&self, key: &str) -> Option<&Entry> {
         self.book.get(key)
@@ -213,7 +236,7 @@ impl super::views::Views {
         Some(data)
     }
 
-    fn contacts(&self, accounts: &watch::Sender<Arc<Vec<Served>>>) -> Arc<Shared<Arc<Data>>> {
+    pub(super) fn contacts(&self, accounts: &watch::Sender<Arc<Vec<Served>>>) -> Arc<Shared<Arc<Data>>> {
         let accounts = accounts.subscribe();
         shared(&self.contacts, Arc::new(Data::default()), move |sender| tokio::spawn(keep(accounts, sender)))
     }

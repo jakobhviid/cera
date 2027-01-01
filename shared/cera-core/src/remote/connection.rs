@@ -363,6 +363,16 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 tracing::debug!("an app's sidebar row");
                 tokio::spawn(place_run(Arc::clone(&inner), ask, request, out.clone()));
             }
+            ToCore::Kept { request } => super::kept::keep(&inner, request),
+            ToCore::Restore { ask } => {
+                let (inner, out, app) = (Arc::clone(&inner), out.clone(), hello.app);
+                tokio::spawn(async move {
+                    let routes = super::kept::restore(&inner, app).await;
+                    if let Ok(frame) = Frame::of(&FromCore::Restored { ask, routes }) {
+                        let _ = out.send(frame).await;
+                    }
+                });
+            }
             ToCore::Drag { ask, request } => {
                 // The request's kind alone: what is dragged is the person's.
                 tracing::debug!("an app's drag");

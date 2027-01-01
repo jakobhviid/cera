@@ -28,6 +28,7 @@ mod files;
 mod filters;
 mod finding;
 mod forwarding;
+mod frame;
 mod guard;
 mod mac_settings;
 mod mail;

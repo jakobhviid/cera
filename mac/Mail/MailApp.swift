@@ -19,6 +19,8 @@ struct MailApp: App {
             ConversationCommands.choose($0) || Composers.shared.choose($0) || MailModel.shared.choose($0)
         }
         Looking.shows = { _, seen in MailModel.shared.shows(seen: seen) }
+        // Where the window is, for the next opening (the list's place and the conversation shown).
+        KeptPlace.shared.follow { .mail(list: MailModel.shared.place, shown: MailModel.shared.conversation?.key) }
         // A conversation's own window is a viewer, for an agent's look.
         let classify = Looking.classify
         Looking.classify = { window, app in

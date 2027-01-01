@@ -98,6 +98,12 @@ pub enum ToCore {
     /// A Proton Meet meeting opened, joined, acted in or left (`crate::meeting`): one [`FromCore::Meeting`] answers it.
     /// Only opening and joining ask Proton (a person's acts); the rest goes over the meeting's own session and call.
     Meeting { ask: Ask, request: crate::meeting::MeetingRequest },
+    /// Where this app's window is now (`crate::kept`), each time that changes, once the window has been put back where
+    /// it was ([`ToCore::Restore`]). Never answered. Asks Proton nothing.
+    Kept { request: crate::kept::KeptRequest },
+    /// A window just opened asks to be put back where it was kept: [`FromCore::Restored`] answers with the routes that
+    /// do it, in order, none where nothing was kept or nothing kept can be found again. Asks Proton nothing.
+    Restore { ask: Ask },
 }
 
 /// How a body is asked for: its quoted text, its remote content and pictures inside it (none: as the person's mail
@@ -400,6 +406,8 @@ pub enum FromCore {
     Drag { ask: Ask, answer: crate::drag::DragAnswer },
     /// The answer to [`ToCore::Place`] `ask`.
     Place { ask: Ask, answer: crate::places::PlaceAnswer },
+    /// The answer to [`ToCore::Restore`] `ask`: the routes that put the window back, in order.
+    Restored { ask: Ask, routes: Vec<Route> },
     /// The answer to [`ToCore::Contacts`] `ask`.
     Contacts { ask: Ask, answer: ContactsAnswer },
     /// What the rows selected in the mailbox `view` can have done to them now (`cera_core::mail_window`).
@@ -1026,6 +1034,8 @@ pub enum Route {
     Event { account: String, calendar: String, event: String, start: i64, all_day: bool },
     /// Tomorrow in Calendar's window ("Tomorrow: 2 events").
     Tomorrow,
+    /// Calendar's window on `view` at the day `date` (`YYYY-MM-DD`): where it was left (`crate::kept`).
+    ShowDay { view: crate::calendar::CalendarView, date: String },
     /// Calendar's Invitations ("Invitations (2)…").
     Invitations,
     /// A new message from `account` to `to` about `subject`, in a composer (Email Attendees…).

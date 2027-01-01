@@ -233,7 +233,7 @@ impl MessageList {
         // A list made anew starts with no hold and no indicator of the one before.
         window.hold(None);
         window.updating(false);
-        let first_asked = Rc::new(Cell::new(false));
+        let updating = Rc::new(Cell::new(cera_core::states::ListUpdating::default()));
         let places_failed = Rc::clone(&places);
         let feed: Rc<std::cell::RefCell<Option<Feed>>> = Rc::default();
         let follow: Rc<RefCell<Option<Follow>>> = Rc::default();
@@ -305,10 +305,9 @@ impl MessageList {
                             window.hold(held);
                             // Asked afresh over rows the store held: "Updating…" once it is slow. Only the first ask:
                             // more rows on scrolling have their own spinner at the foot.
-                            window.updating(taken.asking && store.n_items() > 0 && !first_asked.get());
-                            if !taken.asking {
-                                first_asked.set(true);
-                            }
+                            let mut rule = updating.get();
+                            window.updating(rule.follow(taken.asking, store.n_items() as usize));
+                            updating.set(rule);
                             for failed in &taken.failed {
                                 let said = places_failed.get(failed.account).is_some_and(|(account, _)| window.note(account, &failed.error));
                                 if !said {

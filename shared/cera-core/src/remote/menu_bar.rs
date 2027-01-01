@@ -84,12 +84,17 @@ pub struct View {
     /// The Next event row of Mail's sidebar (DESIGN.md, "The sidebar"): what the Mail window's places view carries as its
     /// foot row, from the same reading, none while there is no event to name.
     pub next_row: Option<crate::tray::NextRow>,
+    /// The unread mail the setting counts (Settings, General: Dock Badge), less what is in accounts whose new mail
+    /// notifies of nothing ([`Summary::counted`]): what Cera Mail's Dock icon carries. From the same reading.
+    pub counted: u64,
+    /// The invitations waiting over every open account: what Cera Calendar's Dock icon carries.
+    pub invitations: u64,
 }
 
 impl View {
     /// What there is to say where there is no menu bar item: nothing shown, no row.
     pub fn nothing() -> Self {
-        Self { shown: false, badge: Badge::None, title: None, tooltip: String::new(), items: Vec::new(), next_row: None }
+        Self { shown: false, badge: Badge::None, title: None, tooltip: String::new(), items: Vec::new(), next_row: None, counted: 0, invitations: 0 }
     }
 
     /// What the item says with no account read: the three apps, Settings and Quit, as a first run's does.
@@ -108,6 +113,8 @@ impl View {
             tooltip: summary.status_line(now, clock),
             items,
             next_row: summary.next_row(now, clock),
+            counted: summary.counted(),
+            invitations: summary.invitations as u64,
         }
     }
 

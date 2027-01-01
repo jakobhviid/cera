@@ -96,7 +96,7 @@ final class ClientModel {
         signIn.client = client
         note("\(tree.name(of: tree.kind)) \(tree.version) (build \(tree.build)) from \(tree.root.path)")
         self.host = host
-        views = [ViewKind.accounts, .pages, .menus, .preferences].map { client.open(what: $0, listener: host) }
+        views = [ViewKind.accounts, .pages, .menus, .preferences, .frame].map { client.open(what: $0, listener: host) }
         WindowsShown.follow(client)
         client.start()
     }
@@ -106,6 +106,7 @@ final class ClientModel {
     func told(_ now: Connection) {
         connection = now
         Outside.shared.flush()
+        if case .connected = now, let client { KeptPlace.shared.connected(client) }
     }
 
     func told(_ rows: ViewRows) {
@@ -118,6 +119,8 @@ final class ClientModel {
             preferences = rows
             applyStyle()
             applyIcon()
+        // "Updating…", the Dock's badge and the Dock's date (mac/Shared/Frame/AppFrame.swift).
+        case .frame(let rows): AppFrame.shared.told(rows)
         case .places, .mailbox, .conversation: break
         // The Contacts app's views are opened by its own model, each with a listener of its own (mac/Contacts/).
         case .contactsSidebar, .contacts, .card: break

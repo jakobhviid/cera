@@ -29,11 +29,12 @@ use cera_wire::hello::{App, Refusal};
 use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, Settled, StripBlock};
 use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, MeetingHead, MeetingNote, MeetingPerson, MeetingRequest, MeetingRow, Waiting};
 use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
+use cera_wire::kept::KeptRequest;
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
 use cera_wire::reading::{BadgeShown, LockShown, ShieldGroup, ShieldRow, ShieldShown};
 use cera_wire::tree::Placement;
-use cera_wire::views::{BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
+use cera_wire::views::{BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -1015,6 +1016,21 @@ pub enum ContactsAnswer {
 }
 
 #[uniffi::remote(Record)]
+pub struct FrameRow {
+    pub key: String,
+    pub on: bool,
+    pub text: String,
+    pub words: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum KeptRequest {
+    Mail { list: Option<String>, shown: Option<String> },
+    Calendar { view: CalendarView, date: String },
+    Contacts { group: Option<String>, contact: Option<String> },
+}
+
+#[uniffi::remote(Record)]
 pub struct PageRow {
     pub key: String,
     pub page: Page,
@@ -1659,6 +1675,7 @@ pub enum Route {
     Reply { account: String, id: u64 },
     Event { account: String, calendar: String, event: String, start: i64, all_day: bool },
     Tomorrow,
+    ShowDay { view: CalendarView, date: String },
     Invitations,
     NewMessageTo { account: String, to: Vec<String>, subject: String },
     NewEventWith { name: String, address: String, account: Option<String> },
@@ -2015,6 +2032,8 @@ pub enum ViewKind {
     Menus,
     Settings,
     Preferences,
+    /// What the app's frame says: "Updating…", the Dock's badge and date.
+    Frame,
     /// The Contacts window's sidebar.
     ContactsSidebar,
     /// The contacts of `place` (`all` or a group's key) that `find` finds.
@@ -2039,6 +2058,7 @@ impl From<ViewKind> for View {
             ViewKind::Menus => Self::Menus,
             ViewKind::Settings => Self::Settings,
             ViewKind::Preferences => Self::Preferences,
+            ViewKind::Frame => Self::Frame,
             ViewKind::ContactsSidebar => Self::ContactsSidebar,
             ViewKind::Contacts { place, find, order, style } => Self::Contacts { place, find, order, style },
             ViewKind::Card { key } => Self::Card { key },
@@ -2058,6 +2078,7 @@ pub enum ViewRows {
     Menus { rows: Vec<MenuRow> },
     Settings { rows: Vec<SettingsRow> },
     Preferences { rows: Vec<SettingsRow> },
+    Frame { rows: Vec<FrameRow> },
     ContactsSidebar { rows: Vec<SidebarRow> },
     Contacts { rows: Vec<ContactRow> },
     Card { rows: Vec<CardRow> },
@@ -2078,6 +2099,7 @@ impl From<Rows> for ViewRows {
             Rows::Menus(rows) => Self::Menus { rows },
             Rows::Settings(rows) => Self::Settings { rows },
             Rows::Preferences(rows) => Self::Preferences { rows },
+            Rows::Frame(rows) => Self::Frame { rows },
             Rows::ContactsSidebar(rows) => Self::ContactsSidebar { rows },
             Rows::Contacts(rows) => Self::Contacts { rows },
             Rows::Card(rows) => Self::Card { rows },
@@ -2599,6 +2621,24 @@ impl AppClient {
         let Some(client) = client else { return };
         self.runtime.spawn(async move {
             let _ = client.front(conversation).await;
+        });
+    }
+
+    /// The routes that put this app's window back where it was kept (`cera_wire::kept`), in order; none where the
+    /// connection is lost or nothing was kept.
+    pub async fn restore(&self) -> Vec<Route> {
+        let Some(client) = locked(&self.inner.state).client.clone() else { return Vec::new() };
+        match self.runtime.spawn(async move { client.restore().await }).await {
+            Ok(Ok(routes)) => routes,
+            Ok(Err(Lost)) | Err(_) => Vec::new(),
+        }
+    }
+
+    /// Says where this app's window is now, for the next opening to put it back there.
+    pub fn keep(&self, request: KeptRequest) {
+        let Some(client) = locked(&self.inner.state).client.clone() else { return };
+        self.runtime.spawn(async move {
+            let _ = client.keep(request).await;
         });
     }
 

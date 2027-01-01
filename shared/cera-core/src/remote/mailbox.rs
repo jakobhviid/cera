@@ -425,10 +425,18 @@ async fn keep(
         let feed = Feed::new(MergedView::shaped(views, saved.shape), move || wake.notify_one());
         let spinner = tokio::time::sleep(mail_window::SPINNER_AFTER);
         tokio::pin!(spinner);
+        // "Updating…" while the list asks Proton for its first page over rows the store held.
+        let mut list_updating = crate::states::ListUpdating::default();
+        let mut reading = None;
         loop {
             tokio::select! {
                 () = woken.notified() => {
                     let taken = feed.take();
+                    match (list_updating.follow(taken.asking, taken.count), reading.is_some()) {
+                        (true, false) => reading = inner.upgrade().map(|inner| inner.updating.reading(cera_wire::hello::App::Mail)),
+                        (false, true) => reading = None,
+                        _ => {}
+                    }
                     state.rows = feed.rows();
                     name_invites(&mut state, &mut named).await;
                     state.complete = taken.complete;

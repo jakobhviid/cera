@@ -11,6 +11,11 @@ struct ContactsApp: App {
         ClientModel.shared.start()
         Looking.sayContacts()
         IntentCheck.launch()
+        // Where the window is, for the next opening (the group listed and the one contact selected).
+        KeptPlace.shared.follow {
+            let contacts = ContactsModel.shared
+            return .contacts(group: contacts.place, contact: contacts.selection.count == 1 ? contacts.selection.first : nil)
+        }
         // vCard files opened with this app: Import Contacts on them, which asks which account before anything is added.
         Outside.shared.handler = { urls in
             let files = urls.filter(\.isFileURL)

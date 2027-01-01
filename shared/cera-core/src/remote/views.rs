@@ -593,7 +593,7 @@ pub(super) async fn subscribe_conversation(
 }
 
 /// `a` and `b` as one, changing when either does, for as long as it is read.
-fn joined<A, B>(mut a: watch::Receiver<A>, mut b: watch::Receiver<B>) -> watch::Receiver<(A, B)>
+pub(super) fn joined<A, B>(mut a: watch::Receiver<A>, mut b: watch::Receiver<B>) -> watch::Receiver<(A, B)>
 where
     A: Clone + Send + Sync + 'static,
     B: Clone + Send + Sync + 'static,
@@ -630,6 +630,7 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
                 .await;
             drop(open);
         }
+        cera_wire::views::View::Frame => super::frame::subscribe(inner, view, app, out).await,
         cera_wire::views::View::Menus => {
             let open = inner.views.accounts(&inner.accounts);
             let current = open.current.clone();

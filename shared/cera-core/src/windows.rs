@@ -295,6 +295,31 @@ pub fn key_from_kept(kept: &str, users: &[String]) -> Option<String> {
     }
 }
 
+/// A sidebar row's key as the Mac's wire words it (`all:inbox`, `all:inbox:<user>`, `place:<user>:<id>`, each account
+/// by its user ID) as it is kept: the same form GNOME keeps ([`kept_key`]), so the file means the same on both. None
+/// for a row that opens no list the file could find again (a heading, a favorite).
+pub fn kept_wire_key(key: &str) -> Option<String> {
+    let escaped = |user: &str| user.replace('/', "%2F");
+    let parts: Vec<&str> = key.split(':').collect();
+    match parts.as_slice() {
+        ["all", kind] => Some(format!("all/{kind}")),
+        ["all", kind, user] => Some(format!("all/{kind}/{}", escaped(user))),
+        ["place", user, id] if id.parse::<u64>().is_ok() => Some(format!("place/{}/{id}", escaped(user))),
+        _ => None,
+    }
+}
+
+/// The wire's key for a kept one ([`kept_wire_key`] the other way round).
+pub fn wire_key_from_kept(kept: &str) -> Option<String> {
+    let unescaped = |user: &str| user.replace("%2F", "/");
+    match kept.split('/').collect::<Vec<_>>().as_slice() {
+        ["all", kind] => Some(format!("all:{kind}")),
+        ["all", kind, user] => Some(format!("all:{kind}:{}", unescaped(user))),
+        ["place", user, id] if id.parse::<u64>().is_ok() => Some(format!("place:{}:{id}", unescaped(user))),
+        _ => None,
+    }
+}
+
 impl Windows {
     /// What is in `json`, each part that cannot be read dropped: a damaged file costs the places, never the start.
     pub fn from_json(json: &[u8]) -> Self {
@@ -467,6 +492,23 @@ impl Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wire_key_is_kept_in_the_form_gnome_keeps_and_read_back() {
+        for (wire, kept) in [
+            ("all:inbox", "all/inbox"),
+            ("all:inbox:uA==", "all/inbox/uA=="),
+            ("place:uA==:17", "place/uA==/17"),
+            ("place:a/b:3", "place/a%2Fb/3"),
+        ] {
+            assert_eq!(kept_wire_key(wire).as_deref(), Some(kept), "{wire}");
+            assert_eq!(wire_key_from_kept(kept).as_deref(), Some(wire), "{kept}");
+        }
+        for not_kept in ["account:uA==", "favorite:all:inbox", "place:uA==:x", "heading:1"] {
+            assert_eq!(kept_wire_key(not_kept), None, "{not_kept}");
+        }
+        assert_eq!(wire_key_from_kept("nonsense"), None);
+    }
 
     #[test]
     fn a_kind_not_moved_has_its_own_size() {

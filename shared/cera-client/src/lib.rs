@@ -115,6 +115,7 @@ struct State {
     calendar: HashMap<Ask, oneshot::Sender<(CalendarAnswer, Vec<u8>)>>,
     drags: HashMap<Ask, oneshot::Sender<(cera_wire::drag::DragAnswer, Vec<u8>)>>,
     places: HashMap<Ask, oneshot::Sender<(cera_wire::places::PlaceAnswer, Ask)>>,
+    restores: HashMap<Ask, oneshot::Sender<Vec<Route>>>,
     readings: HashMap<Ask, oneshot::Sender<(cera_wire::messages::ReadingAnswer, Vec<u8>)>>,
     sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
     composers: HashMap<Ask, oneshot::Sender<Composed>>,
@@ -209,7 +210,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), finds: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), places: HashMap::new(), meetings: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), finds: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), places: HashMap::new(), restores: HashMap::new(), meetings: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -419,6 +420,27 @@ impl Client {
         }
         self.shared.send(&ToCore::Place { ask, request }).await?;
         answered.await.map_err(|_| Lost)
+    }
+
+    /// Asks to be put back where the window was kept (`cera_wire::kept`): the routes that do it, in order, none where
+    /// nothing was kept or nothing kept can be found again.
+    pub async fn restore(&self) -> Result<Vec<Route>, Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.restores.insert(ask, answer);
+        }
+        self.shared.send(&ToCore::Restore { ask }).await?;
+        answered.await.map_err(|_| Lost)
+    }
+
+    /// Says where the window is now, for the next opening to put it back there (`cera_wire::kept`).
+    pub async fn keep(&self, request: cera_wire::kept::KeptRequest) -> Result<(), Lost> {
+        self.shared.send(&ToCore::Kept { request }).await
     }
 
     /// Asks a composer's session (`cera_wire::composer`), `tail` a request's files, and gives the core's answer; never
@@ -661,6 +683,11 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     let _ = answered.send((answer, ask));
                 }
             }
+            FromCore::Restored { ask, routes } => {
+                if let Some(answered) = shared.state().restores.remove(&ask) {
+                    let _ = answered.send(routes);
+                }
+            }
             FromCore::Drag { ask, answer } => {
                 if let Some(answered) = shared.state().drags.remove(&ask) {
                     let _ = answered.send((answer, std::mem::take(&mut tail)));
@@ -752,6 +779,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
         state.calendar.clear();
         state.drags.clear();
         state.places.clear();
+        state.restores.clear();
         state.readings.clear();
         state.sign_ins.clear();
         state.composers.clear();

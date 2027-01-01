@@ -77,6 +77,9 @@ pub enum View {
     /// gave: its head, its lobby or waiting room, the people in it and asking to come in, and its chat, as the core
     /// keeps them. Opening it asks Proton nothing; joining is the person's act ([`crate::meeting::MeetingRequest`]).
     Meeting { meeting: String },
+    /// What the app's frame says outside its windows' content ([`FrameRow`]): whether "Updating…" shows, the Dock's
+    /// badge and the Dock's date. From the core's own reading of the store and of what it is asking: no request.
+    Frame,
 }
 
 /// A search as the core keeps it (`cera_core::finding::Query`): its words and its tokens. The app never makes one: it
@@ -236,6 +239,7 @@ pub enum Rows {
     CalendarPeriod(Vec<crate::calendar::PeriodRow>),
     CalendarSearch(Vec<crate::calendar::PeriodRow>),
     Meeting(Vec<crate::meeting::MeetingRow>),
+    Frame(Vec<FrameRow>),
 }
 
 /// A view's changes.
@@ -257,6 +261,7 @@ pub enum ViewChanges {
     CalendarPeriod(Changes<crate::calendar::PeriodRow>),
     CalendarSearch(Changes<crate::calendar::PeriodRow>),
     Meeting(Changes<crate::meeting::MeetingRow>),
+    Frame(Changes<FrameRow>),
 }
 
 impl Rows {
@@ -278,6 +283,7 @@ impl Rows {
             Self::CalendarSidebar(_) => View::CalendarSidebar,
             Self::CalendarSearch(_) => View::CalendarSearch { find: String::new() },
             Self::Meeting(_) => View::Meeting { meeting: String::new() },
+            Self::Frame(_) => View::Frame,
             Self::CalendarPeriod(_) => {
                 View::CalendarPeriod { view: crate::calendar::CalendarView::Week, date: String::new(), mini: String::new(), hour: 0, month: crate::calendar::MonthRoom::default(), font: crate::calendar::TileFont::default() }
             }
@@ -302,6 +308,7 @@ impl Rows {
             (Self::CalendarPeriod(rows), ViewChanges::CalendarPeriod(changes)) => apply(rows, changes),
             (Self::CalendarSearch(rows), ViewChanges::CalendarSearch(changes)) => apply(rows, changes),
             (Self::Meeting(rows), ViewChanges::Meeting(changes)) => apply(rows, changes),
+            (Self::Frame(rows), ViewChanges::Frame(changes)) => apply(rows, changes),
             _ => return false,
         }
         true
@@ -419,6 +426,26 @@ pub struct PageRow {
 }
 
 impl Keyed for PageRow {
+    fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+/// One thing the app's frame says, by its key (`updating`, `badge`, `date`): `on` where it shows, `text` what it says.
+/// Every word and number is the core's: the app puts `badge` on its Dock tile and draws `date` in it, and shows
+/// "Updating…" while `updating` is on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameRow {
+    pub key: String,
+    /// Whether it shows: the indicator is on; a badge or a date has something to say.
+    pub on: bool,
+    /// The badge's count as a label ("12"), or the date's day of the month ("31"); empty where `on` is false.
+    pub text: String,
+    /// The date's weekday in short form, the badge's spoken form ("12 unread messages"); empty where none.
+    pub words: String,
+}
+
+impl Keyed for FrameRow {
     fn key(&self) -> &str {
         &self.key
     }

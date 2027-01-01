@@ -161,6 +161,30 @@ impl ListState {
     }
 }
 
+/// How long a read that shows what the store had takes before "Updating…" shows (docs/design/caching.md, step 4). A
+/// Refresh the person pressed shows it at once.
+pub const UPDATING_AFTER: Duration = Duration::from_secs(1);
+
+/// When a Mail list says "Updating…" (DESIGN.md, "States"): while it asks Proton for its first page over rows the store
+/// held, never for the more a scroll asks (those have their own spinner at the foot), and never over an empty list
+/// (which says it is loading). One per list opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ListUpdating {
+    first_asked: bool,
+}
+
+impl ListUpdating {
+    /// Whether the list is updating now: it `asking` Proton, with `rows` rows shown. The first ask over, later asks
+    /// are scrolls.
+    pub fn follow(&mut self, asking: bool, rows: usize) -> bool {
+        let updating = asking && rows > 0 && !self.first_asked;
+        if !asking {
+            self.first_asked = true;
+        }
+        updating
+    }
+}
+
 /// Words for a list with nothing to show because Proton cannot be asked: the status page's title and description.
 pub fn nothing_yet(held: Held) -> (&'static str, &'static str) {
     match held {
@@ -272,6 +296,15 @@ mod tests {
 
     fn time(seconds: i64) -> String {
         format!("t{seconds}")
+    }
+
+    #[test]
+    fn a_list_says_updating_for_its_first_ask_over_rows_and_not_for_scrolls() {
+        let mut list = ListUpdating::default();
+        assert!(!list.follow(true, 0), "an empty list says it is loading, not updating");
+        assert!(list.follow(true, 30), "the first page asked afresh over rows the store held");
+        assert!(!list.follow(false, 30));
+        assert!(!list.follow(true, 60), "a page asked for by scrolling has its own spinner");
     }
 
     #[test]

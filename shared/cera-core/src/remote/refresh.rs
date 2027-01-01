@@ -19,6 +19,8 @@ pub(super) async fn all(inner: &Arc<Inner>) -> Outcome {
     if accounts.is_empty() {
         return Outcome::Done { changed: Vec::new() };
     }
+    // "Updating…" shows in every app until the last account has answered.
+    let _refreshing = inner.updating.refreshing();
     let shown = inner.calendars.shown_now(inner.serving.data.as_deref());
     let everywhere = inner
         .serving

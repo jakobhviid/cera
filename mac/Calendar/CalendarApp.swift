@@ -12,6 +12,8 @@ struct CalendarApp: App {
         ClientModel.shared.start()
         Looking.sayCalendar()
         IntentCheck.launch()
+        // Where the window is, for the next opening (the view and the day).
+        KeptPlace.shared.follow { .calendar(view: CalendarModel.shared.view, date: CalendarModel.shared.date) }
         // `.ics` files opened with Cera Calendar: Import… on the first, which asks the calendar before anything is
         // added; a `webcal:` link: Subscribe to Calendar… with its address, Proton asked nothing until Subscribe.
         Outside.shared.handler = { urls in
