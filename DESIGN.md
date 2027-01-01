@@ -1463,6 +1463,18 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
 - **Drafts made by replying** save as one types, as a window's do; a reply with nothing written leaves no draft.
+- **Escape on an empty composer** (the maintainer, 2027-01-01, D-0066: "when opening a new compose window, if i dont
+  add anything to it and press escape, it should delete the draft as its empty and close the window. if its an in
+  conversation reply, it sohuld do the same."): Escape in a new message window with nothing added closes it and leaves
+  no draft; Escape in a reply inside the conversation with nothing added closes the reply and leaves no draft. To be
+  checked as built on both platforms and fixed where it differs.
+- **An @mention adds the person to To, planned** (the maintainer, 2027-01-01, D-0065): writing @ and a contact's name
+  in the text suggests the person's contacts as it is typed; choosing one puts them in To, when they are not already a
+  recipient, and writes their name in the text, linked to the person. With the whole name in, Backspace takes one word
+  of it at a time (the last name, then the middle name, by simple matching), the rest still linked to the person. It
+  "should feel a bit like outlook in this case. i am sure others might do it even better, we should learn from that":
+  designed first on both platforms from the apps that do it best, its suggestions a list on Go To's engine and so
+  under "What Go To is for, and its rules". Flatpak impact: none.
 - **Sending, built on GNOME (2026-12-27):** Send (Ctrl+Return, taken before the text view's own new line) closes the
   window at once; the message goes through the action queue (`linux/cera/src/sending.rs`). The Mail window shows
   "Sending…" with Undo for as long as Proton holds the message (its undo-send delay, which Proton's answer to the send
