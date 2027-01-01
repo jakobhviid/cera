@@ -340,8 +340,11 @@ The global `paseo-away-mode` skill holds, with these differences, which win in C
   when to pause. It never covers something a record is open on, and a design choice that is not a detail inside an
   approved package is a record, not a call to make. "Remaining design choices are not a reason to idle" does not hold
   here.
-- **Idle means nothing unblocked is left.** Two such heartbeats in a row end the heartbeat as the global skill says;
-  a settled record (the PO's doorbell, or the maintainer's next message) starts the work again.
+- **Idle means nothing unblocked is left,** and idle heartbeats never end away mode in Cera: it ends only when the
+  maintainer says to disable it (maintainer, 2026-12-26: "Away mode ends only when the maintainer explicitly says to
+  disable it, not on idle heartbeats"). An idle heartbeat names the records it waits on and ends its turn; a settled
+  record (the PO's doorbell, or the maintainer's next message) starts the work again. The heartbeat's text below
+  carries that sentence after the card's text.
 - **The log** is `~/.local/state/cera-agents/away-log.md`, never `/tmp`, and holds operational steps only. A decision
   of the maintainer's kind goes in the register; a ROADMAP line goes into ROADMAP.md on your branch, at once.
 - **"Waiting for the maintainer"** is the register's open records, not a list of your own.
