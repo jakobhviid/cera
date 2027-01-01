@@ -127,8 +127,8 @@ The repository is sorted by where the code runs: `shared/` (`cera-core`, `cera-c
 (Proton's SDK, vendored and patched: `third_party/README.md` lists the revision and the patches; change it only through them).
 
 Build in the Fedora 44 toolbox `cera` (`toolbox create -r 44 cera`), with `rust`, `cargo`, `clippy`, `gcc`,
-`gcc-c++`, `cmake`, `make`, `perl`, `sqlite-devel` and `dbus-daemon` (the gate's GTK tests run on a session bus of their own, `dbus-run-session`) (the SDK's SQLite is built as SQLCipher, on an OpenSSL built
-from source with perl and make and linked in: ARCHITECTURE.md, "Linux"), and for the window `gtk4-devel`, `libadwaita-devel` and `webkitgtk6.0-devel`. The window runs
+`gcc-c++`, `cmake`, `make`, `perl`, `sqlite-devel`, `libvpx-devel` and `dbus-daemon` (the gate's GTK tests run on a session bus of their own, `dbus-run-session`) (the SDK's SQLite is built as SQLCipher, on an OpenSSL built
+from source with perl and make and linked in: ARCHITECTURE.md, "Linux"), and for the window `gtk4-devel`, `libadwaita-devel`, `webkitgtk6.0-devel`, `gstreamer1-devel` and `gstreamer1-plugins-base-devel` (Meet's microphone, speakers and camera). The window runs
 on Erebus's GNOME VMs (`lab/gnome-vm/`, the `lab-desktop-vm` skill), since this machine has no desktop or Secret
 Service. A global cargo linker the toolbox lacks is overridden with
 the environment, as in Vox Nubis:
@@ -170,20 +170,18 @@ beta's notes are made from them; earlier subjects ("Mail: triage (step 3)") are 
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
-cargo clippy -p cera-meet --features meet --all-targets -- -D warnings
-cargo clippy -p cera-call --features engine --all-targets -- -D warnings
 cargo test --workspace
-cargo test -p cera-call --features engine
 ```
 
-`tools/agents/gate.sh` runs the six in the toolbox, under the machine's one gate lock, with the app's GTK tests under
+`tools/agents/gate.sh` runs the three in the toolbox, under the machine's one gate lock, with the app's GTK tests under
 a broadway display; `tools/agents/merge.sh` rebases, gates and fast-forwards `develop` (the `orchestrate` skill).
 
 The second clippy builds without the tests: the SDK's test features (`test-utils`) join the build only with them, so
-code that leans on one (`ApiConfig::default`) passes the first and breaks the real build. The third builds Proton
-Meet's core (`third_party/proton-meet/`), which nothing else in the workspace builds until a window links it. The
-fourth and the last build and test Meet's call engine (`shared/cera-call`, webrtc-rs and libopus), kept out of the
-workspace's own build the same way (about 50 s more on a clean build, 6 s on an unchanged one).
+code that leans on one (`ApiConfig::default`) passes the first and breaks the real build. Proton Meet's core
+(`third_party/proton-meet/`, cera-meet's feature `meet`) and Meet's call engine with video (`shared/cera-call`,
+webrtc-rs, libopus and the system's libvpx, its features `engine` and `video`) are in all three: the app `cera` turns
+them on by default for GNOME's Meet window, and a workspace run builds one set of features. The toolbox needs
+`libvpx-devel`, `gstreamer1-devel` and `gstreamer1-plugins-base-devel` for them.
 
 **Warnings are fixed, on every platform** (the maintainer, 2027-01-01, D-0073): "warnings are clear indicators of being
 lazy or that something is wrong that should be fixed, so there must be good and strong reasons to not fix a warning."

@@ -86,8 +86,8 @@ Cargo prunes it after 0001 (no version moved), used only when the SDK is built o
 
 Proton Meet's core, `proton-meet-core`, with the git dependencies it builds on, for native Meet (ROADMAP.md, "Proton
 Meet inside Cera"; docs/design/meet-native-spike.md). It builds into `shared/cera-meet` behind that crate's feature
-`meet`, which the app does not turn on yet; the gate builds it once (`cargo clippy -p cera-meet --features meet
---all-targets`, `tools/agents/gate.sh`).
+`meet`, which GNOME's app turns on for its Meet window (the app's feature `meet`, on by default), so every workspace
+build and the gate build it.
 
 - **From:** [ProtonMeet/mobile-app](https://github.com/ProtonMeet/mobile-app) `094c1b85` (2026-10-23), the public
   mirror of Proton Meet's mobile apps, whose Rust workspace (`rust/`) holds the core (1.3.11) beside the Flutter app.

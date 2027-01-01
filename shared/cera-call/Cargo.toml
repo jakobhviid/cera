@@ -11,9 +11,8 @@ license = "AGPL-3.0-only AND MIT"
 publish = false
 
 # Without `engine` the crate is the frame encryption alone (`frames`), which needs no WebRTC, so the workspace's own
-# build and tests take it in a second. With it, the engine and the LiveKit room, built only by the gate's own lines
-# (tools/agents/gate.sh) until a window links it. `video` is Vox Nubis's libvpx (the system's libvpx-devel), which the
-# toolbox does not have yet: nothing builds it before Meet's window (MN4).
+# build and tests take it in a second. With it, the engine and the LiveKit room. `video` is Vox Nubis's libvpx (the
+# system's libvpx-devel). GNOME's app turns both on (its feature `meet`, the Meet window), and so every workspace build.
 [features]
 engine = [
     "dep:webrtc",

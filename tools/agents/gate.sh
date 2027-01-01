@@ -69,15 +69,12 @@ python3 tools/lock-sources-check.py
 [ ! -f tools/agents/test.sh ] || bash tools/agents/test.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
-# The core of Proton Meet, built once behind the feature meet of cera-meet: no window links it yet, so only this compiles it
-# (third_party/README.md, "proton-meet").
-cargo clippy -p cera-meet --features meet --all-targets -- -D warnings
-# The call engine for native Meet (shared/cera-call), built and tested behind its feature engine for the same reason.
-cargo clippy -p cera-call --features engine --all-targets -- -D warnings
+# Proton Meet's core (cera-meet, feature meet) and the call engine with video (cera-call, features engine and video, VP8
+# through the system's libvpx) are built and tested in the workspace's own runs: the app cera turns them on by default
+# (its feature meet, GNOME's Meet window), and the workspace's features are one set, so no run of their own is needed.
 # Six test threads at most: the toolbox allows 2048 tasks and 8 MiB of locked memory a process, and the core tests at
 # fourteen threads with builds beside them run out of both (EAGAIN, SQLCipher mlock errno 12).
 RUST_TEST_THREADS=6 cargo test --workspace 2>&1 | tee "/tmp/cera-gate-'"$NAME"'.log" | grep -E "^test result|FAILED|panicked|error" ; test ${PIPESTATUS[0]} -eq 0
-RUST_TEST_THREADS=6 cargo test -p cera-call --features engine 2>&1 | tee "/tmp/cera-gate-'"$NAME"'-call.log" | grep -E "^test result|FAILED|panicked|error" ; test ${PIPESTATUS[0]} -eq 0
 D=$((100 + $$ % 400)); gtk4-broadwayd :$D >/dev/null 2>&1 & B=$!; sleep 1
 # The GTK run selects the workspace (--workspace --bin cera), not the package (-p cera --bin cera): the same 293 tests on
 # the units the run of cargo test --workspace above just built. -p cera resolved the features of shared dependencies on

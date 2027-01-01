@@ -16,8 +16,8 @@ tokio = { workspace = true }
 secrecy = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-# Proton's Meet core, vendored and patched (third_party/README.md, "proton-meet"): only with `meet`, which the gate
-# builds once (tools/agents/gate.sh), so the rest of Cera's builds and tests never wait for it. The rest come with it,
+# Proton's Meet core, vendored and patched (third_party/README.md, "proton-meet"): only with `meet`, which GNOME's app
+# turns on for its Meet window (its own feature `meet`, on by default). The rest come with it,
 # at the versions the core's lock has: its muon (4, beside the SDK's own) and zeroize
 # for the passphrase held in memory.
 proton-meet-core = { workspace = true, optional = true }
