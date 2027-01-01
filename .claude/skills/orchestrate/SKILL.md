@@ -356,8 +356,12 @@ Once a day, at a quiet point (no merge running, no review half done), by yoursel
 3. Start your successor (`create_agent`, titled as you are, `detached: true`, the model and effort you run on, the
    prompt: "Read `.claude/skills/orchestrate/SKILL.md`, 'Starting as a new orchestrator', and start as it says"),
    and delete your heartbeat.
-4. You are archived once the successor has written itself into `who.md`, subscribed to the builders and made its
-   heartbeat. Builders are made `detached` with `subscribe: true`, so that archiving you never archives them.
+4. Before you are archived, detach each builder still running (`paseo agent detach <id>`: it keeps running, in its
+   place, and only loses the link to you), since archiving an agent archives its subagents with it. You are archived
+   once the successor has written itself into `who.md`, subscribed to the builders (`subscribe_agent`) and made its
+   heartbeat. Builders are made as your subagents (`create_agent` without `detached`), so the maintainer sees them
+   nested under you in Paseo (maintainer, 2027-01-01: "i cannot see that they are related easily"); Paseo cannot move
+   a subagent to another parent, so a builder detached at a handover shows on its own until it is done.
 
 ## The maintainer
 
