@@ -34,6 +34,7 @@ struct ContactCardView: View {
                         CardSection(contacts: contacts, title: section.title, rows: section.rows)
                     }
                     if !encryption.isEmpty { EncryptionSection(contacts: contacts, rows: encryption) }
+                    ForEach(lists, id: \.title) { list in PersonListSection(contacts: contacts, title: list.title, rows: list.rows) }
                     ForEach(contacts.card.filter { $0.kind == "signed" }, id: \.key) { row in
                         Label(row.value, systemImage: "checkmark.seal")
                             .font(.caption)
@@ -52,6 +53,16 @@ struct ContactCardView: View {
     /// The Encryption section's rows: each address, its keys, its switches and its scheme.
     private var encryption: [CardRow] {
         contacts.card.filter { ["encryption", "key", "remove-key", "switch", "scheme", "choice", "import-key"].contains($0.kind) }
+    }
+
+    /// Recent Mail and Upcoming Events, each with the rows the core gave it (its lines, or the words it says when it has
+    /// none, and Show All Mail).
+    private var lists: [(title: String, rows: [CardRow])] {
+        var found: [(title: String, rows: [CardRow])] = []
+        for row in contacts.card where ["recent-mail", "upcoming-event", "list-empty", "list-act"].contains(row.kind) {
+            if let at = found.firstIndex(where: { $0.title == row.section }) { found[at].rows.append(row) } else { found.append((row.section, [row])) }
+        }
+        return found
     }
 
     /// The card's sections in the order the core gave them: the lines of one section, then the groups, the notes.
@@ -145,6 +156,50 @@ private struct EncryptionBlock: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Recent Mail or Upcoming Events: a line opens its window where the core's route says; the words of each line, their order
+/// and the words of an empty list are the core's (`cera_core::person_lists`), as GNOME's card and person pane read them.
+private struct PersonListSection: View {
+    let contacts: ContactsModel
+    let title: String
+    let rows: [CardRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.key) { at, row in
+                    if at > 0 { Divider() }
+                    switch row.kind {
+                    case "list-empty":
+                        Text(row.value).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                    case "list-act":
+                        Button(row.label) { contacts.act(row.acts.first ?? "", row) }
+                            .buttonStyle(.borderless)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                    default:
+                        Button { contacts.act("open-route", row) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(row.value).fontWeight(row.on == true ? .semibold : .regular).lineLimit(1)
+                                    if let detail = row.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.tertiary).accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(10)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        }
     }
 }
 

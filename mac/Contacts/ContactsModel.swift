@@ -402,6 +402,19 @@ final class ContactsModel {
             newMessageToSelected(row.kind == "line" ? row.value : firstAddress)
         case "new-event-with":
             newEventWithSelected()
+        case "open-route":
+            // A line of Recent Mail or Upcoming Events: the window that shows it, at the message or the event, as the
+            // core's route says.
+            guard let route = row.route else { return }
+            switch route {
+            case .message: ClientModel.shared.show(.mail, route: route)
+            case .event: ClientModel.shared.show(.calendar, route: route)
+            default: ClientModel.shared.note("a line opens a route this build does not know: \(route)")
+            }
+        case "show-mail":
+            // Show All Mail: the Mail window's search for the person, once Mail's search is built (the core offers the row
+            // only where the Mac serves it).
+            ClientModel.shared.note("Show All Mail waits for Mail's search")
         case "try-again": tryAgain()
         case "join-group": if let group = row.group { setGroup(group, member: true) }
         case "leave-group": if let group = row.group { setGroup(group, member: false) }
