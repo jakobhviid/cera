@@ -3703,7 +3703,7 @@ buttons. A click opens the right window at the message, event or account.
   there not yet. **Built on GNOME (2026-12-28), checked on the GNOME VM the same day** (a test book
   synced into a lab account: made, changed, deleted with its backup, and emptied with nothing changed in Proton).
 - **Calendars from the system** (opt-in, off by default; the rules for recurring events are
-  `docs/design/system-calendars.md`, the orchestrator's choice of 2026-12-29, pending the maintainer): Settings,
+  `docs/design/system-calendars.md`, the orchestrator's choice of 2026-12-29, confirmed by the maintainer, 2027-01-01, D-0035): Settings,
   Sync, "Calendars from the System", the twin of Contacts from the System, one row per calendar of this computer's
   (Cera's own copies of the events mirror left out), each off or synced into one Proton calendar of one account, a
   choice of Off or "Into Personal" (with several accounts "Into Work · Personal") among the calendars the person may

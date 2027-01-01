@@ -2462,7 +2462,7 @@ deleted contact saved first); the book emptied, the run stopped and nothing dele
 data folder.
 
 **Calendars in from the system** (GNOME, 2026-12-29; DESIGN.md, "Calendars from the system"; the rules for repeating
-events in `docs/design/system-calendars.md`, the orchestrator's choice of 2026-12-29, pending the maintainer). The twin
+events in `docs/design/system-calendars.md`, the orchestrator's choice of 2026-12-29, confirmed by the maintainer, 2027-01-01, D-0035). The twin
 of the contacts' sync: one way, from a calendar of this computer's into one chosen Proton calendar of one account, the
 system's calendar the truth for what it holds, with every guard above. `cera_linux::eds_calendars` lists EDS's
 calendars (the registry's sources with a `[Calendar]` section, switched on, less the events mirror's own `cera-`

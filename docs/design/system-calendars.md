@@ -9,7 +9,8 @@ Keep Proton's holding until the system's side changes again). This note settles 
 The guiding rule is the maintainer's: never lose a person's change; ask rather than guess.
 
 **Decided:** the twelve rules below, and the two additions after them (alarms; a large first run), are the
-orchestrator's choice of 2026-12-29, pending the maintainer. Built on GNOME the same day (ARCHITECTURE.md, "Calendars
+orchestrator's choice of 2026-12-29, confirmed by the maintainer (2027-01-01, D-0035: "Recommendation Approved"),
+every write in a form Proton's web calendar itself makes. Built on GNOME the same day (ARCHITECTURE.md, "Calendars
 in from the system"; DESIGN.md, "Calendars from the system").
 
 ## How each side holds a recurring event
