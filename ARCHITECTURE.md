@@ -1726,7 +1726,11 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   calendar's `useBusySlotsAvailable` does (the features `multi-user` and `flags-inbox`, a quantity above 0). A free
   user (the SDK's `has_paid_mail_plan()` false) asks nothing; otherwise one `GET core/v5/entitlements` when a window
   first needs the answer, kept in the store (`cera_entitlements`) with the user's `Subscribed` and `Role`, so it is
-  asked again only when the plan changes. The organisation's list is read where there is one, else the user's own:
+  asked again only when the plan changes. The Mac's Calendar Settings sheet is such a need: it reads the plan once as
+  it opens where none is kept (`busy_slots_offered`), so "Show others when I'm busy" shows on the first open (D-0083;
+  `SETTINGS_FROM_THE_APP` in `guard.rs` is 3, and
+  `the_macs_calendar_settings_read_the_plan_once_as_they_open` in `requests.rs` counts the bootstrap and the
+  entitlements, and nothing again). The organisation's list is read where there is one, else the user's own:
   the web decides from the subscription and the plan catalogue, which would be two requests more for the same
   answer. A failed read waits ten minutes before the next need asks again. **Flatpak impact:** none.
 - **Busy Times** (`calendar/busy.rs`, the drawing's rules in `cera_calendar::busy`): the busy slots of the people
@@ -3877,6 +3881,22 @@ and drag and drop between the apps and out to others.
   (`the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread`
   in `tests/core/requests.rs`, exact: 14 the first look, each request named, 16 for the weeks and months stopped on, 16
   stepped back, none for the checks and the search).
+  **Apple's Calendar as the measure** (W21P7, D-0081; wire protocol 63): the head says the title in parts for the Mac's
+  period line (`parts`, `title_parts`: the month strong, the year regular; a week's month is its anchor's), the week's
+  number for the corner (`detail`, "W53"), and for Week scrolled sideways the first shown among the days laid out
+  (`row`) and how many are shown (`day`). `View::CalendarPeriod`'s `first` (a day) and `lead` (days) ask for a 7-day
+  Week whose seven start on `first`, with `lead` days (at most `MOST_LEAD`, 7) laid out on each side so the grid has
+  them drawn as the person scrolls (`calendar_window::shown_and_laid`); the store is read for the weeks around the days
+  laid out, whole (`read_days`), since a scroll moves them a day at a time and each day would otherwise be a part of
+  its own at Proton (a part a calendar, four requests each): a week scrolled through asks once, as a step to it does
+  (`the_macs_week_scrolled_sideways_reads_whole_weeks_once`, exact: 8 the first time, nothing for a day, two days or a
+  week either way inside the mini month's six weeks, 16 for two weeks past them either way). `Tint::ink` is a tile's
+  text colour, its edge moved toward black (light) or white (dark) until it reads at 4.5:1 on its fill
+  (`Soft::ink`); an event row carries its place (`place`), `repeats` and `invitees`, and its `detail` is the tile's
+  time line ("09.30–11.25"); a day row `weekend`; the hours are padded on a 24-hour clock (`padded`). Busy Times' blocks
+  are the core's for both platforms (`cera_calendar::busy::blocks`, each drawn person's spans in their lane), sent in
+  `BusyPerson::blocks`, and `CalendarRequest::Busy` and `BusyNew` take the sideways week's `first`, so the busy times
+  asked are those of the seven shown. An invitation's row carries the organiser's initials (`initials`).
   Flatpak: no change.
 - **Making and changing events** (10E; wire protocol 18; `remote::calendar_edit`, `cera_core::calendar_edits`,
   `cera_core::calendar_pane`). One message, `ToCore::Calendar { ask, request }`, answered by `FromCore::Calendar`:

@@ -189,9 +189,9 @@ pub struct Listed {
     pub calendars: Result<Vec<CalendarInfo>, String>,
 }
 
-/// The sidebar's rows: each account under its heading where there are two or more, its kinds' headings where they
-/// tell groups apart (`calendar_sidebar::kind_headings`), each calendar with its check as `shows` says; an account
-/// whose calendars could not be read a note in words.
+/// The sidebar's rows: each account under its heading where there are two or more, else its kinds' headings where they
+/// tell groups apart (`calendar_sidebar::kind_headings`), one level of headers as Apple's Calendar has; each calendar
+/// with its check as `shows` says; an account whose calendars could not be read a note in words.
 pub fn sidebar_rows(accounts: &[Listed], shows: &dyn Fn(&str, &CalendarInfo) -> bool) -> Vec<CalendarRow> {
     let several = accounts.len() > 1;
     let mut rows = Vec::new();
@@ -216,7 +216,9 @@ pub fn sidebar_rows(accounts: &[Listed], shows: &dyn Fn(&str, &CalendarInfo) -> 
             }
         };
         let kinds: Vec<CalendarKind> = calendars.iter().map(|calendar| calendar.kind).collect();
-        let headed = kind_headings(&kinds, several);
+        // One level of group headers, as Apple's Calendar's sidebar (D-0081): the accounts' where there are several (each
+        // calendar's kind told by its mark), else the kinds' where they tell groups apart.
+        let headed = !several && kind_headings(&kinds, several);
         for kind in [CalendarKind::Mine, CalendarKind::Shared, CalendarKind::Subscribed, CalendarKind::Holidays] {
             let of_kind: Vec<&CalendarInfo> = calendars.iter().filter(|calendar| calendar.kind == kind).collect();
             if of_kind.is_empty() {
@@ -329,7 +331,14 @@ pub fn up_next_candidates(items: &[Item], zone: &TimeZone) -> Vec<crate::calenda
 
 /// What a period's rows are made from beside its events.
 pub struct Look<'a> {
+    /// The days laid out: the period shown, and on the Mac's Week the lead days on each side of it too.
     pub period: Period,
+    /// The days the window shows, whose title, steps and marks the head and the mini month say: `period` where no lead
+    /// days are laid out.
+    pub shown: Period,
+    /// The Mac's Week was scrolled sideways: it starts on the day asked, whatever the week start, and its steps go seven
+    /// days from it (D-0081).
+    pub sideways: bool,
     /// The sidebar's mini month (`view::mini_month`).
     pub mini: Period,
     pub today: Date,
@@ -397,6 +406,12 @@ fn states_of(item: &Item, past: bool) -> Vec<String> {
     on(occurrence.refused.is_some(), "refused");
     on(occurrence.booked.is_some(), "booked");
     on(!item.calendar.writable, "read-only");
+    // The tile's glyphs on the Mac (D-0081): a repeating event's, one with people's, and its calendar's kind.
+    on(occurrence.recurring, "repeats");
+    on(!occurrence.attendees.is_empty(), "invitees");
+    on(item.calendar.kind == CalendarKind::Shared, "calendar-shared");
+    on(item.calendar.kind == CalendarKind::Subscribed, "calendar-subscribed");
+    on(item.calendar.kind == CalendarKind::Holidays, "calendar-holidays");
     states
 }
 
@@ -435,7 +450,7 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
     // A Maybe is marked by more than its colour: "?" before its time (before the title, where it has no time).
     let maybe = maybe(occurrence);
     let marked = |words: String| if maybe { cera_calendar::invitee::maybe_time(&words) } else { words };
-    let (start_words, detail) = (start_words.map(marked), marked(when_text(&occurrence.occurrence.when, look.zone, look.clock, look.names)));
+    let (start_words, detail) = (start_words.map(marked), marked(tile_time(&occurrence.occurrence.when, look)));
     let title = title_words(&occurrence.summary);
     let title = if start_words.is_none() { marked(title) } else { title };
     PeriodRow {
@@ -462,7 +477,38 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
             soft
         },
         vivid: if look.vivid && !past && !maybe && !unanswered(occurrence) && !declined(occurrence) { vivid_fills(&item.calendar.color) } else { Vec::new() },
+        place: occurrence.location.as_deref().map(str::trim).filter(|place| !place.is_empty()).map(str::to_owned),
         ..PeriodRow::default()
+    }
+}
+
+/// A tile's time as Apple's Calendar writes it (D-0081): its start and end with an en dash and no spaces,
+/// "09.30–11.25", each as the hours' labels write a time ([`padded`]); an event over several days, or all day,
+/// as the words say it elsewhere ([`when_text`]).
+fn tile_time(when: &When, look: &Look<'_>) -> String {
+    if let When::Timed { start, end } = when {
+        let (start, end) = (start.with_time_zone(look.zone.clone()), end.with_time_zone(look.zone.clone()));
+        if start.date() == end.date() || (end.time() == Time::midnight() && end.date() == start.date().tomorrow().unwrap_or(end.date())) {
+            let twenty_four = twenty_four_hours(look.clock);
+            return format!("{}\u{2013}{}", padded((look.clock)(start.time()), twenty_four), padded((look.clock)(end.time()), twenty_four));
+        }
+    }
+    when_text(when, look.zone, look.clock, look.names)
+}
+
+/// Whether the person's clock is a 24-hour one: 13:00 written with "13".
+fn twenty_four_hours(clock: &dyn Fn(Time) -> String) -> bool {
+    clock(Time::constant(13, 0, 0, 0)).starts_with("13")
+}
+
+/// A time of the person's clock with a leading zero where a 24-hour clock writes a one-digit hour ("6.00" as "06.00"),
+/// as Apple's Calendar writes its hours (D-0081); a 12-hour clock's as it is ("6 AM").
+#[must_use]
+pub fn padded(words: String, twenty_four: bool) -> String {
+    let mut chars = words.chars();
+    match (chars.next(), chars.next()) {
+        (Some(first), Some(second)) if twenty_four && first.is_ascii_digit() && !second.is_ascii_digit() => format!("0{words}"),
+        _ => words,
     }
 }
 
@@ -505,6 +551,10 @@ pub fn soft_tints(colour: &str) -> Vec<cera_wire::calendar::Tint> {
                 hover: thousandths(soft.hover),
                 past_fill: thousandths(soft.past_fill),
                 past_hover: thousandths(soft.past_hover),
+                ink: {
+                    let ink = soft.ink(dark);
+                    format!("#{:02x}{:02x}{:02x}", ink[0], ink[1], ink[2])
+                },
             }
         })
         .collect()
@@ -516,8 +566,8 @@ pub const ENDS: &str = "Ends";
 
 /// The words of the window's own controls, in this order: the four views' names (the toolbar's Day | Week | Month |
 /// Year), the steps' ("Previous Week", "Next Week", "Today"), Search Events' field, the mini month's arrows, the foot
-/// line's Undo and Try Again, the series question's Cancel, the toolbar's New Event, and the labels of the event
-/// popover's time box, opened.
+/// line's Undo and Try Again, the series question's Cancel, the toolbar's New Event, the labels of the event popover's
+/// time box, opened, the all-day row's label, and the toolbar's Calendars.
 #[must_use]
 pub fn control_words(view: View) -> Vec<String> {
     let word = crate::calendar_commands::period_word(view);
@@ -527,14 +577,24 @@ pub fn control_words(view: View) -> Vec<String> {
     words.extend(["Undo".to_owned(), crate::calendar_edits::TRY_AGAIN.to_owned(), "Cancel".to_owned(), cera_calendar::quick::UNTITLED.to_owned()]);
     // The labels of the event popover's time box, opened (Calendar.app's "Starts", "Ends").
     words.extend([STARTS.to_owned(), ENDS.to_owned()]);
+    // The label of the all-day row in the hours' gutter, as Apple's Calendar has it (D-0081).
+    words.push(ALL_DAY.to_owned());
+    // The toolbar's button that shows the calendars in the sidebar, beside Invitations (D-0081).
+    words.push(CALENDARS.to_owned());
     words
 }
 
-/// The head: the period's title in steps, its long title, and the window's states.
+/// The all-day row's label in the hours' gutter (the Mac's, D-0081).
+pub const ALL_DAY: &str = "all-day";
+/// The toolbar's button that shows the calendars in the sidebar (the Mac's, D-0081).
+pub const CALENDARS: &str = "Calendars";
+
+/// The head: the period's title in steps, its long title, its title in strong and regular parts, the week's number for
+/// the corner above the hours ("W53", the first day's, as Apple's Calendar shows it), and the window's states.
 fn head_row(look: &Look<'_>) -> PeriodRow {
-    let period = &look.period;
+    let shown = &look.shown;
     let mut states = Vec::new();
-    if period.contains(look.today) {
+    if shown.contains(look.today) {
         states.push("today-shown".to_owned());
     }
     if look.hidden > 0 {
@@ -546,22 +606,50 @@ fn head_row(look: &Look<'_>) -> PeriodRow {
     if look.week_numbers {
         states.push("week-numbers".to_owned());
     }
-    let title = period.title(look.week_numbers, look.names);
+    if look.sideways {
+        states.push("sideways".to_owned());
+    }
+    let title = shown.title(look.week_numbers, look.names);
+    // Sideways, the steps go seven days from the first day shown; Today to today's week from the week start.
+    let steps = if look.sideways {
+        let by = |days: i64| shown.first.checked_add(jiff::ToSpan::days(days)).unwrap_or(shown.first);
+        vec![iso(by(-7)), iso(by(7)), iso(look.today)]
+    } else {
+        vec![iso(shown.step(false)), iso(shown.step(true)), iso(look.today)]
+    };
+    let corner = (look.week_numbers && matches!(shown.view, View::Day | View::Week)).then(|| format!("W{}", cera_calendar::editing::week_number(shown.first, 1)));
     PeriodRow {
         key: "head".into(),
         kind: "head".into(),
-        steps: period.title_steps(look.today, look.week_numbers, look.names),
+        steps: shown.title_steps(look.today, look.week_numbers, look.names),
         spoken: title.clone(),
         title,
-        date: Some(iso(period.anchor)),
+        detail: corner,
+        date: Some(iso(shown.anchor)),
         states,
-        day: u32::try_from(period.days).unwrap_or(0),
+        day: u32::try_from(shown.days).unwrap_or(0),
+        row: u32::try_from(view::day_number(shown.first) - view::day_number(look.period.first)).unwrap_or(0),
         start: i32::from(look.day_hours.0) * 60,
         end: i32::from(look.day_hours.1) * 60,
         count: u32::try_from(crate::calendar_zoom::snap(look.hours)).unwrap_or(12),
-        labels: vec![iso(period.step(false)), iso(period.step(true)), iso(look.today)],
+        labels: steps,
         lines: zoom_words(look),
+        parts: title_parts(shown, look.names),
         ..PeriodRow::default()
+    }
+}
+
+/// The Mac's period title as Apple's Calendar writes it (D-0081), in parts strong and regular in turn: the month bold
+/// and the year regular, "January" " 2027", a week's the month of the day it holds (the day moved to, or the first day
+/// shown once scrolled sideways) even where its days cross into another month, as Apple's titles the week of 28
+/// December "January 2027" on New Year's Day; a day "1 January" " 2027"; a year "2027".
+#[must_use]
+pub fn title_parts(shown: &Period, names: &DateNames) -> Vec<String> {
+    let month = |date: Date| names.months[usize::from(date.month().unsigned_abs()) - 1].clone();
+    match shown.view {
+        View::Day => vec![format!("{} {}", shown.anchor.day(), month(shown.anchor)), format!(" {}", shown.anchor.year())],
+        View::Week | View::Agenda | View::Month => vec![month(shown.anchor), format!(" {}", shown.anchor.year())],
+        View::Year => vec![shown.anchor.year().to_string()],
     }
 }
 
@@ -577,11 +665,11 @@ fn zoom_words(look: &Look<'_>) -> Vec<String> {
 /// The commands that zoom the hours, in the order the head's `lines` word them.
 pub const ZOOM_COMMANDS: [&str; 3] = ["zoom-in", "zoom-out", "zoom-reset"];
 
-/// The mini month: its title, weekday letters and 42 days, marked for the period shown, dotted where an event is.
-fn mini_row(look: &Look<'_>, events: &[cera_calendar::layout::Event]) -> PeriodRow {
+/// The mini month: its title, weekday letters and 42 days, the day shown in Day ringed.
+fn mini_row(look: &Look<'_>) -> PeriodRow {
     let mini = &look.mini;
-    let mini_marks = marks(mini, &look.period);
-    let busy = view::busy_days(events, mini);
+    // Apple's mini month marks no band on the week shown and no dots (D-0081): the day shown in Day is ringed.
+    let mini_marks = marks(mini, &look.shown);
     let cells = (0..mini.days)
         .map(|at| {
             let date = mini.day(at);
@@ -594,25 +682,14 @@ fn mini_row(look: &Look<'_>, events: &[cera_calendar::layout::Event]) -> PeriodR
                 states.push("today".to_owned());
             }
             match mark {
-                Mark::Band { first, last } => {
-                    states.push("band".to_owned());
-                    if first {
-                        states.push("band-first".to_owned());
-                    }
-                    if last {
-                        states.push("band-last".to_owned());
-                    }
-                }
                 Mark::Ring => states.push("ring".to_owned()),
-                Mark::None => {}
-            }
-            if busy.get(usize::try_from(at).unwrap_or(0)).copied().unwrap_or(false) {
-                states.push("dot".to_owned());
+                Mark::Band { .. } | Mark::None => {}
             }
             DayCell { date: iso(date), number: date.day().to_string(), states, heat: 0, spoken: mini_day_name(date, look.today, mark, look.names) }
         })
         .collect();
-    let labels = (0..7).map(|at| look.names.short_weekdays[usize::from(mini.day(at).weekday().to_monday_zero_offset().unsigned_abs())].chars().take(2).collect()).collect();
+    // One letter a weekday, as Apple's mini month (D-0081).
+    let labels = (0..7).map(|at| look.names.short_weekdays[usize::from(mini.day(at).weekday().to_monday_zero_offset().unsigned_abs())].chars().take(1).collect()).collect();
     let weeks: Vec<String> = (0..6).map(|week| cera_calendar::editing::week_number(mini.day(week * 7), 7).to_string()).collect();
     PeriodRow {
         key: "mini".into(),
@@ -630,18 +707,50 @@ fn mini_row(look: &Look<'_>, events: &[cera_calendar::layout::Event]) -> PeriodR
 /// The hours' labels, and the secondary zone's for the same hours (each read on the period's first day, so summer
 /// time is that day's).
 fn hours_row(look: &Look<'_>) -> PeriodRow {
-    let labels = (1..24).map(|hour| (look.clock)(Time::constant(hour, 0, 0, 0))).collect();
+    // With a leading zero on a 24-hour clock, as Apple's Calendar writes its hours ("06.00", D-0081).
+    let twenty_four = twenty_four_hours(look.clock);
+    let labels = (1..24).map(|hour| padded((look.clock)(Time::constant(hour, 0, 0, 0)), twenty_four)).collect();
     let (secondary, title, detail) = match &look.secondary {
         Some((name, other)) => {
-            let first = look.period.first;
+            let first = look.shown.first;
             let secondary = (1..24)
-                .map(|hour| first.at(hour, 0, 0, 0).to_zoned(look.zone.clone()).map(|here| (look.clock)(here.with_time_zone(other.clone()).time())).unwrap_or_default())
+                .map(|hour| first.at(hour, 0, 0, 0).to_zoned(look.zone.clone()).map(|here| padded((look.clock)(here.with_time_zone(other.clone()).time()), twenty_four)).unwrap_or_default())
                 .collect();
             (secondary, city_of(name), Some(city_of(look.zone.iana_name().unwrap_or(""))))
         }
         None => (Vec::new(), String::new(), None),
     };
     PeriodRow { key: "hours".into(), kind: "hours".into(), title, detail, labels, secondary, ..PeriodRow::default() }
+}
+
+/// The days a Mac's period shows, and those it lays out: `shown` as GNOME's for `view` holding `date`, except a Week of
+/// seven days scrolled sideways, which starts on `first` (D-0081); laid out with `lead` days more on each side of a Week,
+/// so the sideways scroll has them drawn as it goes. Whether it was scrolled sideways.
+#[must_use]
+pub fn shown_and_laid(shown: Period, first: Option<Date>, lead: u32) -> (Period, Period, bool) {
+    let sideways = matches!(shown.view, View::Week) && shown.days == 7;
+    let shown = match first {
+        Some(first) if sideways => Period { first, anchor: first, ..shown },
+        _ => shown,
+    };
+    let lead = if sideways { i64::from(lead.min(MOST_LEAD)) } else { 0 };
+    let laid = Period { first: shown.first.checked_sub(jiff::ToSpan::days(lead)).unwrap_or(shown.first), days: shown.days + 2 * lead, ..shown };
+    (shown, laid, sideways && first.is_some())
+}
+
+/// The most lead days a period lays out on each side: a week.
+pub const MOST_LEAD: u32 = 7;
+
+/// The days a period laid out reads from the store, and asks Proton for where the store lacks them: the laid-out days
+/// themselves, or for a Week scrolled sideways, whole weeks from `week_start` around them. A sideways scroll moves the
+/// laid-out days one day at a time, and each would otherwise ask for its one new day (a part a calendar, four requests
+/// each); read in whole weeks, a week scrolled through asks once, as a step to the next week does.
+#[must_use]
+pub fn read_days(laid: Period, sideways: bool, week_start: jiff::civil::Weekday) -> (Date, Date) {
+    if !sideways {
+        return (laid.first, laid.last());
+    }
+    (Period::new(View::Week, laid.first, week_start, 7).first, Period::new(View::Week, laid.last(), week_start, 7).last())
 }
 
 /// A period's rows for the Mac's grid (`cera_wire::calendar::PeriodRow`): the head, the banner, the mini month, and the
@@ -660,7 +769,7 @@ pub fn period_rows(look: &Look<'_>, items: &[Item]) -> Vec<PeriodRow> {
     if let Some((candidates, now)) = &look.up_next {
         up_next_rows(look, candidates, now, &mut rows);
     }
-    rows.push(mini_row(look, &events));
+    rows.push(mini_row(look));
     match period.view {
         View::Day | View::Week => days_rows(look, items, &events, &mut rows),
         View::Month | View::Agenda => month_rows(look, items, &events, &mut rows),
@@ -713,6 +822,10 @@ fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::E
         let mut states = Vec::new();
         if date == look.today {
             states.push("today".to_owned());
+        }
+        // The weekend's heads are dimmer on the Mac, as Apple's Calendar draws them (D-0081).
+        if matches!(date.weekday(), jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday) {
+            states.push("weekend".to_owned());
         }
         rows.push(PeriodRow {
             key: format!("day:{}", iso(date)),
@@ -772,6 +885,12 @@ fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::E
         tile.height = u32::try_from(height).unwrap_or(0);
         tile.line = match crate::calendar_zoom::tile_lines(f64::from(height), look.font.0, look.font.1) {
             crate::calendar_zoom::TileLines::One => 0,
+            // A place takes one of the title's lines where the title keeps one or more (the Mac's place line with its
+            // pin, over the time, as Apple's Calendar has it, D-0081), said by `place-line`.
+            crate::calendar_zoom::TileLines::Wrapped { title } if title >= 2 && tile.place.is_some() => {
+                tile.states.push("place-line".to_owned());
+                u32::try_from(title - 1).unwrap_or(u32::MAX)
+            }
             crate::calendar_zoom::TileLines::Wrapped { title } => u32::try_from(title).unwrap_or(u32::MAX),
         };
         rows.push(tile);
@@ -1172,6 +1291,8 @@ mod tests {
         let period = Period::new(view, anchor, Weekday::Monday, 7);
         Look {
             period,
+            shown: period,
+            sideways: false,
             mini: view::mini_month(anchor, Weekday::Monday),
             today: date(2026, 12, 30),
             now: view::minutes_of(date(2026, 12, 30).at(12, 0, 0, 0)),
@@ -1202,7 +1323,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_heads_accounts_and_kinds_only_where_they_tell_groups_apart() {
+    fn the_sidebar_heads_accounts_or_kinds_in_one_level_where_they_tell_groups_apart() {
         let one = vec![Listed { user_id: "u".into(), label: "Jane".into(), calendars: Ok(vec![calendar("a", CalendarKind::Mine), calendar("b", CalendarKind::Mine)]) }];
         let rows = sidebar_rows(&one, &|_, calendar| calendar.id == "a");
         let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
@@ -1217,7 +1338,7 @@ mod tests {
         ];
         let rows = sidebar_rows(&two, &|_, _| true);
         let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
-        assert_eq!(kinds, ["account", "calendar", "calendar", "account", "heading", "calendar", "heading", "calendar"]);
+        assert_eq!(kinds, ["account", "calendar", "calendar", "account", "calendar", "calendar"], "one level of headers: the accounts'");
         assert_eq!(rows.last().expect("the shared one").mark.as_deref(), Some("shared"));
         assert!(rows.last().expect("the shared one").spoken.ends_with("Shared by anna@example.com"));
     }
@@ -1251,7 +1372,7 @@ mod tests {
         let review = tiles.iter().find(|row| row.title == "Review").expect("Review");
         assert_eq!((standup.start, standup.end), (570, 600));
         assert_eq!(standup.width + review.width, 10_000, "starting together they go side by side");
-        assert_eq!(standup.detail.as_deref(), Some("09:30 to 10:00"));
+        assert_eq!(standup.detail.as_deref(), Some("09:30\u{2013}10:00"), "Apple's Calendar's time: an en dash, no spaces");
         assert_eq!(standup.start_words.as_deref(), Some("09:30"));
         assert_eq!(standup.spoken, "Standup, 09:30 to 10:00, work");
         assert!(standup.states.contains(&"past".to_owned()), "Monday's is over by Wednesday noon");
@@ -1262,13 +1383,94 @@ mod tests {
         assert_eq!(mini.cells.len(), 42);
         assert_eq!(mini.title, "December 2026");
         let wednesday = mini.cells.iter().find(|cell| cell.date == "2026-12-30").expect("today");
-        assert!(wednesday.states.contains(&"today".to_owned()) && wednesday.states.contains(&"band".to_owned()));
+        assert_eq!(wednesday.states, ["today"], "no band on the week shown, as Apple's mini month");
         let thursday = mini.cells.iter().find(|cell| cell.date == "2026-12-31").expect("Thursday");
-        assert!(thursday.states.contains(&"dot".to_owned()));
+        assert!(thursday.states.is_empty(), "no dot under a day with events");
+        assert_eq!(mini.labels, ["M", "T", "W", "T", "F", "S", "S"], "one letter a weekday");
+        assert_eq!(head.parts, ["December", " 2026"], "the month of the day the week holds, strong, and its year regular, though the week reaches into January");
+        assert_eq!(head.detail.as_deref(), Some("W53"), "the corner's week number");
+        assert!(days[5].states.contains(&"weekend".to_owned()) && days[6].states.contains(&"weekend".to_owned()) && !days[4].states.contains(&"weekend".to_owned()));
         let hours = rows.iter().find(|row| row.kind == "hours").expect("the hours");
         assert_eq!(hours.labels.len(), 23);
         assert_eq!(hours.labels[8], "09:00");
         assert!(hours.secondary.is_empty());
+    }
+
+    /// The Mac's Week scrolled sideways starts on the day asked and lays out its lead days on each side; its steps go
+    /// seven days from its first day shown, and its title, corner and "today" are the seven shown's.
+    #[test]
+    fn a_week_scrolled_sideways_starts_on_any_day_with_its_lead_days_laid_out() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let saturday = date(2027, 1, 2);
+        let items = vec![timed("Early", &zone, date(2026, 12, 29), (9, 0), (10, 0)), timed("Shown", &zone, date(2027, 1, 4), (9, 0), (10, 0))];
+        let week = Period::new(View::Week, saturday, Weekday::Monday, 7);
+        let (shown, laid, sideways) = shown_and_laid(week, Some(saturday), 7);
+        assert!(sideways);
+        assert_eq!((shown.first, shown.days, laid.first, laid.days), (saturday, 7, date(2026, 12, 26), 21));
+        let rows = period_rows(&Look { period: laid, shown, sideways, ..look(View::Week, saturday, &zone, &names) }, &items);
+        let head = &rows[0];
+        assert_eq!(head.labels, ["2026-12-26", "2027-01-09", "2026-12-30"], "seven days back, seven on, and today");
+        assert_eq!((head.row, head.day), (7, 7), "the first shown is the eighth laid out, and seven are shown");
+        assert_eq!(head.parts, ["January", " 2027"]);
+        assert_eq!(head.detail.as_deref(), Some("W53"), "the first day's week, as Apple's corner says it");
+        assert!(!head.states.contains(&"today-shown".to_owned()), "the seven shown do not hold today");
+        assert!(head.states.contains(&"sideways".to_owned()));
+        assert_eq!(rows.iter().filter(|row| row.kind == "day").count(), 21);
+        let early = rows.iter().find(|row| row.title == "Early").expect("a lead day's event is laid out");
+        assert_eq!(early.day, 3);
+        let shown_event = rows.iter().find(|row| row.title == "Shown").expect("laid out");
+        assert_eq!(shown_event.day, 9);
+        // Read in whole weeks around the laid-out days, so a day's scroll asks nothing new.
+        assert_eq!(read_days(laid, true, Weekday::Monday), (date(2026, 12, 21), date(2027, 1, 17)));
+        assert_eq!(read_days(laid, false, Weekday::Monday), (date(2026, 12, 26), date(2027, 1, 15)));
+        // Not scrolled, a Week is GNOME's from the week start, and lays out no lead days.
+        let (plain, plain_laid, plain_sideways) = shown_and_laid(week, None, 7);
+        assert!(!plain_sideways);
+        assert_eq!((plain.first, plain_laid.first, plain_laid.days), (date(2026, 12, 28), date(2026, 12, 21), 21));
+        // Five days a week are paged as GNOME's, never sideways.
+        let five = Period::new(View::Week, saturday, Weekday::Monday, 5);
+        let (five_shown, five_laid, five_sideways) = shown_and_laid(five, Some(saturday), 7);
+        assert!(!five_sideways);
+        assert_eq!((five_shown, five_laid), (five, five));
+    }
+
+    /// A tile with a place gives one of its title's lines to the place where it holds two or more, and says so.
+    #[test]
+    fn a_tiles_place_takes_a_title_line_where_there_are_two() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let monday = date(2026, 12, 28);
+        let mut long = timed("Long", &zone, monday, (9, 0), (11, 0));
+        long.occurrence.location = Some(" Room 2 ".into());
+        let mut short = timed("Short", &zone, monday, (13, 0), (13, 30));
+        short.occurrence.location = Some("Room 3".into());
+        let plain = timed("Plain", &zone, monday, (15, 0), (17, 0));
+        let rows = period_rows(&look(View::Week, monday, &zone, &names), &[long, short, plain]);
+        let tile = |title: &str| rows.iter().find(|row| row.title == title && row.kind == "event").expect("a tile").clone();
+        let (long, plain) = (tile("Long"), tile("Plain"));
+        assert_eq!(long.place.as_deref(), Some("Room 2"));
+        assert!(long.states.contains(&"place-line".to_owned()));
+        assert_eq!(long.line + 1, plain.line, "the place takes one of the title's lines");
+        assert!(!tile("Short").states.contains(&"place-line".to_owned()), "too short for a place line");
+    }
+
+    /// The hours' labels and a tile's times have a leading zero on a 24-hour clock, as Apple's Calendar writes them; a
+    /// 12-hour clock's stay as they are.
+    #[test]
+    fn a_24_hour_clock_writes_its_hours_with_a_leading_zero() {
+        assert_eq!(padded("6.00".into(), true), "06.00");
+        assert_eq!(padded("16.00".into(), true), "16.00");
+        assert_eq!(padded("6 AM".into(), false), "6 AM");
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let short = |time: Time| format!("{}.{:02}", time.hour(), time.minute());
+        let items = vec![timed("Early", &zone, date(2026, 12, 29), (9, 30), (11, 25))];
+        let rows = period_rows(&Look { clock: &short, ..look(View::Week, date(2026, 12, 30), &zone, &names) }, &items);
+        let hours = rows.iter().find(|row| row.kind == "hours").expect("the hours");
+        assert_eq!((hours.labels[5].as_str(), hours.labels[15].as_str()), ("06.00", "16.00"));
+        let early = rows.iter().find(|row| row.title == "Early").expect("a tile");
+        assert_eq!(early.detail.as_deref(), Some("09.30\u{2013}11.25"));
     }
 
     /// A tile's height and the lines of title it holds are the core's, from the hour the app draws and its fonts: never
@@ -1464,7 +1666,7 @@ mod tests {
         let rows = period_rows(&look(View::Week, monday, &zone, &names), &[maybe, yes]);
         let tile = |title: &str| rows.iter().find(|row| row.title == title && row.kind == "event").expect("a tile").clone();
         assert_eq!(tile("Lunch").start_words.as_deref(), Some("? 12:30"));
-        assert_eq!(tile("Lunch").detail.as_deref(), Some("? 12:30 to 13:30"));
+        assert_eq!(tile("Lunch").detail.as_deref(), Some("? 12:30\u{2013}13:30"));
         assert!(tile("Lunch").states.contains(&"maybe".to_owned()));
         assert_eq!(f64::from(tile("Lunch").soft[0].fill), (f64::from(tile("Review").soft[0].fill) * 0.5).round(), "a Maybe's fill is half a Yes's");
         assert_eq!(tile("Review").start_words.as_deref(), Some("09:00"));

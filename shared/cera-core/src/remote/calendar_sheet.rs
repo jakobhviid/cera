@@ -289,9 +289,10 @@ async fn open_sheet(inner: &Arc<Inner>, sheet: &str, calendar: Option<&str>, tex
                 Err(problem) => return refused(words::settings_unread(&found.name, &problem.to_string())),
             };
             settings_user.clone_from(&account.user_id);
-            // `Show others when I'm busy` is offered only on a plan that has busy slots, as the store kept it: opening
-            // the sheet asks nothing more (a Busy Times list opened in an event's popover reads the plan once).
-            let busy = details.is_some() && account.open.kept_busy_slots_offered().await == Some(true);
+            // `Show others when I'm busy` is offered only on a plan that has busy slots: the plan's entitlements are
+            // read as the sheet opens where they are not kept, once, as GNOME's dialog reads them (the maintainer,
+            // 2027-01-01, D-0083), and kept until the plan changes; a free plan asks nothing.
+            let busy = details.is_some() && account.open.busy_slots_offered().await;
             form.fill_settings(found, details, busy);
         }
         Kind::Import => {

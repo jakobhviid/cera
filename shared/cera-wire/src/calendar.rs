@@ -78,11 +78,16 @@ pub struct CalendarAct {
 /// - `head`: the period's title in steps, the longest first (`steps`), its long title (`title`) and what a screen
 ///   reader says; `states` holds `today-shown` while the period holds today, `hidden` while a calendar is hidden,
 ///   `loading` while the period is read with nothing of it held, `week-numbers` where Proton shows them.
-///   `start`..`end` are the day's hours (minutes, tinted outside them), `count` how many hours the time grid shows in
-///   its height; `labels` the days the steps go to: the period before, the period after, and today.
+///   `sideways` while the Mac's Week was scrolled sideways (its steps then go seven days from its first day shown).
+///   `start`..`end` are the day's hours (minutes), `count` how many hours the time grid shows in its height; `labels`
+///   the days the steps go to: the period before, the period after, and today; `day` how many days are shown and `row`
+///   the first shown among those laid out (Week lays out a week on each side of its seven, `View::CalendarPeriod`'s
+///   `lead`); `detail` the week's number for the corner above the hours ("W53") where week numbers show in Day and Week;
+///   `parts` the title as the Mac's period line draws it.
 /// - `words`: the words of the window's own controls in `labels` (`cera_core::calendar_window::control_words`): the
 ///   four views' names, Previous and Next of the view's period, Today, Search Events' field, the mini month's arrows,
-///   the foot line's Undo and Try Again, the series question's Cancel, New Event, and the inspector's title.
+///   the foot line's Undo and Try Again, the series question's Cancel, New Event, the event popover's Starts and Ends,
+///   the all-day row's label, and the toolbar's Calendars.
 /// - `note`: the window's one banner (offline, Proton out of reach), in `title`.
 /// - `day`: a day's head in Day and Week (`day` its place; `title` the weekday, `detail` the date's number), or a
 ///   Month cell (`row` its week, `day` its place in the week, `title` its number); `states`: `today`, `other-month`.
@@ -96,13 +101,16 @@ pub struct CalendarAct {
 ///   tile and a dot row; `colour` its calendar's, `soft` how Soft draws it in the light and dark styles; `states`:
 ///   `past`, `invitation` (not answered: hatched), `declined`,
 ///   `cancelled`, `sending` (dashed: not yet at Proton), `waiting` (a clock), `refused` (an exclamation), `booked` (made
-///   through a booking page), `read-only`;
+///   through a booking page), `read-only`, `repeats` and `invitees` (the Mac's repeat and people glyphs), its calendar's
+///   kind `calendar-shared`, `calendar-subscribed` or `calendar-holidays`, and `place-line` (a grid tile gives one of
+///   its title's lines to its `place`); `day` rows carry `weekend`;
 ///   `lines` the read-only card's lines (when, place, calendar, notes).
 /// - `more`: "3 more" in `area` `all-day` or `month` (`row`, `day`, `line` the bars' line it takes), `dot` (`row`,
 ///   `day`, `top`, the day's last dot row), or "+3" in `grid` (placed as an event).
 /// - `hours`: the hours' labels, `labels` 1 to 23 in the person's clock; `secondary` the secondary zone's for the same
 ///   hours where it shows, `title` and `detail` the two zones' cities.
-/// - `mini`: the sidebar's mini month, `title` its month and year, `labels` its weekdays' letters, `cells` its 42 days,
+/// - `mini`: the sidebar's mini month, `title` its month and year, `labels` its weekdays' letters (one each), `cells` its
+///   42 days (the day shown in Day ringed; no band and no dots, as Apple's),
 ///   `secondary` its weeks' numbers where they show, `steps` the month before's day and the month after's.
 /// - `month`: one of the Year's twelve months (`row` 0 to 11), `title` its name, `cells` its days with their heat.
 /// - `up-next`: the sidebar's Up Next list (D-0072), present only while Show Up Next is on, the rows before `mini`'s
@@ -185,6 +193,13 @@ pub struct PeriodRow {
     /// Vivid fills it, the light style's then the dark style's (`cera_core::colours::Fill::styled`). Empty otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vivid: Vec<VividFill>,
+    /// An event's place, for its tile's place line (the Mac's, with a pin), where it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// The head's title as the Mac's period line draws it, in pieces that are strong and regular in turn, the first
+    /// strong: "January" " 2027"; "Dec – Jan" " 2027"; "Dec" " 2026 – " "Jan" " 2027" (`cera_core::calendar_window`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
     /// An Up Next event's Join, where its meeting has a link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub join: Option<PeriodJoin>,
@@ -219,6 +234,10 @@ pub struct Tint {
     pub hover: u32,
     pub past_fill: u32,
     pub past_hover: u32,
+    /// The colour an event's title and lines are drawn in on the tint (`#rrggbb`): the edge moved toward the style's
+    /// text colour until it has 4.5:1 on the fill hovered (`cera_core::colours::Soft::ink`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ink: String,
 }
 
 /// The height of one line of a tile's title and of its time in the app's fonts, in tenths of a point, as the grid draws
@@ -246,8 +265,8 @@ impl Keyed for PeriodRow {
 }
 
 /// A day of the mini month or of a Year's month: its date, its number, and how it shows (`states`: `today`,
-/// `other-month`, `blank` (a Year's day of another month, drawn empty), `band`, `band-first`, `band-last` (in the week
-/// shown), `ring` (the day shown), `dot` (an event that day)); `heat` the Year's shade (0 to 3,
+/// `other-month`, `blank` (a Year's day of another month, drawn empty), `ring` (the day shown in Day); the mini month
+/// marks no band over the week shown and no dots, as Apple's, D-0081); `heat` the Year's shade (0 to 3,
 /// `cera_calendar::view::heat`); what a screen reader says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayCell {
@@ -478,6 +497,21 @@ pub struct BusyPerson {
     /// account's calendars and no one before them has, for the first ten whose times Proton can give.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<String>,
+    /// Where their busy times are drawn: each block on the grid in Day and Week, behind the events
+    /// (`cera_calendar::busy::blocks`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<BusyBlock>,
+}
+
+/// One busy time of a person drawn on the grid (DESIGN.md, "Busy Times"): its day, its minutes from the day's midnight,
+/// and the person's place among those drawn, each place one edge's width further in so two people busy at once show
+/// both.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusyBlock {
+    pub date: String,
+    pub start: u32,
+    pub end: u32,
+    pub lane: u32,
 }
 
 /// Someone on an event, as their row says them: the name ("Jane Doe (you)"), the line under it ("Organiser",
@@ -819,6 +853,10 @@ pub struct InvitationRow {
     pub tip: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<NoteField>,
+    /// The sender's initials, for the picture beside the row in the Mac's Inbox (D-0081); empty where the invitation
+    /// names no one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub initials: String,
 }
 
 /// Where a move key put an event until the keys rest, drawn as a ghost (DESIGN.md: "shown at once with a ghost"):

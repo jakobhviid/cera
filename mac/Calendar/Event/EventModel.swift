@@ -42,9 +42,8 @@ final class EventModel {
     private var newSeed: NewSeed?
     private var newGeneration = 0
     private var started = false
-    /// The toolbar's Invitations, as the core last read them from the store, and whether its popover shows.
+    /// Invitations, as the core last read them from the store (the sidebar shows them).
     private(set) var invitations: Invitations?
-    var invitationsShown = false
     /// Reply with a Note's count and whether its Send may go, for the note typed now.
     private(set) var noteState: NoteState?
     /// The invitees' busy times as the core last read them, by address in lower case, and whether Proton is being asked:
@@ -54,6 +53,15 @@ final class EventModel {
     /// The same for the people the new event's card names once they are settled, and the people last asked about.
     private(set) var newBusy: [String: BusyPerson] = [:]
     private var newBusyAsked: [String] = []
+    /// The busy blocks drawn on the grid in Day and Week while the person invites (DESIGN.md, "Busy Times"; D-0085): the
+    /// new event's card's people while it is open, else those of the event whose Busy Times were opened, each block with
+    /// its person's colour, as the core placed it.
+    var busyBlocks: [(colour: String, block: BusyBlock)] {
+        let people = newCard != nil ? newBusy : busyPeople
+        return people.values.sorted { $0.email < $1.email }.flatMap { person in
+            person.blocks.map { (colour: person.colour ?? "", block: $0) }
+        }
+    }
     /// A person's page while the popover shows it in place of the event (pressing their row; D-0077): who they are in this
     /// event, their busy times, and the person popover's actions, all as the core says them.
     var personPage: PanePerson?
@@ -326,7 +334,7 @@ final class EventModel {
     func wantBusy() {
         guard let key = paneKey else { return }
         busyAsking = true
-        ask(.busy(key: key, view: CalendarModel.shared.view, date: CalendarModel.shared.date))
+        ask(.busy(key: key, view: CalendarModel.shared.view, date: CalendarModel.shared.date, first: CalendarModel.shared.first))
     }
 
     /// The new event's card names people that are settled (the core says so): their busy times are asked for once for
@@ -339,7 +347,7 @@ final class EventModel {
         }
         guard emails != newBusyAsked else { return }
         newBusyAsked = emails
-        ask(.busyNew(account: card.seed?.account, people: emails, view: CalendarModel.shared.view, date: CalendarModel.shared.date))
+        ask(.busyNew(account: card.seed?.account, people: emails, view: CalendarModel.shared.view, date: CalendarModel.shared.date, first: CalendarModel.shared.first))
     }
 
     /// Reply with a Note's field typed: its count and whether Send may go with the answer chosen.

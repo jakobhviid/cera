@@ -136,6 +136,37 @@ pub fn said(slots: &[Slot], days: &[Date], zone: &TimeZone, most: usize, day_nam
     lines
 }
 
+/// A busy block on the grid (DESIGN.md, "Busy Times", "On the grid"): the day's index among the days shown, its minutes
+/// from the day's midnight, and its person's place among those drawn (the lane, for the edge that tells them apart).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub day: usize,
+    pub start: i64,
+    pub end: i64,
+    pub person: usize,
+    pub lane: usize,
+}
+
+/// The blocks of the people drawn on `days` in `zone`: for each person in order whose `drawn` is set (their slots
+/// beside it), every span of theirs on each day ([`on_day`]), the lane counting only the people drawn. GNOME's grid and
+/// the Mac's draw these.
+pub fn blocks(people: &[(&[Slot], bool)], days: &[Date], zone: &TimeZone) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut lane = 0;
+    for (person, (slots, drawn)) in people.iter().enumerate() {
+        if !drawn {
+            continue;
+        }
+        for (day, date) in days.iter().enumerate() {
+            for (start, end) in on_day(slots, *date, zone) {
+                blocks.push(Block { day, start, end, person, lane });
+            }
+        }
+        lane += 1;
+    }
+    blocks
+}
+
 /// A busy block on the grid to a screen reader and in its tooltip: "Anna Berg: busy 09:00 to 10:30".
 pub fn block_words(name: &str, start: &str, end: &str) -> String {
     format!("{name}: busy {start} to {end}")
@@ -167,6 +198,18 @@ mod tests {
         let day_off = [Slot { start: utc(monday), end: utc(tuesday), all_day: true }];
         assert_eq!(on_day(&day_off, monday, &zone), [(0, 1440)]);
         assert!(on_day(&day_off, tuesday, &zone).is_empty(), "the day after is free");
+    }
+
+    /// The blocks are each drawn person's spans on each day, the lane counting only those drawn.
+    #[test]
+    fn blocks_are_each_drawn_persons_spans_in_their_lane() {
+        let zone = TimeZone::UTC;
+        let monday = jiff::civil::date(2027, 1, 4);
+        let tuesday = monday.tomorrow().expect("a day");
+        let anna = [Slot { start: at(monday, 9, 0, &zone), end: at(monday, 10, 0, &zone), all_day: false }];
+        let bo = [Slot { start: at(tuesday, 13, 0, &zone), end: at(tuesday, 14, 30, &zone), all_day: false }];
+        let blocks = blocks(&[(&anna, true), (&[], false), (&bo, true)], &[monday, tuesday], &zone);
+        assert_eq!(blocks, [Block { day: 0, start: 540, end: 600, person: 0, lane: 0 }, Block { day: 1, start: 780, end: 870, person: 2, lane: 1 }]);
     }
 
     /// The first ten people Proton can give times for are drawn; the rest, and those it cannot, are not.

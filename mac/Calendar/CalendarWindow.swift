@@ -1,7 +1,9 @@
-// Cera Calendar's window (docs/design/mac.md, 3.3; DESIGN.md, "The Calendar window"; docs/design/mac-revamp.md, "Cera
-// Calendar"): the sidebar with each account's calendars and the mini month; the toolbar as Calendar.app's (the
-// sidebar's button and Invitations leading, New Event, Day | Week | Month | Year in the centre, search trailing); the
-// period's line (its title, ‹ Today ›) over the period the core lays out (View::CalendarPeriod) or Search Events' finds
+// Cera Calendar's window (docs/design/mac.md, 3.3; DESIGN.md, "The Calendar window", "On the Mac, Apple's Calendar as
+// the measure"; D-0081): the sidebar, a glass panel inset from the window's edges on macOS 26, with each account's
+// calendars or Invitations and the mini month; the toolbar as Apple's Calendar's (the pair by the window's buttons, the
+// calendars and Invitations with its count; New Event alone at the sidebar's edge; Day | Week | Month | Year in the
+// centre; search one round button that opens its field); the period's line (the month bold and the year regular,
+// ‹ Today › at its end) over the period the core lays out (View::CalendarPeriod) or Search Events' finds
 // (View::CalendarSearch). Every word, every row and every place is the core's (cera_core::calendar_window); this file
 // draws them. The event's popover, the new event's card and the foot line's Undo are mac/Calendar/Event/'s.
 #if !CERA_CORE
@@ -87,124 +89,195 @@ private struct CalendarSplit: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        withSheets(split)
+            // The window's title is the period (the Window menu reads it), drawn in the period's line, not the toolbar.
+            .navigationTitle(calendar.head?.steps.first ?? "")
+            .toolbar(removing: .title)
+            .toolbar { tools }
+            .onExitCommand { if calendar.searching { calendar.closeSearch() } }
+            // ⌘F and Search Events for “…” open the field and put the cursor in it.
+            .onChange(of: calendar.searchFocus) { _, _ in searchFocused = true }
+            .onChange(of: searchFocused) { _, focused in
+                // The field left empty folds back into its button, as Apple's Calendar's does.
+                if !focused, calendar.find.trimmingCharacters(in: .whitespaces).isEmpty { calendar.closeSearch() }
+            }
+    }
+
+    private var split: some View {
         NavigationSplitView(columnVisibility: Binding(
             get: { calendar.sidebarShown ? .all : .detailOnly },
             set: { calendar.sidebarShown = $0 != .detailOnly })
         ) {
-            CalendarSidebar(calendar: calendar)
-                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
+            sidebar
         } detail: {
-            VStack(spacing: 0) {
-                if let note = calendar.note {
-                    // The core's notice over the period, as a row of the window's bar (FM3's notice).
-                    ListNotice(kind: nil, words: note.title)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                        .background(.bar)
-                        .accessibilityLabel(note.spoken)
-                }
-                PeriodLine(calendar: calendar)
-                if calendar.searching, !calendar.find.trimmingCharacters(in: .whitespaces).isEmpty {
-                    SearchFinds(calendar: calendar)
-                } else {
-                    switch calendar.view {
-                    case .day, .week: DaysView(calendar: calendar)
-                    case .month: MonthView(calendar: calendar)
-                    case .year: YearView(calendar: calendar)
-                    }
-                }
+            detail
+        }
+    }
+
+    private var sidebar: some View {
+        Group {
+            switch calendar.sidebarMode {
+            case .calendars: CalendarSidebar(calendar: calendar)
+            case .invitations: InvitationsSidebar(events: events)
             }
-            // The period (or the finds) is the window's first area for Tab, the sidebar its second.
-            .area("period", order: 0)
         }
-        // The core's question before a change to a series: an alert, its choices as its buttons, Cancel last.
-        .alert(events.question?.heading ?? "", isPresented: Binding(get: { events.question != nil }, set: { if !$0, let question = events.question { events.answer(question, with: nil) } }),
-               presenting: events.question) { question in
-            ForEach(Array(question.choices.enumerated()), id: \.offset) { _, choice in
-                Button(choice.title) { events.answer(question, with: choice) }
+        .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 320)
+        // The pair by the window's buttons shows and hides the sidebar, in place of the system's button (which SwiftUI
+        // puts in the sidebar's column, so it is taken away there).
+        .toolbar(removing: .sidebarToggle)
+        // The pair in the sidebar's part of the toolbar, by the window's buttons.
+        .toolbar { ToolbarItem { SidebarPair(calendar: calendar) } }
+    }
+
+    private var detail: some View {
+        VStack(spacing: 0) {
+            if let note = calendar.note {
+                // The core's notice over the period, as a row of the window's bar (FM3's notice).
+                ListNotice(kind: nil, words: note.title)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .background(.bar)
+                    .accessibilityLabel(note.spoken)
             }
-            Button(CalendarWords.cancel, role: .cancel) { events.answer(question, with: nil) }
+            PeriodLine(calendar: calendar)
+            period
         }
-        .sheet(item: Binding(get: { ShareModel.shared.sheet.map(ShareShown.init) }, set: { if $0 == nil { ShareModel.shared.close() } })) { shown in
-            ShareSheetView(share: ShareModel.shared, sheet: shown.sheet)
-        }
-        // The calendars' sheets (mac/Calendar/Sheets/): a sheet's own question shows over it, Delete Calendar…'s over
-        // the window.
-        .sheet(item: Binding(get: { sheets.sheet.map(SheetShown.init) }, set: { if $0 == nil { sheets.close() } })) { shown in
-            CalendarSheetView(sheets: sheets, sheet: shown.sheet)
-                .sheet(item: $sheets.confirm) { confirming in CalendarConfirmView(sheets: sheets, confirming: confirming) }
-        }
-        .sheet(item: Binding(get: { sheets.job.map(JobShown.init) }, set: { if $0 == nil { sheets.endJob() } })) { shown in
-            CalendarJobView(sheets: sheets, job: shown.job)
-        }
-        .sheet(item: Binding(get: { sheets.sheet == nil ? sheets.confirm : nil }, set: { sheets.confirm = $0 })) { confirming in
-            CalendarConfirmView(sheets: sheets, confirming: confirming)
-        }
-        // The window's title is the period (the Window menu reads it), drawn in the period's line, not the toolbar.
-        .navigationTitle(calendar.head?.steps.first ?? "")
-        .toolbar(removing: .title)
-        .searchable(text: $calendar.find, isPresented: $calendar.searching, placement: .toolbar,
-                    prompt: Text(CalendarWords.searchPrompt))
-        .toolbar {
-            // Leading, beside the sidebar's button: Invitations, then New Event (Calendar.app's order).
-            ToolbarItem(placement: .navigation) {
-                if let invitations = calendar.sidebar.first(where: { $0.kind == "invitations" }) { InvitationsButton(row: invitations) }
+        // The period (or the finds) is the window's first area for Tab, the sidebar its second.
+        .area("period", order: 0)
+    }
+
+    @ViewBuilder private var period: some View {
+        if calendar.searching, !calendar.find.trimmingCharacters(in: .whitespaces).isEmpty {
+            SearchFinds(calendar: calendar)
+        } else {
+            switch calendar.view {
+            case .day, .week: DaysView(calendar: calendar)
+            case .month: MonthView(calendar: calendar)
+            case .year: YearView(calendar: calendar)
             }
-            ToolbarItem(placement: .navigation) {
-                Button { events.newEvent() } label: { Image(systemName: "plus") }
-                    .help(CalendarWords.newEvent)
-                    .accessibilityLabel(CalendarWords.newEvent)
-                    .popover(isPresented: Binding(get: { events.newShown }, set: { if !$0 { events.dismissNew() } })) { NewEventCard() }
-            }
-            ToolbarItem(placement: .principal) {
-                Picker("", selection: $calendar.view) {
-                    ForEach([CalendarView.day, .week, .month, .year], id: \.self) { view in
-                        Text(CalendarWords.name(view)).tag(view)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                // A drag held over a segment opens that view (Day, Week, Month, Year), the segments sharing the width.
-                .springLoaded(in: 4) { index in
-                    let views: [CalendarView] = [.day, .week, .month, .year]
-                    calendar.view = views[index]
+        }
+    }
+
+    @ToolbarContentBuilder private var tools: some ToolbarContent {
+        // The sidebar hidden, its pair stays by the window's buttons.
+        if !calendar.sidebarShown {
+            ToolbarItem(placement: .navigation) { SidebarPair(calendar: calendar) }
+        }
+        // New Event alone at the sidebar's edge.
+        ToolbarItem(placement: .navigation) {
+            Button { events.newEvent() } label: { Image(systemName: "plus") }
+                .help(CalendarWords.newEvent)
+                .accessibilityLabel(CalendarWords.newEvent)
+                .popover(isPresented: Binding(get: { events.newShown }, set: { if !$0 { events.dismissNew() } })) { NewEventCard() }
+        }
+        ToolbarItem(placement: .principal) {
+            Picker("", selection: $calendar.view) {
+                ForEach([CalendarView.day, .week, .month, .year], id: \.self) { view in
+                    Text(CalendarWords.name(view)).tag(view)
                 }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.large)
+            .fixedSize()
+            // A drag held over a segment opens that view (Day, Week, Month, Year), the segments sharing the width.
+            .springLoaded(in: 4) { index in
+                let views: [CalendarView] = [.day, .week, .month, .year]
+                calendar.view = views[index]
+            }
         }
-        .onExitCommand { if calendar.searching { calendar.closeSearch() } }
+        // Search one round button that opens its field, as Apple's Calendar's (SwiftUI's searchable field has no such
+        // form on macOS).
+        ToolbarItem(placement: .primaryAction) {
+            if calendar.searching {
+                TextField(CalendarWords.searchPrompt, text: $calendar.find)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 240)
+                    .focused($searchFocused)
+                    .onAppear { searchFocused = true }
+                    .accessibilityAddTraits(.isSearchField)
+            } else {
+                Button { calendar.openSearchField() } label: { Image(systemName: "magnifyingglass") }
+                    .help(CalendarWords.searchPrompt)
+                    .accessibilityLabel(CalendarWords.searchPrompt)
+            }
+        }
+    }
+
+    /// The window's alert and sheets over the split.
+    private func withSheets(_ content: some View) -> some View {
+        content
+            // The core's question before a change to a series: an alert, its choices as its buttons, Cancel last.
+            .alert(events.question?.heading ?? "", isPresented: Binding(get: { events.question != nil }, set: { if !$0, let question = events.question { events.answer(question, with: nil) } }),
+                   presenting: events.question) { question in
+                ForEach(Array(question.choices.enumerated()), id: \.offset) { _, choice in
+                    Button(choice.title) { events.answer(question, with: choice) }
+                }
+                Button(CalendarWords.cancel, role: .cancel) { events.answer(question, with: nil) }
+            }
+            .sheet(item: Binding(get: { ShareModel.shared.sheet.map(ShareShown.init) }, set: { if $0 == nil { ShareModel.shared.close() } })) { shown in
+                ShareSheetView(share: ShareModel.shared, sheet: shown.sheet)
+            }
+            // The calendars' sheets (mac/Calendar/Sheets/): a sheet's own question shows over it, Delete Calendar…'s over
+            // the window.
+            .sheet(item: Binding(get: { sheets.sheet.map(SheetShown.init) }, set: { if $0 == nil { sheets.close() } })) { shown in
+                CalendarSheetView(sheets: sheets, sheet: shown.sheet)
+                    .sheet(item: $sheets.confirm) { confirming in CalendarConfirmView(sheets: sheets, confirming: confirming) }
+            }
+            .sheet(item: Binding(get: { sheets.job.map(JobShown.init) }, set: { if $0 == nil { sheets.endJob() } })) { shown in
+                CalendarJobView(sheets: sheets, job: shown.job)
+            }
+            .sheet(item: Binding(get: { sheets.sheet == nil ? sheets.confirm : nil }, set: { sheets.confirm = $0 })) { confirming in
+                CalendarConfirmView(sheets: sheets, confirming: confirming)
+            }
     }
 }
 
-/// The period's line over the grid, as Calendar.app draws it: the core's title of the period, large and bold, at the
-/// leading end, and ‹ Today › at the trailing end.
+/// The period's line over the grid, as Apple's Calendar draws it (D-0081): the core's title in its parts, large, the month
+/// bold and the year regular, at the leading end, and ‹ Today › at the trailing end, Today never dimmed.
 private struct PeriodLine: View {
     let calendar: CalendarModel
 
+    /// The head's parts, strong and regular in turn (`PeriodRow::parts`); the title's first step where there are none.
+    private var title: AttributedString {
+        let parts = calendar.head?.parts ?? []
+        guard !parts.isEmpty else { return AttributedString(calendar.head?.steps.first ?? "") }
+        var title = AttributedString()
+        for (at, part) in parts.enumerated() {
+            var piece = AttributedString(part)
+            piece.font = .system(size: 28, weight: at.isMultiple(of: 2) ? .bold : .regular)
+            title += piece
+        }
+        return title
+    }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(calendar.head?.title ?? calendar.head?.steps.first ?? "")
-                .font(.title.weight(.bold))
+        HStack(alignment: .center) {
+            Text(title)
+                .font(.system(size: 28))
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityLabel(calendar.head?.spoken ?? "")
             Spacer(minLength: 8)
-            ControlGroup {
+            HStack(spacing: 6) {
                 Button { calendar.step(false) } label: { Image(systemName: "chevron.left") }
+                    .buttonBorderShape(.circle)
                     .help(CalendarWords.previous)
                     .accessibilityLabel(CalendarWords.previous)
                     .springLoaded { calendar.step(false) }
                 Button(CalendarWords.today) { _ = calendar.menuCommand("today") }
-                    .disabled(calendar.head?.states.contains("today-shown") == true)
+                    .buttonBorderShape(.capsule)
                 Button { calendar.step(true) } label: { Image(systemName: "chevron.right") }
+                    .buttonBorderShape(.circle)
                     .help(CalendarWords.next)
                     .accessibilityLabel(CalendarWords.next)
                     .springLoaded { calendar.step(true) }
             }
+            .buttonStyle(.glass)
             .fixedSize()
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
         .padding(.bottom, 6)
     }
 }
@@ -254,6 +327,8 @@ enum CalendarWords {
     static var newEvent: String { word(13) }
     static var starts: String { word(14) }
     static var ends: String { word(15) }
+    static var allDay: String { word(16) }
+    static var calendars: String { word(17) }
 }
 
 // MARK: The sidebar
@@ -272,11 +347,11 @@ func shownItems(_ items: [CalendarAct]) -> [CalendarAct] {
 private struct CalendarSidebar: View {
     @Bindable var calendar: CalendarModel
 
-    /// The lines under each account's heading.
-    private var sections: [(account: CalendarRow?, lines: [CalendarRow])] {
-        var found: [(account: CalendarRow?, lines: [CalendarRow])] = []
+    /// The lines under each group's header: one level, the accounts' or the kinds' (the core's rows).
+    private var sections: [(header: CalendarRow?, lines: [CalendarRow])] {
+        var found: [(header: CalendarRow?, lines: [CalendarRow])] = []
         for line in calendar.sidebar {
-            if line.kind == "account" {
+            if line.kind == "account" || line.kind == "heading" {
                 found.append((line, []))
             } else {
                 if found.isEmpty { found.append((nil, [])) }
@@ -288,10 +363,14 @@ private struct CalendarSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            List {
+            List(selection: Binding(get: { calendar.chosenCalendar }, set: { calendar.choose(calendar: $0) })) {
                 ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
-                    if let account = section.account {
-                        Section(account.name) { lines(section.lines) }
+                    if let header = section.header {
+                        Section {
+                            lines(section.lines)
+                        } header: {
+                            Text(header.name).accessibilityAddTraits(.isHeader).accessibilityLabel(header.spoken)
+                        }
                     } else {
                         lines(section.lines)
                     }
@@ -300,8 +379,9 @@ private struct CalendarSidebar: View {
             .listStyle(.sidebar)
             .area("sidebar", order: 1)
             if let mini = calendar.miniMonth {
-                Divider()
-                MiniMonth(calendar: calendar, mini: mini).padding(10)
+                // A divider above the mini month, as Apple's sidebar has.
+                Divider().padding(.horizontal, 12)
+                MiniMonth(calendar: calendar, mini: mini).padding(.horizontal, 10).padding(.vertical, 10)
             }
         }
     }
@@ -310,17 +390,14 @@ private struct CalendarSidebar: View {
     private func lines(_ lines: [CalendarRow]) -> some View {
         ForEach(lines, id: \.key) { line in
             switch line.kind {
-            case "heading":
-                Text(line.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
-                    .accessibilityAddTraits(.isHeader)
             case "calendar":
-                CalendarLine(calendar: calendar, line: line)
+                CalendarLine(calendar: calendar, line: line).tag(line.calendar)
             case "booking-heading":
                 BookingHeading(calendar: calendar, line: line)
             case "booking":
                 BookingLine(calendar: calendar, line: line)
             case "invitations":
-                // The toolbar's Invitations draws it.
+                // The toolbar's pair draws it.
                 EmptyView()
             default:
                 Text(line.name).font(.caption).foregroundStyle(.secondary)
@@ -335,19 +412,21 @@ private struct CalendarLine: View {
     @State private var targeted = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Toggle(isOn: Binding(get: { line.shown }, set: { _ in calendar.toggle(line) })) {
                 Text(line.name).lineLimit(1)
             }
             .toggleStyle(.checkbox)
             .tint(calendarColour(line.colour))
             Spacer(minLength: 0)
+            // A shared calendar's person and a subscribed one's waves at the row's end, as Apple's sidebar has them.
             switch line.mark {
-            case "shared": Image(systemName: "person.2").foregroundStyle(.secondary).font(.caption)
-            case "subscribed": Image(systemName: "antenna.radiowaves.left.and.right").foregroundStyle(.secondary).font(.caption)
+            case "shared": Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
+            case "subscribed": Image(systemName: "dot.radiowaves.right").foregroundStyle(.secondary)
             default: EmptyView()
             }
         }
+        .padding(.vertical, 3)
         .background {
             if targeted { RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: 2).padding(-2) }
         }
@@ -477,35 +556,50 @@ private struct BookingLine: View {
     }
 }
 
-/// The mini month (Calendar.app's): its month and arrows, the weekdays' letters, 42 days marked for the period shown,
-/// dotted where an event is; a click shows the day.
+/// The mini month, as Apple's sidebar has it (D-0081): its month centred between its arrows, the weekdays' letters, the
+/// weeks' numbers in a column with a thin rule after it where week numbers show, 42 days as wide as the sidebar, today
+/// red and the day shown in Day ringed; no dots and no band. Its arrows move it alone; a click shows the day.
 private struct MiniMonth: View {
     let calendar: CalendarModel
     let mini: PeriodRow
 
+    private var numbers: Bool { !mini.secondary.isEmpty }
+
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             HStack {
-                Text(mini.title).font(.callout.weight(.semibold))
-                Spacer()
                 Button { calendar.stepMini(false) } label: { Image(systemName: "chevron.left") }.buttonStyle(.borderless)
                     .accessibilityLabel(CalendarWords.previousMonth)
                     .springLoaded { calendar.stepMini(false) }
+                Spacer()
+                Text(mini.title).font(.callout.weight(.semibold))
+                Spacer()
                 Button { calendar.stepMini(true) } label: { Image(systemName: "chevron.right") }.buttonStyle(.borderless)
                     .accessibilityLabel(CalendarWords.nextMonth)
                     .springLoaded { calendar.stepMini(true) }
             }
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
-            LazyVGrid(columns: columns, spacing: 2) {
-                ForEach(Array(mini.labels.enumerated()), id: \.offset) { _, label in
-                    Text(label).font(.caption2).foregroundStyle(.secondary)
+            Grid(horizontalSpacing: 0, verticalSpacing: 4) {
+                GridRow {
+                    if numbers { Color.clear.frame(width: 24, height: 1) }
+                    ForEach(Array(mini.labels.enumerated()), id: \.offset) { _, label in
+                        Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                    }
                 }
-                ForEach(mini.cells, id: \.date) { cell in
-                    Button { calendar.show(day: cell.date) } label: { MiniDay(cell: cell) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(cell.spoken)
-                        // A drag held over a day shows it, and goes on there.
-                        .springLoaded { calendar.show(day: cell.date) }
+                ForEach(0..<(mini.cells.count / 7), id: \.self) { week in
+                    GridRow {
+                        if numbers {
+                            Text(mini.secondary[safe: week] ?? "").font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                                .frame(width: 24)
+                                .overlay(alignment: .trailing) { Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 0.5).padding(.vertical, -2) }
+                        }
+                        ForEach(mini.cells[(week * 7)..<min(week * 7 + 7, mini.cells.count)], id: \.date) { cell in
+                            Button { calendar.show(day: cell.date) } label: { MiniDay(cell: cell) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(cell.spoken)
+                                // A drag held over a day shows it, and goes on there.
+                                .springLoaded { calendar.show(day: cell.date) }
+                        }
+                    }
                 }
             }
         }
@@ -517,18 +611,16 @@ private struct MiniDay: View {
 
     var body: some View {
         let today = cell.states.contains("today")
-        VStack(spacing: 1) {
-            Text(cell.number)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(today ? Color.white : (cell.states.contains("other-month") ? Color.secondary : Color.primary))
-                .frame(width: 20, height: 18)
-                .background {
-                    if today { Circle().fill(Color.red) } else if cell.states.contains("ring") { Circle().stroke(Color.accentColor) }
-                }
-            Circle().fill(cell.states.contains("dot") ? Color.secondary : Color.clear).frame(width: 3, height: 3)
-        }
-        .frame(maxWidth: .infinity)
-        .background(cell.states.contains("band") ? Color.accentColor.opacity(0.15) : Color.clear)
+        let other = cell.states.contains("other-month")
+        Text(cell.number)
+            .font(.callout.monospacedDigit().weight(other ? .regular : .medium))
+            .foregroundStyle(today ? Color.white : (other ? Color.secondary : Color.primary))
+            .frame(width: 24, height: 22)
+            .background {
+                if today { Circle().fill(Color.red) } else if cell.states.contains("ring") { Circle().fill(Color.secondary.opacity(0.25)) }
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
     }
 }
 

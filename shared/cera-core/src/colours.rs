@@ -180,6 +180,16 @@ impl Soft {
     pub fn over(&self, ground: [u8; 3], part: f64) -> [u8; 3] {
         mix(ground, self.edge, part)
     }
+
+    /// The colour an event's title and lines are drawn in on its tint, as Apple's Calendar draws them in the calendar's
+    /// colour (the Mac's grid, D-0081): the edge moved toward the style's text colour (black in the light style, white
+    /// in the dark) by the least whole percent that gives it [`TEXT_FLOOR`] on the fill hovered over the window's ground,
+    /// the worst of the tile's grounds; the edge itself where it has that already.
+    pub fn ink(&self, dark: bool) -> [u8; 3] {
+        let (ground, toward) = if dark { (DARK_GROUND, [255, 255, 255]) } else { (LIGHT_GROUND, [0, 0, 0]) };
+        let fill = self.over(ground, self.hover);
+        (0..=100).map(|percent| mix(self.edge, toward, f64::from(percent) / 100.0)).find(|ink| contrast_of(*ink, fill) >= TEXT_FLOOR).unwrap_or(toward)
+    }
 }
 
 /// `rgb` moved toward white by the least whole percent that gives it [`GRAPHIC_FLOOR`] against [`DARK_GROUND`]; itself
@@ -217,6 +227,20 @@ pub fn chip_text(rgb: [u8; 3], dark: bool) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words on a tile in its calendar's colour read at 4.5:1 on the tint in both styles, for every Proton colour.
+    #[test]
+    fn a_tiles_ink_reads_on_its_tint() {
+        for colour in crate::calendar::CALENDAR_COLOURS {
+            for dark in [false, true] {
+                let soft = Soft::of(colour, dark);
+                let ground = if dark { DARK_GROUND } else { LIGHT_GROUND };
+                for part in [soft.fill, soft.hover, soft.past_fill] {
+                    assert!(contrast_of(soft.ink(dark), soft.over(ground, part)) >= TEXT_FLOOR, "{colour} dark {dark} at {part}");
+                }
+            }
+        }
+    }
 
     /// No fill in the whole sRGB cube (every 5th value of each channel, and the edges at 255) leaves its text under
     /// 4.5:1, nor its hovered fill. The worst is where white and black meet, at 4.58.

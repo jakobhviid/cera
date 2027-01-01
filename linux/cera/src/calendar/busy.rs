@@ -268,21 +268,18 @@ pub fn blocks(window: &CalendarWindow, period: &Period) -> Vec<Block> {
     }
     let zone = window.zone_of();
     let drawn = drawn(&state);
-    let mut blocks = Vec::new();
-    let mut lane = 0;
-    for (times, shown) in state.times.iter().zip(drawn) {
-        if !shown {
-            continue;
-        }
-        let colour = state.colours.get(&times.email.to_lowercase()).cloned().unwrap_or_default();
-        for day in 0..period.days {
-            for (start, end) in words::on_day(&times.slots, period.day(day), &zone) {
-                blocks.push(Block { day, start, end, colour: colour.clone(), lane });
-            }
-        }
-        lane += 1;
-    }
-    blocks
+    let people: Vec<(&[words::Slot], bool)> = state.times.iter().zip(drawn).map(|(times, shown)| (times.slots.as_slice(), shown)).collect();
+    let days: Vec<jiff::civil::Date> = (0..period.days).map(|day| period.day(day)).collect();
+    words::blocks(&people, &days, &zone)
+        .into_iter()
+        .map(|block| Block {
+            day: i64::try_from(block.day).unwrap_or(0),
+            start: block.start,
+            end: block.end,
+            colour: state.colours.get(&state.times[block.person].email.to_lowercase()).cloned().unwrap_or_default(),
+            lane: block.lane,
+        })
+        .collect()
 }
 
 /// The words a person's row adds for their busy times, after their answer: "Availability unknown" where Proton cannot

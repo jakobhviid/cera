@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodJoin, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
+use cera_wire::calendar::{BusyBlock, BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodJoin, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
 use cera_wire::composer::{
     ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FreeCell, FreeDay, FreeWeek, FlightOffer, MentionRow, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -114,6 +114,8 @@ pub struct PeriodRow {
     pub height: u32,
     pub soft: Vec<Tint>,
     pub vivid: Vec<VividFill>,
+    pub place: Option<String>,
+    pub parts: Vec<String>,
     pub join: Option<PeriodJoin>,
 }
 
@@ -266,6 +268,7 @@ pub struct InvitationRow {
     pub acts: Vec<PaneAct>,
     pub tip: String,
     pub note: Option<NoteField>,
+    pub initials: String,
 }
 
 #[uniffi::remote(Record)]
@@ -356,6 +359,15 @@ pub struct BusyPerson {
     pub lines: Vec<String>,
     pub after_answer: String,
     pub colour: Option<String>,
+    pub blocks: Vec<BusyBlock>,
+}
+
+#[uniffi::remote(Record)]
+pub struct BusyBlock {
+    pub date: String,
+    pub start: u32,
+    pub end: u32,
+    pub lane: u32,
 }
 
 #[uniffi::remote(Record)]
@@ -446,8 +458,8 @@ pub enum CalendarRequest {
     JobStop { session: u64 },
     Invitations,
     Note { key: String, note: String, answer: Option<String> },
-    Busy { key: String, view: CalendarView, date: String },
-    BusyNew { account: Option<String>, people: Vec<String>, view: CalendarView, date: String },
+    Busy { key: String, view: CalendarView, date: String, first: Option<String> },
+    BusyNew { account: Option<String>, people: Vec<String>, view: CalendarView, date: String, first: Option<String> },
     Mail { key: String, act: String },
     Repeat { key: String, chosen: Option<RepeatChosen> },
     Slot { view: CalendarView, date: String, chosen: Option<ChosenTime>, at: Option<String>, by: String },
@@ -673,6 +685,7 @@ pub struct Tint {
     pub hover: u32,
     pub past_fill: u32,
     pub past_hover: u32,
+    pub ink: String,
 }
 
 #[uniffi::remote(Record)]
@@ -2292,8 +2305,9 @@ pub enum ViewKind {
     /// The Calendar window's sidebar.
     CalendarSidebar,
     /// A period of the Calendar window laid out: `view` holding `date` (`YYYY-MM-DD`), the mini month at `mini`'s
-    /// month, an hour `hour` points tall, Month's weeks `rows` lines of bars.
-    CalendarPeriod { view: CalendarView, date: String, mini: String, hour: u32, month: MonthRoom, font: TileFont },
+    /// month, an hour `hour` points tall, Month's weeks `rows` lines of bars; Week from `first` where scrolled sideways,
+    /// `lead` days laid out on each side.
+    CalendarPeriod { view: CalendarView, date: String, mini: String, hour: u32, month: MonthRoom, font: TileFont, first: Option<String>, lead: u32 },
     /// Search Events' finds for the line `find`, from the store.
     CalendarSearch { find: String },
     /// Settings' search field: the pages and settings `find` finds, the best first.
@@ -2315,7 +2329,7 @@ impl From<ViewKind> for View {
             ViewKind::Contacts { place, find, order, style } => Self::Contacts { place, find, order, style },
             ViewKind::Card { key } => Self::Card { key },
             ViewKind::CalendarSidebar => Self::CalendarSidebar,
-            ViewKind::CalendarPeriod { view, date, mini, hour, month, font } => Self::CalendarPeriod { view, date, mini, hour, month, font },
+            ViewKind::CalendarPeriod { view, date, mini, hour, month, font, first, lead } => Self::CalendarPeriod { view, date, mini, hour, month, font, first, lead },
             ViewKind::CalendarSearch { find } => Self::CalendarSearch { find },
             ViewKind::SettingsSearch { find } => Self::SettingsSearch { find },
         }

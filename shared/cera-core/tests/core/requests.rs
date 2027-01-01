@@ -2147,7 +2147,7 @@ async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and
     let fake = crate::remote::kept_calendars_holding(crate::calendar::fields_on("Lab review", today, 10, 11)).await;
     let process = crate::remote::process(&fake).await;
     let started = fake.settled_exactly().await;
-    let period = |view: CalendarView, date: jiff::civil::Date| View::CalendarPeriod { view, date: date.to_string(), mini: date.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
+    let period = |view: CalendarView, date: jiff::civil::Date| View::CalendarPeriod { view, date: date.to_string(), mini: date.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default(), first: None, lead: 0 };
     let read = |rows: &Rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "head" && !row.states.iter().any(|state| state == "loading")));
     let look = || async {
         let mut apps = Vec::new();
@@ -2226,6 +2226,63 @@ async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and
     drop((found, week, sidebar, app));
     let checked = fake.settled_exactly().await - before;
     assert_eq!(checked, 0, "the sidebar's checks and the search: {:#?}", fake.requests_after(before).await);
+    process.quit();
+}
+
+/// The Mac's Week scrolled sideways (D-0081): the seven days shown start on any day, with seven days laid out on each
+/// side to scroll into, read in whole weeks around them (`calendar_window::read_days`), with the mini month's six weeks,
+/// which follow the day shown as the Mac's model sends them. In a month the store lacks whole that starts on a Monday,
+/// opened on its third Thursday: the mini month's six weeks, one part a calendar, each calendar's four kinds of event,
+/// 8 requests for the two calendars. Opened again, scrolled a day or two either way or a week either way, nothing,
+/// those weeks being read. Two weeks on, into the next month (whose six weeks start on the Monday four weeks on, how
+/// long the month is), the weeks after, 8; two weeks back from the start, the week before the month, 8: never a
+/// request for each day scrolled. Counted after the window's first look (today's week, which CALENDAR_APP_FIRST_LOOK
+/// counts).
+const CALENDAR_APP_SIDEWAYS: usize = 8;
+const CALENDAR_APP_SIDEWAYS_PAST_THE_MONTH: usize = 16;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_macs_week_scrolled_sideways_reads_whole_weeks_once() {
+    use cera_wire::calendar::{CalendarView, MonthRoom};
+    use cera_wire::hello::App;
+    use cera_wire::views::{Rows, View};
+    use jiff::ToSpan as _;
+    let zone = jiff::tz::TimeZone::system();
+    let today = jiff::Timestamp::now().to_zoned(zone).date();
+    let fake = crate::remote::kept_calendars_holding(crate::calendar::fields_on("Lab review", today, 10, 11)).await;
+    let process = crate::remote::process(&fake).await;
+    let (app, _) = crate::remote::app(&process, App::Calendar).await;
+    let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
+    crate::remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().filter(|row| row.kind == "calendar").count() == 2)).await;
+    let read = |rows: &Rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "head" && !row.states.iter().any(|state| state == "loading")));
+    let period = |date: jiff::civil::Date, sideways: bool| View::CalendarPeriod { view: CalendarView::Week, date: date.to_string(), mini: date.to_string(), hour: 48,
+        month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default(), first: sideways.then(|| date.to_string()), lead: if sideways { 7 } else { 0 } };
+    // Away from today, so the count is the same on any day: the first month from two months on that starts on a Monday,
+    // its third Thursday (the 18th).
+    let mut month = today.first_of_month().checked_add(2.months()).expect("two months on");
+    while month.weekday() != jiff::civil::Weekday::Monday {
+        month = month.checked_add(1.month()).expect("a month on");
+    }
+    let first = month.checked_add(17.days()).expect("the 18th");
+    let mut open = app.open(period(today, false)).await.expect("open");
+    crate::remote::until(&mut open, read).await;
+    // Each scroll a view of its own, the one before closed once it is open, as the Mac's grid makes them.
+    let runs: [(&[i64], usize, &str); 3] = [
+        (&[0], CALENDAR_APP_SIDEWAYS, "a week opened sideways"),
+        (&[0, 1, -1, 2, -2, 7, -7], 0, "again and scrolled a day, two days or a week"),
+        (&[14, -14], CALENDAR_APP_SIDEWAYS_PAST_THE_MONTH, "two weeks on and two weeks back"),
+    ];
+    for (scrolls, asked, what) in runs {
+        let before = fake.settled_exactly().await;
+        for days in scrolls {
+            let next = app.open(period(first.checked_add(days.days()).expect("a day"), true)).await.expect("open");
+            drop(std::mem::replace(&mut open, next));
+            crate::remote::until(&mut open, read).await;
+        }
+        assert_eq!(fake.settled_exactly().await - before, asked, "{what}: {:#?}", fake.requests_after(before).await);
+    }
+    drop(open);
+    drop((sidebar, app));
     process.quit();
 }
 
@@ -2450,7 +2507,7 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
     let busy = |key: String| {
         let app = &app;
         async move {
-            let answer = app.calendar(CalendarRequest::Busy { key, view: CalendarView::Week, date: "2026-12-28".into() }).await.expect("answer");
+            let answer = app.calendar(CalendarRequest::Busy { key, view: CalendarView::Week, date: "2026-12-28".into(), first: None }).await.expect("answer");
             let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
             people
         }
@@ -2469,7 +2526,7 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
         // The new event's card, the same person and week: read from what is kept.
         .flow("the new event card's dots for the same person and week", 0, 0, || async {
             let answer = app
-                .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2026-12-28".into() })
+                .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2026-12-28".into(), first: None })
                 .await
                 .expect("answer");
             let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
@@ -2480,7 +2537,7 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
         // Another week of the new card: the four kinds again, and nothing after.
         .flow("the new event card's dots for the next week", 4, 0, || async {
             let answer = app
-                .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2027-01-04".into() })
+                .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2027-01-04".into(), first: None })
                 .await
                 .expect("answer");
             let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
@@ -2496,6 +2553,7 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
                     people: vec!["anna@example.com".into(), "john@example.com".into()],
                     view: CalendarView::Week,
                     date: "2026-12-28".into(),
+                    first: None,
                 })
                 .await
                 .expect("answer");
@@ -2522,7 +2580,7 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
         // The plan is asked once and kept (one request), no person after it.
         .flow("Busy Times on a plan without busy slots", 1, 0, || async {
             let answer = app
-                .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2026-12-28".into() })
+                .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2026-12-28".into(), first: None })
                 .await
                 .expect("answer");
             assert!(matches!(&answer, CalendarAnswer::Busy { people } if people.is_empty()), "{answer:?}");
@@ -2592,4 +2650,42 @@ async fn show_others_when_im_busy_is_one_settings_write_where_the_plan_has_busy_
             assert!(changed.is_err(), "refused unsent on a plan without busy slots");
         }
     }
+}
+
+/// The Mac's Calendar Settings (the maintainer, 2027-01-01, D-0083): as the sheet first opens it reads the calendar's
+/// own settings and the plan's entitlements, each once, as GNOME's dialog does, so "Show others when I'm busy" shows at
+/// once on a plan with busy slots; opened again it asks nothing, both kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_macs_calendar_settings_read_the_plan_once_as_they_open() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest};
+    use cera_wire::views::{Rows, View};
+    use mail_common::test_utils::message_body::TEST_USER_ID;
+    let fake = crate::remote::kept_calendars().await;
+    entitlements(&fake, true).await;
+    let process = crate::remote::process(&fake).await;
+    let (app, _events) = crate::remote::app(&process, App::Calendar).await;
+    let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
+    crate::remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "calendar"))).await;
+    let key = format!("{TEST_USER_ID}/{}", crate::calendar::CALENDAR);
+    let open = || async {
+        let request = CalendarRequest::Sheet { sheet: "calendar-settings".into(), calendar: Some(key.clone()), text: None, languages: Vec::new() };
+        match app.calendar(request).await.expect("answer") {
+            CalendarAnswer::Sheet { sheet } => sheet,
+            other => panic!("not a sheet: {other:?}"),
+        }
+    };
+    let before = fake.settled_exactly().await;
+    let sheet = open().await;
+    assert!(sheet.title.ends_with(" Settings"), "{sheet:?}");
+    let asked = fake.requests_after(before).await;
+    assert_eq!(fake.settled_exactly().await - before, 2, "{asked:#?}");
+    // The calendar's own settings (its bootstrap) and the plan's entitlements.
+    assert_eq!(asked.iter().filter(|request| request.contains(&format!("/calendar/v1/{}/bootstrap", crate::calendar::CALENDAR))).count(), 1, "{asked:#?}");
+    assert_eq!(asked.iter().filter(|request| request.contains("/core/v5/entitlements")).count(), 1, "{asked:#?}");
+    let before = fake.settled_exactly().await;
+    open().await;
+    assert_eq!(fake.settled_exactly().await - before, 0, "again: {:#?}", fake.requests_after(before).await);
+    drop(sidebar);
+    process.quit();
 }

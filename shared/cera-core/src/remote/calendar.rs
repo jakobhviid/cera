@@ -916,6 +916,7 @@ fn periods(view: CalendarView, date: Date, mini: Date, week_start: Weekday, week
     (Period::new(view_of(view), date, week_start, week_days), view::mini_month(mini, week_start))
 }
 
+
 /// The sidebar's rows, from the lists, and last the toolbar's Invitations once they are read.
 pub(super) async fn sidebar(inner: Arc<super::Inner>, view: ViewId, out: mpsc::Sender<Frame>) {
     let open = inner.calendars.lists(&inner);
@@ -982,6 +983,8 @@ pub(super) struct Asked {
     pub(super) hour: u32,
     pub(super) month: cera_wire::calendar::MonthRoom,
     pub(super) font: cera_wire::calendar::TileFont,
+    pub(super) first: Option<String>,
+    pub(super) lead: u32,
 }
 
 /// A period's rows: the days read once the accounts are listed, laid out as GNOME's grid.
@@ -1001,7 +1004,9 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
     let preferences = data.as_deref().map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default();
     let week_start = current.borrow().week_start();
     let (period, mini_period) = periods(asked.view, date, mini, week_start, i64::from(preferences.days_per_week));
-    let days = (period.first.min(mini_period.first), period.last().max(mini_period.last()));
+    let (shown, period, sideways) = window::shown_and_laid(period, asked.first.as_deref().and_then(|first| first.parse::<Date>().ok()), asked.lead);
+    let read = window::read_days(period, sideways, week_start);
+    let days = (read.0.min(mini_period.first), read.1.max(mini_period.last()));
     let (reading, viewing) = inner.calendars.reading(&lists, days, &inner.updating, inner.background_work());
     let current = reading.current.clone();
     let kept = Linger(Some((reading, lists)));
@@ -1032,6 +1037,8 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
             let items: Vec<Item> = reading.items.iter().filter(|item| show_declined || !window::declined(&item.occurrence)).cloned().collect();
             let look = Look {
                 period,
+                shown,
+                sideways,
                 mini: mini_period,
                 today,
                 now: view::minutes_of(now.datetime()),

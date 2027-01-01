@@ -23,8 +23,29 @@ final class CalendarModel {
     private(set) var found: [PeriodRow] = []
     /// Day, Week, Month or Year.
     var view: CalendarView = .week {
-        didSet { if view != oldValue { openPeriod() } }
+        didSet {
+            guard view != oldValue else { return }
+            // Another view shows the period holding the day from its own start: a sideways Week's first day is let go.
+            holding = true
+            first = nil
+            shift = 0
+            holding = false
+            openPeriod()
+        }
     }
+    /// Week's first day shown where the person scrolled it sideways (D-0081): none for the week from the week start.
+    private(set) var first: String? {
+        didSet { if first != oldValue, !holding { openPeriod() } }
+    }
+    /// A change of the day and the first day together opens the period once.
+    private var holding = false
+    /// How far Week's days are scrolled sideways, in points, while the person scrolls (positive: earlier days come in
+    /// from the leading side); back to none once the core lays out the days from the day scrolled to.
+    var shift: CGFloat = 0
+    /// The first day the core is asked to lay out after a sideways scroll: the shift goes once its rows come.
+    private var shiftingTo: String?
+    /// The days laid out on each side of Week's seven, so a sideways scroll has them drawn as it goes.
+    static let lead: UInt32 = 7
     /// The day the period holds, `YYYY-MM-DD`; today's until the person moves.
     var date: String = CalendarModel.today() {
         didSet {
@@ -57,8 +78,30 @@ final class CalendarModel {
     var find = "" {
         didSet { if find != oldValue { openSearch() } }
     }
-    /// The window's sidebar is shown.
-    var sidebarShown = true
+    /// The window's sidebar is shown, kept between runs (D-0085, "The next batch").
+    var sidebarShown = UserDefaults.standard.object(forKey: "CalendarSidebarShown") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(sidebarShown, forKey: "CalendarSidebarShown") }
+    }
+    /// What the sidebar shows: the calendars, or Invitations (Apple's Inbox, D-0081), kept between runs.
+    var sidebarMode: SidebarMode = SidebarMode(rawValue: UserDefaults.standard.string(forKey: "CalendarSidebarMode") ?? "") ?? .calendars {
+        didSet { UserDefaults.standard.set(sidebarMode.rawValue, forKey: "CalendarSidebarMode") }
+    }
+
+    enum SidebarMode: String {
+        case calendars, invitations
+    }
+
+    /// The toolbar's pair by the window's buttons: a press shows the sidebar with what it names, or hides the sidebar
+    /// where it shows that already, as Apple's Calendar's pair does.
+    func toggleSidebar(_ mode: SidebarMode) {
+        if sidebarShown, sidebarMode == mode {
+            sidebarShown = false
+        } else {
+            sidebarMode = mode
+            sidebarShown = true
+        }
+        if mode == .invitations, sidebarShown { EventModel.shared.readInvitations() }
+    }
     /// The search field is shown (⌘F, Search Events for “…”).
     var searching = false
     /// The event selected, by its row's key (EventModel keeps it).
@@ -127,7 +170,7 @@ final class CalendarModel {
         periodView = ClientModel.shared.open(
             .calendarPeriod(view: view, date: date, mini: mini, hour: hour,
                             month: MonthRoom(room: monthRoom, bar: UInt32(MonthView.bar), dot: UInt32(MonthView.dot)),
-                            font: Self.tileFont),
+                            font: Self.tileFont, first: first, lead: view == .week ? Self.lead : 0),
             listener: CalendarListener(kind: .period, generation: periodGeneration))
         before?.close()
     }
@@ -137,7 +180,7 @@ final class CalendarModel {
     static let tileFont: TileFont = {
         let layout = NSLayoutManager()
         let line = { (font: NSFont) in UInt32((layout.defaultLineHeight(for: font) * 10).rounded()) }
-        return TileFont(title: line(NSFont.systemFont(ofSize: 11, weight: .semibold)), time: line(NSFont.systemFont(ofSize: 10)))
+        return TileFont(title: line(NSFont.systemFont(ofSize: 11, weight: .bold)), time: line(NSFont.systemFont(ofSize: 10)))
     }()
 
     private func openSearch() {
@@ -172,20 +215,22 @@ final class CalendarModel {
         switch route {
         case .event(let account, let calendar, let event, let start, _):
             let day = Date(timeIntervalSince1970: TimeInterval(start))
-            date = Self.iso(day)
+            go(Self.iso(day), first: nil)
             toOpen = "\(account)/\(calendar)/\(event)/"
             openIfShown()
         case .showDay(let shownView, let day):
             // Where the window was left (the core's `CalendarPlace::opening`: the view kept, on today unless it was left
             // less than an hour ago).
             view = shownView
-            date = day
+            go(day, first: nil)
         case .tomorrow:
             view = .day
-            date = Self.iso(Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date())
+            go(Self.iso(Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()), first: nil)
         case .invitations:
-            date = Self.today()
-            EventModel.shared.invitationsShown = true
+            go(Self.today(), first: nil)
+            sidebarMode = .invitations
+            sidebarShown = true
+            EventModel.shared.readInvitations()
         case .newEventWith(let name, let address, let account):
             EventModel.shared.newEventWith(name: name, address: address, account: account)
         case .newEventFromMessage(let account, let id):
@@ -236,6 +281,11 @@ final class CalendarModel {
         case (.sidebar, .calendarSidebar(let rows)):
             sidebar = rows
         case (.period, .calendarPeriod(let rows)) where generation == periodGeneration:
+            // The days from the day scrolled to are laid out: the scroll's shift is what they now show.
+            if let shiftingTo, rows.first(where: { $0.kind == "head" })?.date == shiftingTo {
+                self.shiftingTo = nil
+                shift = 0
+            }
             self.rows = rows
             openIfShown()
             EventModel.shared.rowsChanged(rows)
@@ -263,6 +313,11 @@ final class CalendarModel {
             case .refused(let words), .lost(let words): ClientModel.shared.say(words)
             }
         }
+    }
+
+    /// A calendar's row chosen in the sidebar (highlighted, as Apple's sidebar does): the account a new calendar goes to.
+    func choose(calendar key: String?) {
+        chosenCalendar = key
     }
 
     /// A calendar's check in the sidebar.
@@ -306,11 +361,41 @@ final class CalendarModel {
         }
     }
 
-    /// The head's steps: the period before or after, as the core says where each goes.
+    /// The head's steps: the period before or after, as the core says where each goes; a Week scrolled sideways steps
+    /// seven days from its first day shown, and stays sideways.
     func step(_ forward: Bool) {
-        guard let labels = head?.labels, labels.count >= 2 else { return }
-        date = forward ? labels[1] : labels[0]
+        guard let head, head.labels.count >= 2 else { return }
+        let to = forward ? head.labels[1] : head.labels[0]
+        go(to, first: head.states.contains("sideways") ? to : nil)
     }
+
+    /// The day `to` shown, Week from `first` where it is scrolled sideways: the period opened once.
+    func go(_ to: String, first newFirst: String?) {
+        let opens = date == to && first != newFirst
+        holding = true
+        first = newFirst
+        shift = 0
+        shiftingTo = nil
+        holding = false
+        if opens { openPeriod() } else { date = to }
+    }
+
+    /// Week scrolled sideways by `days` whole days (negative: back): the seven from the day the scroll ended on, the
+    /// core's own day rows saying which it is (the first shown is the head's `row`th laid out).
+    func scrolled(byDays days: Int) {
+        guard view == .week, days != 0, let head else { return }
+        let laid = rows.filter { $0.kind == "day" }.sorted { $0.day < $1.day }
+        let at = Int(head.row) + days
+        guard laid.indices.contains(at), let to = laid[at].date else { return }
+        holding = true
+        first = to
+        holding = false
+        shiftingTo = to
+        if date != to { date = to } else { openPeriod() }
+    }
+
+    /// Whether Week may scroll sideways: seven days a week (five are paged, as GNOME's).
+    var scrollsSideways: Bool { view == .week && head?.day == 7 }
 
     /// The mini month's arrows: its month alone.
     func stepMini(_ forward: Bool) {
@@ -318,10 +403,10 @@ final class CalendarModel {
         mini = forward ? steps[1] : steps[0]
     }
 
-    /// A day shown: in Day from Year and Month's day numbers, else in the view shown.
+    /// A day shown: in Day from Year and Month's day numbers, else in the view shown (a Week from its week start).
     func show(day: String, in shown: CalendarView? = nil) {
         if let shown { view = shown }
-        date = day
+        go(day, first: nil)
     }
 
     static func parse(_ text: String) -> Date? {
@@ -345,7 +430,7 @@ final class CalendarModel {
     func choose(found row: PeriodRow) {
         guard row.kind == "event" else { return }
         toOpen = row.key
-        if let day = row.date { date = day }
+        if let day = row.date { go(day, first: nil) }
         closeSearch()
         openIfShown()
     }
@@ -357,10 +442,10 @@ final class CalendarModel {
         case "view-week": view = .week
         case "view-month": view = .month
         case "view-year": view = .year
-        case "today": date = head?.labels.last ?? Self.today()
+        case "today": go(head?.labels.last ?? Self.today(), first: nil)
         case "next": step(true)
         case "previous": step(false)
-        case "sidebar": sidebarShown.toggle()
+        case "sidebar": toggleSidebar(.calendars)
         case "show-all-calendars": calendarCommand("show-all-calendars")
         case "find-events": openSearchField()
         case "go-to-date": GoToModel.shared.openDates()

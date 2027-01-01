@@ -123,6 +123,7 @@ pub fn row(item: &Item, key: String, organiser: Option<&str>, (changed, overlaps
         acts: vec![PaneAct { act: "show-invitation".into(), title: SHOW_IN_MAIL.into(), served: true, ..PaneAct::default() }],
         tip: ROW_TIP.into(),
         note: None,
+        initials: organiser.map(crate::initials::initials).unwrap_or_default(),
     }
 }
 

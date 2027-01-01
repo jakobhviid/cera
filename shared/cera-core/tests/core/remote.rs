@@ -1628,7 +1628,7 @@ async fn the_calendar_apps_zoom_and_its_dates_in_the_platforms_words_are_the_cor
         fake.watch(core);
     }
     let (calendar, _events) = app(&process, App::Calendar).await;
-    let period = |view: CalendarView| View::CalendarPeriod { view, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
+    let period = |view: CalendarView| View::CalendarPeriod { view, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default(), first: None, lead: 0 };
     let head = |rows: &Rows| -> Option<PeriodRow> {
         let Rows::CalendarPeriod(rows) = rows else { return None };
         rows.iter().find(|row| row.kind == "head").cloned()
@@ -1766,7 +1766,7 @@ async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
     assert!(cal1.spoken.starts_with("cal1, shown"), "{}", cal1.spoken);
     assert!(cal1.menu.iter().any(|act| act.act == "calendar-only" && act.served), "Show Only This Calendar served: {:?}", cal1.menu);
 
-    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
+    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default(), first: None, lead: 0 };
     let event = |rows: &Rows| -> Option<PeriodRow> {
         let Rows::CalendarPeriod(rows) = rows else { return None };
         rows.iter().find(|row| row.kind == "event" && row.title == "Lab review").cloned()
@@ -1814,7 +1814,7 @@ async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
 
     // Month, as the app opens it: a view for its first look, then one with the room its cells have, each closing the
     // one before once open. The timed event is a dot row in its day (`lay_out_month`).
-    let month = |room: u32| View::CalendarPeriod { view: CalendarView::Month, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room, bar: 22, dot: 16 }, font: Default::default() };
+    let month = |room: u32| View::CalendarPeriod { view: CalendarView::Month, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room, bar: 22, dot: 16 }, font: Default::default(), first: None, lead: 0 };
     let first = calendar.open(month(100)).await.expect("open");
     drop(period);
     let mut lines = calendar.open(month(60)).await.expect("open");

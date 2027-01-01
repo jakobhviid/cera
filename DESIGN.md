@@ -2107,7 +2107,7 @@ dragging mail in.
   over the period is a row of the window's bar; Search Events' "No Results" the system's empty state; the period and
   the sidebar are the window's areas for Tab. Context menus show only what applies. The now-line red, as Calendar.app.
   No narrow layout.
-- **On the Mac, Apple's Calendar as the measure, planned** (the maintainer, 2027-01-01, D-0081: "On the question i
+- **On the Mac, Apple's Calendar as the measure** (the maintainer, 2027-01-01, D-0081: "On the question i
   agree with what you said to it"): Cera Calendar's window follows Apple's Calendar on macOS 26 in every difference the
   maintainer's screenshots showed. The sidebar a translucent glass panel inset with its own rounded corners, a divider
   above the mini month; the toolbar's controls large glass circles and a glass capsule: by the window's buttons a pair,
@@ -2126,6 +2126,38 @@ dragging mail in.
   The sidebar's calendars under one level of group headers, larger rows, the selected one highlighted, a shared one's,
   a subscribed one's and a count of changes' glyphs at the row's end. The mini month's name centred between its
   arrows, one-letter weekdays, as wide as the sidebar, no dots and no band on the period shown, moving on its own.
+  **Built on the Mac (W21P7, 2027-01-01),** every rule the core's (`calendar_window`, wire protocol 63): the pair by
+  the window's buttons (the calendars, and Invitations with its count) in place of the system's sidebar button,
+  Invitations in the sidebar itself (each row the organiser's initials, the title, the time, "From" and the calendar,
+  its overlaps, Accept, Maybe and Decline, Show Invitation in Mail), New Event alone, the views' control larger, and
+  search a round button whose field opens in its place and folds back to it left empty; the period's line (the core's
+  `parts`: the month bold, the year regular) with ‹ Today › as glass buttons; "W53" in the corner (the head's
+  `detail`) and the mini month's week column after a thin rule, its name centred between its arrows, one-letter
+  weekdays, today a red circle and the day shown in Day ringed, no band or dots; the day heads larger and regular, the
+  weekend's secondary (a day row's `weekend`); the all-day row labelled "all-day" (`words`), each event a capsule in
+  its calendar's tint with its text in the tint's ink (`Tint::ink`: the edge darkened or lightened until it reads at
+  4.5:1 on the tile) and its calendar's glyph, a 1.5-point rule under the row; the hours "06.00" on a 24-hour clock
+  (`padded`), 11 points, no shading, the lines faint; a tile's title bold in the ink, a place line with a pin where the
+  core gives it one (`place-line`: a tile with two title lines or more gives one to its place), a time line with a
+  clock, "09.30–11.25" (the row's `detail`), the repeat glyph (`repeats`) and the people glyph (`invitees`) at its top;
+  the sidebar's calendars under one level of headers (the accounts where several are open, else the kinds), the row
+  chosen highlighted, a shared calendar's and a subscribed one's glyph at the row's end. **Week scrolls sideways:** a
+  touchpad's swipe moves the days with the fingers and settles on the nearest day, a mouse wheel's notch moves one
+  day; the core lays out seven days either side of the seven shown (`View::CalendarPeriod`'s `first` and `lead`, at
+  most `MOST_LEAD`) and reads the weeks around them whole (`calendar_window::read_days`), so a week scrolled through
+  asks Proton once, as a step to it does (`tests/core/requests.rs`, "the Mac's week scrolled sideways"); ‹ and › then
+  step seven days from the first day shown. Busy Times' blocks are drawn on the grid as GNOME draws them (D-0085):
+  each person drawn has their lane of blocks (`BusyPerson::blocks`, the core's `cera_calendar::busy::blocks`, which
+  GNOME's grid now takes too), a light fill and a stronger edge in their colour. The sidebar shown or hidden, and which
+  of the pair it shows, are kept on this computer between runs (D-0085, "the Calendar's layout kept"). Left: Up Next
+  in the sidebar (W21P3's core), Busy Times' rows on the new event's card and Show or Hide per person (W21P4),
+  Invitations' Replied list beside New (the core keeps no list of invitations answered), the organiser's contact
+  picture in place of initials, and a count of changes on a shared calendar's row (the core counts none).
+  **Decided by W21P7, to confirm:** a week's title is the month of the day it holds, as Apple's titles the week of 28
+  December "January 2027" on New Year's Day, not "Dec – Jan"; the mini month follows the day shown (the first day once
+  scrolled) and its arrows move it alone; the sidebar's layout is kept per computer, not at Proton; search's field
+  folds back into its button when it loses focus empty. The glass on the test VMs draws opaque, Apple's own Calendar's
+  too, so the translucency is seen only on a Mac with its GPU.
 - **Built on GNOME (2026-12-27), seeing the calendars:** the window opens by Ctrl+Alt+2, "Calendar" in the main menu's first
   section and Go To's "Go to Calendar", one window raised when asked for again ("Mail" and Ctrl+Alt+1 back). Every
   open account's calendars merged. The header (as "Header" above, reworked 2026-12-29): the period's title in the

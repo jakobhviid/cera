@@ -65,7 +65,22 @@ pub enum View {
     /// title and of its time (`font`), for the lines each tile holds. Its events are
     /// read as GNOME's window reads them (the store, and Proton for what the store lacks of the days shown), once for
     /// every app with the same days open, again a moment after the store rings.
-    CalendarPeriod { view: crate::calendar::CalendarView, date: String, mini: String, hour: u32, month: crate::calendar::MonthRoom, #[serde(default)] font: crate::calendar::TileFont },
+    CalendarPeriod {
+        view: crate::calendar::CalendarView,
+        date: String,
+        mini: String,
+        hour: u32,
+        month: crate::calendar::MonthRoom,
+        #[serde(default)]
+        font: crate::calendar::TileFont,
+        /// Week's first day shown, where the Mac's Week was scrolled sideways to start on any day (`YYYY-MM-DD`); none
+        /// for the week from the week start holding `date`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first: Option<String>,
+        /// The days laid out before and after Week's seven as well, so a sideways scroll has them drawn as it goes.
+        #[serde(default)]
+        lead: u32,
+    },
     /// Search Events' finds for the line `find` ([`crate::calendar::PeriodRow`]: notes, sections, days and events),
     /// from what the store holds of the shown calendars, as GNOME's search reads it: no request to Proton.
     CalendarSearch { find: String },
@@ -299,7 +314,16 @@ impl Rows {
             Self::Meeting(_) => View::Meeting { meeting: String::new() },
             Self::Frame(_) => View::Frame,
             Self::CalendarPeriod(_) => {
-                View::CalendarPeriod { view: crate::calendar::CalendarView::Week, date: String::new(), mini: String::new(), hour: 0, month: crate::calendar::MonthRoom::default(), font: crate::calendar::TileFont::default() }
+                View::CalendarPeriod {
+                    view: crate::calendar::CalendarView::Week,
+                    date: String::new(),
+                    mini: String::new(),
+                    hour: 0,
+                    month: crate::calendar::MonthRoom::default(),
+                    font: crate::calendar::TileFont::default(),
+                    first: None,
+                    lead: 0,
+                }
             }
         }
     }

@@ -85,7 +85,7 @@ pub(super) async fn note(inner: &Arc<Inner>, key: &str, note: &str, answer: Opti
 /// The busy times of the event `key`'s invitees for the Mac's popover (`CalendarRequest::Busy`): only for an event the
 /// person organises with people on it, and as [`busy_of`] gives them. Asked only when the person goes to the event's
 /// people; the store rings change nothing here.
-pub(super) async fn busy(inner: &Arc<Inner>, key: &str, view: CalendarView, date: &str) -> CalendarAnswer {
+pub(super) async fn busy(inner: &Arc<Inner>, key: &str, view: CalendarView, date: &str, sideways: Option<&str>) -> CalendarAnswer {
     let Some(found) = inner.calendars.found(key) else { return gone() };
     let (open, item) = (&found.open, &found.item);
     let occurrence = &item.occurrence;
@@ -97,25 +97,31 @@ pub(super) async fn busy(inner: &Arc<Inner>, key: &str, view: CalendarView, date
     let taken: Vec<String> = found.calendars.iter().map(|calendar| calendar.color.clone()).collect();
     let zone = zone_shown();
     let first = crate::calendar::found::first_day(&occurrence.occurrence.when, &zone);
-    busy_of(inner, open, &emails, &taken, (view, date, first)).await
+    busy_of(inner, open, &emails, &taken, (view, date, first, sideways)).await
 }
 
 /// The same for the people a new event's card names once they are settled (`CalendarRequest::BusyNew`): the event goes
 /// to the default calendar of `account`, as the card's does, and the days are those of `view` holding `date`.
-pub(super) async fn busy_new(inner: &Arc<Inner>, account: Option<&str>, people: &[String], view: CalendarView, date: &str) -> CalendarAnswer {
+pub(super) async fn busy_new(inner: &Arc<Inner>, account: Option<&str>, people: &[String], view: CalendarView, date: &str, sideways: Option<&str>) -> CalendarAnswer {
     let Some((open, calendar, _)) = inner.calendars.new_event_calendar_in(account) else { return CalendarAnswer::Busy { people: Vec::new() } };
     let own = calendar.email.to_lowercase();
     let emails: Vec<String> = people.iter().filter(|email| email.to_lowercase() != own).cloned().collect();
     let taken: Vec<String> = inner.calendars.listed().unwrap_or_default().iter().filter(|each| Arc::ptr_eq(&each.open, &open)).flat_map(|each| each.calendars.iter().map(|calendar| calendar.color.clone())).collect();
     let Ok(first) = date.parse::<jiff::civil::Date>() else { return refused("That day does not read", false) };
-    busy_of(inner, &open, &emails, &taken, (view, date, first)).await
+    busy_of(inner, &open, &emails, &taken, (view, date, first, sideways)).await
 }
 
 /// The busy times of `emails` in the days of `view` holding `date` in Day and Week, else on `first`: only on a plan with
 /// busy slots (one read of the entitlements, none on a free plan), for those people and days the core does not already
 /// keep (each person four requests, `OpenAccount::read_busy_times`); each person's words and colour
 /// (`calendar_busy::people`), `taken` the account's calendars' colours.
-async fn busy_of(inner: &Arc<Inner>, open: &OpenAccount, emails: &[String], taken: &[String], (view, date, first): (CalendarView, &str, jiff::civil::Date)) -> CalendarAnswer {
+async fn busy_of(
+    inner: &Arc<Inner>,
+    open: &OpenAccount,
+    emails: &[String],
+    taken: &[String],
+    (view, date, first, sideways): (CalendarView, &str, jiff::civil::Date, Option<&str>),
+) -> CalendarAnswer {
     use cera_calendar::view::View;
     let none = || CalendarAnswer::Busy { people: Vec::new() };
     if emails.is_empty() {
@@ -123,7 +129,8 @@ async fn busy_of(inner: &Arc<Inner>, open: &OpenAccount, emails: &[String], take
     }
     let Ok(anchor) = date.parse::<jiff::civil::Date>() else { return refused("That day does not read", false) };
     let zone = zone_shown();
-    let period = inner.calendars.period_of(inner, view, anchor);
+    // The Mac's Week scrolled sideways: the seven days from its first shown (`calendar_window::shown_and_laid`).
+    let (period, _, _) = crate::calendar_window::shown_and_laid(inner.calendars.period_of(inner, view, anchor), sideways.and_then(|first| first.parse().ok()), 0);
     let days: Vec<jiff::civil::Date> = if matches!(period.view, View::Day | View::Week) { (0..period.days).map(|index| period.day(index)).collect() } else { vec![first] };
     let (Some(start), Some(last)) = (days.first(), days.last()) else { return none() };
     let (Ok(from), Ok(to)) = (start.to_zoned(zone.clone()), last.tomorrow().and_then(|after| after.to_zoned(zone.clone()))) else { return none() };

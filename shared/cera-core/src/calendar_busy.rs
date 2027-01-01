@@ -4,7 +4,7 @@
 //! limits are `cera_calendar::busy`'s.
 
 use cera_calendar::busy::{self as words, Slot};
-use cera_wire::calendar::BusyPerson;
+use cera_wire::calendar::{BusyBlock, BusyPerson};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 
@@ -20,10 +20,10 @@ pub const MOST_LINES: usize = 8;
 pub fn person(email: &str, read: Option<&BusyTimes>, days: &[Date], zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> BusyPerson {
     let Some(read) = read else { return BusyPerson { email: email.to_owned(), ..BusyPerson::default() } };
     if !read.accessible {
-        return BusyPerson { email: email.to_owned(), lines: vec![words::AVAILABILITY_UNKNOWN.to_owned()], after_answer: words::AVAILABILITY_UNKNOWN.to_owned(), colour: None };
+        return BusyPerson { email: email.to_owned(), lines: vec![words::AVAILABILITY_UNKNOWN.to_owned()], after_answer: words::AVAILABILITY_UNKNOWN.to_owned(), ..BusyPerson::default() };
     }
     let lines = said(&read.slots, days, zone, clock);
-    BusyPerson { email: email.to_owned(), lines: if lines.is_empty() { vec![words::FREE_WHILE_SHOWN.to_owned()] } else { lines }, after_answer: String::new(), colour: None }
+    BusyPerson { email: email.to_owned(), lines: if lines.is_empty() { vec![words::FREE_WHILE_SHOWN.to_owned()] } else { lines }, ..BusyPerson::default() }
 }
 
 /// Everyone's words, in the event's order, each with their colour where their times are drawn: the first ten whose times
@@ -33,11 +33,24 @@ pub fn people(emails: &[String], read: &[BusyTimes], taken: &[String], days: &[D
     let found: Vec<Option<&BusyTimes>> = emails.iter().map(|email| read.iter().find(|times| times.email.eq_ignore_ascii_case(email))).collect();
     let drawn = words::drawn(&found.iter().map(|times| times.is_some_and(|times| times.accessible)).collect::<Vec<_>>());
     let colours = words::colours(emails.len(), &crate::calendar::CALENDAR_COLOURS, taken);
+    // Each drawn person's blocks on the grid, in their lane (`cera_calendar::busy::blocks`, as GNOME's grid draws them).
+    let slots: Vec<(&[Slot], bool)> = found.iter().zip(&drawn).map(|(times, drawn)| (times.map_or(&[][..], |times| times.slots.as_slice()), *drawn)).collect();
+    let mut blocks: Vec<Vec<BusyBlock>> = vec![Vec::new(); emails.len()];
+    for block in words::blocks(&slots, days, zone) {
+        let minutes = |minute: i64| u32::try_from(minute.max(0)).unwrap_or(0);
+        blocks[block.person].push(BusyBlock {
+            date: days[block.day].strftime("%Y-%m-%d").to_string(),
+            start: minutes(block.start),
+            end: minutes(block.end),
+            lane: u32::try_from(block.lane).unwrap_or(0),
+        });
+    }
     emails
         .iter()
         .zip(found)
         .zip(drawn.into_iter().zip(colours))
-        .map(|((email, times), (drawn, colour))| BusyPerson { colour: drawn.then_some(colour).filter(|colour| !colour.is_empty()), ..person(email, times, days, zone, clock) })
+        .zip(blocks)
+        .map(|(((email, times), (drawn, colour)), blocks)| BusyPerson { colour: drawn.then_some(colour).filter(|colour| !colour.is_empty()), blocks, ..person(email, times, days, zone, clock) })
         .collect()
 }
 
@@ -95,6 +108,25 @@ mod tests {
         assert_eq!(said[1].colour, None, "unknown: not drawn, said on their row");
         assert_eq!(said[1].after_answer, words::AVAILABILITY_UNKNOWN);
         assert_eq!(said[2].colour.as_deref(), Some(crate::calendar::CALENDAR_COLOURS[3]), "one colour to each, the unknown one's kept");
+    }
+
+    /// Those drawn carry their blocks for the grid, each on its day in their lane; one not drawn carries none.
+    #[test]
+    fn those_drawn_carry_their_blocks_in_their_lanes() {
+        let zone = TimeZone::UTC;
+        let monday = jiff::civil::date(2027, 1, 4);
+        let days = [monday, monday.tomorrow().unwrap()];
+        let at = |day: Date, hour: i64| day.to_zoned(zone.clone()).unwrap().timestamp().as_second() + hour * 3600;
+        let emails: Vec<String> = ["a@x", "b@x", "c@x"].iter().map(|email| (*email).to_owned()).collect();
+        let read = [
+            BusyTimes { email: "a@x".into(), accessible: true, slots: vec![Slot { start: at(monday, 9), end: at(monday, 10), all_day: false }] },
+            BusyTimes { email: "b@x".into(), accessible: false, slots: Vec::new() },
+            BusyTimes { email: "c@x".into(), accessible: true, slots: vec![Slot { start: at(days[1], 13), end: at(days[1], 14), all_day: false }] },
+        ];
+        let said = people(&emails, &read, &[], &days, &zone, &clock);
+        assert_eq!(said[0].blocks, [BusyBlock { date: "2027-01-04".into(), start: 540, end: 600, lane: 0 }]);
+        assert!(said[1].blocks.is_empty());
+        assert_eq!(said[2].blocks, [BusyBlock { date: "2027-01-05".into(), start: 780, end: 840, lane: 1 }]);
     }
 
     #[test]

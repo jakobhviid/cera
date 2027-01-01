@@ -10169,7 +10169,7 @@ async fn the_calendar_apps_refresh_asks_what_gnomes_refresh_asks_and_no_more() {
     let (app, _) = remote::app(&process, App::Calendar).await;
     let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
     remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().filter(|row| row.kind == "calendar").count() == 2)).await;
-    let period = View::CalendarPeriod { view: CalendarView::Week, date: today.to_string(), mini: today.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
+    let period = View::CalendarPeriod { view: CalendarView::Week, date: today.to_string(), mini: today.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default(), first: None, lead: 0 };
     let mut week = app.open(period).await.expect("open");
     remote::until(&mut week, |rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "head" && !row.states.iter().any(|state| state == "loading")))).await;
     settled_count(&fake).await;
@@ -10290,7 +10290,7 @@ pub(crate) async fn the_event_row(app: &cera_client::Client, title: &str) -> (ce
     let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
     remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "calendar"))).await;
     drop(sidebar);
-    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
+    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default(), first: None, lead: 0 };
     let mut period = app.open(week).await.expect("open");
     let shown = |rows: &Rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "event" && row.title == title));
     let rows = remote::until(&mut period, shown).await;
@@ -10594,9 +10594,11 @@ const RELISTED: usize = 2;
 const MADE_FROM_THE_APP: Budget = Budget { first: CALENDAR_MADE.first + RELISTED, again: 0 };
 const SUBSCRIBED_FROM_THE_APP: Budget = Budget { first: SUBSCRIBED.first + RELISTED, again: 0 };
 const HOLIDAYS_FROM_THE_APP: Budget = Budget { first: HOLIDAYS_ADDED.first + RELISTED, again: 0 };
-/// A calendar's Settings from the Calendar app: its own settings read once (as Calendar Settings… reads them), one
-/// request for a new name, and the list read from what is kept after; a Save that changes nothing asks nothing.
-const SETTINGS_FROM_THE_APP: Budget = Budget { first: FORM_OPENED_ON_THE_CALENDARS_OWN.first + 1, again: 0 };
+/// A calendar's Settings from the Calendar app: its own settings read once (as Calendar Settings… reads them), the
+/// plan's entitlements read once as it first opens, as GNOME's dialog reads them (the maintainer, 2027-01-01, D-0083:
+/// from 2 to 3), one request for a new name, and the list read from what is kept after; a Save that changes nothing
+/// asks nothing.
+const SETTINGS_FROM_THE_APP: Budget = Budget { first: FORM_OPENED_ON_THE_CALENDARS_OWN.first + 2, again: 0 };
 /// A booking page from the Calendar app: the web calendar's counts (a page made, saved, deleted, as GNOME's dialog asks)
 /// and no more; the sidebar reads the list kept, which each change updates.
 const BOOKING_PAGE_FROM_THE_APP: Budget = Budget { first: BOOKING_PAGE_MADE.first, again: 0 };
