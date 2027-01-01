@@ -660,6 +660,7 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
         }
         ReadingRequest::Invitation { afresh, .. } => invitation_read(inner, &state, &open, message, afresh).await,
         ReadingRequest::InvitationAnswer { answer, note, .. } => Box::pin(invitation_answered(inner, conversation, &state, &open, message, &answer, note)).await,
+        ReadingRequest::InvitationNote { note, answer, .. } => invitation_note(&open, message, &note, answer.as_deref()).await,
         ReadingRequest::InvitationSettle { hold, .. } => Box::pin(invitation_settled(inner, conversation, &state, &open, message, hold)).await,
         ReadingRequest::InvitationUndo { hold, .. } => invitation_undone(&open, message, hold).await,
         ReadingRequest::InvitationRemove { .. } => invitation_removed(inner, &state, &open, message).await,
@@ -703,9 +704,9 @@ async fn invitation_card_of(inner: &Inner, state: &State, open: &Arc<OpenAccount
     let strip = strip_of(open, invitation, &zone, &clock).await;
     // What an update changed and the note Proton holds: from the store, asking nothing.
     let own = open.invitation_own_copy(invitation).await.ok();
-    // The Mac's days and months are the defaults' (English); the platform's own names come with FM2.
-    let date_names = cera_calendar::view::DateNames::default();
-    invitation_card::card(message, &state.user, invitation, &organiser, strip, &invitation_card::In { zone: &zone, clock: &clock, names: &date_names, now: &now, own: own.as_ref() }, drawn)
+    // The days and months of the person's language, as the platform's formatter writes them (English where the app gave
+    // none: GNOME's card, whose window names them itself).
+    invitation_card::card(message, &state.user, invitation, &organiser, strip, &invitation_card::In { zone: &zone, clock: &clock, names: &inner.serving.names, now: &now, own: own.as_ref() }, drawn)
 }
 
 /// The strip of the person's own day around a timed invitation: read from the store alone, none where the store has not
@@ -824,6 +825,18 @@ async fn kept_or(open: &OpenAccount, message: u64, answered: Invitation) -> Invi
 }
 
 /// Undo on the answer held as `hold`, inside its wait: nothing is sent.
+/// Reply with a Note's field as typed: its count, and whether Send may go with the answer chosen, against what the
+/// person's copy holds (`invitation_card::note_state`). A store read: nothing is asked of Proton.
+async fn invitation_note(open: &Arc<OpenAccount>, message: u64, note: &str, chosen: Option<&str>) -> (ReadingAnswer, Vec<u8>) {
+    let invitation = match invitation_kept(open, message).await {
+        Ok(invitation) => invitation,
+        Err((words, retry)) => return (ReadingAnswer::Refused { words, retry }, Vec::new()),
+    };
+    let own = open.invitation_own_copy(&invitation).await.ok();
+    let (count, ready) = invitation_card::note_state(&invitation, own.as_ref(), note, chosen.and_then(crate::calendar_pane::answer_of));
+    (ReadingAnswer::InvitationNote { count, ready }, Vec::new())
+}
+
 async fn invitation_undone(open: &OpenAccount, message: u64, hold: u64) -> (ReadingAnswer, Vec<u8>) {
     if open.undo_hold(hold) {
         let title = invitation_kept(open, message).await.map_or_else(|_| invitation_card::NO_TITLE.to_owned(), |invitation| invitation_card::title_of(&invitation));

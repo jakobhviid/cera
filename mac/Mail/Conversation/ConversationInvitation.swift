@@ -54,6 +54,14 @@ private struct InvitationCardView: View {
                     Text(calendar).foregroundStyle(.secondary)
                 }
             }
+            if let changed = card.changed {
+                // What an update from the organiser changed since the person last had the event.
+                Label { Text(changed).fixedSize(horizontal: false, vertical: true) } icon: {
+                    Image(systemName: "arrow.triangle.2.circlepath").accessibilityHidden(true)
+                }
+                .font(.callout)
+                .foregroundStyle(.orange)
+            }
             if let state = card.state { Text(state).font(.caption) }
             if !card.answers.isEmpty { InvitationAnswers(model: model, card: card, shown: shown) }
             if let held = shown.held { InvitationHeld(model: model, card: card, said: held.said) }
@@ -81,17 +89,32 @@ private struct InvitationCardView: View {
 }
 
 /// The person's answer in words, over Accept, Maybe and Decline as one segmented control: choosing another sends it.
+/// Where the card offers Reply with a Note, its button opens the field under the answers; while it is open a choice only
+/// picks the answer the note goes with, and Send sends both (the core counts the note and says when Send may go).
 private struct InvitationAnswers: View {
     let model: ConversationModel
     let card: InvitationCard
     let shown: ConversationModel.InvitationShown
+    @State private var noting = false
+    @State private var chosen: String?
+    @State private var text = ""
+
+    private var given: String? { card.answers.first(where: \.on)?.act }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let given = card.given { Text(given).foregroundStyle(.secondary) }
             Picker(card.answersLabel, selection: Binding(
-                get: { card.answers.first(where: \.on)?.act },
-                set: { if let act = $0 { model.answer(act, on: card.message) } })
+                get: { noting ? chosen : given },
+                set: {
+                    guard let act = $0 else { return }
+                    if noting {
+                        chosen = act
+                        model.noteTyped(text, answer: act, on: card.message)
+                    } else {
+                        model.answer(act, on: card.message)
+                    }
+                })
             ) {
                 ForEach(card.answers, id: \.act) { answer in Text(answer.title).tag(Optional(answer.act)) }
             }
@@ -99,6 +122,41 @@ private struct InvitationAnswers: View {
             .labelsHidden()
             .fixedSize()
             .accessibilityLabel(card.answersLabel)
+            if let note = card.note {
+                Button { toggle(note) } label: { Label(note.title, systemImage: "arrowshape.turn.up.left") }
+                    .buttonStyle(.borderless)
+                    .accessibilityAddTraits(noting ? .isSelected : [])
+                if noting { field(note) }
+            }
+        }
+    }
+
+    private func toggle(_ note: NoteField) {
+        noting.toggle()
+        if noting {
+            // The note Proton holds, and the answer given, to change either.
+            text = note.given
+            chosen = given
+            model.noteTyped(text, answer: chosen, on: card.message)
+        }
+    }
+
+    private func field(_ note: NoteField) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            TextField(note.placeholder, text: $text)
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: text) { _, now in
+                    if now.count > Int(note.limit) { text = String(now.prefix(Int(note.limit))) }
+                    model.noteTyped(text, answer: chosen, on: card.message)
+                }
+                .accessibilityLabel(note.title)
+            Text(shown.note?.count ?? "").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            Button(note.send) {
+                guard let chosen else { return }
+                model.answer(chosen, on: card.message, note: text)
+                noting = false
+            }
+            .disabled(chosen == nil || shown.note?.ready != true)
         }
     }
 }

@@ -161,6 +161,10 @@ pub enum ReadingRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// Reply with a Note's field as typed: its count and whether Send may go with the answer chosen (`answer`, none yet),
+    /// as the web calendar's Send is enabled against what the person's copy holds: [`ReadingAnswer::InvitationNote`].
+    /// Reads the store only.
+    InvitationNote { view: ViewId, message: u64, note: String, #[serde(default, skip_serializing_if = "Option::is_none")] answer: Option<String> },
     /// Waits for the end of the answer held as `hold`: [`ReadingAnswer::InvitationSettled`].
     InvitationSettle { view: ViewId, message: u64, hold: u64 },
     /// Undo on the answer held as `hold`, inside its wait: [`ReadingAnswer::Done`], or a refusal where it has gone.
@@ -220,6 +224,7 @@ impl ReadingRequest {
             | Self::Unsubscribe { view, message }
             | Self::Invitation { view, message, .. }
             | Self::InvitationAnswer { view, message, .. }
+            | Self::InvitationNote { view, message, .. }
             | Self::InvitationSettle { view, message, .. }
             | Self::InvitationUndo { view, message, .. }
             | Self::InvitationRemove { view, message }
@@ -270,6 +275,8 @@ pub enum ReadingAnswer {
     /// The answer is held: `said` the words with who is told and when, `seconds` the wait, `hold` its number for Undo
     /// and the wait's end, and the card as it shows meanwhile (the answer chosen, answering).
     InvitationHeld { said: String, seconds: u32, hold: u64, card: crate::invitation::InvitationCard },
+    /// The note's field as typed: its count ("12/128") and whether Send may go.
+    InvitationNote { count: String, ready: bool },
     /// The held answer ended: how, the card as it now stands where it was sent (or as it was where it was not), and
     /// what to say of it where Proton did not take it.
     InvitationSettled {
@@ -1161,6 +1168,7 @@ mod tests {
             ToCore::Reading { ask: 5, request: ReadingRequest::Link { view: 2, message: 9, href: "https://example.org/".into() } },
             ToCore::Reading { ask: 6, request: ReadingRequest::Invitation { view: 2, message: 9, afresh: true } },
             ToCore::Reading { ask: 7, request: ReadingRequest::InvitationAnswer { view: 2, message: 9, answer: "accept".into(), note: Some("Running late".into()) } },
+            ToCore::Reading { ask: 11, request: ReadingRequest::InvitationNote { view: 2, message: 9, note: "Running late".into(), answer: Some("accept".into()) } },
             ToCore::Reading { ask: 8, request: ReadingRequest::InvitationSettle { view: 2, message: 9, hold: 3 } },
             ToCore::Reading { ask: 9, request: ReadingRequest::InvitationUndo { view: 2, message: 9, hold: 3 } },
             ToCore::Reading { ask: 10, request: ReadingRequest::InvitationRemove { view: 2, message: 9 } },
@@ -1210,6 +1218,7 @@ mod tests {
             ReadingAnswer::Refused { words: "No.".into(), retry: true },
             ReadingAnswer::Invitation { card: None, line: Some("Anna accepted “Lunch”".into()) },
             ReadingAnswer::Invitation { card: Some(card.clone()), line: None },
+            ReadingAnswer::InvitationNote { count: "12/128".into(), ready: true },
             ReadingAnswer::InvitationHeld { said: "Accepted “Lunch”. Jane Doe is told in 10 s".into(), seconds: 10, hold: 3, card: card.clone() },
             ReadingAnswer::InvitationSettled { outcome: crate::invitation::Settled::Refused, card, said: Some("It is as it was".into()) },
         ] {

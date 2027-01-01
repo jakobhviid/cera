@@ -79,6 +79,8 @@ final class ConversationModel {
         var said: String?
         /// The answer to choose again where Proton did not take it.
         var retry: String?
+        /// Reply with a Note's field as the core last counted it: "12/128", and whether Send may go.
+        var note: (count: String, ready: Bool)?
     }
 
     /// A body: the core's words and files above and under it, its HTML, and how it was asked for.
@@ -227,12 +229,15 @@ final class ConversationModel {
 
     /// An answer chosen on the card of `id` (`accept`, `maybe`, `decline`): shown at once and held for the account's Undo
     /// Send delay, then sent by the core; its end puts the card as it then stands.
-    func answer(_ act: String, on id: UInt64) {
+    func answer(_ act: String, on id: UInt64, note: String? = nil) {
         guard let view, invitations[id]?.card != nil else { return }
         invitations[id]?.said = nil
         invitations[id]?.retry = nil
+        invitations[id]?.note = nil
         Task {
-            let reply = await view.reading(ask: .invitationAnswer(message: id, answer: act))
+            let reply = await view.reading(
+                ask: note.map { .invitationAnswerNoted(message: id, answer: act, note: $0) }
+                    ?? .invitationAnswer(message: id, answer: act))
             switch reply.answer {
             case .invitationHeld(let said, _, let hold, let card):
                 self.invitations[id] = InvitationShown(card: card, held: (said, hold))
@@ -256,6 +261,16 @@ final class ConversationModel {
             default:
                 break
             }
+        }
+    }
+
+    /// Reply with a Note's field as typed on the card of `id`: the core counts it and says whether Send may go with the
+    /// answer chosen (`answer`, none yet). The store only.
+    func noteTyped(_ text: String, answer: String?, on id: UInt64) {
+        guard let view, invitations[id]?.card != nil else { return }
+        Task {
+            let reply = await view.reading(ask: .invitationNote(message: id, note: text, answer: answer))
+            if case .invitationNote(let count, let ready) = reply.answer { self.invitations[id]?.note = (count, ready) }
         }
     }
 

@@ -1561,6 +1561,7 @@ pub enum ReadingAnswer {
     Refused { words: String, retry: bool },
     Invitation { card: Option<InvitationCard>, line: Option<String> },
     InvitationHeld { said: String, seconds: u32, hold: u64, card: InvitationCard },
+    InvitationNote { count: String, ready: bool },
     InvitationSettled { outcome: Settled, card: InvitationCard, said: Option<String> },
     Lock { lock: LockShown },
     Trusted { said: String, undo: String, token: u64 },
@@ -1653,6 +1654,8 @@ pub enum ReadingAsk {
     InvitationAnswer { message: u64, answer: String },
     /// [`Self::InvitationAnswer`] with Reply with a Note's words, which go to every participant with the answer.
     InvitationAnswerNoted { message: u64, answer: String, note: String },
+    /// Reply with a Note's field as typed: [`ReadingAnswer::InvitationNote`], the store read only.
+    InvitationNote { message: u64, note: String, answer: Option<String> },
     InvitationSettle { message: u64, hold: u64 },
     InvitationUndo { message: u64, hold: u64 },
     InvitationRemove { message: u64 },
@@ -1680,6 +1683,7 @@ impl ReadingAsk {
             Self::Invitation { message, afresh } => ReadingRequest::Invitation { view, message, afresh },
             Self::InvitationAnswer { message, answer } => ReadingRequest::InvitationAnswer { view, message, answer, note: None },
             Self::InvitationAnswerNoted { message, answer, note } => ReadingRequest::InvitationAnswer { view, message, answer, note: Some(note) },
+            Self::InvitationNote { message, note, answer } => ReadingRequest::InvitationNote { view, message, note, answer },
             Self::InvitationSettle { message, hold } => ReadingRequest::InvitationSettle { view, message, hold },
             Self::InvitationUndo { message, hold } => ReadingRequest::InvitationUndo { view, message, hold },
             Self::InvitationRemove { message } => ReadingRequest::InvitationRemove { view, message },

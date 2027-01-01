@@ -300,6 +300,24 @@ pub fn note_field(invitation: &Invitation, own: Option<&crate::calendar::OwnCopy
     })
 }
 
+/// The note's field as typed: its count ("12/128") and whether Send may go with the answer `chosen` (none yet), against
+/// the answer and the note the person's copy holds, as the web calendar's Send is enabled.
+pub fn note_state(invitation: &Invitation, own: Option<&crate::calendar::OwnCopy>, note: &str, chosen: Option<crate::invitations::Answer>) -> (String, bool) {
+    use cera_calendar::pane::Answer as Said;
+    let said = |answer: crate::invitations::Answer| match answer {
+        crate::invitations::Answer::Yes => Said::Going,
+        crate::invitations::Answer::Maybe => Said::Maybe,
+        crate::invitations::Answer::No => Said::NotGoing,
+    };
+    let given_note = invitation
+        .you
+        .and_then(|you| invitation.attendees.get(you))
+        .and_then(|you| own.and_then(|own| own.notes.get(&you.person.email.to_lowercase())))
+        .map(String::as_str);
+    let ready = cera_calendar::invitee::can_send_note(note, chosen.map(said), invitation.your_answer().map(said), given_note);
+    (cera_calendar::invitee::note_count(note), ready)
+}
+
 /// What stands apart from the invitation on a card as it is drawn now.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Drawn {
