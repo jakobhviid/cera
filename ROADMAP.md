@@ -157,6 +157,9 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **From MR (the frame, merged 2027-01-01, wire protocol 43):** on a Mac VM, the "Updating…" spinner's look in the
   title bar (shown about half a second, and the notification banner covers the corner), and Calendar's ⌥⌘R pressed
   (only the View menu's Refresh was seen to run).
+- **From MV (New Viewer Window and tabs on the Mac, merged 2027-01-01, wire protocol 44):** the search field, Go To's
+  card and the place menus' sheets are the app's, not a window's, so their results show in the front window; Forward
+  as Attachment is not handled in a viewer's Message menu.
 - **From MB2 (Favorites and Colour on the Mac, merged 2027-01-01, wire protocol 39):** on GNOME, the key and Go To
   rows for Move to Favorite 1 to 9 (the core command exists) and Favorites reordered by drag; a way to reorder
   Favorites without dragging (Move Up and Move Down in the row's menu, as `docs/design/drag-and-drop.md` says); to
@@ -168,9 +171,7 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   inspector (ME) draws its Recent Mail and Upcoming Events from `cera_core::person_lists`, as DESIGN.md says; the
   Mac's Show All Mail waits on `show-mail` in `mac_menus::CARD_ACTS`; on test VM 2, the Mac card's lists read again
   at once on a mail or event change.
-- **From MG2 (the Mac's mail rules and Proton's settings, merged 2027-01-01, wire protocol 40):** GNOME's Preferences
-  asks Proton for the calendars when its list is stale (`open.calendars()` for Default Calendar, 2 requests on the
-  page), where the Mac reads the store (`listed_calendars`): GNOME should read the store too; Search Message Content's
+- **From MG2 (the Mac's mail rules and Proton's settings, merged 2027-01-01, wire protocol 40):** Search Message Content's
   progress on the Mac follows the window's 30-second look, not GNOME's 2 seconds.
 - **The Mac build's warnings** (the maintainer, 2026-12-31: warnings mean something is wrong; Linux has none, clippy
   runs with `-D warnings`): in 2.5.0's build, `mac/Calendar/CalendarGrid.swift:750` calls the main actor's `press` and
@@ -1762,15 +1763,14 @@ package moves these into the core first, with tests and no behaviour change, bef
   Mail window. Not run on the VM yet: Password, Expiration, attachments, Attach Public Key, the Plain or Rich switch, a
   reply with Signature in Replies, From with several addresses.
 - *The Mac's conversation, left from 10B* (merged 2026-12-30; ME merged 2027-01-01, wire protocol 42, built the
-  rest but these): New Viewer Window and tabs (MV below); the viewer's Message menu dimmed by the core's selection
-  rules; GNOME's rule that leaves messages opened by a restored opening unread (with a Mac restore of the open row);
+  rest but these): GNOME's rule that leaves messages opened by a restored opening unread (with a Mac restore of the open row);
   drag out (MM); Block Email Trackers… in the shield's popover opening Settings at the Privacy row once the Mac's
   Settings can open at a row. Not seen on a VM yet: a crashed web view, the notices, a deleted conversation seen live,
   Show Contact, Edit Contact and Add to Contacts…, the shield's popover, background switching, Save as File, Report
-  Phishing, Block Sender, Trust This Key, attachment thumbnails, and the Proton badge (it needs Proton's own mail).
-- *The Mac's inline reply, left from 10B2* (merged 2026-12-30, wire protocol 17): Return on a Mail list row opens it
-  in a window (only a double click does now; with MV); the viewer window's Reply still opens a window (inline only in
-  the pane); the inline
+  Phishing, Block Sender, Trust This Key, attachment thumbnails, and the Proton badge (it needs Proton's own mail). MV (merged 2027-01-01, wire protocol 44) built the viewer windows
+  and tabs; not seen on a VM: the ⌥⌘N key, Go To's New Viewer Window, two viewers at once, the Drafts pane with two
+  windows, Pop Out from a viewer's inline reply, and Go To and Undo in a viewer.
+- *The Mac's inline reply, left from 10B2* (merged 2026-12-30, wire protocol 17): the inline
   composers reopened after the core restarts; Pop Out has no key, only its button; a core test for `Close { quiet }`
   (no "Draft saved", the draft kept). To check on the VM: Attach and Password in the card, ⌘⌫'s gating while the list
   has focus, and the 22 to 25 attachment reads a minute seen twice after opening a reply to Proton's welcome mail
@@ -1853,20 +1853,23 @@ the beta.
 | ID | Package | Rows (docs/parity.md) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
 | MA | **Mail's sidebar, completed** (merged 2026-12-31, wire protocol 27: `cera_core::place_menus` holding the sidebar's menus and words, GNOME reading them; `cera_core::favorites`, the rule and its file, with `go-to-favorite-1` to `9` on ⌘1 to ⌘9; the Next event row from the core; the Mac's row menus and sheets, Colour as GNOME's, the account's problem mark, foot lines with Undo; docs/parity.md's Mac column checked against the code, 273 rows) | | `mac/Mail/Viewer/` | none | yes | Sonnet |
-| MG3 | **Sync and Folders and Labels on the Mac** (left by MG1 and MG2) | The Sync page's Copy Contacts To on or off with its preview sheet, Restore and Remove a backup, and moving or deleting what was added outside (the core's `contacts::bond::page`, GNOME's `preferences/sync.rs`; MG2's `View::Rules` way can carry them); Folders and Labels on the Mac (GNOME's `preferences/folders.rs`) | `mac/Shared/Settings/` | MG2 | M | Sonnet, high |
+| MG3 | **Sync and Folders and Labels on the Mac** (left by MG1 and MG2; started 2027-01-01, built, merging after MP; no wire change) | The Sync page's Copy Contacts To on or off with its preview sheet, Restore and Remove a backup, and moving or deleting what was added outside (the core's `contacts::bond::page`, GNOME's `preferences/sync.rs`; MG2's `View::Rules` way can carry them); Folders and Labels on the Mac (GNOME's `preferences/folders.rs`) | `mac/Shared/Settings/` | MG2 | M | Sonnet, high |
 | MR2 | **The frame, the rest** (left by MR) | Go To from anywhere on the Mac (a global hotkey set in Settings, off by default, no key of Cera's own: docs/shortcuts.md); Cera in other apps' Share menu (a new target in `mac/project.yml`) and Services; Calendar's Dock date while the app is not running (a Dock tile plug-in); the restored Mail conversation's row selected in the list; which windows were open, restored | `mac/Core/CoreApp.swift`, `mac/Shared/Frame/`, `mac/project.yml`, a Settings row | MG3 | M | Sonnet, high |
-| MV | **New Viewer Window and tabs** (left by ME; started 2027-01-01, wire protocol 44) | A second whole Mail window on the same mailboxes, tabbed ("Prefer tabs"), as GNOME's New Viewer Window; Return on a list row opening a viewer; the Mac's `MailModel` and `MailWindow` made per-window (today one shared model used in about 11 places) | `mac/Mail/Viewer/`, `mac/Mail/MailApp.swift` | MB2 | M | Sonnet, high |
 | MH | **Calendar's grid, completed** (merged 2026-12-31, wire protocol 28: the zoom of the hours served by the core, `cera_wire::zoom`, ⌃⌘+, ⌃⌘− and ⌃⌘0 and pinch; Refresh on ⌥⌘R as GNOME's; tiles' heights and lines from the core; the Maybe, unanswered, declined, waiting and refused marks; ⌥⌘-click Show Only; dates in the person's language, `DateWords`, GNOME following its locale too) | | `mac/Calendar/` | none | yes | Sonnet |
 | MP | **The system's calendars and contacts, and the local DAV server** (started 2027-01-01, wire protocol 46, the spike first) | EventKit and the Contacts framework into the Mac's local source only (mac-process-model.md, 6), the guards of GNOME's 5E and 6H, the local CalDAV and CardDAV server | `mac/Core/SystemCalendars/`, `mac/Core/SystemContacts/`, `mac/Core/Dav/`, `shared/cera-bridge/`; core `contacts::sync`, `dav` | MG1 | L | Opus, high; a spike on the VM first (permissions, the sandbox) |
 | MK | **Areas, states and accessibility** | Moving between the areas by keyboard; empty, loading and one-failed states with Retry; the request guard's "Trying again at" in each window; reduced motion, focus rings, VoiceOver over Mail's list and cards (rows added to docs/parity.md first) | every window's views, `mac/Shared/States/` | all above | L | Sonnet, high |
 
-| MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
+| MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31; started 2027-01-01, wire protocol 48) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MP (MA, MH, MC and MG1 merged); **P2** MV (started), MG3, then MR2 (MI, MB, MD, MB2, MG2, MI2 and MR merged) (each after the P1 package that owns its files); **P3**
-(ME and MF merged); **P4** MM; **P5** MK alone, since it touches every window.
+Waves: **P1** MP (merging; MA, MH, MC and MG1 merged); **P2** MG3 (merging), then MR2 (MI, MB, MD, MB2, MG2, MI2, MR and MV merged) (each after the P1 package that owns its files); **P3**
+(ME and MF merged); **P4** MM (started); **P5** MK alone, since it touches every window.
+
+**The Mac's halves on GNOME:** GF, Favorites on GNOME (the core's `favorites` in GNOME's sidebar: pinning by drag
+and by menu, reordering by drag and by Move Up and Move Down, Ctrl+1 to Ctrl+9, Go To's rows; with About in the
+sign-in page's menu), started 2027-01-01, Sonnet high, no wire change.
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45, MP 46, MR2 47 (reserved); the next free is 48.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45, MP 46, MR2 47, MM 48 (reserved); the next free is 49.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
 composer (out of 10G, 2026-12-31: the core's rule first). Recent Mail and Upcoming Events on the contact card are
