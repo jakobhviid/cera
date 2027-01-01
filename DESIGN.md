@@ -9,8 +9,12 @@ row and reason in `docs/parity.md`. The platforms' own guidelines (GNOME's HIG, 
 file does not. Reconciled 2026-12-26.
 
 **The maintainer's direction:** every feature on both platforms, a difference being only the platform's own way of
-doing the same thing. On the Mac, each window mirrors its Apple app (Contacts.app, Calendar.app; Mail free to take
-what leads now), then Proton's own features. On GNOME, native to GNOME, its windows and tray included; where GNOME
+doing the same thing. **On the Mac** (the maintainer, 2027-01-01, D-0047): the general look and feel of Apple's Mail,
+Calendar and Contacts, improved where clear newer design guidelines apply, so each app feels like Mail.app,
+Calendar.app or Contacts.app expanded; not every niche feature of Apple's apps, and Cera's and Proton's features that
+Apple lacks kept in the same modern style (the menu bar icon, Proton Meet). The guidelines are Apple's newest, for
+the latest macOS, looked up before each design decision ("most models are trained on a version that is a version
+older"), and the placement of buttons and controls starts from Apple's apps. On GNOME, native to GNOME, its windows and tray included; where GNOME
 has no reference, the Mac's way; **when unsure, the Mac's side.** Moving between Mail, Calendar and Contacts is
 first-class on both.
 

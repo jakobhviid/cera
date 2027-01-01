@@ -28,7 +28,10 @@ macOS 27 itself. Claims marked **unverified** are to be checked on the macOS 27 
 1. **Three Apple apps, one core.** Each app behaves as the Apple app it stands for: Cera Mail as Mail, Cera Calendar
    as Calendar, Cera Contacts as Contacts, each its own app in the Dock and ⌘Tab, with the same layout, the same menus
    and the same keys. A person who knows those apps knows Cera on the first day. Where Apple's app is weak (Mail's composer for long
-   threads, Contacts' lack of context) Cera takes a better idea from a leading app, in Mac clothes.
+   threads, Contacts' lack of context) Cera takes a better idea from a leading app, in Mac clothes. The maintainer's
+   direction over this (2027-01-01, D-0047; DESIGN.md): the general look and feel of Apple's apps, improved where
+   clear newer guidelines apply, Apple's newest guidelines looked up before each decision, button placement from
+   Apple's apps; not every niche feature of theirs; Cera's own features (the menu bar icon, Proton Meet) kept.
 2. **The menu bar is the map** (as Vox, principle 1). Every command is in the menu bar with its key, in a fixed place,
    dimmed where it does not apply. Toolbar, right click, hover and swipe are quicker ways to the same commands.
 3. **One app's keys move with the window.** The menus' items keep their places; a key such as ⌘N or ⌘1 goes to the
