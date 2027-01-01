@@ -129,15 +129,27 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   report or patch with MN4.
 - **From MH (the Mac's Calendar grid, merged 2026-12-31):** plain ⌃⌘= does not zoom in on a US keyboard, only ⌃⌘⇧= (`+` is
   unshifted on a Danish one).
-- **From MA (the Mac's Mail sidebar, merged 2026-12-31), with MB:** the Colour submenu names its colours with a
-  check, no swatches (SwiftUI's context menus draw no coloured images: an `NSMenu` may); dragging a row up to pin it
-  and reordering Favorites; Move to Favorite 1 to 9; Go To's New Folder… left out on the Mac; the Next event row can
+- **From MA (the Mac's Mail sidebar, merged 2026-12-31), with MB:** the Colour submenu's swatches, dragging a row
+  up to pin it and reordering Favorites, and Move to Favorite 1 to 9 are MB2's; Go To's New Folder… left out on the Mac; the Next event row can
   come up to a minute after the core starts (it follows the menu bar summary's tick); the account's problem mark is
   built but not seen live (the VM could not be taken offline).
 - **From MC (Go To on the Mac's selection, merged 2026-12-31, wire protocol 31):** a list row showed no label chip
-  after Label As though the core had the label (seen once on test VM 2; with MB); Reply All from Go To on a message
+  after Label As though the core had the label (seen once on test VM 2; MB's row height likely fixes it, to see on a VM with MB2); Reply All from Go To on a message
   with no one else on it is refused as "not served" rather than left out or dimmed; `snooze fri 14` typed whole in Go
   To, and a viewer window's selection in Go To, are not built (with MD).
+- **From MG1 (the Mac's Settings and accounts, merged 2027-01-01, wire protocol 33):** the Mac's Sync page shows the
+  read-out and its two options only: turning Copy Contacts To on or off with its preview sheet, Restore and Remove a
+  backup, and moving or deleting what was added outside are left (MG2). On a VM: Sync with both lab accounts, ⌘Z
+  after a move in Mail, Chosen Folders with real folders. Fixed with it: a new event made after 23:00 on GNOME lost its
+  card, its time having no place in the grid shown.
+- **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** a List Density control on the Mac's Settings,
+  Mail page (MG2); the stepping arrows in the conversation's toolbar (ME); GNOME's `list_row` and `pictures` reading
+  `Density::chips_below` and `verified_mark`, chips by the core's Soft and Vivid rule, initials in colour (the Mac draws
+  them neutral), with the next GNOME package in Mail's list; on a Mac VM, Compact and Relaxed, Back to the List and the
+  label chip after Label As (MB2's VM check).
+- **From MF (the Mac's composer, merged 2027-01-01, wire protocol 34):** signatures per address (the account page,
+  MG2); tokens dragged between fields (MM); undo after an automatic link; a kept signature once drawn twice after a few
+  edits (test VM 2); Show Contact, the booking link (a paid plan) and spelling not yet seen on a VM.
 - **The Mac build's warnings** (the maintainer, 2026-12-31: warnings mean something is wrong; Linux has none, clippy
   runs with `-D warnings`): in 2.5.0's build, `mac/Calendar/CalendarGrid.swift:750` calls the main actor's `press` and
   `grid` from VoiceOver's non-isolated `accessibilityPerformPress` (twice; an error in Swift 6: `@MainActor`); a `var`
@@ -1712,10 +1724,7 @@ package moves these into the core first, with tests and no behaviour change, bef
   narrow sidebar (the build number could go for a stable item). To check on the VM: a composer's draft across an
   update's restart (cleaning up the test draft), and Get Beta Versions switched in the Mac's Settings.
 - *Settings on the Mac, what is left* (from 9A, merged 2026-12-30), for the package nearest each: Secondary Time Zone
-  and Default Calendar pickers (10D); Blocked Senders, New Mail per account on the Notifications page (Inbox Only,
-  Inbox and Chosen Folders, None, with the folder switches; a store read and write per account) and the filter rules
-  builder (10A); Auto-Reply, the account's addresses and plan on the Accounts page; App Icon rows (8D's assets); Get
-  Beta Versions (11A); the Edit menu's ⌘Z for every undoable action (only Mark as Read crosses the wire now). And:
+  and Default Calendar pickers (10D); Blocked Senders and the filter rules builder (10A); Auto-Reply (all MG2). And:
 - *9A* (from 9D): Settings' rows and Settings… join Go To once `SERVED` holds "preferences" (Go To's `settings` act
   opening Settings at the row's id; it calls `showSettingsWindow:` until then); Forget What Go To Has Learned on
   Privacy, asking first, then sending `forget-go-to`.
@@ -1837,12 +1846,10 @@ the beta.
 | ID | Package | Rows (docs/parity.md) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
 | MA | **Mail's sidebar, completed** (merged 2026-12-31, wire protocol 27: `cera_core::place_menus` holding the sidebar's menus and words, GNOME reading them; `cera_core::favorites`, the rule and its file, with `go-to-favorite-1` to `9` on ⌘1 to ⌘9; the Next event row from the core; the Mac's row menus and sheets, Colour as GNOME's, the account's problem mark, foot lines with Undo; docs/parity.md's Mac column checked against the code, 273 rows) | | `mac/Mail/Viewer/` | none | yes | Sonnet |
-| MB | **Mail's list, completed** | Filter and sort, density, the list header, avatars from the core's `senders`, card names, "3 Messages Selected" with its actions, Back to the List and stepping | `mac/Mail/Viewer/MailList.swift`, `MailModel.swift`; core `list_views`, `senders` | MA | L | Sonnet, high |
 | MD | **Mail's search** | Message mode (⇧⌘K), tokens and scope, the local index and Proton's results merged once each, Search Message Content | `mac/Mail/Viewer/Search*.swift`; core `finding`, `searching`, wire | MC | L | Opus, high |
 | ME | **The conversation, completed** | New Viewer Window and tabs, the trackers shield, text zoom, the lock's words and popover, the Proton badge, a link's address on hover, the person pane beside the conversation, attachments' thumbnails, print, and the 10B and 10B2 left lines | `mac/Mail/Conversation/` | MC | L | Sonnet, high |
-| MF | **The composer, completed** | Recipient tokens' menus, signatures, inline pictures, spelling, and the 10C left lines | `mac/Mail/Composer/` | none | M | Sonnet, medium |
-| MG1 | **Settings and accounts, the rest** | The 9A left lines, New Mail notifications per account, About's notice, the Sync page's Mac half (S3) | `mac/Shared/Settings/`, `mac/Shared/Accounts/`; core `settings_page` | none | M | Sonnet, medium |
-| MG2 | **Mail rules and Proton's address settings** | Filters, auto-reply, blocked senders; Secondary Time Zone and Default Calendar pickers (10D's left line); the rest of Calendar's settings (left by MI) | `mac/Shared/Settings/MailRules/`; core `filters`, `zone_picker` | MG1 | M | Sonnet, high (Opus if the builder's rules must move into the core first) |
+| MB2 | **Favorites and Colour** (started 2027-01-01, wire protocol 39) | Move to Favorite 1 to 9 as a core command (⌃⌘1 to 9), dragging a row to pin it and reordering Favorites, the Colour submenu's swatches as an `NSMenu` (left by MA and MB) | `mac/Mail/Viewer/`; core `favorites`, `commands` | none | S | Sonnet, medium |
+| MG2 | **Mail rules and Proton's address settings** | Filters, auto-reply, blocked senders; Secondary Time Zone and Default Calendar pickers (10D's left line); the rest of Calendar's settings (left by MI); the Settings leftovers of MG1, MB and MF ("From MG1", "From MB", "From MF") | `mac/Shared/Settings/MailRules/`; core `filters`, `zone_picker` | MG1 | M | Sonnet, high (Opus if the builder's rules must move into the core first) |
 | MH | **Calendar's grid, completed** (merged 2026-12-31, wire protocol 28: the zoom of the hours served by the core, `cera_wire::zoom`, ⌃⌘+, ⌃⌘− and ⌃⌘0 and pinch; Refresh on ⌥⌘R as GNOME's; tiles' heights and lines from the core; the Maybe, unanswered, declined, waiting and refused marks; ⌥⌘-click Show Only; dates in the person's language, `DateWords`, GNOME following its locale too) | | `mac/Calendar/` | none | yes | Sonnet |
 | MI2 | **Recent Mail and Upcoming Events on the contact card**, both platforms (left by MI, merged 2026-12-31: booking pages, the 10E3 fixes and the pane's Invitees are built) | The card's two lists (DESIGN.md, the contact card), their rules and store queries in the core with tests first, then GNOME's card and the Mac's; the rest of "Invitees named" ("From MI") | core `contacts`, `cards`; `linux/`'s contact card; `mac/Contacts/` | GD | M | Sonnet, high |
 | MP | **The system's calendars and contacts, and the local DAV server** | EventKit and the Contacts framework into the Mac's local source only (mac-process-model.md, 6), the guards of GNOME's 5E and 6H, the local CalDAV and CardDAV server | `mac/Core/SystemCalendars/`, `mac/Core/SystemContacts/`, `mac/Core/Dav/`, `shared/cera-bridge/`; core `contacts::sync`, `dav` | MG1 | L | Opus, high; a spike on the VM first (permissions, the sandbox) |
@@ -1851,11 +1858,11 @@ the beta.
 
 | MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MG1, MP (MA, MH and MC merged); **P2** MB, MD, MG2, MR, MI2 (MI merged) (each after the P1 package that owns its files); **P3**
-ME, MF; **P4** MM; **P5** MK alone, since it touches every window.
+Waves: **P1** MP (MA, MH, MC and MG1 merged); **P2** MD, MB2, MG2, MR, MI2 (MI and MB merged) (each after the P1 package that owns its files); **P3**
+ME (MF merged); **P4** MM; **P5** MK alone, since it touches every window.
 
-**Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38;
-the next free is 39.
+**Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
+MB2 39; the next free is 40.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
 composer (out of 10G, 2026-12-31: the core's rule first), Favorites in the sidebar,
@@ -1875,8 +1882,7 @@ rule is the core's already (`cera_core::favorites`, `go-to-favorite-N`), so GNOM
 **The build Mac kept clean** (maintainer, 2026-12-31; the first package after the Mac beta, before the catch-up's next wave). The build Mac is the maintainer's work computer, carried to work: it compiles, signs and notarises, and nothing else; running, installing and clicking through the apps is the test VMs' ("it has to be clean, which is why i kept the VMs for the testing"). After any amount of agents' work it shows nothing of Cera's but the checkouts' sources. On 2026-12-31 Spotlight there listed some sixty Cera apps from seven agents' checkouts and a release's unpacked copies, and one run of `dev-app.command` had installed and started the Dev app; they were removed that day. Done since: builds go into `mac/build.noindex`, reached as `mac/build` (`mac/build-folder.sh`), which Spotlight skips; `dev-app.sh --build-only` unregisters what it built from Launch Services; `dev-app.command` without its args file only builds; the rule is in `.claude/skills/orchestrate/mac-brief.md`. Left, in order:
 1. **Nothing installed or started there:** a dev script installs or opens an app only with an explicit flag the maintainer gives, never by default and never from a Terminal command file run over SSH. For Cera: `dev-app.sh` installs only with `--install-here`.
 2. **Nothing left behind:** a checkout on the Mac goes when its worktree or slot is released (its apps unregistered, the folder deleted), and a release's checkout keeps only the disk image after a build. For Cera: `tools/agents/worktree.sh release` runs a new `ci/mac.sh drop`.
-3. **No windows left open:** a Terminal window opened for signing closes itself when its script ends clean. For Cera: `dev-app.command` leaves its window open today.
-4. **An audit that proves it:** a script lists any app of the project's that Spotlight finds, any of its bundles in Launch Services, a running process of it, and a checkout with no worktree; every Mac package runs it before its report, and anything it finds is cleaned at once. For Cera: `ci/mac.sh audit`, also run by the orchestrator at each heartbeat.
+3. **An audit that proves it:** a script lists any app of the project's that Spotlight finds, any of its bundles in Launch Services, a running process of it, and a checkout with no worktree; every Mac package runs it before its report, and anything it finds is cleaned at once. For Cera: `ci/mac.sh audit`, also run by the orchestrator at each heartbeat.
 Not chosen: a separate macOS user for building (the maintainer, 2026-12-31: no). Considered by the maintainer: a build VM just for building, which would take the builds off the work computer altogether. Vox Nubis and Verso have the same exposure and the same items in their ROADMAPs.
 
 **The first Mac beta is out:** 2.5.0 (build 202612312139), published on beta with GNOME's from one build
@@ -2028,7 +2034,11 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
 race the event loops and the prefetch wait for GT ("Request tests" above), which replaces them. A test fixed leaves
 this list.
 
-- `cera-call`'s `frames::tests::a_vp9_frame_keeps_nothing_clear` failed once in MG1's gate (2026-12-31).
+- `cera-call`'s `frames::tests::a_vp9_frame_keeps_nothing_clear` fails about 1 time in 256, not by load: `Ivs::new()`
+  is random, and the sealed first byte then equals the clear one (round 3, 2027-01-01; GT makes it deterministic).
+- `accounts::proton_ending_the_session_is_told_and_the_account_kept` panicked "failed to create core context" (the
+  SDK's `test_context.rs:240`) in MF's merge gate (2027-01-01), on a tree that did not touch it: likely a resource
+  limit under load (EAGAIN, the memory lock); the error's cause should be printed to know.
 - `at_once::a_meeting_changed_shows_at_once_and_goes_back_if_refused` (`at_once.rs:155`) failed once in a merge gate
   (2026-12-31, the room test's fix, a tree that did not touch it).
 - `guard::the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes` failed its count once in a merge
@@ -2037,9 +2047,6 @@ this list.
   `guard::a_list_held_offline_asks_nothing_and_asks_once_when_back` (MF's gate) and
   `guard::the_calendar_apps_changes_ask_what_gnomes_window_asks` (guard.rs:417, MG1's) failed their counts in gates
   (2026-12-31); the same race.
-- The GTK test of the new event's card (`calendar/new_event_tests.rs`, batch 5): in one broadway window a second
-  card closed for want of room although the measured room fit (Week's pane had taken the sidebar's place after the
-  first card); the test opens each way on a fresh window, and the cause is not found.
 - `go_to_over_the_wire_is_the_one_list_of_every_app` failed once in `mac/build-rust.sh test` on a tie in "used
   most" order (10G3, 2026-12-31), passing on reruns.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
