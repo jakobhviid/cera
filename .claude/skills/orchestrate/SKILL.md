@@ -142,7 +142,7 @@ tools/agents/worktree.sh take feat/x "Sonnet" "3D open from outside"   # a spare
                                                            # an open record blocks is refused
 tools/agents/worktree.sh roadmap                           # your own worktree for ROADMAP.md, this skill and the
                                                            # scripts (below, "The gate and the merge train")
-tools/agents/worktree.sh release <worktree>                # after its merge: detached, its build kept, its build Mac checkout dropped, spare
+tools/agents/worktree.sh release <worktree>                # after its merge: detached, its build kept, its build Mac checkout and build kept (the Mac's 1 TB cache rule run), spare
 tools/agents/worktree.sh disk [--dry-run]                  # the disk rule alone (below, "The machine"); release runs it too
 ```
 

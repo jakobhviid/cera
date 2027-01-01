@@ -5,7 +5,9 @@
 #
 #   ci/mac.sh sync                    this checkout to the Mac, work not yet committed included, without --delete;
 #                                     then the files the Mac's copy has that this checkout has not (git deleted them
-#                                     here), neither tracked nor ignored there, removed, each named
+#                                     here), neither tracked nor ignored there, removed, each named; then the
+#                                     git-ignored signing files (mac/Config/Local.xcconfig, mac/.env.local) copied on
+#                                     the Mac from the everyday checkout (else Verso's) where the copy lacks them
 #   ci/mac.sh release VERSION BUILD [--not-notarized | --unsigned]
 #                                     mac/release.sh in a Terminal window of the maintainer's session
 #                                     (mac/release.command), as VERSION and build BUILD: the disk image signed with
@@ -19,7 +21,15 @@
 #   ci/mac.sh drop WORKTREE           a worktree's checkout gone from the Mac: every app under it unregistered from
 #                                     Launch Services (lsregister -u), then the folder deleted. WORKTREE is its path,
 #                                     its folder's name (claude-four) or the Mac folder's (cera-claude-four); never the
-#                                     everyday checkout. `tools/agents/worktree.sh release` runs it
+#                                     everyday checkout. For a worktree that is gone for good: a released one keeps
+#                                     its checkout and build (D-0045)
+#   ci/mac.sh caches [--clean]        the size of Cera's build caches on the Mac (each checkout's target/ and
+#                                     mac/build.noindex, Cera's folders in Xcode's DerivedData) and their total. With
+#                                     --clean, once the total reaches CERA_MAC_CACHE_GB (default 1000, the maintainer's
+#                                     1 TB, D-0045), the builds go oldest first (by the checkout's last sync), apps
+#                                     unregistered, until the total is under three quarters of it; the sources stay,
+#                                     the release's checkout and a running app's build are never touched.
+#                                     `tools/agents/worktree.sh release` runs it
 #   ci/mac.sh trim                    this checkout's builds cut down to the release's disk image: the apps under
 #                                     mac/build.noindex unregistered, everything there but release/*.dmg deleted
 #                                     (`ci/release.sh build` runs it in the release checkout)
@@ -122,7 +132,22 @@ sync_checkout() {
     # shellcheck disable=SC2029
     printf '%s\n' "$stale" | tr '\n' '\0' | ssh "${ssh_options[@]}" "$MAC_HOST" "cd $checkout && xargs -0 rm -f --"
   fi
+  signing_files
   echo "The Mac's checkout is this one: $(git log -1 --format='%h %s')"
+}
+
+# The git-ignored signing files an Xcode build needs (the team, the App Store Connect key's IDs), copied on the Mac
+# from a checkout that has them, never through the workstation, and never over a copy's own (the mac-dev skill). A
+# checkout without them builds the Rust and tests, and says so for the apps.
+signing_files() {
+  remote 'mkdir -p mac/Config
+    for there in cera verso; do
+      [ -f mac/.env.local ] || { [ ! -f ~/Developer/Private/$there/mac/.env.local ] || cp ~/Developer/Private/$there/mac/.env.local mac/.env.local; }
+      [ -f mac/Config/Local.xcconfig ] || { [ ! -f ~/Developer/Private/$there/mac/Config/Local.xcconfig ] ||
+        cp ~/Developer/Private/$there/mac/Config/Local.xcconfig mac/Config/Local.xcconfig; }
+    done
+    [ -f mac/Config/Local.xcconfig ] || echo "note: no checkout on the Mac has mac/Config/Local.xcconfig: the apps build unsigned only (the mac-dev skill)"
+    [ -f mac/.env.local ] || echo "note: no checkout on the Mac has mac/.env.local: no App Store Connect key for Dev profiles (the mac-dev skill)"'
 }
 
 # mac/release.sh in the build Mac's session, where signing reaches the login keychain: VERSION and BUILD through
@@ -311,6 +336,59 @@ exit 1
 SCRIPT
 }
 
+# Cera's build caches on the Mac (D-0045): a checkout and its build stay between tasks, so the next build of a worktree
+# rebuilds only what changed; only when they reach the limit together do the oldest builds go. The script prints one
+# line per cache, "KB<TAB>last use<TAB>path", then the total, and with --clean deletes oldest first down to three
+# quarters of the limit.
+caches_mac() {
+  local clean=no
+  case ${1:-} in --clean) clean=yes; shift ;; esac
+  [ $# -eq 0 ] || die "usage: ci/mac.sh caches [--clean]"
+  local limit=${CERA_MAC_CACHE_GB:-1000}
+  case $limit in '' | *[!0-9]*) die "CERA_MAC_CACHE_GB is not a whole number of GB: $limit" ;; esac
+  if [ "$dry_run" = yes ]; then clean=dry; fi
+  mac_script "$lsregister" "$limit" "$clean" <<'SCRIPT'
+lsregister=$1 limit=$2 clean=$3
+running=$(pgrep -fl '/Cera[^/]*\.app/Contents/MacOS/' </dev/null || true)
+list=$(mktemp)
+# A checkout's builds, with its last sync (the time its .git/HEAD was written) as its last use.
+for dir in "$HOME"/Developer/Private/cera "$HOME"/Developer/Private/cera-*; do
+  [ -d "$dir" ] || continue
+  [ "$(basename "$dir")" = cera-release ] && continue
+  used=$(stat -f %m "$dir/.git/HEAD" 2>/dev/null || stat -f %m "$dir")
+  for build in "$dir/target" "$dir/mac/build.noindex"; do
+    [ -d "$build" ] || continue
+    printf '%s\t%s\t%s\n' "$(du -sk "$build" 2>/dev/null | cut -f1)" "$used" "$build" >> "$list"
+  done
+done
+for folder in "$HOME"/Library/Developer/Xcode/DerivedData/Cera*; do
+  [ -d "$folder" ] || continue
+  printf '%s\t%s\t%s\n' "$(du -sk "$folder" | cut -f1)" "$(stat -f %m "$folder")" "$folder" >> "$list"
+done
+total=$(awk -F'\t' '{ s += $1 } END { print s + 0 }' "$list")
+gb() { echo $(( ($1 + 524288) / 1048576 )); }
+sort -t$'\t' -k2,2n "$list" | while IFS=$'\t' read -r kb used path; do
+  printf '  %5s GB  %s  %s\n' "$(gb "$kb")" "$(date -r "$used" '+%Y-%m-%d %H:%M')" "${path#$HOME/}"
+done
+echo "total: $(gb "$total") GB of Cera's build caches, the limit $limit GB"
+limit_kb=$((limit * 1048576))
+if [ "$clean" = no ] || [ "$total" -lt "$limit_kb" ]; then rm -f "$list"; exit 0; fi
+floor=$((limit_kb * 3 / 4))
+echo "at the limit: the oldest builds go until the total is under $((limit * 3 / 4)) GB"
+while IFS=$'\t' read -r kb used path; do
+  [ "$total" -ge "$floor" ] || break
+  case $running in *"$path/"*) echo "  kept, running: ${path#$HOME/}"; continue ;; esac
+  if [ "$clean" = dry ]; then echo "  would delete ${path#$HOME/}"; total=$((total - kb)); continue; fi
+  while IFS= read -r app; do "$lsregister" -u "$app" </dev/null >/dev/null 2>&1 || true; done < <(find -P "$path" -name '*.app' -type d)
+  rm -rf "$path"
+  total=$((total - kb))
+  echo "  deleted ${path#$HOME/} ($(gb "$kb") GB)"
+done < <(sort -t$'\t' -k2,2n "$list")
+rm -f "$list"
+echo "total now: $(gb "$total") GB"
+SCRIPT
+}
+
 # Unregisters stale Launch Services records and the records under the cera-* checkouts' build folders. Never
 # /Applications unless the path is gone, never a running app, never another project's (the bundle id names Cera). The
 # only deletion on disk is Cera's own folders in Xcode's DerivedData, matched by name.
@@ -399,5 +477,6 @@ case ${1:-} in
   drop) shift; drop_checkout "$@" ;;
   trim) shift; trim_checkout "$@" ;;
   audit) shift; audit_mac "$@" ;;
+  caches) shift; caches_mac "$@" ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
 esac

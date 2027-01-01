@@ -11,9 +11,11 @@
 #                                                       # record's line (tools/agents/decisions.sh)
 #   tools/agents/worktree.sh release <worktree>         # after its merge: develop detached, its build KEPT (a warm
 #                                                       # cache: the next branch rebuilds only what changed), renamed
-#                                                       # spare, its checkout on the build Mac dropped (ci/mac.sh
-#                                                       # drop: apps unregistered, folder deleted; an unreachable Mac
-#                                                       # is said and the release goes on); then the disk rule
+#                                                       # spare; its checkout on the build Mac and that build kept too
+#                                                       # (D-0045), and the Mac's cache rule run (ci/mac.sh caches
+#                                                       # --clean: at 1 TB of Cera's build caches there, the oldest
+#                                                       # builds go; an unreachable Mac is said and the release goes
+#                                                       # on); then the disk rule
 #   tools/agents/worktree.sh disk [--dry-run]           # the disk rule alone: while /var/home has less than
 #                                                       # CERA_MIN_FREE_GB (default 100) free, the oldest spare's
 #                                                       # target/debug/incremental goes, and only when no spare has
@@ -113,10 +115,11 @@ release)
         echo "refused: $b is not merged into develop" >&2; exit 1
     fi
     git -C "$w" checkout -q --detach develop || exit 1
-    # The Mac's checkout of this worktree goes too; the Mac away is no reason to keep the release back.
-    macsh=$(cd "$(dirname "$0")/../.." && pwd)/ci/mac.sh
-    if ! timeout 120 "$macsh" drop "$w"; then
-        echo "warning: the build Mac's checkout of $(basename "$w") was not dropped (Mac unreachable or unset); run: ci/mac.sh drop $(basename "$w")" >&2
+    # The Mac's checkout of this worktree stays with its build, a warm cache as target/ is here (D-0045); only Cera's
+    # build caches there reaching 1 TB together make the oldest go. The Mac away is no reason to keep the release back.
+    macsh=${CERA_MAC_SH:-$(cd "$(dirname "$0")/../.." && pwd)/ci/mac.sh}
+    if ! timeout 300 "$macsh" caches --clean; then
+        echo "warning: the build Mac's cache rule did not run (Mac unreachable or unset); run: ci/mac.sh caches --clean" >&2
     fi
     paseo workspace rename "$(id_of "$w")" "$PROJECT [spare] worktree $(short "$w")" >/dev/null || echo "warning: the rename failed" >&2
     echo "released $(basename "$w")"

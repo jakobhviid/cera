@@ -357,6 +357,20 @@ has "take names the worktree it used" "worktree"
 ok "a taken spare kept its target" test -f "$T/worktrees/four/target/debug/deps/dep"
 ok "the gate runs the GTK step on the workspace's units" grep -q -- 'cargo test -q --workspace --bin cera' "$HERE/gate.sh"
 no "and not on the package's" grep -q -- 'cargo test -q -p cera --bin cera' "$HERE/gate.sh"
+# The build Mac's checkouts stay with their builds at release (D-0045): the Mac's cache rule runs, never a drop.
+cat > "$T/bin/mac.sh" <<'MACSH'
+#!/bin/bash
+echo "$*" >> "$FAKE_MAC_CALLS"
+MACSH
+chmod +x "$T/bin/mac.sh"
+export FAKE_MAC_CALLS=$T/mac-calls
+git -C "$T/worktrees/five" checkout -q -b feat/merged develop
+ok "release of a merged worktree" env PATH="$T/bin:$PATH" CERA_MIN_FREE_GB=1 CERA_MAC_SH="$T/bin/mac.sh" "$HERE/worktree.sh" release "$T/worktrees/five"
+ok "release runs the Mac's cache rule" grep -qx "caches --clean" "$FAKE_MAC_CALLS"
+no "release never drops the Mac's checkout" grep -q "^drop" "$FAKE_MAC_CALLS"
+ok "a released worktree kept its build" test -f "$T/worktrees/five/target/debug/deps/dep"
+ok "the Mac's cache rule holds at 1 TB by default" grep -q 'CERA_MAC_CACHE_GB:-1000' "$HERE/../../ci/mac.sh"
+ok "sync brings the signing files on the Mac" grep -q '^  signing_files$' "$HERE/../../ci/mac.sh"
 ok "neither script deletes a build by hand" test -z "$(grep -n 'rm -rf "\$w/target"' "$HERE/worktree.sh")"
 
 if [ ${#FAILED[@]} -gt 0 ]; then

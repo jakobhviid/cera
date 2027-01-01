@@ -7,7 +7,13 @@
 # silicon Mac with rustup's aarch64-apple-darwin target, over SSH through ci/mac.sh sh. Adapted from Vox Nubis's.
 #
 #   mac/build-rust.sh [debug|release]      the bridge, its bindings and cera-dev (release when not given)
-#   mac/build-rust.sh test [ARGS...]       cargo test on the workspace but linux/, ARGS passed on to cargo test
+#   mac/build-rust.sh test [ARGS...]       the tests of what the Mac builds differently from Linux, ARGS passed on to
+#                                          cargo test: the core's own (its stores on CommonCrypto's SQLCipher, the
+#                                          Keychain's identity), the wire's (the Unix socket), the bridge's, the
+#                                          client's and cera-dev's. The rest is platform-neutral and the Linux gate
+#                                          ran it on the same commit (D-0045: measured 2027-01-01, the core's
+#                                          integration tests were 207 s of a 333 s run, and repeated the gate's)
+#   mac/build-rust.sh test --all [ARGS...] cargo test on the whole workspace but linux/, as before
 #   mac/build-rust.sh clippy               the gate's two clippy runs on the same packages, for the code only the Mac
 #                                          builds (`cfg(target_os = "macos")`), which the Linux gate never sees
 set -euo pipefail
@@ -15,7 +21,7 @@ cd "$(dirname "$0")/.."
 # Builds go into build.noindex, which Spotlight skips (build-folder.sh).
 . mac/build-folder.sh
 
-usage="usage: mac/build-rust.sh [debug|release] | test [cargo test arguments] | clippy"
+usage="usage: mac/build-rust.sh [debug|release] | test [--all] [cargo test arguments] | clippy"
 mode=release
 case "${1:-}" in
   "") ;;
@@ -89,7 +95,14 @@ for package in metadata["packages"]:
   # Six test threads, as the gate on Linux (tools/agents/gate.sh): at the Mac's sixteen, a test with a time bound
   # (scale.rs's twenty thousand contacts, 59 ms alone) took 900 ms beside the others.
   export RUST_TEST_THREADS=${RUST_TEST_THREADS:-6}
-  exec cargo test --workspace "${excludes[@]}" --target "$target" "$@"
+  if [ "${1:-}" = --all ]; then
+    shift
+    exec cargo test --workspace "${excludes[@]}" --target "$target" "$@"
+  fi
+  # What differs on the Mac (`cfg(target_os = "macos")` in cera-core's stores and identity, cera-wire's socket and
+  # cera-dev; SQLCipher on CommonCrypto under every store the core's own tests open) and the Mac's two libraries. The
+  # core's integration tests and the platform-neutral crates are the Linux gate's, on the same commit.
+  exec cargo test --target "$target" --lib --bins -p cera-core -p cera-wire -p cera-bridge -p cera-client -p cera-dev "$@"
 fi
 
 # Never an empty array: macOS's bash 3.2 calls one unbound under `set -u`.
