@@ -48,6 +48,9 @@ final class RulesModel {
 
     var title: String { rows.first(where: { $0.head })?.title ?? "" }
     var body: [SettingsRow] { rows.filter { !$0.head } }
+    /// What leaving the form is called where it is a question put to the person (the core's words: Cancel); empty where
+    /// leaving is simply Done.
+    var leave: String { rows.first(where: { $0.head })?.meaning ?? "" }
 
     func start() {
         guard view == nil else { return }

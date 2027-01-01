@@ -38,6 +38,9 @@ use crate::settings_rows::SettingId;
 /// (`OpenAccount::calendar_settings`), never more often for this.
 pub(super) const LOOK_EVERY: Duration = Duration::from_secs(30);
 
+/// How often the Sync page is read again while a copy goes on.
+const WHILE_COPYING: Duration = Duration::from_secs(3);
+
 /// How long a sign-out waits for what holds the account to let go.
 const SIGN_OUT_WAIT: Duration = Duration::from_secs(10);
 
@@ -58,7 +61,7 @@ pub trait LoginItem: Send + Sync {
     fn set(&self, on: bool) -> LoginState;
 }
 
-fn data(inner: &Inner) -> Option<std::path::PathBuf> {
+pub(super) fn data(inner: &Inner) -> Option<std::path::PathBuf> {
     inner.serving.data.clone()
 }
 
@@ -103,6 +106,15 @@ pub(super) struct Read {
 }
 
 impl Read {
+    /// Whether a first copy goes on, or the Sync page's act is under way: the page reads again every few seconds.
+    fn copying(&self, inner: &Inner) -> bool {
+        use crate::contacts::bond::page::State;
+        inner.sync.going()
+            || self.sync.as_ref().and_then(|sync| sync.between.as_ref()).is_some_and(|between| {
+                between.followers.iter().any(|follower| matches!(&follower.state, State::On(on) if on.fraction.is_some()))
+            })
+    }
+
     /// Reads the accounts' settings from the store, for `served` open accounts; those signed out have none.
     async fn again(&mut self, served: &[Served], inner: &Inner) {
         let mut kept = HashMap::new();
@@ -133,7 +145,10 @@ async fn sync_page(served: &[Served], inner: &Inner) -> Option<crate::contacts::
     let opened: Vec<page::Held<'_>> =
         served.iter().filter_map(|each| each.open.as_deref().map(|account| page::Held { account, label: each.label.as_str() })).collect();
     match page::read(&opened, preferences.save_contacts_in.as_deref(), &data, &Options::from_preferences(&preferences)).await {
-        Ok(page) => Some(page),
+        Ok(mut page) => {
+            page.doing = inner.sync.doing(&data, &inner.serving.clock);
+            Some(page)
+        }
         Err(error) => {
             tracing::warn!(%error, "the Sync page's copies could not be read");
             None
@@ -229,6 +244,10 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
     drop(first);
     let mut look = tokio::time::interval(LOOK_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // While a copy goes on or an act of the Sync page is under way, the page reads the stores again at this pace (no
+    // request), as GNOME's does.
+    let mut quick = tokio::time::interval(WHILE_COPYING);
+    quick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut read = Read::default();
     let mut due = true;
     let mut system_due = true;
@@ -260,6 +279,7 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
             }
             moved
         });
+        let going = proton && read.copying(&inner);
         drop(inner);
         let rang = async {
             if system_told.is_empty() {
@@ -269,6 +289,7 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
             let _ = futures::future::select_all(changes).await;
         };
         tokio::select! {
+            _ = quick.tick(), if going => due = true,
             changed = accounts.changed() => { if changed.is_err() { return } due = true }
             changed = revs.changed() => {
                 if changed.is_err() { return }
@@ -305,6 +326,9 @@ pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
     // A control of a Mail Rules form (`rules/<session>/<key>`, the slot's part in `account`).
     if let Some((session, key)) = crate::rules::parse(&setting) {
         return super::rules::change(inner, session, key, account.as_deref(), value).await;
+    }
+    if let Some(ran) = super::sync::change(inner, &setting).await {
+        return ran;
     }
     match setting.as_str() {
         names::ACCOUNT_NAME => return name(inner, account.as_deref(), &value),

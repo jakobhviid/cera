@@ -3477,8 +3477,8 @@ and drag and drop between the apps and out to others.
   window's one calendar call already is), both written to Proton as any setting of its (`ProtonSetting`). Forget What
   Go To Has Learned is a destructive button with its question (`goto::learned::FORGET_*`, which GNOME reads too), Go To's
   Settings… and its setting rows open the window at the page and the row (`settings_page::go_to_target`, act
-  `settings`, `mac_menus::SERVED` holding `preferences`). An account's Mail Rules are four buttons on its page
-  (`settings_page::MAIL_RULES`), each opening a form over the window: **`View::Rules`** (`cera_core::rules`,
+  `settings`, `mac_menus::SERVED` holding `preferences`). An account's Mail Rules are buttons on its page
+  (`settings_page::MAIL_RULES`), each opening a form over the window (MG3 added Folders and Labels, a fifth): **`View::Rules`** (`cera_core::rules`,
   `remote::rules`), answered as `Rows::Settings` so the Mac draws the same rows it draws everywhere. The app picks the
   form's `session` number; the core keeps its state (`rules::Form`: blocked senders, signatures, the auto-reply, the
   filters' list, a filter's builder, the Sieve editor) until the view closes, and every control's change is a
@@ -3495,6 +3495,31 @@ and drag and drop between the apps and out to others.
   status lines the core words (`content_search::status_words`, read from the store, no request, again at the window's
   next look), Pause or Resume (`search-content-pause`) and Turn Off… with the question GNOME's dialog asks
   (`content_search::OFF_*`), since off deletes the index.
+- **Sync and Folders and Labels** (MG3; no new wire message, so the protocol number reserved for it, 45, is unused).
+  Both ride `View::Rules`, the way MG2's forms do. **Copy Contacts To** is, per follower, a row with the core's words
+  for where it stands (`contacts::bond::page`) and a button that opens a form for that account: `copy` (turning it on:
+  the preview as rows, `rules::copy::TurnOn`, read from the two stores with no request, its one choice being what
+  becomes of the follower's own contacts, and **Back Up and Copy** as its answer) or `copy-off` (`rules::copy::TurnOff`,
+  **Keep Them as Ordinary Cards** and **Remove the Copies**). A form that is a question says so in its head row's
+  `meaning` (Cancel), which the window uses for its leave button. The answer returns at once: the acts run in the core
+  process, away from the window (`remote::sync`: both accounts backed up and the bond made by `contacts::bond::say::turn_on`,
+  the copies removed or kept by `bond::leave` while `contacts::area::BondControl::hold` keeps the runner from copying to
+  the account being taken from, and the runner started again when the hold is let go or a bond was made), each account
+  shown busy with the core's words meanwhile, and the result said on the page ("Just Now") for two minutes. What was
+  added outside Cera (Move to the main account, Delete asking first), a backup (Restore… asking, Remove) and the options
+  are rows of the Sync page with the core's questions (`settings_page::copy_contacts_rows`); the acts are changes named
+  `bond-move:`, `bond-delete:`, `bond-restore:` and `bond-remove:` with the follower and the contacts' IDs as the page
+  showed them, or the backup file's name, so what is acted on is what was shown. While a copy goes on or an act runs,
+  the Settings view reads the stores again every three seconds (no request), as GNOME's page does. What GNOME's page
+  decided (the questions, the steps of turning on, the words of each result, the line of names) is `contacts::bond::say`
+  now, which GNOME calls too. **Folders and Labels** is an account's fifth Mail Rules row (`folders`): the list
+  (`rules::places::List`: Use Folder Colours and Inherit Colour from Parent Folder, one request each and none for the
+  value it has; each folder under the one it is in, each label; New Folder… and New Label…) and the editor
+  (`rules::places::Editor`: Name, Colour, for a folder Folder Location, Save in one request, Delete… asking first in
+  `place_menus::delete_question`'s words), opened by `open:place:<id>`, `open:new-folder` and `open:new-label`; Save
+  refuses a name the account has, as the sidebar's does; the list reads again after an editor saved or deleted. A new
+  place's colour is Automatic (`pickers::colour_for`, the sidebar's), a choice the core adds. GNOME's Preferences page
+  reads the same words and questions. Flatpak impact: none.
 - **A change** (`ToCore::Change`: a setting's name, an account where it is an account's, and a value: switch, choice,
   number, text or press) is answered `done` or `refused` in the core's words, with the setting as it was. Cera's own
   settings are saved at once and followed (`settings_page::follow`: Sender Avatars, Website Icons, Allow AI Agents,

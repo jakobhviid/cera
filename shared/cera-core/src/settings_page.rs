@@ -20,7 +20,7 @@ use crate::account_pages::AccountPage;
 use crate::commands::Platform;
 use crate::preferences::{self as pref, Preferences, ZOOM_STEPS};
 use crate::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
-use crate::settings_rows::{Owner, Page, ROWS, SERVE_TO_OTHER_APPS, SettingId, SettingRow};
+use crate::settings_rows::{COPY_CONTACTS_TO, Owner, Page, ROWS, SERVE_TO_OTHER_APPS, SettingId, SettingRow};
 
 /// What a Proton setting's line says, where the setting is Proton's and not Cera's.
 pub const PROTON_NOTE: &str = "Your setting in Proton, the same on every device";
@@ -30,9 +30,10 @@ pub const NOT_READ: &str = "Not read from Proton yet";
 
 /// An account's Mail Rules on its page (`rules`), each opening a form of its own: the form (`View::Rules`' `what`), the
 /// setting Go To finds it by, its title and what it says under it (GNOME's Preferences, Accounts, Mail Rules).
-pub const MAIL_RULES: [(&str, &str, &str, &str); 4] = [
+pub const MAIL_RULES: [(&str, &str, &str, &str); 5] = [
     ("auto-reply", "auto-reply", "Auto-Reply", "Answers mail while you are away"),
     ("filters", "filters", "Filters", "Sort mail as it arrives"),
+    ("folders", "folders-and-labels", "Folders and Labels", "Where messages are kept, and the tags that find them"),
     ("blocked", "blocked-senders", "Blocked Senders", "Addresses whose mail Proton deletes"),
     ("signatures", "signatures", "Signatures", "Added to the end of a new message from each address"),
 ];
@@ -51,6 +52,19 @@ pub mod names {
     pub const NEW_MAIL_PLACE: &str = "new-mail-place:";
     /// Pause or Resume of an account's content search fill, whichever it is now.
     pub const SEARCH_PAUSE: &str = "search-content-pause";
+    /// Move to the main account what was added outside Cera in a follower: this, the follower's user ID, `:`, and the
+    /// local IDs of the contacts (comma between), as the page showed them.
+    pub const BOND_MOVE: &str = "bond-move:";
+    /// Delete what was added outside Cera in a follower: as [`BOND_MOVE`].
+    pub const BOND_DELETE: &str = "bond-delete:";
+    /// Restore a backup: this and the file's name.
+    pub const BOND_RESTORE: &str = "bond-restore:";
+    /// Remove a backup: this and the file's name.
+    pub const BOND_REMOVE: &str = "bond-remove:";
+    /// The form that turns Copy Contacts To on (`View::Rules`' `what`), for the follower the form is opened for.
+    pub const COPY_ON: &str = "copy";
+    /// The form that turns Copy Contacts To off.
+    pub const COPY_OFF: &str = "copy-off";
 }
 
 /// An account as the page needs it, read by the caller from what the core serves and the store.
@@ -467,48 +481,110 @@ fn proton_row(id: SettingId, accounts: &[&AccountInput]) -> Option<SettingsRow> 
 }
 
 /// Copy Contacts To on the Sync page: each account that may copy the main account's contacts with the core's words for
-/// where it stands (`contacts::bond::page`), and, while a copy is on, What happens to a contact added outside Cera and
-/// whether the copies carry the encryption keys. Turning a copy on or off, with its preview, is not here yet.
+/// where it stands (`contacts::bond::page`) and the button that turns it on or off (each opens a form of its own,
+/// [`crate::rules::copy`]), what was added or changed outside Cera with Move to the main account and Delete, what Proton
+/// refused, the last result, and, while a copy is on, What happens to a contact added outside Cera and whether the copies
+/// carry the encryption keys; then the backups, each with Restore and Remove.
 fn copy_contacts_rows(id: SettingId, inputs: &Inputs<'_>) -> Vec<SettingsRow> {
-    let Some(between) = inputs.sync.and_then(|sync| sync.between.as_ref()) else { return Vec::new() };
+    use crate::contacts::bond::{OutsideContact, page::State, say};
+    let Some(sync) = inputs.sync else { return Vec::new() };
+    let Some(between) = sync.between.as_ref() else { return Vec::new() };
+    let doing = &sync.doing;
     match id {
         SettingId::CopyContactsTo => {
             let main = between.main.as_ref();
-            let slots: Vec<Slot> = between
-                .followers
-                .iter()
-                .map(|follower| Slot {
-                    account: Some(follower.user_id.clone()),
-                    label: Some(follower.label.clone()),
-                    control: Control::Note { words: follower.line(main) },
-                })
-                .collect();
-            let mut row = row_of(id, slots);
-            row.meaning = between.copy_about();
-            let mut rows = vec![row];
-            let progress: Vec<Slot> = between
-                .followers
-                .iter()
-                .filter_map(|follower| match &follower.state {
-                    crate::contacts::bond::page::State::On(on) => {
-                        let words = [Some(on.line.clone()), on.changed_outside.clone(), on.added_line.clone()].into_iter().flatten().collect::<Vec<_>>().join(". ");
-                        Some(Slot { account: Some(follower.user_id.clone()), label: Some(follower.label.clone()), control: Control::Note { words } })
-                    }
-                    _ => None,
-                })
-                .collect();
-            if !progress.is_empty() {
-                rows.push(plain_row("copy-progress", "Copy Contacts To", "Progress", progress));
-            }
-            let files: Vec<Slot> = between
-                .backups
-                .iter()
-                .map(|backup| Slot { account: None, label: None, control: Control::Note { words: backup.file.line() } })
-                .collect();
-            if !files.is_empty() {
-                let mut row = plain_row("bond-backups", "Copy Contacts To", "Backups", files);
-                row.meaning = "Made before a copy is turned on, and before a contact added outside Cera is deleted".to_owned();
+            let main_label = main.map_or("the main account", |main| main.label.as_str());
+            let mut rows = Vec::new();
+            let mut about = plain_row("copy-about", COPY_CONTACTS_TO, "", Vec::new());
+            about.meaning = between.copy_about();
+            rows.push(about);
+            let account_slot = |user_id: &str, control: Control| vec![Slot { account: Some(user_id.to_owned()), label: None, control }];
+            let mut first = true;
+            for follower in &between.followers {
+                // With no main account, only a follower still bound is shown, to be turned off.
+                if main.is_none() && !follower.is_on() {
+                    continue;
+                }
+                let busy = doing.busy.get(&follower.user_id);
+                let control = match busy {
+                    Some(words) => Control::Note { words: words.clone() },
+                    None if follower.is_on() => button("Turn Off…", Some(&format!("open:{}", names::COPY_OFF)), None, false, None),
+                    None => button("Turn On…", Some(&format!("open:{}", names::COPY_ON)), None, false, None),
+                };
+                let mut row = row_of(SettingId::CopyContactsTo, account_slot(&follower.user_id, control));
+                row.title = follower.label.clone();
+                row.meaning = follower.line(main);
+                if !first {
+                    row.key = format!("set:copy-contacts-to:{}", follower.user_id);
+                }
+                first = false;
                 rows.push(row);
+                let State::On(on) = &follower.state else { continue };
+                if let Some(line) = &on.added_line {
+                    let ids = on.added.iter().map(|contact| contact.id.to_string()).collect::<Vec<_>>().join(",");
+                    let [move_words, delete_words] = OutsideContact::actions(main_label);
+                    let mut moving = plain_row(&format!("bond-added:{}", follower.user_id), COPY_CONTACTS_TO, line, alone(button(&move_words, None, None, false, None)));
+                    moving.meaning = say::names(&on.added);
+                    moving.setting = format!("{}{}:{ids}", names::BOND_MOVE, follower.user_id);
+                    rows.push(moving);
+                    let ask = Question {
+                        title: say::delete_heading(&follower.label, on.added.len()),
+                        words: say::DELETE_BODY.to_owned(),
+                        confirm: delete_words.clone(),
+                        cancel: "Cancel".to_owned(),
+                    };
+                    let mut deleting = plain_row(&format!("bond-delete:{}", follower.user_id), COPY_CONTACTS_TO, "", Vec::new());
+                    deleting.setting = format!("{}{}:{ids}", names::BOND_DELETE, follower.user_id);
+                    deleting.slots = alone(button(&delete_words, None, None, true, Some(ask)));
+                    rows.push(deleting);
+                }
+                if let Some(line) = &on.changed_outside {
+                    rows.push(plain_row(&format!("bond-changed:{}", follower.user_id), COPY_CONTACTS_TO, line, Vec::new()));
+                }
+                for (at, (name, why)) in on.refused.iter().enumerate() {
+                    let mut refused = plain_row(&format!("bond-refused:{}:{at}", follower.user_id), COPY_CONTACTS_TO, &say::refused_title(name), Vec::new());
+                    refused.meaning = why.clone();
+                    rows.push(refused);
+                }
+            }
+            if let Some(said) = &doing.said {
+                let mut row = plain_row("bond-said", COPY_CONTACTS_TO, "Just Now", alone(Control::Note { words: String::new() }));
+                row.meaning = said.clone();
+                rows.push(row);
+            }
+            if !between.backups.is_empty() {
+                let group = "Backups";
+                let mut about = plain_row("bond-backups-about", group, "", Vec::new());
+                about.meaning = say::backups_about(&doing.place);
+                rows.push(about);
+                for backup in &between.backups {
+                    let name = backup.file.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    let made = doing.made.get(&name).cloned().unwrap_or_default();
+                    let mut row = plain_row(&format!("bond-backup:{name}"), group, &backup.file.line(), Vec::new());
+                    row.meaning = match &backup.restore_waits {
+                        Some(waits) => format!("{made}. {waits}"),
+                        None => made,
+                    };
+                    row.setting = format!("{}{name}", names::BOND_RESTORE);
+                    row.slots = match (&backup.restore_waits, &backup.file.user_id) {
+                        (Some(_), _) | (None, None) => alone(Control::Note { words: String::new() }),
+                        (None, Some(_)) => {
+                            let label = &backup.file.label;
+                            let ask = Question {
+                                title: say::restore_heading(label),
+                                words: say::restore_body(label),
+                                confirm: "Restore".to_owned(),
+                                cancel: "Cancel".to_owned(),
+                            };
+                            alone(button("Restore…", None, None, true, Some(ask)))
+                        }
+                    };
+                    rows.push(row);
+                    let ask = Question { title: say::REMOVE_HEADING.to_owned(), words: say::remove_body(&backup.file), confirm: "Remove".to_owned(), cancel: "Cancel".to_owned() };
+                    let mut removing = plain_row(&format!("bond-remove:{name}"), group, "", alone(button("Remove", None, None, true, Some(ask))));
+                    removing.setting = format!("{}{name}", names::BOND_REMOVE);
+                    rows.push(removing);
+                }
             }
             rows
         }
@@ -1848,6 +1924,7 @@ mod tests {
                 followers: vec![Follower { user_id: "u2".into(), label: "Work".into(), contacts: 12, own: 12, state }],
                 backups: Vec::new(),
             }),
+            doing: Default::default(),
         };
         let rows_of = |sync: &SyncPage| {
             let accounts = [account("u1", "Private", false), account("u2", "Work", false)];
@@ -1866,7 +1943,9 @@ mod tests {
         };
         let off = rows_of(&page(State::Off { copies_found: 0 }));
         let copy = off.iter().find(|row| row.key == "set:copy-contacts-to").expect("Copy Contacts To");
-        assert!(matches!(&copy.slots[0].control, Control::Note { words } if words == "Off"), "{copy:?}");
+        assert_eq!((copy.title.as_str(), copy.meaning.as_str()), ("Work", "Off"));
+        assert!(matches!(&copy.slots[0].control, Control::Button { title, act: Some(act), .. } if title == "Turn On…" && act == "open:copy"), "{copy:?}");
+        assert_eq!(copy.slots[0].account.as_deref(), Some("u2"), "the form is opened for the follower");
         assert!(off.iter().all(|row| row.key != "set:contacts-added-outside" && row.key != "set:copy-encryption-keys"), "options only while a copy is on");
 
         let progress = Progress { phase: Some(Phase::Following), copied: 400, total: 400, brought: 0, to_bring: 0, changed_outside: Vec::new(), refused: Vec::new() };
@@ -1885,7 +1964,10 @@ mod tests {
         let Control::Choice { options, selected } = &outside.slots[0].control else { panic!("a choice") };
         assert_eq!(options.iter().map(|each| each.title.as_str()).collect::<Vec<_>>(), ["Ask", "Move to Private", "Delete"]);
         assert_eq!(selected, "ask");
-        assert!(on.iter().any(|row| row.key == "set:copy-encryption-keys") && on.iter().any(|row| row.key == "set:copy-progress"));
+        assert!(on.iter().any(|row| row.key == "set:copy-encryption-keys"));
+        let copy = on.iter().find(|row| row.key == "set:copy-contacts-to").expect("Copy Contacts To");
+        assert_eq!(copy.meaning, "In step: 400 contacts");
+        assert!(matches!(&copy.slots[0].control, Control::Button { title, act: Some(act), .. } if title == "Turn Off…" && act == "open:copy-off"), "{copy:?}");
         let after = set(&Preferences::default(), SettingId::ContactsAddedOutside, &Value::Choice("move-to-main".into())).expect("kept");
         assert_eq!(after.contacts_added_outside, crate::contacts::bond::Outside::MoveToMain);
     }

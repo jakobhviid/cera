@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::pickers::colour_for;
+use cera_core::place_menus::delete_question;
 use cera_core::places::{Kind, Place, Places, name_problem, palette};
+use cera_core::rules::places as words;
 use gtk::glib;
 
 use super::rules::{Rules, push, save_button};
@@ -38,33 +40,27 @@ pub(super) fn page(rules: &Rules) {
             let places = match places {
                 Ok(places) => places,
                 Err(problem) => {
-                    rules.dialog.add_toast(adw::Toast::new(&format!("The folders could not be read: {problem}")));
+                    rules.dialog.add_toast(adw::Toast::new(&words::not_read_words(&problem.to_string())));
                     return;
                 }
             };
             let content = adw::PreferencesPage::new();
-            let folders = adw::PreferencesGroup::builder()
-                .title("Folders")
-                .description("Folders are where your messages are stored. A message can only be in one folder.")
-                .build();
-            let use_row = adw::SwitchRow::builder().title("Use Folder Colours").active(use_colours).build();
+            let folders = adw::PreferencesGroup::builder().title(words::FOLDERS).description(words::FOLDERS_ABOUT).build();
+            let use_row = adw::SwitchRow::builder().title(words::USE_COLOURS).active(use_colours).build();
             let inherit_row = adw::SwitchRow::builder()
-                .title("Inherit Colour from Parent Folder")
-                .subtitle("When enabled, sub-folders inherit the color of the parent folder.")
+                .title(words::INHERIT)
+                .subtitle(words::INHERIT_ABOUT)
                 .active(inherit)
                 .sensitive(use_colours)
                 .build();
             folders.add(&use_row);
             folders.add(&inherit_row);
             content.add(&folders);
-            let labels = adw::PreferencesGroup::builder()
-                .title("Labels")
-                .description("Labels are tags that make your messages easier to search and filter. A message can have several labels.")
-                .build();
+            let labels = adw::PreferencesGroup::builder().title(words::LABELS).description(words::LABELS_ABOUT).build();
             content.add(&labels);
             let new = adw::PreferencesGroup::new();
-            let new_folder = adw::ButtonRow::builder().title("New Folder…").start_icon_name("list-add-symbolic").build();
-            let new_label = adw::ButtonRow::builder().title("New Label…").start_icon_name("list-add-symbolic").build();
+            let new_folder = adw::ButtonRow::builder().title(words::NEW_FOLDER).start_icon_name("list-add-symbolic").build();
+            let new_label = adw::ButtonRow::builder().title(words::NEW_LABEL).start_icon_name("list-add-symbolic").build();
             new.add(&new_folder);
             new.add(&new_label);
             content.add(&new);
@@ -76,7 +72,7 @@ pub(super) fn page(rules: &Rules) {
             let here = Rc::clone(&page);
             new_label.connect_activated(move |_| editor(&here, Kind::Label, None));
             fill(&page);
-            push(&rules.dialog, "Folders and Labels", &content, None);
+            push(&rules.dialog, words::TITLE, &content, None);
         },
     );
 }
@@ -95,7 +91,7 @@ fn colour_switch(page: &Rc<Page>, row: &adw::SwitchRow, inherit: bool, follows: 
             row.set_sensitive(true);
             // The sidebar follows the store's settings at once (`watch_places`).
             if let Err(problem) = result {
-                here.rules.dialog.add_toast(adw::Toast::new(&format!("Could not change it: {problem}")));
+                here.rules.dialog.add_toast(adw::Toast::new(&words::not_changed_words(&problem.to_string())));
             }
         });
     });
@@ -126,13 +122,13 @@ fn fill(page: &Rc<Page>) {
     }
     walk(page, &places.folders, 0, &mut rows);
     if places.folders.is_empty() {
-        rows.push((page.folders.clone(), adw::ActionRow::builder().title("No folders").css_classes(["dim-label"]).build().upcast()));
+        rows.push((page.folders.clone(), adw::ActionRow::builder().title(words::NO_FOLDERS).css_classes(["dim-label"]).build().upcast()));
     }
     for label in &places.labels {
         rows.push((page.labels.clone(), place_row(page, label, 0).upcast()));
     }
     if places.labels.is_empty() {
-        rows.push((page.labels.clone(), adw::ActionRow::builder().title("No labels").css_classes(["dim-label"]).build().upcast()));
+        rows.push((page.labels.clone(), adw::ActionRow::builder().title(words::NO_LABELS).css_classes(["dim-label"]).build().upcast()));
     }
     for (group, row) in &rows {
         group.add(row);
@@ -249,7 +245,7 @@ fn editor(page: &Rc<Page>, kind: Kind, place: Option<&Place>) {
                         here.rules.dialog.pop_subpage();
                         reread(&here);
                     }
-                    Err(problem) => here.rules.dialog.add_toast(adw::Toast::new(&format!("Could not save it: {problem}"))),
+                    Err(problem) => here.rules.dialog.add_toast(adw::Toast::new(&words::not_saved_words(&problem.to_string()))),
                 }
             },
         );
@@ -262,8 +258,8 @@ fn ask_delete(page: &Rc<Page>, place: &Place) {
     let id = place.id;
     tasks::run(async move { held.messages_in(id).await.unwrap_or(0) }, move |count| {
         let label = place.kind == Kind::Label;
-        let what = if label { "label" } else { "folder" };
-        let dialog = adw::AlertDialog::new(Some(&format!("Delete the {what} “{}”?", place.name)), Some(&place_menus::delete_body(label, count)));
+        let (heading, body) = delete_question(label, &place.name, count);
+        let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
         dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         dialog.set_close_response("cancel");
@@ -276,7 +272,7 @@ fn ask_delete(page: &Rc<Page>, place: &Place) {
                     here.rules.dialog.pop_subpage();
                     reread(&here);
                 }
-                Err(problem) => here.rules.dialog.add_toast(adw::Toast::new(&format!("Could not delete it: {problem}"))),
+                Err(problem) => here.rules.dialog.add_toast(adw::Toast::new(&words::not_deleted_words(&problem.to_string()))),
             });
         });
         dialog.present(Some(&here.rules.dialog));

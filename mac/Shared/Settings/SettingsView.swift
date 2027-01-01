@@ -242,13 +242,13 @@ private struct SlotControl: View {
             NameField(title: title, value: value, placeholder: placeholder) {
                 model.change(row.setting, account: slot.account, to: .text($0))
             }
-        case .button(let label, let act, _, let words, let destructive, _):
+        case .button(let label, let act, _, let words, let destructive, let asks):
             HStack {
                 // The row's own title where it says more than the button does (an address, Filters).
                 if !title.isEmpty, title != label, title + "…" != label { Text(title) }
                 if let words, act != "copy-command", act != "copy-secret" { Text(words).foregroundStyle(.secondary) }
                 Spacer()
-                Button(label, role: destructive ? .destructive : nil) { pressed(act) }
+                Button(label, role: destructive ? .destructive : nil) { pressed(act, asks) }
             }
             if let words, act == "copy-command" {
                 Text(words).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
@@ -308,9 +308,14 @@ private struct SlotControl: View {
 
 extension SlotControl {
     /// A button pressed: in a Mail Rules form Save and the rows that open another form are the form's, the rest the core's.
-    fileprivate func pressed(_ act: String?) {
+    fileprivate func pressed(_ act: String?, _ asks: Question?) {
         if let rules, let act {
-            if act == "save" { rules.save(row.setting, slot.account); return }
+            if act == "save" {
+                // An answer that asks first (Delete Folder…) is asked before it is sent.
+                if let asks, !model.confirm(asks, noDefault: true) { return }
+                rules.save(row.setting, slot.account)
+                return
+            }
             if act.hasPrefix("open:") { rules.open(act); return }
         }
         model.press(row, slot)

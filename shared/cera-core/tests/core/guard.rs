@@ -11584,3 +11584,96 @@ async fn trust_this_key_keeps_to_its_budget() {
     let taken = settled_count(&fake).await - after;
     within("a trusted key taken back", &KEY_TRUSTED_TAKEN_BACK, taken, 0);
 }
+
+/// Folders and Labels in the Mac's Settings (`View::Rules`, `cera_core::rules::places`): the list and the editors read
+/// the store and ask Proton nothing, once or again; a place saved, a folder made and a folder deleted ask what Proton's
+/// web app asks for each (one request), and Use Folder Colors is written once.
+const PLACES_READ: Budget = Budget { first: 0, again: 0 };
+const PLACE_WRITTEN: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_and_labels_on_the_mac_read_nothing_and_write_one_request_each() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Change, Outcome, Value as Wire};
+    use cera_wire::views::{Rows, View};
+    use mail_core_api::services::proton::LabelType as ApiLabelType;
+    let params = crate::places::with_places();
+    let mut off = params.mail_settings.clone().expect("mail settings");
+    off.enable_folder_color = false;
+    let fake = FakeProton::with(params).await;
+    let made = crate::places::label("f-new", "Cera test: Receipts", ApiLabelType::Folder, "#179FD9", None);
+    let renamed = crate::places::label("f-work", "Cera test: Work", ApiLabelType::Folder, "#179FD9", None);
+    for (verb, at, template) in [
+        ("POST", "/api/core/v4/labels", crate::places::answer(&made)),
+        ("PUT", "/api/core/v4/labels/f-work", crate::places::answer(&renamed)),
+        ("DELETE", "/api/core/v4/labels/f-new", ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 }))),
+        ("PUT", "/api/mail/v4/settings/enablefoldercolor", ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "MailSettings": off }))),
+    ] {
+        Mock::given(method(verb)).and(path(at)).respond_with(template).mount(fake.server()).await;
+    }
+    let (core, account) = fake.sign_in().await;
+    fake.settled_count().await;
+    drop((account, core));
+    let process = remote::process(&fake).await;
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let form = |session: u64, what: &str, id: Option<&str>| View::Rules { session, what: what.to_owned(), account: TEST_USER_ID.to_owned(), id: id.map(str::to_owned) };
+    let put = |session: u64, key: &str, value: Wire| {
+        let mail = &mail;
+        let setting = format!("rules/{session}/{key}");
+        async move {
+            let outcome = mail.change(Change { setting: setting.clone(), account: None, value }).await.expect("answered").1;
+            assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?} for {setting}");
+        }
+    };
+    let titled = |rows: &Rows, title: &str| match rows {
+        Rows::Settings(rows) => rows.iter().find(|row| row.title == title).cloned().unwrap_or_else(|| panic!("a row titled {title}")),
+        other => panic!("{other:?}"),
+    };
+    let before = settled_count(&fake).await;
+    let mut list = mail.open(form(20, "folders", None)).await.expect("open");
+    let rows = remote::until(&mut list, |_| true).await;
+    let id_of = |row: &cera_wire::views::SettingsRow| match &row.slots[0].control {
+        cera_wire::views::Control::Button { act: Some(act), .. } => act.strip_prefix("open:place:").expect("opens a place").to_owned(),
+        other => panic!("not a button: {other:?}"),
+    };
+    let work = id_of(&titled(&rows, "Work"));
+    let mut editor = mail.open(form(21, "place", Some(&work))).await.expect("open");
+    remote::until(&mut editor, |_| true).await;
+    let first = settled_count(&fake).await - before;
+    drop(editor);
+    let mut again = mail.open(form(22, "place", Some(&work))).await.expect("open");
+    remote::until(&mut again, |_| true).await;
+    drop(again);
+    within("Folders and Labels read", &PLACES_READ, first, settled_count(&fake).await - before - first);
+
+    let before = settled_count(&fake).await;
+    let mut edit = mail.open(form(23, "place", Some(&work))).await.expect("open");
+    remote::until(&mut edit, |_| true).await;
+    put(23, "name", Wire::Text("Cera test: Work".into())).await;
+    put(23, "save", Wire::Press).await;
+    drop(edit);
+    within("a place saved", &PLACE_WRITTEN, settled_count(&fake).await - before, 0);
+
+    let before = settled_count(&fake).await;
+    let mut new = mail.open(form(24, "new-folder", None)).await.expect("open");
+    remote::until(&mut new, |_| true).await;
+    put(24, "name", Wire::Text("Cera test: Receipts".into())).await;
+    put(24, "save", Wire::Press).await;
+    drop(new);
+    within("a folder made", &PLACE_WRITTEN, settled_count(&fake).await - before, 0);
+
+    let rows = remote::until(&mut list, |rows| matches!(rows, Rows::Settings(rows) if rows.iter().any(|row| row.title == "Cera test: Receipts"))).await;
+    let receipts = id_of(&titled(&rows, "Cera test: Receipts"));
+    let before = settled_count(&fake).await;
+    let mut gone = mail.open(form(25, "place", Some(&receipts))).await.expect("open");
+    remote::until(&mut gone, |_| true).await;
+    put(25, "delete", Wire::Press).await;
+    drop(gone);
+    within("a folder deleted", &PLACE_WRITTEN, settled_count(&fake).await - before, 0);
+
+    let before = settled_count(&fake).await;
+    put(20, "use-colours", Wire::Switch(false)).await;
+    within("Use Folder Colors switched", &PLACE_WRITTEN, settled_count(&fake).await - before, 0);
+    drop(list);
+    process.quit();
+}

@@ -18,7 +18,9 @@ use super::{Inner, Served};
 use crate::core::OpenAccount;
 use crate::filters::{FilterRefusal, targets};
 use crate::mail::MailError;
-use crate::rules::{Form, Kind, blocked, filters, reply, signatures};
+use crate::commands::Platform;
+use crate::places::Kind as PlaceKind;
+use crate::rules::{Form, Kind, blocked, copy, filters, places, reply, signatures};
 
 /// The forms open, by the number the app gave each.
 #[derive(Default)]
@@ -70,8 +72,17 @@ fn said_rows(words: &str) -> Vec<SettingsRow> {
 }
 
 /// The form `what` for the account, read from the store and, where it must be, from Proton.
-async fn read(open: &Arc<OpenAccount>, kind: Kind, id: Option<&str>) -> Result<Form, String> {
+async fn read(inner: &Inner, open: &Arc<OpenAccount>, kind: Kind, id: Option<&str>) -> Result<Form, String> {
     match kind {
+        Kind::CopyOn => super::sync::read_on(inner, open).await,
+        Kind::CopyOff => super::sync::read_off(inner, open).await,
+        Kind::Folders => read_folders(open).await.map(|list| Form::Folders(Box::new(list))),
+        Kind::Place => {
+            let id = id.and_then(|id| id.parse::<u64>().ok()).ok_or("That folder or label is gone.")?;
+            read_editor(open, Some(id), PlaceKind::Folder).await
+        }
+        Kind::NewFolder => read_editor(open, None, PlaceKind::Folder).await,
+        Kind::NewLabel => read_editor(open, None, PlaceKind::Label).await,
         Kind::Blocked => {
             let (list, unread) = match open.blocked_senders().await {
                 Ok(list) => (list, None),
@@ -106,6 +117,25 @@ async fn read(open: &Arc<OpenAccount>, kind: Kind, id: Option<&str>) -> Result<F
     }
 }
 
+/// The account's folders and labels and whether its folders are coloured, from the store (no request).
+async fn read_folders(open: &Arc<OpenAccount>) -> Result<places::List, String> {
+    let (use_colours, inherit) = open.folder_colours().await;
+    let places = open.own_places().await.map_err(|error| places::not_read_words(&error.to_string()))?;
+    Ok(places::List { places, use_colours, inherit, platform: Platform::Mac })
+}
+
+/// The editor of the folder or label `id`, or of a new one of `kind`.
+async fn read_editor(open: &Arc<OpenAccount>, id: Option<u64>, kind: PlaceKind) -> Result<Form, String> {
+    let all = open.own_places().await.map_err(|error| places::not_read_words(&error.to_string()))?;
+    let Some(id) = id else { return Ok(Form::Place(Box::new(places::Editor::new(kind, all, Platform::Mac)))) };
+    fn find(list: &[crate::places::Place], id: u64) -> Option<&crate::places::Place> {
+        list.iter().find_map(|place| if place.id == id { Some(place) } else { find(&place.children, id) })
+    }
+    let place = find(&all.folders, id).or_else(|| find(&all.labels, id)).cloned().ok_or("That folder or label is gone.")?;
+    let messages = open.messages_in(id).await.unwrap_or(0);
+    Ok(Form::Place(Box::new(places::Editor::of(&place, all, messages, Platform::Mac))))
+}
+
 /// The filters page's list: Proton's filters (kept a few minutes), the plan and the account's folders and labels.
 async fn read_list(open: &Arc<OpenAccount>) -> Result<filters::List, String> {
     let paid = open.paid_mail().await.unwrap_or(false);
@@ -128,7 +158,7 @@ pub(super) async fn subscribe(
     let made = async {
         let kind = Kind::of(&what).ok_or_else(|| format!("Cera has no form {what}."))?;
         let open = open_of(&inner, &account)?;
-        let form = read(&open, kind, id.as_deref()).await?;
+        let form = read(&inner, &open, kind, id.as_deref()).await?;
         Ok::<_, String>((form, open))
     }
     .await;
@@ -175,6 +205,10 @@ pub(super) async fn change(inner: &Inner, session: u64, key: &str, part: Option<
             Form::Filters(form) => filters_change(form, &open, &key, &value).await,
             Form::Filter(form) => builder_change(form, &open, &key, &value).await,
             Form::Sieve(form) => script_change(form, &open, &key, &value).await,
+            Form::CopyOn(form) => copy_on_change(inner, form, &open, &key, &value),
+            Form::CopyOff(_) => copy_off_change(inner, &open, &key),
+            Form::Folders(list) => folders_change(list, &open, &key, &value).await,
+            Form::Place(editor) => place_change(editor, &open, &key, &value).await,
         };
         held.rows.send_replace(state.form.rows(session));
         ran
@@ -183,6 +217,10 @@ pub(super) async fn change(inner: &Inner, session: u64, key: &str, part: Option<
     // each change is kept in the list at once, so this asks nothing).
     if key == "save" && matches!(ran.outcome, Outcome::Done { .. }) {
         refresh_lists(inner, &held.user, session).await;
+    }
+    // A folder or label made, changed or deleted changes what the folders' list shows.
+    if matches!(ran.outcome, Outcome::Done { .. }) && matches!(key.as_str(), "save" | "delete") && held.state.lock().await.form.is_place() {
+        refresh_folders(inner, &held.user, session).await;
     }
     ran
 }
@@ -200,6 +238,92 @@ async fn refresh_lists(inner: &Inner, user: &str, except: u64) {
             list.filters = read;
         }
         other.rows.send_replace(state.form.rows(number));
+    }
+}
+
+/// The folders' lists open for the account, except `except`, read again from the store.
+async fn refresh_folders(inner: &Inner, user: &str, except: u64) {
+    for (number, other) in inner.rules.of_account(user) {
+        if number == except {
+            continue;
+        }
+        let Ok(mut state) = other.state.try_lock() else { continue };
+        let open = Arc::clone(&state.open);
+        let Form::Folders(list) = &mut state.form else { continue };
+        if let Ok(read) = read_folders(&open).await {
+            **list = read;
+        }
+        other.rows.send_replace(state.form.rows(number));
+    }
+}
+
+/// Back Up and Copy: the answer of the preview. The backups and the bond run in the core process from here.
+fn copy_on_change(inner: &Inner, form: &mut copy::TurnOn, open: &Arc<OpenAccount>, key: &str, value: &Value) -> Ran {
+    if key == "save" {
+        return super::sync::turn_on(inner, &open.user_id, form.own);
+    }
+    match form.set(key, value) {
+        Ok(()) => done(),
+        Err(words) => refused(words),
+    }
+}
+
+/// Keep Them as Ordinary Cards or Remove the Copies: the answer of Turn Off's question.
+fn copy_off_change(inner: &Inner, open: &Arc<OpenAccount>, key: &str) -> Ran {
+    match copy::TurnOff::leave_of(key) {
+        Some(leave) => super::sync::turn_off(inner, &open.user_id, leave),
+        None => refused("That is not a control of this form."),
+    }
+}
+
+/// Use Folder Colours or Inherit Colour from Parent Folder: one request for a value that differs, none for the value it
+/// has; the form shows what is kept, so a refusal leaves the switch as it was.
+async fn folders_change(list: &mut places::List, open: &Arc<OpenAccount>, key: &str, value: &Value) -> Ran {
+    let (inherit, on) = match places::List::switch_of(key, value) {
+        Ok(found) => found,
+        Err(words) => return refused(words),
+    };
+    match open.set_folder_colour(inherit, on).await {
+        Ok(()) => {
+            if let Ok(read) = read_folders(open).await {
+                *list = read;
+            }
+            done()
+        }
+        Err(error) => refused(places::not_changed_words(&error.to_string())),
+    }
+}
+
+/// Save, or Delete, of a folder's or label's editor: one request each.
+async fn place_change(editor: &mut places::Editor, open: &Arc<OpenAccount>, key: &str, value: &Value) -> Ran {
+    match key {
+        "save" => {
+            if let Some(problem) = editor.problem() {
+                return refused(problem);
+            }
+            let (name, hex) = (editor.name.trim().to_owned(), editor.colour_hex());
+            let label = editor.kind == PlaceKind::Label;
+            let saved = match editor.id {
+                Some(id) => open.change_place(id, &name, &hex, editor.parent).await.map(|pending| pending.into_iter().collect::<Vec<_>>()),
+                None if label => open.create_label(&name, &hex).await.map(|created| vec![created.pending]),
+                None => open.create_folder(&name, &hex, editor.parent, true).await.map(|created| vec![created.pending]),
+            };
+            match saved {
+                Ok(pending) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: pending.into_iter().map(|pending| (Arc::clone(open), pending)).collect() },
+                Err(error) => refused(places::not_saved_words(&error.to_string())),
+            }
+        }
+        "delete" => {
+            let Some(id) = editor.id else { return refused("Nothing to delete.") };
+            match open.delete_place(id).await {
+                Ok(pending) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: vec![(Arc::clone(open), pending)] },
+                Err(error) => refused(places::not_deleted_words(&error.to_string())),
+            }
+        }
+        other => match editor.set(other, value) {
+            Ok(()) => done(),
+            Err(words) => refused(words),
+        },
     }
 }
 

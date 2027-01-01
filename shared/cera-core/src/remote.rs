@@ -50,6 +50,7 @@ pub mod spotlight;
 mod sign_in;
 pub mod system;
 pub mod starts;
+mod sync;
 mod views;
 
 use std::io;
@@ -216,6 +217,10 @@ pub(crate) struct Inner {
     views: views::Views,
     /// The Mail Rules forms open in the apps (`rules`).
     rules: rules::Sessions,
+    /// What the Sync page's acts are doing, and the last result (`sync`).
+    sync: Arc<sync::State>,
+    /// The contacts bond's runner, which the core process's background keeps and the Sync page's acts stop and start.
+    bond: Arc<crate::contacts::area::BondControl>,
     routes: Mutex<Routes>,
     next: AtomicU64,
     /// How many apps are connected, for the end once the last has quit.
@@ -293,6 +298,8 @@ impl Inner {
             accounts: watch::channel(Arc::new(Vec::new())).0,
             views: views::Views::default(),
             rules: rules::Sessions::default(),
+            sync: Arc::default(),
+            bond: Arc::default(),
             routes: Mutex::new(Routes { open: Vec::new(), waiting: Default::default() }),
             next: AtomicU64::new(1),
             connected: watch::channel(0).0,
@@ -832,7 +839,7 @@ impl Process {
                     opening.spotlight.clone().map(|index| (index, Arc::clone(&opening.clock))),
                 ),
                 *pacing,
-                self.service.inner.front.subscribe(),
+                (self.service.inner.front.subscribe(), Arc::clone(&self.service.inner.bond)),
             ));
         }
         if let Some(system) = &opening.system {

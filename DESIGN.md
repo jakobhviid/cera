@@ -3711,8 +3711,18 @@ port, turn this off and on again." and Cera serves nowhere else; "Starting…" w
     them. The arrow says which way each goes."): **Show Events in the System Calendar** (Cera → System), **Calendars
     from the System** and **Contacts from the System** (System → Proton), **Serve to Other Apps**, per account (both
     ways), each with its tag at the end of its heading, and each as it was described above. GNOME only for now.
-  - **On the Mac:** Settings' Sync page shows Main Contacts Account; the rest comes with the bond's bridge, from the same
-    words (`cera_core::contacts::bond::page`). Flatpak impact: none (the backups are files in the app's data folder).
+  - **On the Mac** (MG3): Settings' Sync page is the same page from the same words (`cera_core::contacts::bond::page`,
+    `say`): Main Contacts Account, Copy Contacts To with a row for each account (its line, and **Turn On…** or **Turn
+    Off…**), what was added outside Cera with **Move to Private** and **Delete** (asking first), the options while a
+    copy is on, **Backups** with **Restore…** (waiting, with why, while that account follows) and **Remove**, and what
+    the last act said ("Just Now") for two minutes. The preview and the question turning off asks are **sheets** over
+    the window, not alerts: the preview is the same confirm step (its lines, the one choice about the follower's own
+    contacts, **Back Up and Copy**, and **Cancel** leaving it, none the default), Turn Off's has **Keep Them as
+    Ordinary Cards** and **Remove the Copies**. The acts run in the core process, so the window is free meanwhile and the
+    row says "Backing up Private and Work, with their pictures…" or "Turning off…"; the page reads the stores again every
+    three seconds while they do. The drawing of the accounts as boxes is GNOME's; the Mac says the same in the rows'
+    lines. The system's calendar, calendars and contacts and the server for other apps are MP's. Flatpak impact: none
+    (the backups are files in the app's data folder).
 - **Later: the rest of syncing with the system's own.** Contacts out from Proton into the system's address book, and
   calendars out from Proton into the system's, each in Settings beside the above, off by default, saying what leaves
   Cera's encrypted store as the events mirror does. Two-way follows only if a change made in the system's store can be
@@ -3914,6 +3924,10 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
     or Label Name, Colour (Proton's twenty), and for a folder **Folder Location** (the picker of Move to Folder…);
     Save sends it as one change, and Delete Folder… or Delete Label… asks as the sidebar's Delete… does. New Folder…
     and New Label… open the same editor empty. Reordering folders and labels, and their notifications, are not built.
+    **On the Mac** (MG3) it is the account page's fifth Mail Rules row, **Folders and Labels…**, a sheet over Settings
+    with the same rows and words (`cera_core::rules::places`): the list, each place's **Edit…** opening its editor, a
+    new place's colour **Automatic** (the sidebar's choice by name) beside Proton's twenty, and Inherit Color from
+    Parent Folder shown as a note ("Turn on Use Folder Colors first") while folder colours are off, where GNOME dims it.
   - **Blocked Senders:** the account's list as on the Accounts page.
 
 ## Sign-in and accounts

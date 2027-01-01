@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::contacts::bond::page::{self, Between, Direction, Drawing, Follower, State};
+use cera_core::contacts::bond::say;
 use cera_core::contacts::bond::{self, BackupFile, Leave, Options, Outside, OwnContacts, Preview};
 use cera_core::contacts::{FILL_GAP, IMPORT_GAP};
 use cera_core::core::OpenAccount;
@@ -154,13 +155,6 @@ fn draw(drawing: &Drawing) -> gtk::Widget {
     }
     row.append(&followers);
     row.upcast()
-}
-
-/// The limit of a live check on the lab accounts (`cera-dev`'s `only`, kept in the bond's record so the runner keeps to
-/// it too): only contacts whose name starts with `CERA_DEV_BOND_ONLY` are copied, brought in or deleted. Unset for a
-/// person; the backups and the preview still read the whole account, and nothing is changed by them.
-fn live_limit() -> Option<String> {
-    std::env::var("CERA_DEV_BOND_ONLY").ok().filter(|prefix| !prefix.is_empty())
 }
 
 /// What the page holds of the accounts, kept while it is open: its groups' rows and what it last read.
@@ -396,7 +390,7 @@ impl Panel {
         self.backups.set_visible(!between.backups.is_empty());
         if !between.backups.is_empty() {
             let place = cera_linux::paths::paths().map(|paths| bond::backup_place(&paths.data).display().to_string()).unwrap_or_default();
-            self.backups.set_description(Some(&format!("Made before anything is copied, with every picture in the file. Kept in {place} until you remove them")));
+            self.backups.set_description(Some(&say::backups_about(&place)));
         }
         for backup in &between.backups {
             self.backup_row(backup);
@@ -445,10 +439,7 @@ impl Panel {
         let State::On(on) = &follower.state else { return };
         let main_label = main.map_or("the main account", |main| main.label.as_str());
         if let Some(line) = &on.added_line {
-            let names: Vec<String> = on.added.iter().take(3).map(|contact| format!("“{}”", contact.name)).collect();
-            let more = on.added.len().saturating_sub(3);
-            let subtitle = if more > 0 { format!("{} and {more} more", names.join(", ")) } else { names.join(", ") };
-            let row = adw::ActionRow::builder().title(line.as_str()).subtitle(subtitle).use_markup(false).build();
+            let row = adw::ActionRow::builder().title(line.as_str()).subtitle(say::names(&on.added)).use_markup(false).build();
             let [move_words, delete_words] = bond::OutsideContact::actions(main_label);
             let move_button = gtk::Button::builder().label(move_words).valign(gtk::Align::Center).build();
             let delete_button = gtk::Button::builder().label(delete_words).valign(gtk::Align::Center).build();
@@ -474,7 +465,7 @@ impl Panel {
             self.add(&self.copy, &adw::ActionRow::builder().title(line.as_str()).use_markup(false).build());
         }
         for (name, why) in &on.refused {
-            self.add(&self.copy, &adw::ActionRow::builder().title(format!("Proton refused “{name}”")).subtitle(why.as_str()).use_markup(false).build());
+            self.add(&self.copy, &adw::ActionRow::builder().title(say::refused_title(name)).subtitle(why.as_str()).use_markup(false).build());
         }
     }
 
@@ -505,7 +496,7 @@ impl Panel {
                 let Some(panel) = weak.upgrade() else { return };
                 match preview {
                     Ok(preview) => panel.confirm(preview, main_for_run, follower_for_run, main_name, follower_name),
-                    Err(problem) => panel.say("Copying Could Not Be Looked At", &problem),
+                    Err(problem) => panel.say(say::NOT_LOOKED_AT, &problem),
                 }
             },
         );
@@ -514,7 +505,7 @@ impl Panel {
     /// The preview as the confirm step: what is copied and where, the backup, how long it takes, and what becomes of
     /// the follower's own contacts, with Back Up and Copy as the answer.
     fn confirm(self: &Rc<Self>, preview: Preview, main: Arc<OpenAccount>, follower: Arc<OpenAccount>, main_label: String, follower_label: String) {
-        let dialog = adw::AlertDialog::builder().heading(format!("Copy {main_label}’s Contacts to {follower_label}?")).prefer_wide_layout(true).build();
+        let dialog = adw::AlertDialog::builder().heading(say::copy_heading(&main_label, &follower_label)).prefer_wide_layout(true).build();
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
         if let Some(call_out) = preview.call_out() {
             content.append(&gtk::Label::builder().label(call_out).wrap(true).xalign(0.0).css_classes(["card", "warning"]).build());
@@ -566,7 +557,7 @@ impl Panel {
         }
         dialog.set_extra_child(Some(&content));
         dialog.add_response("cancel", "Cancel");
-        dialog.add_response("copy", "Back Up and Copy");
+        dialog.add_response("copy", say::COPY_RESPONSE);
         dialog.set_response_appearance("copy", adw::ResponseAppearance::Suggested);
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
@@ -581,22 +572,12 @@ impl Panel {
     /// Backs both accounts up, then makes the bond; the runner copies from there.
     fn begin(self: &Rc<Self>, main: Arc<OpenAccount>, main_label: String, follower: Arc<OpenAccount>, follower_label: String, own: OwnContacts) {
         let user_id = follower.user_id.clone();
-        self.busy.borrow_mut().insert(user_id.clone(), format!("Backing up {main_label} and {follower_label}, with their pictures…"));
+        self.busy.borrow_mut().insert(user_id.clone(), say::backing_up(&main_label, &follower_label));
         self.redraw();
-        let options = Options { only: live_limit(), ..Options::from_preferences(&settings::get()) };
+        let options = Options { only: Options::live_limit(), ..Options::from_preferences(&settings::get()) };
         let weak = Rc::downgrade(self);
         tasks::run(
-            async move {
-                let first = bond::back_up(&main, &main_label, FILL_GAP).await.map_err(|error| error.to_string())?;
-                let second = bond::back_up(&follower, &follower_label, FILL_GAP).await.map_err(|error| error.to_string())?;
-                for backed in [&first, &second] {
-                    if !backed.left_out.is_empty() {
-                        return Err(format!("{} Nothing was copied.", backed.line()));
-                    }
-                }
-                bond::join(&main, &main_label, &follower, &follower_label, own, &[first.file, second.file], &options).await.map_err(|error| error.to_string())?;
-                Ok(format!("Copying {main_label}’s contacts to {follower_label}, a few at a time"))
-            },
+            async move { say::turn_on(&main, &main_label, &follower, &follower_label, own, &options, FILL_GAP).await },
             move |done: Result<String, String>| {
                 let Some(panel) = weak.upgrade() else { return };
                 panel.busy.borrow_mut().remove(&user_id);
@@ -605,7 +586,7 @@ impl Panel {
                         crate::contacts_area::bond_changed();
                         panel.host.toast(&said);
                     }
-                    Err(problem) => panel.say("The Copy Did Not Start", &problem),
+                    Err(problem) => panel.say(say::NOT_STARTED, &problem),
                 }
                 panel.redraw();
                 panel.read();
@@ -626,8 +607,8 @@ impl Panel {
             }))
             .unwrap_or_default();
         let dialog = adw::AlertDialog::builder()
-            .heading(format!("Turn Off Copy Contacts To for {label}?"))
-            .body(format!("{label} holds Cera’s copies of {recorded}’s contacts. They can be removed from {label}, or kept there as ordinary cards. {recorded} keeps every contact either way."))
+            .heading(say::off_heading(&label))
+            .body(say::off_body(&label, &recorded))
             .build();
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("keep", Leave::KeepCopies.title());
@@ -649,7 +630,7 @@ impl Panel {
 
     fn leave(self: &Rc<Self>, follower: Arc<OpenAccount>, label: String, leave: Leave) {
         let user_id = follower.user_id.clone();
-        self.busy.borrow_mut().insert(user_id.clone(), "Turning off…".to_owned());
+        self.busy.borrow_mut().insert(user_id.clone(), say::TURNING_OFF.to_owned());
         self.redraw();
         // The runner stops first: it would copy to the account it is being taken from.
         crate::contacts_area::stop_runner();
@@ -660,9 +641,8 @@ impl Panel {
             panel.busy.borrow_mut().remove(&user_id);
             crate::contacts_area::bond_changed();
             match done {
-                Ok(ran) if leave == Leave::RemoveCopies => panel.host.toast(&format!("Removed {} of Cera’s copies from {label}", ran.deleted)),
-                Ok(_) => panel.host.toast(&format!("{label}’s copies are ordinary cards now")),
-                Err(problem) => panel.say("Copy Contacts To Could Not Be Turned Off", &problem),
+                Ok(ran) => panel.host.toast(&say::left(&ran, leave, &label)),
+                Err(problem) => panel.say(say::NOT_TURNED_OFF, &problem),
             }
             panel.redraw();
             panel.read();
@@ -679,9 +659,9 @@ impl Panel {
             match done {
                 Ok(ran) => {
                     crate::contacts_area::bond_changed();
-                    panel.host.toast(&format!("Moved into {main_label}: {} written", ran.written + ran.brought));
+                    panel.host.toast(&say::moved(&main_label, &ran));
                 }
-                Err(problem) => panel.say("The Contacts Could Not Be Moved", &problem),
+                Err(problem) => panel.say(say::NOT_MOVED, &problem),
             }
             panel.read();
         });
@@ -692,8 +672,8 @@ impl Panel {
         let Some((label, follower)) = self.account(user_id) else { return };
         let count = ids.len();
         let dialog = adw::AlertDialog::builder()
-            .heading(format!("Delete {} from {label}?", if count == 1 { "1 Contact".to_owned() } else { format!("{count} Contacts") }))
-            .body("A backup of them is kept first, with Backups below.")
+            .heading(say::delete_heading(&label, count))
+            .body(say::DELETE_BODY)
             .build();
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("delete", "Delete");
@@ -702,11 +682,11 @@ impl Panel {
         let weak = Rc::downgrade(self);
         dialog.connect_response(Some("delete"), move |_, _| {
             let (follower, weak, ids) = (Arc::clone(&follower), weak.clone(), ids.clone());
-            tasks::run(async move { bond::delete_outside(&follower, "added outside Cera", &ids).await.map_err(|error| error.to_string()) }, move |done| {
+            tasks::run(async move { bond::delete_outside(&follower, say::DELETE_WHY, &ids).await.map_err(|error| error.to_string()) }, move |done| {
                 let Some(panel) = weak.upgrade() else { return };
                 match done {
-                    Ok(ran) => panel.host.toast(&format!("Deleted {}", if ran.deleted == 1 { "1 contact".to_owned() } else { format!("{} contacts", ran.deleted) })),
-                    Err(problem) => panel.say("The Contacts Could Not Be Deleted", &problem),
+                    Ok(ran) => panel.host.toast(&say::deleted(&ran)),
+                    Err(problem) => panel.say(say::NOT_DELETED, &problem),
                 }
                 panel.read();
             });
@@ -746,8 +726,8 @@ impl Panel {
         let Some(account) = file.user_id.as_deref().and_then(|id| self.account(id)) else { return };
         let (label, account) = account;
         let dialog = adw::AlertDialog::builder()
-            .heading(format!("Restore {label} from This Backup?"))
-            .body(format!("Each contact in {label} is put back as the backup has it. What Cera copied or brought in since is removed; a contact you made since is left alone."))
+            .heading(say::restore_heading(&label))
+            .body(say::restore_body(&label))
             .build();
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("restore", "Restore");
@@ -759,8 +739,8 @@ impl Panel {
             tasks::run(async move { bond::restore(&account, &label, &file, IMPORT_GAP).await.map_err(|error| error.to_string()) }, move |done| {
                 let Some(panel) = weak.upgrade() else { return };
                 match done {
-                    Ok(restored) => panel.host.toast(&restored.line()),
-                    Err(problem) => panel.say("The Backup Could Not Be Restored", &problem),
+                    Ok(restored) => panel.host.toast(&say::restored(&restored)),
+                    Err(problem) => panel.say(say::NOT_RESTORED, &problem),
                 }
                 panel.read();
             });
@@ -770,8 +750,8 @@ impl Panel {
 
     fn remove(self: &Rc<Self>, over: &gtk::Button, file: BackupFile) {
         let dialog = adw::AlertDialog::builder()
-            .heading("Remove This Backup?")
-            .body(format!("{}, as they were. It cannot be made again.", file.line()))
+            .heading(say::REMOVE_HEADING)
+            .body(say::remove_body(&file))
             .build();
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("remove", "Remove");
@@ -783,7 +763,7 @@ impl Panel {
             if let Some(paths) = cera_linux::paths::paths()
                 && let Err(error) = bond::remove_backup(&paths.data, &file)
             {
-                panel.say("The Backup Could Not Be Removed", &error.to_string());
+                panel.say(say::NOT_REMOVED, &error.to_string());
             }
             panel.read();
         });

@@ -13,7 +13,9 @@ use cera_wire::messages::{Question, Value};
 use cera_wire::views::{Choice, Control, MenuAct, SettingsRow, Slot};
 
 pub mod blocked;
+pub mod copy;
 pub mod filters;
+pub mod places;
 pub mod reply;
 pub mod signatures;
 
@@ -42,6 +44,16 @@ pub enum Kind {
     Filters,
     Filter,
     Sieve,
+    /// Turning Copy Contacts To on for the follower the form is opened for: the preview.
+    CopyOn,
+    /// Turning it off.
+    CopyOff,
+    /// An account's folders and labels.
+    Folders,
+    /// One folder or label, by its ID.
+    Place,
+    NewFolder,
+    NewLabel,
 }
 
 impl Kind {
@@ -54,6 +66,12 @@ impl Kind {
             "filters" => Self::Filters,
             "filter" => Self::Filter,
             "sieve" => Self::Sieve,
+            "copy" => Self::CopyOn,
+            "copy-off" => Self::CopyOff,
+            "folders" => Self::Folders,
+            "place" => Self::Place,
+            "new-folder" => Self::NewFolder,
+            "new-label" => Self::NewLabel,
             _ => return None,
         })
     }
@@ -160,6 +178,17 @@ impl Rows {
         self.row("save", "", "", Control::Button { title: label.to_owned(), act: Some("save".to_owned()), url: None, words: None, destructive: false, asks: None })
     }
 
+    /// One answer of a question put in a form: a button that does the act the key names and closes the form where the
+    /// core did it (`act` `save`), `destructive` drawn as such.
+    pub fn answer(&mut self, key: &str, label: &str, destructive: bool) -> &mut Self {
+        self.answer_asking(key, label, destructive, None)
+    }
+
+    /// [`Rows::answer`] that asks first.
+    pub fn answer_asking(&mut self, key: &str, label: &str, destructive: bool, asks: Option<Question>) -> &mut Self {
+        self.row(key, "", "", Control::Button { title: label.to_owned(), act: Some("save".to_owned()), url: None, words: None, destructive, asks })
+    }
+
     /// A button that opens another form (`act` is `open:<what>` or `open:<what>:<id>`), or Proton's page (`open-url`).
     pub fn opens(&mut self, key: &str, title: &str, meaning: &str, label: &str, act: &str, url: Option<&str>) -> &mut Self {
         self.row(
@@ -212,6 +241,10 @@ pub enum Form {
     Filters(Box<filters::List>),
     Filter(Box<filters::Builder>),
     Sieve(filters::Script),
+    CopyOn(Box<copy::TurnOn>),
+    CopyOff(copy::TurnOff),
+    Folders(Box<places::List>),
+    Place(Box<places::Editor>),
 }
 
 impl Form {
@@ -225,6 +258,24 @@ impl Form {
             Self::Filters(_) => filters::FILTERS.to_owned(),
             Self::Filter(form) => form.title().to_owned(),
             Self::Sieve(form) => form.title().to_owned(),
+            Self::CopyOn(form) => form.title(),
+            Self::CopyOff(form) => form.title(),
+            Self::Folders(_) => places::TITLE.to_owned(),
+            Self::Place(form) => form.title(),
+        }
+    }
+
+    /// Whether the form is a folder's or label's editor.
+    pub fn is_place(&self) -> bool {
+        matches!(self, Self::Place(_))
+    }
+
+    /// What leaving the form is called, where it is a question put to the person (Cancel); empty where leaving is simply
+    /// done (Done, or Back over another form).
+    pub fn leave(&self) -> &'static str {
+        match self {
+            Self::CopyOn(_) | Self::CopyOff(_) | Self::Place(_) => copy::CANCEL,
+            _ => "",
         }
     }
 
@@ -237,7 +288,7 @@ impl Form {
             group: String::new(),
             title: self.title(),
             setting: String::new(),
-            meaning: String::new(),
+            meaning: self.leave().to_owned(),
             proton: None,
             mark: None,
             slots: Vec::new(),
@@ -254,13 +305,19 @@ impl Form {
             Self::Filters(form) => form.rows(session),
             Self::Filter(form) => form.rows(session),
             Self::Sieve(form) => form.rows(session),
+            Self::CopyOn(form) => form.rows(session),
+            Self::CopyOff(form) => form.rows(session),
+            Self::Folders(form) => form.rows(session),
+            Self::Place(form) => form.rows(session),
         }
     }
 
     /// A control's change, kept in the form: none where the control is a button (its act is `remote::rules`'s).
     pub fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match self {
-            Self::Blocked(_) | Self::Signatures(_) | Self::Filters(_) => Err("That is not a control of this form.".to_owned()),
+            Self::Blocked(_) | Self::Signatures(_) | Self::Filters(_) | Self::CopyOff(_) | Self::Folders(_) => Err("That is not a control of this form.".to_owned()),
+            Self::CopyOn(form) => form.set(key, value),
+            Self::Place(form) => form.set(key, value),
             Self::Signature(form) => form.set(key, value),
             Self::Reply(form) => form.set(key, value),
             Self::Filter(form) => form.set(key, value),
@@ -312,9 +369,9 @@ mod tests {
 
     #[test]
     fn the_forms_an_app_can_open_are_named() {
-        for what in ["blocked", "signatures", "signature", "auto-reply", "filters", "filter", "sieve"] {
+        for what in ["blocked", "signatures", "signature", "auto-reply", "filters", "filter", "sieve", "copy", "copy-off", "folders", "place", "new-folder", "new-label"] {
             assert!(Kind::of(what).is_some(), "{what}");
         }
-        assert_eq!(Kind::of("folders"), None);
+        assert_eq!(Kind::of("folder"), None);
     }
 }

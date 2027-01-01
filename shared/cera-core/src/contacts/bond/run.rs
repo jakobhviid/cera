@@ -48,6 +48,13 @@ impl Options {
         Self { copy_keys: preferences.copy_encryption_keys, outside: preferences.contacts_added_outside, ..Self::default() }
     }
 
+    /// The limit of a live check on the lab accounts (`CERA_DEV_BOND_ONLY`, kept in the bond's record so the runner keeps
+    /// to it too): only contacts whose name starts with it are copied, brought in or deleted. Unset for a person; the
+    /// backups and the preview still read the whole account, and nothing is changed by them.
+    pub fn live_limit() -> Option<String> {
+        std::env::var("CERA_DEV_BOND_ONLY").ok().filter(|prefix| !prefix.is_empty())
+    }
+
     /// These options with the limit a bond was joined with (`cera-dev`'s live check), when it has one.
     pub(super) fn limited_by(&self, only: Option<&str>) -> Self {
         Self { only: self.only.clone().or_else(|| only.map(str::to_owned)), ..self.clone() }

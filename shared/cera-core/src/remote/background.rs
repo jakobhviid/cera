@@ -176,7 +176,7 @@ impl Background {
         conditions: Arc<dyn Conditions>,
         (data, notices, spotlight): (PathBuf, Option<Posting>, Option<Indexing>),
         pacing: Pacing,
-        front: watch::Receiver<Option<(String, u64)>>,
+        (front, bond): (watch::Receiver<Option<(String, u64)>>, Arc<crate::contacts::area::BondControl>),
     ) -> Self {
         let guard = Arc::clone(core.guard());
         let held_back: HeldBack = {
@@ -217,7 +217,6 @@ impl Background {
             let (shared, mut served) = (shared.clone(), served.clone());
             tasks.push(
                 tokio::spawn(async move {
-                    let mut runner: Option<crate::contacts::area::Runner> = None;
                     let mut settled: Option<(Vec<String>, Option<String>)> = None;
                     let mut every = tokio::time::interval(SAVE_IN_LOOK);
                     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -225,20 +224,25 @@ impl Background {
                         let open: Vec<Arc<OpenAccount>> = open_of(&served.borrow_and_update()).into_iter().map(|(_, open)| open).collect();
                         let save_in = shared.preferences().save_contacts_in;
                         let now = (open.iter().map(|open| open.user_id.clone()).collect::<Vec<_>>(), save_in.clone());
-                        if settled.as_ref() != Some(&now) {
+                        // A bond made or left by the Sync page: settled again, the runner started where the records left
+                        // each follower. While an act holds the runner stopped none is started.
+                        if bond.held() {
+                            settled = None;
+                        } else if settled.as_ref() != Some(&now) {
                             // The last runner stops before the area changes under it.
-                            drop(runner.take());
+                            bond.keep(None);
                             let area = crate::contacts::area::settle(&open).await;
                             let data = shared.data.clone();
                             let options: Arc<dyn Fn() -> crate::contacts::bond::Options + Send + Sync> = Arc::new(move || {
                                 crate::contacts::bond::Options::from_preferences(&Preferences::load(&data.join(crate::preferences::FILE)))
                             });
-                            runner = Some(crate::contacts::area::Runner::start(&area, &open, save_in.as_deref(), options));
+                            bond.keep(Some(crate::contacts::area::Runner::start(&area, &open, save_in.as_deref(), options)));
                             settled = Some(now);
                         }
                         tokio::select! {
                             changed = served.changed() => if changed.is_err() { return },
                             _ = every.tick() => {}
+                            () = bond.rung() => settled = None,
                         }
                     }
                 })

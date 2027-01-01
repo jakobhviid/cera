@@ -84,7 +84,7 @@ private struct RulesForm: View {
             Divider()
             HStack {
                 Spacer()
-                Button(canGoBack ? "Back" : "Done", action: back).keyboardShortcut(.cancelAction)
+                Button(model.leave.isEmpty ? (canGoBack ? "Back" : "Done") : model.leave, action: back).keyboardShortcut(.cancelAction)
             }
             .padding(12)
         }

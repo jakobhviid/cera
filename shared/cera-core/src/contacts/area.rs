@@ -181,6 +181,57 @@ pub async fn settle<A: Borrow<OpenAccount> + Sync>(accounts: &[A]) -> Area {
     Area { follows }
 }
 
+/// What the core process keeps of the bond's runner so that a window's act can stop it and start it again, as GNOME's
+/// `contacts_area` does for its own: the runner itself, and a ring that says the bond was made or left (or an option the
+/// runner reads changed) so it is started again where the records left each follower. While an act holds it
+/// ([`BondControl::hold`]) no runner is started, so a follower being turned off is never copied to meanwhile.
+#[derive(Default)]
+pub struct BondControl {
+    runner: Mutex<Option<Runner>>,
+    holds: std::sync::atomic::AtomicUsize,
+    ring: tokio::sync::Notify,
+}
+
+/// A hold on the runner: dropped, the runner starts again.
+pub struct BondHold<'a>(&'a BondControl);
+
+impl Drop for BondHold<'_> {
+    fn drop(&mut self) {
+        self.0.holds.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.ring.notify_one();
+    }
+}
+
+impl BondControl {
+    /// Stops the runner now and keeps it stopped until the hold is dropped.
+    pub fn hold(&self) -> BondHold<'_> {
+        self.holds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        drop(self.runner.lock().unwrap_or_else(PoisonError::into_inner).take());
+        BondHold(self)
+    }
+
+    /// A bond was made or left, or an option the runner reads changed: the area is settled and the runner started again.
+    pub fn changed(&self) {
+        self.ring.notify_one();
+    }
+
+    /// Whether an act holds the runner stopped.
+    pub fn held(&self) -> bool {
+        self.holds.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    /// Waits for a ring ([`BondControl::changed`], or a hold let go).
+    pub async fn rung(&self) {
+        self.ring.notified().await;
+    }
+
+    /// Keeps `runner` running, the last one stopped; it is dropped at once where an act holds the runner.
+    pub fn keep(&self, runner: Option<Runner>) {
+        let runner = runner.filter(|_| !self.held());
+        *self.runner.lock().unwrap_or_else(PoisonError::into_inner) = runner;
+    }
+}
+
 /// The bond's runner: one task per follower whose main account is open and is the one Save Contacts In chose, each
 /// running [`bond::run`] when it is due. Dropped, every task stops (a run stopped part way goes on at the next start).
 pub struct Runner {

@@ -235,6 +235,23 @@ impl Between {
 pub struct SyncPage {
     /// For two accounts or more.
     pub between: Option<Between>,
+    /// What the process that shows it is doing with it now (read by the window that has its own: the core process's).
+    pub doing: Doing,
+}
+
+/// What a window is doing on the page beside what the stores say: which accounts are being backed up or turned off and
+/// what is said of each meanwhile, what the last act said, and the words a window cannot make itself (when a backup was
+/// made, in the person's clock; where the backups are kept).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Doing {
+    /// An account's Proton user ID, and what is said of it while it is backed up or turned off.
+    pub busy: std::collections::BTreeMap<String, String>,
+    /// What the last act said (a result, or why it failed), until the next act.
+    pub said: Option<String>,
+    /// Each backup's time in words, by the file's name.
+    pub made: std::collections::BTreeMap<String, String>,
+    /// Where the backups are kept, in words.
+    pub place: String,
 }
 
 /// One open account and the words that name it.
@@ -247,7 +264,7 @@ pub struct Held<'a> {
 /// the data folder the backups are in, `options` as Preferences holds them.
 pub async fn read(accounts: &[Held<'_>], save_in: Option<&str>, data: &Path, options: &Options) -> Result<SyncPage, MailError> {
     if accounts.len() < 2 {
-        return Ok(SyncPage { between: None });
+        return Ok(SyncPage { between: None, doing: Doing::default() });
     }
     let main_held = save_in.and_then(|chosen| accounts.iter().find(|held| held.account.user_id == chosen));
     let main = match main_held {
@@ -273,7 +290,7 @@ pub async fn read(accounts: &[Held<'_>], save_in: Option<&str>, data: &Path, opt
         let restore_waits = following.then(|| format!("Turn off Copy Contacts To for {} first: Cera would copy the main account's contacts back", file.label));
         files.push(Backup { file, restore_waits });
     }
-    Ok(SyncPage { between: Some(Between { main, followers, backups: files }) })
+    Ok(SyncPage { between: Some(Between { main, followers, backups: files }), doing: Doing::default() })
 }
 
 async fn follower(held: &Held<'_>, main: Option<&Held<'_>>, accounts: &[Held<'_>], options: &Options) -> Result<Follower, MailError> {

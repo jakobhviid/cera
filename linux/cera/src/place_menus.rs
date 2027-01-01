@@ -325,7 +325,7 @@ fn turn_folder_colours_on(window: &MailWindow, account: usize, open: Arc<OpenAcc
     });
 }
 
-pub use cera_core::place_menus::{delete_body, folder_colours_on_words};
+pub use cera_core::place_menus::folder_colours_on_words;
 
 /// Delete…: asks first, saying how many messages are in it, then deletes the folder (and the folders in it) or label.
 fn delete(window: &MailWindow, target: &Selected) {

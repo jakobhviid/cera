@@ -42,6 +42,7 @@ pub mod page;
 mod preview;
 mod record;
 mod run;
+pub mod say;
 
 pub use backup::{BACKUPS, BackedUp, BackupFile, Restored, back_up, backup_place, backups, remove_backup, restore};
 pub use outside::{Leave, OutsideContact, added_outside, delete_outside, leave, move_to_main};
@@ -88,7 +89,7 @@ impl OwnContacts {
         }
     }
 
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::BringIntoMain => "bring",
             Self::Delete => "delete",

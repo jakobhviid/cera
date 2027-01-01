@@ -524,6 +524,15 @@ async fn the_mac_settings_and_the_mail_rules_forms_again_ask_nothing() {
             window
         })
         .await;
+    again
+        .flow("Folders and Labels: the list, and a place's editor, from the store", 0, 0, || async {
+            let mut window = mail.open(form("folders")).await.expect("open");
+            crate::remote::until(&mut window, |_| true).await;
+            let mut editor = mail.open(form("new-folder")).await.expect("open");
+            crate::remote::until(&mut editor, |_| true).await;
+            (window, editor)
+        })
+        .await;
     again.checked();
 }
 

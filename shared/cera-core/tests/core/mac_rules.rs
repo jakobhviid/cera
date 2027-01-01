@@ -1,5 +1,5 @@
 //! An account's Mail Rules forms on the Mac (`cera_core::rules`, `View::Rules`; docs/design/mac.md, 3.6): the Accounts
-//! page's four rows that open them, and Filters, the filter builder, Blocked Senders and Auto-Reply over the apps'
+//! page's rows that open them (Folders and Labels has its own, `mac_places.rs`), and Filters, the filter builder, Blocked Senders and Auto-Reply over the apps'
 //! library on a real socket and a fake Proton, each asking Proton what GNOME's Preferences asks. The requests each
 //! asks are held to their budgets in `guard.rs`.
 
@@ -50,11 +50,11 @@ async fn started() -> (FakeProton, cera_core::remote::Process, cera_client::Clie
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn each_account_has_its_four_mail_rules_on_its_page_and_each_opens_a_form() {
+async fn each_account_has_its_mail_rules_on_its_page_and_each_opens_a_form() {
     let (_fake, _process, mail) = started().await;
     let mut window = mail.open(View::Settings).await.expect("open");
     let rows = remote::until(&mut window, |_| true).await;
-    for (setting, what) in [("auto-reply", "auto-reply"), ("filters", "filters"), ("blocked-senders", "blocked"), ("signatures", "signatures")] {
+    for (setting, what) in [("auto-reply", "auto-reply"), ("filters", "filters"), ("folders-and-labels", "folders"), ("blocked-senders", "blocked"), ("signatures", "signatures")] {
         let opener = row(&rows, &format!("account:{TEST_USER_ID}:{setting}"));
         assert_eq!(opener.slots[0].account.as_deref(), Some(TEST_USER_ID));
         match &opener.slots[0].control {
