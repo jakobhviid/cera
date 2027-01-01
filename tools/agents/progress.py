@@ -70,8 +70,13 @@ def separator_row(cells):
 def what_text(raw):
     match = re.search(r"\*\*(.*?)\*\*", raw, re.S)
     text = match.group(1) if match else raw
-    text = re.sub(r"\s*\(building\)", "", text)
+    text = re.sub(r"\s*\(building[^)]*\)", "", text)
     return clean_cell(text) or "-"
+
+
+def marked_building(raw):
+    # ROADMAP's own marker, "(building)" or "(building; ...)"; a worktree on the package's branch says so too.
+    return re.search(r"\(building\b", raw) is not None
 
 
 def place_size(raw):
@@ -106,7 +111,7 @@ def roadmap_rows(path):
                 size = max(size, previous["size"])
             waves[wave][number] = {
                 "what": what_text(raw_what),
-                "building": "(building)" in raw_what,
+                "building": marked_building(raw_what),
                 "model": clean_cell(cells[-1]),
                 "size": size,
             }
@@ -116,7 +121,7 @@ def roadmap_rows(path):
             old.append({
                 "id": first,
                 "what": what_text(raw_what),
-                "building": "(building)" in raw_what,
+                "building": marked_building(raw_what),
                 "model": clean_cell(cells[-1]),
             })
     return waves, old
@@ -173,7 +178,13 @@ def table_row(values):
     return "| " + " | ".join(escaped_cell(value) for value in values) + " |"
 
 
-def wave_table(wave, rows, merged, trees):
+def state_and_agent(package_id, row, trees):
+    # What runs is what has a worktree on its branch (worktree.sh take names the branch by the ID), or the marker.
+    agent = agent_for(package_id, trees)
+    return ("building" if row["building"] or agent != "-" else "planned"), agent
+
+
+def wave_table(wave, rows, merged, trees, old=()):
     planned_rows = rows.get(wave, {})
     merged_here = {number: value for (w, number), value in merged.items() if w == wave}
     known = set(planned_rows) | set(merged_here)
@@ -184,29 +195,45 @@ def wave_table(wave, rows, merged, trees):
         row = planned_rows.get(number)
         done = merged_here.get(number)
         package_id = "W%dP%d" % (wave, number)
+        agent = agent_for(package_id, trees)
         if done:
             state = "merged"
             what = row["what"] if row else done["what"]
             model = row["model"] if row and row["model"] else "-"
             when = "%s %s" % (done["date"], done["commit"])
         else:
-            state = "building" if row["building"] else "planned"
+            state, agent = state_and_agent(package_id, row, trees)
             what = row["what"]
             model = row["model"] or "-"
             when = "-"
         counts[state] += 1
         body.append(table_row([
             package_id, "%d of %d" % (number, size), what, state,
-            agent_for(package_id, trees), model, when,
+            agent, model, when,
         ]))
     heading = "## W%d: %d of %d merged, %d building, %d planned" % (
         wave, counts["merged"], size, counts["building"], counts["planned"])
-    return "\n".join([
+    lines = [
         heading,
         "",
         "| Package | Place | What | State | Agent | Model, effort | Merged |",
         "|---|---|---|---|---|---|---|",
-    ] + body)
+    ] + body
+    # Packages planned before D-0078 keep their names until they merge; those running belong in the status too.
+    running_old = [row for row in old if state_and_agent(row["id"], row, trees)[0] == "building"]
+    if running_old:
+        lines += [
+            "",
+            "Also building, under names from before W%d (%d):" % (wave, len(running_old)),
+            "",
+            "| Package | What | State | Agent | Model, effort |",
+            "|---|---|---|---|---|",
+        ]
+        for row in running_old:
+            lines.append(table_row([
+                row["id"], row["what"], "building", agent_for(row["id"], trees), row["model"] or "-",
+            ]))
+    return "\n".join(lines)
 
 
 def packages_table(rows, trees):
@@ -215,9 +242,9 @@ def packages_table(rows, trees):
         "|---|---|---|---|---|",
     ]
     for row in rows:
-        state = "building" if row["building"] else "planned"
+        state, agent = state_and_agent(row["id"], row, trees)
         lines.append(table_row([
-            row["id"], row["what"], state, agent_for(row["id"], trees), row["model"] or "-",
+            row["id"], row["what"], state, agent, row["model"] or "-",
         ]))
     return "\n".join(lines)
 
@@ -348,7 +375,7 @@ def main(argv):
         trees = worktrees()
         if wave is None:
             wave = highest_wave(waves, merged)
-        wave_output = wave_table(wave, waves, merged, trees)
+        wave_output = wave_table(wave, waves, merged, trees, old)
     if command == "packages":
         print(packages_table(old, worktrees()))
     elif command == "register":

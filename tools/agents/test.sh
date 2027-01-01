@@ -403,6 +403,19 @@ has "progress merged only topic" "| W22P1 | 1 of 1 | next | merged |"
 ok "progress old packages" "$HERE/progress.sh" packages --roadmap "$T/progress-roadmap.md"
 has "progress old package row" "| FM1b | Old package | planned | - | Sonnet, high |"
 hasnt "progress old packages omit waves" "| W21P1 |"
+# What runs is read from the worktrees too: a branch named by the package's ID, with no marker in ROADMAP.md.
+git -C "$T/main" worktree add -q -b mac/w21p3-third "$T/progress-w3" develop
+git -C "$T/main" worktree add -q -b mail/fm1b-old "$T/progress-old" develop
+ok "progress wave with running worktrees" "$HERE/progress.sh" wave W21 --roadmap "$T/progress-roadmap.md"
+has "progress counts a worktree's package as building" "## W21: 1 of 3 merged, 2 building, 0 planned"
+has "progress names the worktree's package building" "| W21P3 | 3 of 3 | Third package | building | progress-w3 |"
+has "progress lists old names that run" "| FM1b | Old package | building | progress-old | Sonnet, high |"
+ok "progress old packages with a worktree" "$HERE/progress.sh" packages --roadmap "$T/progress-roadmap.md"
+has "progress old package building" "| FM1b | Old package | building | progress-old |"
+git -C "$T/main" worktree remove --force "$T/progress-w3"
+git -C "$T/main" worktree remove --force "$T/progress-old"
+ok "progress wave without old names running" "$HERE/progress.sh" wave W21 --roadmap "$T/progress-roadmap.md"
+hasnt "progress shows no old section when none runs" "Also building"
 old_id=$(env CERA_DECISIONS_NOW="2026-12-31 23:00 UTC" "$D" new --by orchestrator --kind decision --title "Old progress record" --blocks none --file "$T/draft.md")
 ok "an old progress record is made" test -n "$old_id"
 ok "the old progress record is settled" env CERA_DECISIONS_NOW="2026-12-31 23:01 UTC" "$D" answer "$old_id" --by orchestrator --read-as approves --said "2026-12-31 23:01 UTC, the chat" --words "yes" --outcome "Settled." --asked "put in the chat"
