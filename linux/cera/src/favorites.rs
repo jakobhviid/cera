@@ -42,11 +42,17 @@ pub fn change(change: impl FnOnce(&mut Favorites) -> bool) -> bool {
     {
         glib::g_warning!("cera", "Cera could not keep the favorites: {error}");
     }
-    WATCHING.with(|watching| watching.borrow_mut().retain(|ring| ring.try_send(()).is_ok()));
+    ring();
     true
 }
 
 /// `ring` is sent a unit each time the favorites change, for as long as its receiver lives.
 pub fn watch(ring: async_channel::Sender<()>) {
     WATCHING.with(|watching| watching.borrow_mut().push(ring));
+}
+
+/// Tells every window's sidebar to show again with nothing changed in what is kept: a place drag began or ended, which
+/// shows and takes away Pinned as the target of an empty one.
+pub fn ring() {
+    WATCHING.with(|watching| watching.borrow_mut().retain(|ring| ring.try_send(()).is_ok()));
 }

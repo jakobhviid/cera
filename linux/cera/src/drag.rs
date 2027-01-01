@@ -464,7 +464,7 @@ fn rows_of(window: &MailWindow, rows: Vec<FeedRow>, places: &[(Arc<OpenAccount>,
 /// differ: moved to a folder or a system place, labelled, starred, or refused with the drop's reason in a toast.
 pub fn move_to_favorite(window: &MailWindow, number: usize) {
     let Some(favorite) = window.favorite_row(number) else {
-        window.toast("There is no such Favourite.");
+        window.toast("There is no such pinned row.");
         return;
     };
     let rows = window.selected_rows();
@@ -539,7 +539,7 @@ pub fn over_place(window: &MailWindow, selected: &Selected, at: Position, modifi
         // Contacts and an event take no place in Mail's sidebar; a place that only Favorites take, or a Favorite, is
         // refused outside them (it slides back).
         Some(What::Pin(pin)) => (
-            if pin.favorite { "Drag within Favourites to move it".to_owned() } else { "Drop it in Favourites to pin it".to_owned() },
+            if pin.favorite { "Drag within Pinned to move it".to_owned() } else { "Drop it in Pinned to pin it".to_owned() },
             gdk::DragAction::empty(),
         ),
         Some(What::Cards | What::Event(_)) | None => (String::new(), gdk::DragAction::empty()),
@@ -647,7 +647,7 @@ fn pinned_over(window: &MailWindow, selected: &Selected, at: Position) -> Option
     if !after.place_at(&key, index, &listed) {
         return Some(Err(format!("{name} is here already")));
     }
-    let words = if pinned || was { format!("Move {name} here") } else { format!("Add {name} to Favourites") };
+    let words = if pinned || was { format!("Move {name} here") } else { format!("Add {name} to Pinned") };
     Some(Ok((Pinning { key, at: index, listed }, words)))
 }
 
@@ -655,7 +655,7 @@ fn pinned_over(window: &MailWindow, selected: &Selected, at: Position) -> Option
 fn pin_at(window: &MailWindow, pinning: Pinning) {
     let Pinning { key, at, listed } = pinning;
     crate::favorites::change(|favorites| favorites.place_at(&key, at, &listed));
-    announce(window.window(), "Favourites changed");
+    announce(window.window(), "Pinned changed");
 }
 
 /// Mutter's Ask: a menu at the row with what the drop can do and Cancel.

@@ -3,8 +3,8 @@
 //! Trash…. Each writes
 //! through the core (`cera_core::places`, `cera_core::actions`), which puts it in the store at once and sends it to
 //! Proton from the SDK's queue; each that destroys asks first, and Mark All as Read is undone by the toast and Ctrl+Z
-//! as the triage marks are. The same commands, from Go To or their keys, act on the place listed. Add to Favourites,
-//! Remove from Favourites, Move Up and Move Down change the places pinned, which are kept on this computer
+//! as the triage marks are. The same commands, from Go To or their keys, act on the place listed. Pin, Unpin,
+//! Hide from Sidebar, Show in Sidebar, Move Up and Move Down change what is pinned and hidden, which are kept on this computer
 //! (`crate::favorites`).
 
 use std::cell::RefCell;
@@ -70,13 +70,15 @@ pub fn run(window: &MailWindow, action: PlaceAction, target: Selected) {
         PlaceAction::Colour(hex) => recolour(window, &target, &hex),
         PlaceAction::Delete => delete(window, &target),
         PlaceAction::Empty => empty(window, &target),
-        PlaceAction::Favorite | PlaceAction::Unfavorite | PlaceAction::MoveUp | PlaceAction::MoveDown => favorites(window, &action, &target),
+        PlaceAction::Favorite | PlaceAction::Unfavorite | PlaceAction::MoveUp | PlaceAction::MoveDown | PlaceAction::Hide | PlaceAction::Show => {
+            favorites(window, &action, &target);
+        }
     }
 }
 
-/// Add to Favourites, Remove from Favourites, and a Favorite's Move Up and Move Down: the core's act on the places
-/// pinned (`cera_core::favorites`), kept on this computer and asking Proton nothing. A move is by the Favorites listed
-/// now, the same act as a drag one line over.
+/// Pin, Unpin, a pinned row's Move Up and Move Down, and Hide from Sidebar and Show in Sidebar: the core's act on the
+/// places pinned and hidden (`cera_core::favorites`), kept on this computer and asking Proton nothing. A move is by the
+/// pinned rows listed now, the same act as a drag one line over.
 fn favorites(window: &MailWindow, action: &PlaceAction, target: &Selected) {
     let Some(pin) = target.pin.clone() else { return };
     let listed = window.favorites_listed();
@@ -85,6 +87,8 @@ fn favorites(window: &MailWindow, action: &PlaceAction, target: &Selected) {
         PlaceAction::Unfavorite => favorites.unpin(&pin),
         PlaceAction::MoveUp => favorites.step(&pin, false, &listed),
         PlaceAction::MoveDown => favorites.step(&pin, true, &listed),
+        PlaceAction::Hide => favorites.hide(&pin),
+        PlaceAction::Show => favorites.show(&pin),
         _ => false,
     });
 }
