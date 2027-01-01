@@ -295,6 +295,43 @@ async fn a_chosen_account_that_is_not_open_leaves_the_photos_order_and_asks_noth
     );
 }
 
+/// Save Contacts In, with two accounts that differ (`FakeProton::with_user`): the account chosen is read first and its
+/// card's photo is the sender's, whichever account the mail came to; with none chosen the account the mail came to
+/// answers first, as it did before. Asking for either asks Proton nothing (a read from the stores).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_account_chosen_in_save_contacts_in_wins_over_the_account_the_mail_came_to() {
+    use mail_api::services::proton::response_data::MessageCount;
+    let card = |photo: &str| format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Friend\r\nEMAIL:friend@shop.dk\r\nPHOTO;ENCODING=b;TYPE=JPEG:{photo}\r\nEND:VCARD\r\n");
+    // A second contact, so that the cards are filled by the page (one contact alone is fetched one by one).
+    let filler = || "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person 1\r\nEND:VCARD\r\n".to_owned();
+    let (met_photo, chosen_photo) = ("/9j/4AEA", "/9j/4AEB");
+    let params = || Params { message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 1, unread: 0 }], ..message_body_test_params() };
+    let met = crate::contacts::contacts_with_cards_as(Some(crate::bond::PRIVATE), params(), vec![card(met_photo), filler()]).await;
+    met.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![inbox_message("m-1", "friend@shop.dk", 1_700_000_100, checked())]).await;
+    let chosen = crate::contacts::contacts_with_cards_as(Some(crate::bond::WORK), params(), vec![card(chosen_photo), filler()]).await;
+    let (_core_m, m) = met.sign_in().await;
+    let rows = m.inbox(10, WAIT).await.expect("the inbox");
+    let (_core_c, c) = chosen.sign_in().await;
+    assert_ne!(m.user_id, c.user_id, "two accounts, told apart");
+    for account in [&m, &c] {
+        account.fill_contact_cards(Duration::ZERO).await.expect("the cards filled");
+        account.contacts_changed();
+    }
+    met.waits_for_first_polls().await;
+    chosen.waits_for_first_polls().await;
+    let asked = || async { (met.server().received_requests().await.expect("recorded").len(), chosen.server().received_requests().await.expect("recorded").len()) };
+    let before = asked().await;
+
+    let image = |picture: cera_core::senders::SenderPicture| picture.image.unwrap_or_else(|| panic!("a photo, from {:?}", picture.source));
+    let as_it_was = image(m.sender_picture_in(&rows[0], false, &[&m, &c], None).await.expect("a picture").expect("kept"));
+    let by_choice = image(m.sender_picture_in(&rows[0], false, &[&m, &c], Some(c.user_id.as_str())).await.expect("a picture").expect("kept"));
+    let by_the_other = image(m.sender_picture_in(&rows[0], false, &[&m, &c], Some(m.user_id.as_str())).await.expect("a picture").expect("kept"));
+    assert_eq!(as_it_was, [0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00], "no choice: the account the mail came to answers first");
+    assert_eq!(by_choice, [0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x01], "the chosen account's photo, though the mail came to the other");
+    assert_eq!(by_the_other, as_it_was, "choosing the account the mail came to is the order as it was");
+    assert_eq!(asked().await, before, "read from the stores: neither Proton was asked");
+}
+
 /// The searches of the person's history Proton was asked for: sent mail to a domain, or mail from it.
 pub(crate) async fn history_searches(fake: &FakeProton) -> usize {
     let searches = fake.requests("GET", "/mail/v4/messages").await;

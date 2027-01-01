@@ -1006,7 +1006,13 @@ pub(crate) async fn contacts_with_cards(cards: Vec<String>) -> FakeProton {
 }
 
 /// [`contacts_with_cards`] on an account made from `params` (its mail, its settings).
-pub(crate) async fn contacts_with_cards_in(mut params: mail_common::test_utils::init::Params, cards: Vec<String>) -> FakeProton {
+pub(crate) async fn contacts_with_cards_in(params: mail_common::test_utils::init::Params, cards: Vec<String>) -> FakeProton {
+    contacts_with_cards_as(None, params, cards).await
+}
+
+/// [`contacts_with_cards_in`] for the account whose user ID is `user_id` (`FakeProton::with_user`), so that two such
+/// accounts are two accounts to Cera; none is the one every fake shares.
+pub(crate) async fn contacts_with_cards_as(user_id: Option<&str>, mut params: mail_common::test_utils::init::Params, cards: Vec<String>) -> FakeProton {
     let count = cards.len();
     let id = |n: usize| format!("c-{n:04}");
     let contacts: Vec<Value> = (0..count)
@@ -1024,7 +1030,10 @@ pub(crate) async fn contacts_with_cards_in(mut params: mail_common::test_utils::
         .collect();
     params.contacts = serde_json::from_value(Value::Array(contacts.clone())).expect("contacts");
     params.emails = serde_json::from_value(Value::Array(emails)).expect("emails");
-    let fake = FakeProton::with(params).await;
+    let fake = match user_id {
+        Some(user_id) => FakeProton::with_user(params, user_id).await,
+        None => FakeProton::with(params).await,
+    };
     let cards = move |n: usize| json!([{ "Type": 0, "Data": cards[n], "Signature": null }]);
     let full: Vec<Value> = contacts
         .into_iter()
