@@ -3875,6 +3875,24 @@ and drag and drop between the apps and out to others.
   AppKit asks for a drag's items as the drag begins, so the client's `drag_now` waits up to 1.5 s for the core
   (`DRAG_WAIT`), on the store alone. Every drag and drop asks Proton nothing but a message's body the store lacks
   (`guard.rs`, `drags_out_and_drops_between_the_apps_ask_proton_nothing_but_a_messages_body`).
+  *The rest of the drags* (protocol 48, MM): `Over` and `Drop` carry the key held at the drop as one word
+  (`DragModifier`: ⌥ copy, ⌘ move; the core alone says what it means, as `drag::Modifier`). A Mail row dropped on a
+  sidebar row (`DropOnto::Place { key }`, the sidebar's own key, a favorite's too) is the drop `move_to_favorite` already
+  did, now one function (`goto::drop_on_row`): `drag::answer` over the rows' groups, the folder or label moves or
+  labels them each account's rows to its own place, its one request what Move to… and Label As… ask, its Undo on ⌘Z,
+  answered `DropThen::Done { said }` with Proton's later refusal as `FromCore::Failed`; hovering asks nothing
+  (`rows_dropped_on_a_folder_ask_a_moves_one_request_and_hovering_asks_nothing`). An event on a calendar's row
+  (`DropOnto::Calendar`, asked `CalendarRequest::Onto`) is `drag::event_onto`'s move, copy or copy across accounts, made
+  as the card's Calendar line and Duplicate make them. Contacts on Add People (`DropOnto::AddPeople`) answer
+  `DropThen::People { text }`, which the app sends as typed addresses (`EventEdit::AddPeople`), refused for an event only
+  the organiser changes or a contact already invited. Over the grid, contacts answer `DragAnswer::Ghost` with the
+  time the event would take (`grid_times`, the seed's own) for the ghost drawn there. A recipient token
+  (`DragKind::Recipients`, key `<composer>/<field>/<place>/<text>`) dropped on a field (`DropOnto::TokenField`) moves
+  within its composer (`DropThen::Move`, `ComposerRequest::Move`), ⌥ or another composer's field copies
+  (`DropThen::Tokens`), its own field is refused. Files hovering over Calendar or Contacts' list are judged by their
+  names (`DragRequest::Files`, `drag::files_on_calendar`, `files_on_contacts`) and answered in words while they hover.
+  An attachment card's file is the conversation's own file read (`ReadingRequest::File`, as Save asks it), a message
+  head's `.eml` a drag of its row key (`DragKind::Messages`, a message alone).
 - **The sidebar's rows** (`ToCore::Place`, `FromCore::Place`; `cera_wire::places`, `remote::places`,
   `cera_core::place_menus`, `cera_core::favorites`; protocol 27, MA): a row is named by its key (`all:inbox`,
   `place:<account>:<id>`, `account:<account>`, a favorite's `favorite:<key>`, the place's own). `PlaceRequest::Menu`

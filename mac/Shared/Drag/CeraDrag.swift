@@ -85,14 +85,14 @@ final class CeraDrag {
     static func provider(_ out: DragOut, type: UTType) -> NSItemProvider {
         let provider = NSItemProvider()
         let carried = out.carried.joined(separator: "\n")
-        provider.registerDataRepresentation(forTypeIdentifier: UTType.ceraItems.identifier, visibility: .all) { done in
-            done(Data(carried.utf8), nil)
-            return nil
-        }
+        provider.suggestedName = out.title
         if let name = out.files.first {
-            provider.suggestedName = name
             let (kind, keys) = (out.kind, out.keys)
-            provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { handler in
+            // A type that is data: Finder writes a file only for one (an email message alone is not).
+            let filed = UTType(filenameExtension: (name as NSString).pathExtension, conformingTo: .data) ?? type
+            // The type adds its extension to the suggested name: the name without it, or it comes twice.
+            provider.suggestedName = filed.preferredFilenameExtension == (name as NSString).pathExtension ? (name as NSString).deletingPathExtension : name
+            provider.registerFileRepresentation(forTypeIdentifier: filed.identifier, fileOptions: [], visibility: .all) { handler in
                 let done = Handed(handler)
                 Task { @MainActor in
                     do { done.value(try await staged(kind, keys: keys, index: 0, name: name), false, nil) } catch { done.value(nil, false, error) }
@@ -106,6 +106,12 @@ final class CeraDrag {
                 done(Data(text.utf8), nil)
                 return nil
             }
+        }
+        // Last: an app that takes the first type it can write (Finder on the desktop) takes the file, never Cera's item,
+        // which only Cera's own apps ask for by name.
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.ceraItems.identifier, visibility: .all) { done in
+            done(Data(carried.utf8), nil)
+            return nil
         }
         return provider
     }
@@ -163,6 +169,9 @@ final class CeraDrag {
             }
             found += (text ?? "").split(separator: "\n").map(String.init)
         }
+        // SwiftUI hands a drag that began in AppKit (a table's rows, a file promise) as a provider with no types of its own
+        // (seen on the Mail list's drag): the drag's pasteboard has them.
+        if found.isEmpty { found = carried(on: NSPasteboard(name: .drag)) }
         return found
     }
 
@@ -483,7 +492,7 @@ final class CeraPromise: NSFilePromiseProvider, NSFilePromiseProviderDelegate {
         self.carried = carried
         self.text = text
         super.init()
-        let type = UTType(filenameExtension: (out.files[index] as NSString).pathExtension) ?? .data
+        let type = UTType(filenameExtension: (out.files[index] as NSString).pathExtension, conformingTo: .data) ?? .data
         fileType = type.identifier
         delegate = self
     }

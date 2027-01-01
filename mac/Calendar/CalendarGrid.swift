@@ -517,7 +517,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         // Held over the sidebar or the inspector, beside the grid, it goes the same way: a calendar's row takes it there.
         if case .tile(let row, _, edge: .none) = grab, let content = window?.contentView,
            !content.bounds.contains(content.convert(event.locationInWindow, from: nil))
-            || now.map({ $0.x < visibleRect.minX - 6 || $0.x > visibleRect.maxX + 6 }) == true {
+            || now.map({ $0.x < bounds.minX - 6 || $0.x > bounds.maxX + 6 }) == true {
             dragOut(row, with: event)
         }
     }
@@ -634,7 +634,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         }
         drawGhost()
         drawGrab()
-        drawGhost()
+        drawDropGhost()
         // Now, on today's column.
         if let today = rows.first(where: { $0.kind == "day" && $0.states.contains("today") }) {
             let parts = Calendar.current.dateComponents([.hour, .minute], from: Date())
@@ -1078,7 +1078,7 @@ extension TimeGridView: NSDraggingSource {
     }
 
     /// Where the event a drop of contacts would make would be, drawn while they hover: the core's time for the drop.
-    private func drawGhost() {
+    private func drawDropGhost() {
         guard let ghost = CeraDrag.shared.ghost, !ghost.allDay, let day = dayOf(date: String(ghost.start.prefix(10))),
               let from = minutesOf(ghost.start), let to = minutesOf(ghost.end) else { return }
         let top = y(Int32(from)), bottom = max(y(Int32(to)), top + 8)

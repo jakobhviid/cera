@@ -347,6 +347,24 @@ own temporary folder, since a SwiftUI list row cannot hand a file promise, empti
 refusal reason is the passing line at the window's foot, in the core's words, announced to VoiceOver; the Mac's Mail
 window has no New Message button, so that drop waits for one.
 
+As built (MM, checked on test VM 2 on 2027-01-01): Mail's rows dropped on a sidebar row, an event on a calendar's row,
+a contact on the inspector's Add People and the files hovering over Calendar and Contacts all read the core's words
+while they hover and ask it again at the drop (ARCHITECTURE.md, "The rest of the drags"); the key is read from the
+event when the drop lands, ⌥ copy and ⌘ move, and sent as `DragModifier`. Three traps of AppKit and SwiftUI, each
+guarded where it is met: a drag SwiftUI gets from AppKit (the Mail list's rows, a file promise) reaches `onDrop` as a
+provider with no types, so `CeraDrag.carried(in:)` reads the drag's own pasteboard then; Finder takes the first type an
+item offers that it can write, so the file is registered first, with a type that conforms to data (an `.eml` alone is
+not data to it), and Cera's own item last; the scroll view's `visibleRect` starts under the sidebar (about -220), so the
+grid decides an event has left it toward the sidebar from its `bounds`. The event card's popover is a transient
+`NSPopover` that closes when another app activates, so a contact cannot be dropped on its Add People from Cera
+Contacts; the inspector's is the target. Not built on the Mac: spring-loading of the sidebar's disclosures (SwiftUI's
+outline exposes no expansion state), the month view's event bars as system drags to the calendar rows, `.ics` files on
+the calendar rows, cards on Contacts' groups and accounts, an inline picture dragged out, and New Message as a target.
+A recipient token dragged between the composer's fields does not run: AppKit cancels the drag with an
+`NSInternalInconsistencyException` in `NSFilePromiseReceiver` (line 300) whatever the provider holds (tried: the
+private type alone, with text, with a file, with own-process visibility, the `onDrag` outside the button); the core and
+the wire are tested.
+
 ## 12. Facts checked, 2026-12-26
 
 - **GTK 4:** `GdkDragAction` is COPY, MOVE, LINK, ASK (and NONE since 4.20); `GtkDropTarget` takes GType values
