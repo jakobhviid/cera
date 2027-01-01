@@ -8,6 +8,7 @@ import SwiftUI
 struct MailWindow: View {
     let model: ClientModel
     @State private var mail = MailModel.shared
+    @State private var pane = PersonPane.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openSettings) private var openSettings
@@ -70,11 +71,18 @@ struct MailWindow: View {
             .toolbar {
                 ConversationToolbar(model: model)
                 SearchToolbarItem()
+                ToolbarItem(placement: .primaryAction) { PersonPaneButton(pane: pane) }
             }
         }
         // The search field's suggestions, under it at the window's trailing end.
         .overlay(alignment: .topTrailing) { SearchSuggestions(model: FindModel.shared) }
         .onAppear { mail.open() }
+        // The person pane (mac/Mail/Conversation/PersonPane.swift): where four panes fit, beside the conversation.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pane.width = $0 }
+        .inspector(isPresented: Binding(get: { pane.showing }, set: { pane.open = $0 })) {
+            PersonPaneView(pane: pane, conversation: mail.conversation)
+                .inspectorColumnWidth(CGFloat(pane.place.width))
+        }
         .onChange(of: model.place, initial: true) { _, place in
             guard let place, mail.take(place) else { return }
             model.place = nil

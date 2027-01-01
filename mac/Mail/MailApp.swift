@@ -10,8 +10,14 @@ struct MailApp: App {
     init() {
         ClientModel.shared.start()
         IntentCheck.launch()
-        MenuServing.stands = { Composers.shared.stands($0) ?? MailModel.shared.stands($0) }
-        ClientModel.shared.windowCommand = { Composers.shared.choose($0) || MailModel.shared.choose($0) }
+        // The conversation in the key window answers first (its tools, the text size, the person pane), then a composer,
+        // then the list's window.
+        MenuServing.stands = {
+            ConversationCommands.stands($0) ?? Composers.shared.stands($0) ?? MailModel.shared.stands($0)
+        }
+        ClientModel.shared.windowCommand = {
+            ConversationCommands.choose($0) || Composers.shared.choose($0) || MailModel.shared.choose($0)
+        }
         Looking.shows = { _, seen in MailModel.shared.shows(seen: seen) }
         // A conversation's own window is a viewer, for an agent's look.
         let classify = Looking.classify

@@ -28,6 +28,7 @@ struct ConversationBody: NSViewRepresentable {
         // Nothing kept on disk: no cookies, no cache.
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: BodyLoader.resized)
+        configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: BodyLoader.hovered)
         configuration.userContentController.addUserScript(
             WKUserScript(source: BodyLoader.observer, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
                          in: .defaultClient))
@@ -43,6 +44,9 @@ struct ConversationBody: NSViewRepresentable {
         loader.model = model
         loader.message = card.id
         loader.measured = { measured in if abs(measured - height) > 0.5 { height = measured } }
+        // The person's text size, from the core's head row; the body is drawn at it times the fit that brings a wide
+        // body into the column (`messageFittingZoom`, the same sum GNOME's pane makes).
+        loader.setPerson(CGFloat(model.zoom) / 100)
         guard let shown = body.shown, loader.generation != body.generation else { return }
         loader.generation = body.generation
         loader.html = body.html
@@ -68,16 +72,31 @@ final class BodyLoader: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKSc
     /// Cera's own scheme for the body, and the SDK's for its pictures.
     static let scheme = "cera-body"
     static let schemes = [scheme, "cid", "proton-http", "proton-https"]
-    /// The message the page sends from Cera's own script world when its size changed.
+    /// The message the page sends from Cera's own script world when its size changed: its height, the width of its
+    /// content and the width of its view, in CSS pixels.
     static let resized = "ceraResized"
-    /// Watches the page's size from Cera's script world: a picture that came, a font, the width.
+    /// The message it sends when the pointer enters or leaves a link: the link's address, empty for none.
+    static let hovered = "ceraHover"
+    /// What is measured of the page, from Cera's script world.
+    static let measure = """
+        return [Math.ceil(document.documentElement.scrollHeight), Math.ceil(document.documentElement.scrollWidth),
+                window.innerWidth];
+        """
+    /// Watches the page's size from Cera's script world: a picture that came, a font, the width; and the link the
+    /// pointer is over.
     static let observer = """
         if (!window.ceraObserving) { window.ceraObserving = true;
-          const tell = () => window.webkit.messageHandlers.\(resized).postMessage(
-            Math.ceil(document.documentElement.scrollHeight));
+          const tell = () => window.webkit.messageHandlers.\(resized).postMessage([
+            Math.ceil(document.documentElement.scrollHeight), Math.ceil(document.documentElement.scrollWidth),
+            window.innerWidth]);
           const watch = new ResizeObserver(tell); watch.observe(document.documentElement);
           if (document.body) watch.observe(document.body);
           for (const picture of document.images) if (!picture.complete) picture.addEventListener('load', tell);
+          const over = (address) => window.webkit.messageHandlers.\(hovered).postMessage(address);
+          document.addEventListener('mouseover', (event) => {
+            const link = event.target.closest ? event.target.closest('a[href]') : null;
+            over(link ? link.href : ''); }, true);
+          document.addEventListener('mouseout', (event) => { if (!event.relatedTarget) over(''); }, true);
           tell(); }
         """
     /// Every load blocked, then the body's own schemes let through. One rule per scheme: the rules' patterns have no
@@ -102,7 +121,67 @@ final class BodyLoader: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKSc
     var generation = 0
     var html = ""
     var measured: (CGFloat) -> Void = { _ in }
+    /// The body is a page being printed, not one shown: nothing is marked read, and `onFinish` runs once it loaded.
+    var printing = false
+    var onFinish: (() -> Void)?
     private var ruled = false
+    /// The person's text size, 1 at 100%, and the last width fitted at, for the corrections below.
+    private var person: CGFloat = 1
+    private var lastWidth = 0.0
+    private var tries = BodyLoader.tries
+    private static let tries = 20
+
+    /// The person's size changed (or is first known): the page is drawn at it, and fitted again.
+    func setPerson(_ size: CGFloat) {
+        guard abs(size - person) > 0.001 || view?.pageZoom != size && tries == Self.tries && lastWidth == 0 else { return }
+        person = size
+        tries = Self.tries
+        view?.pageZoom = size
+        measureNow()
+    }
+
+    /// The page measured again from Cera's own script world.
+    func measureNow() {
+        guard let view else { return }
+        Task { @MainActor [weak self] in
+            let result = try? await view.callAsyncJavaScript(Self.measure, contentWorld: .defaultClient)
+            guard let numbers = (result as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), numbers.count == 3
+            else { return }
+            self?.sized(numbers)
+        }
+    }
+
+    /// A body's size as the page says it: the zoom that fits it to its view at the person's size, made as the page takes
+    /// the view's new width (a zoom reaches the page a moment after it is set), then its height.
+    private func sized(_ numbers: [Double]) {
+        guard let view else { return }
+        let (height, content, inner) = (numbers[0], numbers[1], numbers[2])
+        let zoom = Double(view.pageZoom)
+        if Double(view.bounds.width) != lastWidth {
+            lastWidth = Double(view.bounds.width)
+            tries = Self.tries
+        }
+        if view.bounds.width > 0, abs(inner * zoom - Double(view.bounds.width)) > 2, tries > 0 {
+            tries -= 1
+            retry()
+            return
+        }
+        let fit = messageFittingZoom(zoom: zoom, content: content, inner: inner, person: Double(person))
+        if abs(fit - zoom) > 0.01, tries > 0 {
+            tries -= 1
+            view.pageZoom = CGFloat(fit)
+            retry()
+            return
+        }
+        measured(CGFloat((height * zoom).rounded(.up)))
+    }
+
+    private func retry() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            self?.measureNow()
+        }
+    }
 
     /// The body loaded, once the rule list is on its view.
     func load() {
@@ -120,6 +199,7 @@ final class BodyLoader: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKSc
             view.configuration.userContentController.add(compiled)
             ruled = true
         }
+        tries = Self.tries
         view.load(URLRequest(url: URL(string: "\(Self.scheme)://message/\(message)/\(generation)")!))
     }
 
@@ -177,12 +257,13 @@ final class BodyLoader: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKSc
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        model?.shows(message, true)
-        Task { @MainActor [weak self] in
-            let height = try? await webView.callAsyncJavaScript(
-                "return Math.ceil(document.documentElement.scrollHeight)", contentWorld: .defaultClient)
-            if let height = height as? Double { self?.measured(CGFloat(height)) }
+        if printing {
+            onFinish?()
+            return
         }
+        model?.shows(message, true)
+        webView.pageZoom = person
+        measureNow()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
@@ -195,8 +276,13 @@ final class BodyLoader: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKSc
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let height = message.body as? Double { measured(CGFloat(height)) }
-        if let height = message.body as? Int { measured(CGFloat(height)) }
+        if message.name == Self.hovered {
+            model?.hover = (message.body as? String).flatMap { $0.isEmpty ? nil : $0 }
+            return
+        }
+        guard let numbers = (message.body as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), numbers.count == 3
+        else { return }
+        sized(numbers)
     }
 }
 #endif

@@ -18,6 +18,10 @@ import SwiftUI
 final class PersonModel {
     static let shared = PersonModel()
 
+    /// Said when the core ends the session (a row did its thing, it refused, it closed): the person pane, which holds a
+    /// person's card open for as long as it shows, begins it again.
+    var ended: (() -> Void)?
+
     /// The name whose popover shows, by the name's own id: one popover at a time.
     private(set) var showing: UUID?
     /// The person's level as the core listed it: their card, and their actions.
@@ -34,7 +38,7 @@ final class PersonModel {
     /// occurrence's key), on the name `anchor`.
     func open(_ anchor: UUID, name: String, address: String, account: String?, event: String? = nil) {
         guard let client = ClientModel.shared.client, !address.isEmpty else { return }
-        if card == nil { card = client.goTo(listener: PersonReceiver()) }
+        if card == nil { card = client.goTo(listener: PersonReceiver(model: self)) }
         head = nil
         rows = []
         selected = nil
@@ -86,13 +90,28 @@ final class PersonModel {
     func done(_ then: GoToDone?) {
         showing = nil
         GoToModel.shared.done(then)
+        ended?()
     }
 
-    func closed() { showing = nil }
+    func closed() {
+        showing = nil
+        ended?()
+    }
 
     func refused(_ words: String) {
         showing = nil
         ClientModel.shared.say(words)
+        ended?()
+    }
+
+    /// The core's session is dropped, nothing shows: the pane's, when it is closed or shows no one.
+    func drop() {
+        card?.close()
+        card = nil
+        showing = nil
+        head = nil
+        rows = []
+        selected = nil
     }
 
     private var here: String {
@@ -106,13 +125,30 @@ final class PersonModel {
 
 /// What cera-client tells the popover's model, taken to the main actor in the order it came.
 final class PersonReceiver: GoToListener {
+    /// The model it tells: the popover's, or the person pane's own.
+    let model: PersonModel
+
+    init(model: PersonModel) { self.model = model }
+
     func listed(level: GoToHead, text: String, rows: [GoToRow]) {
-        onMain { PersonModel.shared.listed(level, rows: rows) }
+        let model = model
+        onMain { model.listed(level, rows: rows) }
     }
 
-    func done(then: GoToDone?) { onMain { PersonModel.shared.done(then) } }
-    func closed() { onMain { PersonModel.shared.closed() } }
-    func refused(words: String) { onMain { PersonModel.shared.refused(words) } }
+    func done(then: GoToDone?) {
+        let model = model
+        onMain { model.done(then) }
+    }
+
+    func closed() {
+        let model = model
+        onMain { model.closed() }
+    }
+
+    func refused(words: String) {
+        let model = model
+        onMain { model.refused(words) }
+    }
 }
 
 /// A name that opens the person's popover: `label` drawn as it is, a click, or Return or Space with it focused, opening

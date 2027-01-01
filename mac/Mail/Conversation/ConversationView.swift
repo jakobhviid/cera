@@ -17,6 +17,8 @@ struct ConversationView: View {
         ScrollView {
             let reply = model.viewer ? nil : Composers.shared.inlineReply(for: model.identity)
             let top = ClientModel.shared.switchOn("newest-first") ?? true
+            // The widest a column grows at the person's text size, the core's sum (GNOME's clamp).
+            let column = messageColumnWidth(percentage: Int32(model.zoom))
             VStack(alignment: .leading, spacing: 10) {
                 // The inline reply is at the newest end: above the messages, or at the foot with the oldest first.
                 if let reply, top { InlineReply(model: reply).id(reply.key.token) }
@@ -32,10 +34,18 @@ struct ConversationView: View {
                 }
                 if let reply, !top { InlineReply(model: reply).id(reply.key.token) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: CGFloat(column.widest))
+            .frame(maxWidth: .infinity)
             .padding(14)
         }
+        .overlay(alignment: .bottomLeading) {
+            if let address = model.hover { HoverBubble(address: address) }
+        }
+        .overlay(alignment: .bottom) {
+            if let foot = model.foot { FootLine(foot: foot) { model.foot = nil }.id(foot.id) }
+        }
         .quickLookPreview(Binding(get: { model.preview }, set: { model.preview = $0 }))
+        .background(WindowSeen { model.window(seen: $0) })
         .onChange(of: active, initial: true) { _, now in front(now == .key) }
         .onDisappear { front(false) }
         .accessibilityLabel(model.head?.title ?? "")
@@ -51,13 +61,55 @@ struct ConversationView: View {
     private func front(_ inFront: Bool) {
         guard let client = ClientModel.shared.client else { return }
         if inFront {
+            ConversationModel.front = model
             client.front(conversation: model.key)
         } else if ConversationModel.inFront == model.key {
             client.front(conversation: nil)
         }
+        if !inFront, ConversationModel.front === model { ConversationModel.front = nil }
         if inFront { ConversationModel.inFront = model.key } else if ConversationModel.inFront == model.key {
             ConversationModel.inFront = nil
         }
+    }
+}
+
+/// Tells whether the window this view is in shows on the screen: not hidden, minimised or covered.
+private struct WindowSeen: NSViewRepresentable {
+    let changed: (Bool) -> Void
+
+    func makeNSView(context: Context) -> NSView { Watcher(changed) }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class Watcher: NSView {
+        private let changed: (Bool) -> Void
+        nonisolated(unsafe) private var observer: NSObjectProtocol?
+
+        init(_ changed: @escaping (Bool) -> Void) {
+            self.changed = changed
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            observer.map(NotificationCenter.default.removeObserver)
+            observer = nil
+            guard let window else {
+                changed(false)
+                return
+            }
+            changed(window.occlusionState.contains(.visible))
+            observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window else { return }
+                    self.changed(window.occlusionState.contains(.visible))
+                }
+            }
+        }
+
+        deinit { observer.map(NotificationCenter.default.removeObserver) }
     }
 }
 
@@ -189,7 +241,11 @@ private struct MessageHead: View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { model.toggle(card.id) }
+            .onTapGesture {
+                model.focus = card.id
+                model.toggle(card.id)
+            }
+            HeadMarks(model: model, card: card)
             Answers(model: model, card: card)
             Menu {
                 ForEach(Array(card.menu.enumerated()), id: \.offset) { _, item in
@@ -280,8 +336,10 @@ private struct FilesStrip: View {
                     ForEach(shown.files, id: \.id) { file in
                         Button { model.look(at: card, file) } label: {
                             HStack(spacing: 6) {
-                                Image(nsImage: NSWorkspace.shared.icon(for: .init(mimeType: file.mime) ?? .data))
-                                    .resizable().frame(width: 24, height: 24)
+                                Image(nsImage: model.thumbnails["\(card.id)-\(file.id)"]
+                                    ?? NSWorkspace.shared.icon(for: .init(mimeType: file.mime) ?? .data))
+                                    .resizable().scaledToFit().frame(width: 28, height: 28)
+                                    .clipShape(RoundedRectangle(cornerRadius: 3))
                                 VStack(alignment: .leading) {
                                     Text(file.name).lineLimit(1)
                                     Text(file.size).font(.caption).foregroundStyle(.secondary)

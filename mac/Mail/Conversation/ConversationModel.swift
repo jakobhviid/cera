@@ -7,6 +7,7 @@
 import AppKit
 import CeraClientBridge
 import Observation
+import QuickLookThumbnailing
 
 @MainActor
 @Observable
@@ -30,8 +31,40 @@ final class ConversationModel {
     private var invitationsAsked: Set<UInt64> = []
     /// The words of an answer taken back, said when its wait ends.
     private var tookBack: [UInt64: String] = [:]
+    /// The person's message text size in percent, as the head row says it (`zoom-in` and `zoom-out` change it in every
+    /// window), and the switcher of a message's background.
+    private(set) var zoom = 100
+    private(set) var backgrounds: Backgrounds?
+    /// Each message's lock with its popover and badge, and its shield, as the core last said them; read once the body
+    /// shows, so a folded message fetches nothing.
+    var locks: [UInt64: LockShown] = [:]
+    var shields: [UInt64: ShieldShown] = [:]
+    var locksAsked: Set<UInt64> = []
+    var following: [UInt64: Task<Void, Never>] = [:]
+    /// What the last tool said, a line at the conversation's foot with an Undo where the core has one.
+    var foot: Foot?
+    /// The address of the link the pointer is over, drawn as Safari's status bubble.
+    var hover: String?
+    /// The message last clicked: the keys and menus act on it, else on the newest.
+    var focus: UInt64?
+    /// The message whose shield popover was asked for (the card menu's Show Trackers and Cleaned Links).
+    var shieldAsked: UInt64?
+    /// A file's thumbnail once its file has been fetched (by Quick Look, Open or Save, never for the card alone: a card
+    /// asks Proton nothing, as GNOME's does not), by `<message>-<file>`.
+    var thumbnails: [String: NSImage] = [:]
+    /// The window shows (not hidden, minimised or covered): a body drawn in a window that does not show is not read.
+    private var seen = true
+    /// The bodies drawn now, by message.
+    private var drawn: Set<UInt64> = []
 
-    private var view: OpenView?
+    /// A line at the conversation's foot: the core's words, and what Undo does.
+    struct Foot: Identifiable {
+        let id = UUID()
+        let words: String
+        let undo: (String, () -> Void)?
+    }
+
+    var view: OpenView?
     private var listening: ConversationListening?
     /// The core's first cards have opened what they open; after, a card opens only by the person.
     private var seeded = false
@@ -76,6 +109,8 @@ final class ConversationModel {
     /// The message a reply answers: the newest that is not a draft (a reply is never to a draft, GNOME's rule), in
     /// the order the core read the conversation in.
     var replyTarget: MessageCard? {
+        // The message with focus when it is one a reply may answer, else the newest that is not a draft.
+        if let focus, let card = cards.first(where: { $0.id == focus }), !card.draft { return card }
         let newestFirst = ClientModel.shared.switchOn("newest-first") ?? true
         return (newestFirst ? cards : cards.reversed()).first(where: { !$0.draft })
     }
@@ -102,6 +137,13 @@ final class ConversationModel {
 
     /// The conversation closed: nothing shows, nothing is kept.
     func stop() {
+        for task in following.values { task.cancel() }
+        following = [:]
+        locks = [:]
+        shields = [:]
+        locksAsked = []
+        foot = nil
+        hover = nil
         for id in open { view?.showing(message: id, shown: false) }
         view?.close()
         view = nil
@@ -121,6 +163,10 @@ final class ConversationModel {
 
     fileprivate func told(_ rows: [ReadingRow]) {
         self.rows = rows
+        if let head = rows.first(where: { $0.kind == "head" }) {
+            if let zoom = head.zoom { self.zoom = Int(zoom) }
+            backgrounds = head.backgrounds
+        }
         let ids = Set(cards.map(\.id))
         for gone in open.subtracting(ids) {
             open.remove(gone)
@@ -259,6 +305,8 @@ final class ConversationModel {
             case .body(let shown):
                 self.bodies[id]?.shown = shown
                 self.bodies[id]?.html = String(decoding: reply.tail, as: UTF8.self)
+                self.readLock(id)
+                self.followShield(id)
             case .refused(let words, let retry):
                 self.bodies[id]?.failed = (words, retry)
             default:
@@ -270,7 +318,16 @@ final class ConversationModel {
     /// A body is drawn on the screen, or stopped being: the core marks it read once it has shown for Mark Messages as
     /// Read's delay, if it still shows then.
     func shows(_ id: UInt64, _ shown: Bool) {
-        view?.showing(message: id, shown: shown && open.contains(id))
+        if shown { drawn.insert(id) } else { drawn.remove(id) }
+        view?.showing(message: id, shown: shown && open.contains(id) && seen)
+    }
+
+    /// The window was hidden, minimised or covered, or shows again: what it drew counts as unseen meanwhile, so a message
+    /// is not marked read in a window no one looks at (GNOME's pane stops showing its body the same way).
+    func window(seen now: Bool) {
+        guard now != seen else { return }
+        seen = now
+        for id in drawn where open.contains(id) { view?.showing(message: id, shown: now) }
     }
 
     /// A picture the body `id` asks for, through the core (and Proton's proxy for one from the web).
@@ -315,6 +372,8 @@ final class ConversationModel {
             ask(.editScheduled(message: card.id))
         case "unsubscribe":
             ask(.unsubscribe(message: card.id))
+        case "trackers":
+            shieldAsked = card.id
         default:
             break
         }
@@ -328,6 +387,10 @@ final class ConversationModel {
             switch act {
             case "show-headers": text(of: card, original: false)
             case "show-original": text(of: card, original: true)
+            case "save-as-file": saveAsFile(card)
+            case "print": print(card)
+            case "light-or-dark": lightOrDark(card)
+            case "trackers": shieldAsked = card.id
             default: break
             }
             return
@@ -452,6 +515,7 @@ final class ConversationModel {
                 try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
                 let url = place.appendingPathComponent(name)
                 try reply.tail.write(to: url, options: .atomic)
+                thumbnail(of: url, key: "\(id)-\(file)")
                 return (url, asks)
             } catch {
                 ClientModel.shared.say(error.localizedDescription)
@@ -462,6 +526,18 @@ final class ConversationModel {
             return nil
         default:
             return nil
+        }
+    }
+
+    /// The file's picture on its card once it is on disk: the system's thumbnail of it, drawn in place of the kind's icon.
+    private func thumbnail(of url: URL, key: String) {
+        let request = QLThumbnailGenerator.Request(
+            fileAt: url, size: CGSize(width: 48, height: 48), scale: NSScreen.main?.backingScaleFactor ?? 2,
+            representationTypes: .thumbnail)
+        Task {
+            if let made = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                self.thumbnails[key] = made.nsImage
+            }
         }
     }
 
