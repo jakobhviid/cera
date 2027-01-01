@@ -215,6 +215,9 @@ pub struct Inner {
     read_card: RefCell<Option<(String, CardRead)>>,
     /// The groups of the card's account, and which the contact is in, as drawn.
     card_groups: RefCell<card::Extras>,
+    /// Recent Mail and Upcoming Events with the contact shown (by `Entry::key`), as last read from the stores
+    /// (`cera_core::person_lists`); none until read.
+    card_lists: RefCell<Option<(String, cera_core::person_lists::Lists)>>,
     /// The contact selected, as the store follows it (see [`Followed`]).
     followed: RefCell<Option<Followed>>,
     /// The name of the contact that was shown and has been deleted elsewhere: the card page says so, with the way back,
@@ -448,6 +451,7 @@ impl ContactsWindow {
             chosen: RefCell::default(),
             read_card: RefCell::default(),
             card_groups: RefCell::default(),
+            card_lists: RefCell::default(),
             followed: RefCell::default(),
             gone: RefCell::default(),
             form: form::Form::new(),
@@ -1633,6 +1637,8 @@ impl ContactsWindow {
         let inner = self.inner();
         let notice = read.and_then(|read| read.line().map(|line| card::Notice { line, retry: read.worth_retrying() }));
         let picture = read.and_then(|read| read.picture.as_deref());
+        let lists = inner.card_lists.borrow().as_ref().filter(|(key, _)| *key == entry.key()).map(|(_, lists)| lists.clone());
+        inner.card.set_lists(lists);
         inner.card.show(entry, read.map(|read| &read.card), picture, notice.as_ref(), &inner.card_groups.borrow(), &self.card_actions());
     }
 
@@ -1838,6 +1844,7 @@ impl ContactsWindow {
         if !self.is_editing() {
             self.show_card(entry, Some(&read));
         }
+        self.read_lists(entry);
     }
 
     /// The store rang: the card shown follows it. Only the store is read, never Proton, whatever the store holds (a
@@ -1859,13 +1866,39 @@ impl ContactsWindow {
                 }
                 let Some(entry) = this.entry(&key) else { return };
                 let same = card_for(inner.read_card.borrow().as_ref(), &key) == Some(&card) && *inner.card_groups.borrow() == groups;
-                if !same {
+                if same {
+                    // Mail may have come since: the lists are read again from the stores, and drawn if they changed.
+                    this.read_lists(&entry);
+                } else {
                     this.card_read(&entry, card.clone(), groups);
                 }
                 // A form open for this contact: told whether it changed elsewhere since the form was filled.
                 this.changed_elsewhere(&entry, &card);
             },
         );
+    }
+
+    /// Recent Mail and Upcoming Events with the contact, read from every open account's store (no request to Proton) and
+    /// drawn under the card's keys when they differ from what was drawn.
+    fn read_lists(&self, entry: &Entry) {
+        let (this, key) = (self.clone(), entry.key());
+        crate::person_lists::read(entry.emails.clone(), move |lists| {
+            let inner = this.inner();
+            if inner.selected.borrow().as_deref() != Some(key.as_str()) {
+                return;
+            }
+            let same = inner.card_lists.borrow().as_ref().is_some_and(|(kept, read)| *kept == key && *read == lists);
+            if same {
+                return;
+            }
+            inner.card_lists.replace(Some((key.clone(), lists)));
+            let read = card_for(inner.read_card.borrow().as_ref(), &key).cloned();
+            if let (Some(entry), Some(read)) = (this.entry(&key), read)
+                && !this.is_editing()
+            {
+                this.show_card(&entry, Some(&read));
+            }
+        });
     }
 
     fn card_actions(&self) -> card::Actions {
@@ -1888,6 +1921,10 @@ impl ContactsWindow {
             set_group: {
                 let this = self.clone();
                 Rc::new(move |group, member| this.set_group(group, member))
+            },
+            show_mail: {
+                let this = self.clone();
+                Rc::new(move || this.show_mail(None))
             },
         }
     }

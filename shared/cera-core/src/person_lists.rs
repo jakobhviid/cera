@@ -26,7 +26,7 @@
 use std::collections::HashSet;
 
 use cera_calendar::recurrence::When;
-use cera_wire::messages::Route;
+pub use cera_wire::messages::Route;
 use jiff::{ToSpan as _, Zoned};
 use mail_common::datatypes::{MessageFlags, SystemLabelId as _};
 use mail_common::models::Message;
@@ -144,7 +144,7 @@ fn is_with(event: &EventOccurrence, addresses: &[String]) -> bool {
 fn starts(when: &When, now: &Zoned) -> Option<(i64, bool)> {
     match when {
         When::Timed { start, .. } => Some((start.timestamp().as_second(), false)),
-        When::AllDay { first, .. } => Some((jiff::civil::Date::from(*first).to_zoned(now.time_zone().clone()).ok()?.timestamp().as_second(), true)),
+        When::AllDay { first, .. } => Some((first.to_zoned(now.time_zone().clone()).ok()?.timestamp().as_second(), true)),
     }
 }
 
@@ -152,7 +152,7 @@ fn starts(when: &When, now: &Zoned) -> Option<(i64, bool)> {
 fn over(when: &When, now: &Zoned) -> bool {
     match when {
         When::Timed { end, .. } => end.timestamp() <= now.timestamp(),
-        When::AllDay { last, .. } => jiff::civil::Date::from(*last)
+        When::AllDay { last, .. } => last
             .tomorrow()
             .ok()
             .and_then(|day| day.to_zoned(now.time_zone().clone()).ok())
@@ -272,7 +272,14 @@ pub struct Line {
     /// The window and item the line opens (`Route::Message`, `Route::Event`).
     pub route: Route,
     /// Where it came from, for ordering lines of different accounts alike: seconds, and the account's place.
-    pub(crate) order: (i64, usize),
+    order: (i64, usize),
+}
+
+impl Line {
+    /// A line made of its words and where it opens; its place among lines of other accounts is [`read`]'s to decide.
+    pub fn new(title: impl Into<String>, detail: impl Into<String>, spoken: impl Into<String>, unread: bool, route: Route) -> Self {
+        Self { title: title.into(), detail: detail.into(), spoken: spoken.into(), unread, route, order: (0, 0) }
+    }
 }
 
 /// One list with its heading, its lines and what it says when it has none.
@@ -359,7 +366,7 @@ pub async fn read(accounts: &[Labelled], seeds: &[String], now: &Zoned, clock: &
     }
     // Newest mail first, the soonest event first; equal times keep the accounts' order.
     mail.sort_by(|a, b| b.order.0.cmp(&a.order.0).then(a.order.1.cmp(&b.order.1)));
-    events.sort_by(|a, b| a.order.cmp(&b.order));
+    events.sort_by_key(|line| line.order);
     mail.truncate(MAIL_SHOWN);
     events.truncate(EVENTS_SHOWN);
     Lists { mail, events }
@@ -482,10 +489,10 @@ mod tests {
         let now = zoned(NOW);
         let mut today = event("trip", "2027-01-04T00:00:00+00:00[UTC]", "ann@example.org", &[]);
         let day = jiff::civil::date(2027, 1, 4);
-        today.occurrence.when = When::AllDay { first: day.into(), last: day.into() };
+        today.occurrence.when = When::AllDay { first: day, last: day };
         let mut yesterday = event("was", "2027-01-03T00:00:00+00:00[UTC]", "ann@example.org", &[]);
         let before = jiff::civil::date(2027, 1, 3);
-        yesterday.occurrence.when = When::AllDay { first: before.into(), last: before.into() };
+        yesterday.occurrence.when = When::AllDay { first: before, last: before };
         let found = vec![
             event("weekly", "2027-01-05T09:00:00+00:00[UTC]", "ann@example.org", &[]),
             event("weekly", "2027-01-12T09:00:00+00:00[UTC]", "ann@example.org", &[]),
@@ -504,7 +511,7 @@ mod tests {
         let now = zoned(NOW);
         let clock = |at: &Zoned| at.strftime("%H:%M").to_string();
         let recent = |id: u64, time: u64| Recent { id, time, subject: format!("Subject {id}"), unread: id == 2, from_them: true, who: "Ann".into() };
-        let mut lines = vec![
+        let mut lines = [
             mail_line("b", 1, &recent(1, 1_800_000_000), &now, &clock),
             mail_line("a", 0, &recent(2, 1_800_000_000), &now, &clock),
             mail_line("a", 0, &recent(3, 1_800_000_500), &now, &clock),

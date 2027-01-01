@@ -48,6 +48,7 @@ mod notifications;
 mod one_list;
 mod pickers;
 mod person_card;
+mod person_lists;
 mod person_pane;
 mod person_popover;
 mod pictures;

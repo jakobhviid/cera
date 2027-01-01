@@ -32,6 +32,8 @@ struct Shown {
     facts: Option<Facts>,
     /// The lock of a message from them, as its head read it.
     lock: Option<MessageLock>,
+    /// Recent Mail and Upcoming Events with them, read from the stores (`cera_core::person_lists`); none until read.
+    lists: Option<cera_core::person_lists::Lists>,
 }
 
 /// The pane's widgets and what it shows, one per Mail window.
@@ -118,7 +120,7 @@ impl PersonPane {
         if same {
             return;
         }
-        self.shown.replace(Some(Shown { whom, account: Arc::clone(account), row: row.clone(), facts: None, lock: None }));
+        self.shown.replace(Some(Shown { whom, account: Arc::clone(account), row: row.clone(), facts: None, lock: None, lists: None }));
         self.serial.set(self.serial.get() + 1);
         if self.is_shown() {
             self.refresh(window);
@@ -134,6 +136,20 @@ impl PersonPane {
         let (pane, window) = (Rc::clone(self), window.clone());
         let host = Host::Mail(Box::new(window.clone()));
         let again = whom.clone();
+        // The two lists from every open account's store, drawn when they come (the card above them first).
+        let (listing, listed) = (Rc::clone(self), window.clone());
+        let address = whom.address.clone();
+        crate::person_lists::read(vec![whom.address.clone()], move |lists| {
+            if listing.serial.get() != serial {
+                return;
+            }
+            if let Some(shown) = listing.shown.borrow_mut().as_mut()
+                && shown.whom.address == address
+            {
+                shown.lists = Some(lists);
+            }
+            listing.draw(&listed);
+        });
         person_popover::read_facts(&host, &whom, move |facts| {
             if pane.serial.get() != serial {
                 return;
@@ -184,6 +200,24 @@ impl PersonPane {
         }
         let host = Host::Mail(Box::new(window.clone()));
         let (acting, whom, met) = (host, shown.whom.clone(), (Arc::clone(&shown.account), shown.row.clone()));
+        // Recent Mail and Upcoming Events, the same lists as the contact card's (`crate::person_lists`); Show All Mail is
+        // the person's Show Mail, as the popover has it.
+        if let Some(lists) = &shown.lists {
+            let show_all: Rc<dyn Fn()> = {
+                let (host, whom, met, anchor) = (Host::Mail(Box::new(window.clone())), whom.clone(), met.clone(), self.body.downgrade());
+                Rc::new(move || {
+                    if let Some(anchor) = anchor.upgrade() {
+                        person_popover::act_in(&host, anchor.upcast_ref(), "act:show-mail", &whom, Some(met.clone()));
+                    }
+                })
+            };
+            for section in lists.sections(true) {
+                let widget = crate::person_lists::section(&section, Some(&show_all));
+                widget.set_margin_start(6);
+                widget.set_margin_end(6);
+                self.body.append(&widget);
+            }
+        }
         let list = person_popover::actions(&shown.whom, facts.in_contacts(), {
             let (whom, anchor) = (whom, self.body.downgrade());
             move |id| {

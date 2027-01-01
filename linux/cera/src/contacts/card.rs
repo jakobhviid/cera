@@ -11,6 +11,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use cera_core::contacts::page::{Line, LineKind};
 use cera_core::contacts::{AddressEncryption, ContactCard, EncryptionChange, Entry, Scheme};
+use cera_core::person_lists::Lists;
 use gtk::gdk;
 
 /// What a row's buttons do with the address or number they hold.
@@ -25,6 +26,8 @@ pub struct Actions {
     pub import_key: Rc<dyn Fn(&str)>,
     /// Reads the card again from Proton, for a card that could not be fetched (the notice's Try Again).
     pub try_again: Rc<dyn Fn()>,
+    /// Show All Mail under Recent Mail: the Mail window's search for the person (one server search, on the click).
+    pub show_mail: Rc<dyn Fn()>,
 }
 
 /// What a card lacks, in a line at its top (DESIGN.md, "The Contacts window": a card that is not whole says why).
@@ -56,6 +59,8 @@ pub struct Card {
     drawn: RefCell<Drawn>,
     /// The addresses whose encryption row is open, kept open when the section is drawn again after a change.
     opened: Rc<RefCell<HashSet<String>>>,
+    /// Recent Mail and Upcoming Events with the contact shown, once read (`set_lists`); none draws neither.
+    lists: RefCell<Option<Lists>>,
 }
 
 impl Card {
@@ -75,10 +80,16 @@ impl Card {
         stack.add_named(&many, Some("many"));
         let gone = crate::states::page("user-trash-symbolic", "", None);
         stack.add_named(&gone, Some("gone"));
-        Self { stack, body, status, scrolled, editing, many, gone, drawn: RefCell::default(), opened: Rc::default() }
+        Self { stack, body, status, scrolled, editing, many, gone, drawn: RefCell::default(), opened: Rc::default(), lists: RefCell::default() }
     }
 
     /// The form, in place of the card.
+    /// Recent Mail and Upcoming Events with the contact the next [`Card::show`] draws, or none (not read yet, or another
+    /// contact's): the lists come after the card, so a card is drawn at once and the lists join it.
+    pub fn set_lists(&self, lists: Option<Lists>) {
+        self.lists.replace(lists);
+    }
+
     pub fn show_form(&self, form: &gtk::Box) {
         if form.parent().is_none() {
             let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(24).margin_bottom(24).build();
@@ -262,6 +273,13 @@ impl Card {
         // Cera's sections: each address's encryption, then "Signed" at the foot for a card that verified.
         if let Some(encryption) = card.and(groups.encryption.as_ref()) {
             block("Encryption", format!("{:?}", encryption.addresses), &|| encryption_section(&encryption.addresses, actions, &self.opened));
+            // Recent Mail and Upcoming Events (`cera_core::person_lists`), between the keys and the foot, once read.
+            if let Some(lists) = self.lists.borrow().as_ref() {
+                for section in lists.sections(true) {
+                    let id = section.title;
+                    block(id, format!("{section:?}"), &|| Some(crate::person_lists::section(&section, Some(&actions.show_mail))));
+                }
+            }
             block("Signed", encryption.signed.to_string(), &|| {
                 encryption.signed.then(|| {
                     let signed = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).css_classes(["dimmed"]).build();
@@ -570,6 +588,7 @@ mod tests {
             encryption: Rc::new(|_, _| {}),
             import_key: Rc::new(|_| {}),
             try_again: Rc::new(|| {}),
+            show_mail: Rc::new(|| {}),
         }
     }
 
@@ -706,6 +725,58 @@ mod tests {
                 widgets.iter().filter_map(|widget| widget.downcast_ref::<gtk::Label>()).any(|label| label.label() == "Signed"),
                 "a signed card says so"
             );
+        });
+    }
+
+    /// Recent Mail and Upcoming Events (`cera_core::person_lists`) come after the card, between the keys and "Signed": a
+    /// line of each, an empty list saying so, Show All Mail under the mail only, and a card drawn again with the same
+    /// lists keeps the widgets it drew.
+    #[test]
+    fn the_card_draws_recent_mail_and_upcoming_events_under_the_keys() {
+        use cera_core::person_lists::{Line, Lists, Route, NO_EVENTS, RECENT_MAIL, SHOW_ALL_MAIL, UPCOMING_EVENTS};
+        crate::gtk_test::run("the_card_draws_recent_mail_and_upcoming_events_under_the_keys", || {
+            let card = Card::new();
+            let entry = Entry { user_id: "u".to_owned(), id: 1, name: "Anna".to_owned(), emails: vec!["anna@example.com".to_owned()], whose: None };
+            let read = ContactCard { id: 1, name: "Anna".to_owned(), emails: vec!["anna@example.com".to_owned()], ..ContactCard::default() };
+            let proton = AddressEncryption { email: "anna@example.com".to_owned(), proton: true, keys: Vec::new(), encrypt: None, sign: None, scheme: None };
+            let extras = Extras { encryption: Some(ContactEncryption { signed: true, addresses: vec![proton] }), ..Extras::default() };
+            let shown = Rc::new(std::cell::Cell::new(0));
+            let mut acts = actions();
+            let counted = Rc::clone(&shown);
+            acts.show_mail = Rc::new(move || counted.set(counted.get() + 1));
+
+            // Not read yet: neither list, and nothing saying so.
+            card.show(&entry, Some(&read), None, None, &extras, &acts);
+            // The card's words in the order drawn: a row's title (not what it is made of inside), a label's text.
+            fn walk(widget: &gtk::Widget, found: &mut Vec<String>) {
+                if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
+                    found.push(row.title().to_string());
+                    return;
+                }
+                if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                    found.push(label.label().to_string());
+                }
+                for child in std::iter::successors(widget.first_child(), |child| child.next_sibling()) {
+                    walk(&child, found);
+                }
+            }
+            let titles = |card: &Card| -> Vec<String> {
+                let mut found = Vec::new();
+                walk(card.body.upcast_ref(), &mut found);
+                found
+            };
+            assert!(!titles(&card).iter().any(|title| title == RECENT_MAIL), "no lists before they are read");
+
+            let line = Line::new("Budget", "Anna \u{b7} Yesterday", "Budget, Anna, Yesterday", true, Route::Message { account: "u".to_owned(), id: 7 });
+            card.set_lists(Some(Lists { mail: vec![line], events: Vec::new() }));
+            card.show(&entry, Some(&read), None, None, &extras, &acts);
+            let drawn = titles(&card);
+            let at = |words: &str| drawn.iter().position(|title| title == words).unwrap_or_else(|| panic!("{words:?} in {drawn:?}"));
+            assert!(at("Encryption") < at(RECENT_MAIL) && at(RECENT_MAIL) < at(UPCOMING_EVENTS) && at(UPCOMING_EVENTS) < at("Signed"), "{drawn:?}");
+            assert!(drawn.contains(&"<b>Budget</b>".to_owned()), "an unread conversation is in bold: {drawn:?}");
+            assert!(drawn.contains(&NO_EVENTS.to_owned()), "an empty list says so: {drawn:?}");
+            assert!(drawn.contains(&SHOW_ALL_MAIL.to_owned()));
+            assert_eq!(drawn.iter().filter(|title| *title == SHOW_ALL_MAIL).count(), 1, "under the mail alone");
         });
     }
 }

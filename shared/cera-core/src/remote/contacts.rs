@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use cera_wire::frame::Frame;
-use cera_wire::messages::{Route, ViewId};
+use cera_wire::messages::ViewId;
 use cera_wire::views::{CardRow, ContactRow, ListOrder, NameStyle, Rows, SidebarRow, ViewChanges};
 use tokio::sync::{mpsc, watch};
 
@@ -841,15 +841,8 @@ mod tests {
     /// offered only where the Mac serves Show Mail.
     #[test]
     fn the_lists_are_rows_that_open_where_the_core_says() {
-        use crate::person_lists::{Line, Lists, NO_EVENTS};
-        let mail = Line {
-            title: "Budget".into(),
-            detail: "Anna \u{b7} Yesterday".into(),
-            spoken: "Unread, Budget, Anna, Yesterday".into(),
-            unread: true,
-            route: Route::Message { account: "u".into(), id: 7 },
-            order: (1, 0),
-        };
+        use crate::person_lists::{Line, Lists, NO_EVENTS, Route};
+        let mail = Line::new("Budget", "Anna \u{b7} Yesterday", "Unread, Budget, Anna, Yesterday", true, Route::Message { account: "u".into(), id: 7 });
         let rows = person_list_rows(&Lists { mail: vec![mail], events: vec![] });
         let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
         let shows_all = crate::mac_menus::CARD_ACTS.contains(&"show-mail");
