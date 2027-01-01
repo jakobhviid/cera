@@ -4482,7 +4482,7 @@ for it. Built on GNOME; tried on GNOME 50 and KDE Plasma 6.8 (2026-12-29, below)
   opened from anywhere is the same Go To, under the same rules** (its test, "What Go To is for, and its rules"): one of
   Cera's apps in front shows that app's own Go To, the thing in view first; none in front shows the card alone in a
   panel in the upper part of the screen under the pointer (`Here::Outside`, no key on a row), closing with Escape at the
-  top, the key again or the panel losing the key; with no app of Cera's running the core opens the Window at Launch app
+  top, the key again or the panel losing the key; with no app of Cera's running the core opens the first app whose window was open at quit (Mail if none)
   with no window and shows the card (`-goToOnly`), and the windows come only when a row leads into one. Opening it asks
   Proton nothing.
 

@@ -6,7 +6,7 @@
 //! - One of Cera's apps is in front: that window's own Go To, the thing in view first ([`Route::GoTo`] without `outside`),
 //!   exactly as ⌘K does it.
 //! - None is: Go To in a window of its own, nothing in view ([`Route::GoTo`] with `outside`, `Here::Outside`). An app that
-//!   is running shows it over none of its windows; with no app running, the app Window at Launch names is started for it
+//!   is running shows it over none of its windows; with no app running, the first app whose window was open at quit (Mail if none) is started for it
 //!   alone (`Asked::OpenForGoTo`), and shows no window of its own.
 //!
 //! Nothing here asks Proton anything: what Go To lists is read from the stores (`GO_TO_FROM_ANYWHERE`).
@@ -47,17 +47,14 @@ impl Inner {
         Pressed::Start(host)
     }
 
-    /// The app a start with no window asked for belongs to: the one Window at Launch names (Mail until it is changed).
+    /// The app a start with no window asked for belongs to: the first of the windows open when Cera quit (Mail,
+    /// Calendar, Contacts order), else Mail (DESIGN.md, "Where the windows were is kept"). A kept `launchWindow` (the
+    /// setting Window at Launch, gone 2027-01-01) is ignored.
     fn launch_app(&self) -> App {
-        let window = self
-            .serving
-            .data
-            .as_deref()
-            .map(|data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE)).launch_window)
-            .unwrap_or_default();
-        match crate::windows::Kind::from(window) {
-            crate::windows::Kind::Calendar => App::Calendar,
-            crate::windows::Kind::Contacts => App::Contacts,
+        let kept = self.serving.data.as_deref().map(|data| crate::windows::Windows::load(&data.join(crate::windows::FILE))).unwrap_or_default();
+        match kept.at_start().first() {
+            Some(crate::windows::Kind::Calendar) => App::Calendar,
+            Some(crate::windows::Kind::Contacts) => App::Contacts,
             _ => App::Mail,
         }
     }
@@ -107,16 +104,19 @@ mod tests {
     }
 
     #[test]
-    fn with_no_app_running_the_one_window_at_launch_names_is_started_and_told() {
+    fn with_no_app_running_the_first_window_open_at_quit_is_started_and_told() {
         let folder = tempfile::tempdir().expect("folder");
         let (asking, _asked) = mpsc::unbounded_channel();
         let serving = Serving { asked: Some(asking), data: Some(folder.path().to_owned()), ..Serving::new(Identity::this(None), Arc::new(|_: &jiff::Zoned| String::new())) };
         let inner = Inner::fresh(serving);
-        assert_eq!(inner.go_to_anywhere(None), Pressed::Start(App::Mail), "Mail by default");
+        assert_eq!(inner.go_to_anywhere(None), Pressed::Start(App::Mail), "nothing kept: Mail");
         assert_eq!(inner.routes().waiting.len(), 1, "held for its hello: Go To in a window of its own, when it says hello");
-        let mut preferences = crate::preferences::Preferences::default();
-        preferences.launch_window = crate::preferences::LaunchWindow::Calendar;
-        preferences.save(&folder.path().join(crate::preferences::FILE)).expect("kept");
+        // A kept Window at Launch is ignored; the windows open at quit are what a start restores.
+        std::fs::write(folder.path().join(crate::preferences::FILE), br#"{"launchWindow": "contacts"}"#).expect("kept");
+        assert_eq!(inner.go_to_anywhere(None), Pressed::Start(App::Mail), "a kept launchWindow changes nothing");
+        let mut windows = crate::windows::Windows::default();
+        windows.set_open(crate::windows::Kind::Calendar, true);
+        windows.save(&folder.path().join(crate::windows::FILE)).expect("kept");
         assert_eq!(inner.go_to_anywhere(Some(App::Contacts)), Pressed::Start(App::Calendar), "an app not connected is not in front for the core");
     }
 }

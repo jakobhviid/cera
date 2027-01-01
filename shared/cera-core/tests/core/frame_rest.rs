@@ -75,7 +75,7 @@ async fn go_to_from_anywhere_has_no_key_until_one_is_recorded_and_never_a_key_of
 }
 
 /// The key pressed: the app in front shows its own Go To (the same ⌘K opens); with none of Cera's in front Go To is a
-/// window of its own in an app running, else in the app Window at Launch names, started for it. Go To's list there is the
+/// window of its own in an app running, else in the first app open at quit (Mail if none), started for it. Go To's list there is the
 /// one list with nothing in view, read from the store alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_key_pressed_opens_the_one_go_to_over_the_app_in_front_or_alone() {
