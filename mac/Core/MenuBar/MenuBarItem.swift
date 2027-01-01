@@ -84,8 +84,6 @@ private struct MenuBarMenu: View {
         } else {
             Text("Starting Cera…")
         }
-        // The rows the core's catalog does not yet draw anywhere (Settings, 9A): to be dropped once it does.
-        MenuBarChecks()
     }
 
     /// The symbols the Mac draws the core's two marks with.

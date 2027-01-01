@@ -2865,9 +2865,9 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   `ShowInMenuBar`, "Show Next Event in Menu Bar" `next_event_in_menu_bar`, both in the catalog, `settings_rows`); off,
   the item is not inserted and the core runs on (a Command-drag out of the bar is the system's own and is not this setting). While the core is not
   open (held, the Keychain's trouble) the item says what a first run's does: the three apps, Settings… and Quit Cera.
-  The menu has no About row (each app's app menu has it). Its check-only rows from 8A and 8C (Keep Running, Allow AI
-  Agents, Open at Login, a test notification) stay in one group at its end, marked as checks (`MenuBarChecks.swift`),
-  until Settings (9A) draws them. `the_menu_bar_item_with_two_accounts_asks_nothing` (`tests/core/guard.rs`) holds the
+  The menu has no About row (each app's app menu has it), and no setting's switch: Keep Running, Allow AI Agents and
+  Open at Login are Settings' alone (the check-only rows of 8A and 8C went in FM3, and the test notification with
+  them; a check sends one with the core's launch argument `-postTestNotification YES`). `the_menu_bar_item_with_two_accounts_asks_nothing` (`tests/core/guard.rs`) holds the
   whole of it, over two accounts and several ticks, a refresh and a setting changed, to no request.
   **Flatpak impact:** none (the Mac's).
 - **The tray reads the store and asks Proton nothing** (`cera_core::tray`; `OpenAccount::tray_reading`). Its menu's
@@ -4253,10 +4253,15 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   the C compiler alone (no cmake, which the Mac lacks), and a binary links the system's Security, CoreFoundation,
   libiconv and libSystem and nothing else. The only change the Mac needed is the limit of open files ("Using the SDK").
   A clean debug build of the core and `cera-dev` takes about 1.5 minutes there; its link warns that `__eh_frame` is too
-  large for the compact unwind table, which only slows a panic's unwinding. `mac/build-rust.sh test` runs `cargo test
-  --workspace` with every package under `linux/` left out (the GTK app's, found by `cargo metadata`; the Linux gate
-  still tests them all), at six test threads as the gate, and with the shell's limit of open files raised for the run:
-  every test passes there against the fake Proton, the request budgets among them, in about three minutes.
+  large for the compact unwind table, which only slows a panic's unwinding. `mac/build-rust.sh test` runs what only the Mac
+  can show and the Linux gate already ran elsewhere: the library and binary tests of the crates the Mac links
+  (`cera-core`, `cera-wire`, `cera-bridge`, `cera-client`, `cera-dev`), which hold the code under
+  `cfg(target_os = "macos")`, in one cargo run (two would unify features differently and build twice), about 10 s on a
+  warm build. The whole of it, `test --all` (`cargo test --workspace` with every package under `linux/` left out,
+  found by `cargo metadata`), repeats the Linux gate: measured for D-0045 (2027-01-01), 5 min 33 s on a first build,
+  of which the core's integration tests against the fake Proton took 3 min 27 s and the build 1 min 47 s, with nothing
+  in them the Mac runs differently; it stays for a change to the platform code's tests. Both run at six test threads as
+  the gate, with the shell's limit of open files raised.
   `mac/build-rust.sh clippy` is the gate's two clippy runs on the same packages, for the code only the Mac builds
   (`cfg(target_os = "macos")`), which the Linux gate never compiles; it takes the newest clippy on the Mac, since lints
   change between versions (rustup's 1.99 flagged `async_trait`'s expansion, which Homebrew's 1.100, as Linux's toolbox,

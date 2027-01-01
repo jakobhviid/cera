@@ -62,6 +62,18 @@ final class ClientModel {
     /// The Mail Rules form shown over the Settings window, where one is (mac/Shared/Settings/MailRules/).
     var rulesTarget: RulesTarget?
 
+    /// The page Settings opens at when nothing named one: the app's own (Mail's, Calendar's, Sync for Contacts), as
+    /// GNOME's Preferences opens at its window's page (DESIGN.md, "Settings and Preferences"), else the first. Kept for
+    /// the run after that, so the page last shown comes back (HIG, Settings).
+    func ownPage(among pages: [String]) -> String {
+        let own = switch kind {
+        case .mail: "mail"
+        case .calendar: "calendar"
+        case .contacts: "sync"
+        }
+        return pages.contains(own) ? own : (pages.first ?? "")
+    }
+
     /// Settings forward at the row Go To chose (`target`, as the core says it), or as it was where there is none.
     func showSettings(at target: String) {
         let parts = target.split(separator: "|", omittingEmptySubsequences: false).map(String.init)

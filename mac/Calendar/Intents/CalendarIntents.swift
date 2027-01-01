@@ -82,7 +82,7 @@ enum IntentCheck {
                 case "new-event": _ = try await NewEventIntent().perform()
                 case "show-accounts":
                     try await IntentSupport.ready(window: { true })
-                    var filter = ShowAccountsFilter()
+                    let filter = ShowAccountsFilter()
                     let first = (ClientModel.shared.accounts ?? []).first.map { [AccountEntity(id: $0.key, label: $0.label)] }
                     switch UserDefaults.standard.string(forKey: "intentAccounts") {
                     case nil, "none": filter.accounts = nil

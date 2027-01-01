@@ -54,24 +54,26 @@ enum KeyChord {
 
 /// A Settings row that records a key: the core's words for what is kept, a button that waits for the next key press,
 /// and Clear.
-struct HotkeyField: View {
-    let title: String
+struct HotkeyField<Label: View>: View {
     let key: String
     let words: String
     let set: (String) -> Void
+    @ViewBuilder let label: Label
 
     @State private var recording = false
     @State private var monitor: Any?
 
     var body: some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text(recording ? "Press a key…" : words).foregroundStyle(.secondary)
-            Button(recording ? "Cancel" : "Record") { recording ? stop() : start() }
-            if !key.isEmpty, !recording {
-                Button("Clear") { set("") }
+        LabeledContent {
+            HStack {
+                Text(recording ? "Press a key…" : words).foregroundStyle(.secondary)
+                Button(recording ? "Cancel" : "Record") { recording ? stop() : start() }
+                if !key.isEmpty, !recording {
+                    Button("Clear") { set("") }
+                }
             }
+        } label: {
+            label
         }
         .onDisappear { stop() }
     }

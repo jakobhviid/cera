@@ -512,7 +512,9 @@ pub struct SettingsRow {
     pub page: String,
     /// A page's head says the page's title; a setting its group's.
     pub head: bool,
-    /// The group on its page, as the window titles it; the account's label on the Accounts page.
+    /// The group on its page, as the window titles it; on the Accounts page the group on an account's own page (empty
+    /// for its first, untitled), the account being the one in the key. A page's head: the run of pages it is in, by the
+    /// run's first page (`accounts`, `appearance`, `mail`, `privacy`, `shortcuts`), which the sidebar spaces apart.
     pub group: String,
     pub title: String,
     /// The name a [`Change`](crate::messages::Change) of this row is made by; empty where nothing is changed (a page's

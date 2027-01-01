@@ -259,11 +259,13 @@ fn parse<T: serde::de::DeserializeOwned>(key: &str) -> Result<T, String> {
 }
 
 fn head(page: Page) -> SettingsRow {
+    // The run of pages it is in, by its first page's key: the sidebar leaves a space between runs (GNOME's, the Mac's).
+    let run = Page::GROUPS.iter().find(|run| run.contains(&page)).and_then(|run| run.first()).copied().unwrap_or(page);
     SettingsRow {
         key: format!("page:{}", page.key()),
         page: page.key().to_owned(),
         head: true,
-        group: String::new(),
+        group: run.key().to_owned(),
         title: page.title().to_owned(),
         setting: String::new(),
         meaning: String::new(),
@@ -944,12 +946,20 @@ fn question_remove(who: &str) -> Question {
     Question { title, words, confirm, cancel }
 }
 
+/// The last `count` rows put in `group` on the account's page.
+fn in_group(rows: &mut [SettingsRow], count: usize, group: &str) {
+    let from = rows.len().saturating_sub(count);
+    for row in &mut rows[from..] {
+        row.group = group.to_owned();
+    }
+}
+
 fn account_row(account: &AccountInput, setting: &str, title: &str, meaning: &str, control: Control) -> SettingsRow {
     SettingsRow {
         key: format!("account:{}:{setting}", account.key),
         page: Page::Accounts.key().to_owned(),
         head: false,
-        group: account.label.clone(),
+        group: String::new(),
         title: title.to_owned(),
         setting: setting.to_owned(),
         meaning: meaning.to_owned(),
@@ -965,7 +975,8 @@ fn button(title: &str, act: Option<&str>, url: Option<&str>, destructive: bool, 
 
 /// The Accounts page: Add Account…, then each account with its name and tint, Proton's pages for its password and
 /// recovery, and Sign Out… last and apart (an account Proton signed out has Sign In Again… and Remove from This
-/// Computer… instead).
+/// Computer… instead). An account's rows are named by its key (`account:<key>:<setting>`) and grouped as the account's
+/// own page shows them, GNOME's groups: its own (no title), Plan and Storage, Mail Rules, Security, and Sign Out… apart.
 fn accounts_page(accounts: &[AccountInput]) -> Vec<SettingsRow> {
     let mut rows = vec![SettingsRow {
         key: "set:add-account".to_owned(),
@@ -1020,6 +1031,7 @@ fn accounts_page(accounts: &[AccountInput]) -> Vec<SettingsRow> {
         if let Some(plan) = account.plan {
             rows.push(account_row(account, "plan", "Plan", "Kept in your Proton account", Control::Note { words: plan.plan_words().to_owned() }));
             rows.push(account_row(account, "storage", "Storage", "Kept in your Proton account", Control::Note { words: plan.storage_words() }));
+            in_group(&mut rows, 2, "Plan and Storage");
         }
         for (what, setting, title, meaning) in MAIL_RULES {
             let mut row = account_row(
@@ -1030,6 +1042,7 @@ fn accounts_page(accounts: &[AccountInput]) -> Vec<SettingsRow> {
                 Control::Button { title: format!("{title}…"), act: Some(format!("open:rules:{what}")), url: None, words: None, destructive: false, asks: None },
             );
             row.proton = Some(PROTON_NOTE.to_owned());
+            row.group = "Mail Rules".to_owned();
             rows.push(row);
         }
         for page in AccountPage::SECURITY {
@@ -1041,6 +1054,7 @@ fn accounts_page(accounts: &[AccountInput]) -> Vec<SettingsRow> {
                 button(page.title(), Some("open-url"), Some(page.url()), false, None),
             ));
         }
+        in_group(&mut rows, AccountPage::SECURITY.len(), "Security");
         rows.push(account_row(
             account,
             names::SIGN_OUT,
@@ -1604,10 +1618,21 @@ mod tests {
         let all = made(&Preferences::default(), &[account("u1", "Work", false), account("u2", "Home", true)]);
         let row = all.iter().find(|row| row.key == "set:conversations").expect("a setting");
         assert_eq!(row.slots.len(), 1, "only the account that is open");
-        let titles: Vec<&str> = all.iter().filter(|row| row.group == "Home").map(|row| row.title.as_str()).collect();
+        let titles: Vec<&str> = all.iter().filter(|row| row.key.starts_with("account:u2:")).map(|row| row.title.as_str()).collect();
         assert_eq!(titles, ["Signed Out", "Remove from This Computer…"]);
-        let work: Vec<&str> = all.iter().filter(|row| row.group == "Work").map(|row| row.title.as_str()).collect();
-        assert_eq!(work.last(), Some(&"Sign Out…"), "Sign Out… last and apart");
+        let work: Vec<&SettingsRow> = all.iter().filter(|row| row.key.starts_with("account:u1:")).collect();
+        assert_eq!(work.last().map(|row| row.title.as_str()), Some("Sign Out…"), "Sign Out… last and apart");
+        // The account's page in GNOME's groups: its own rows untitled, then Mail Rules and Security, Sign Out… apart.
+        let groups: Vec<&str> = work.iter().map(|row| row.group.as_str()).fold(Vec::new(), |mut runs, group| {
+            if runs.last() != Some(&group) {
+                runs.push(group);
+            }
+            runs
+        });
+        assert_eq!(groups, ["", "Mail Rules", "Security", ""]);
+        // Each page's head names its run in the sidebar, the runs spaced apart.
+        let runs: Vec<(&str, &str)> = all.iter().filter(|row| row.head).map(|row| (row.page.as_str(), row.group.as_str())).collect();
+        assert!(runs.contains(&("accounts", "accounts")) && runs.contains(&("general", "accounts")) && runs.contains(&("mail", "mail")));
     }
 
     fn made_on_linux(preferences: &Preferences, accounts: &[AccountInput]) -> Vec<SettingsRow> {

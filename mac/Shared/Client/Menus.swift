@@ -111,6 +111,43 @@ struct CoreMenu: Commands {
     }
 }
 
+/// File in its place, after the app's menu (HIG, The menu bar: the system's menus in the system's order). SwiftUI
+/// shows no File menu of its own for a `Window` scene, so the core's File is a menu of the app's own, which SwiftUI puts
+/// after View; it is moved once the menu bar is made and again whenever SwiftUI adds to it (docs/design/mac-revamp.md,
+/// "The menus").
+@MainActor
+enum MenuOrder {
+    private static var watching: NSObjectProtocol?
+    private static var due = false
+
+    /// SwiftUI adds the File menu only once the core's words for it have come, and after View; it may build the bar
+    /// anew, so an item added to any menu has the bar's order looked at, once for all of them when the run loop turns.
+    static func keepFileInPlace() {
+        place()
+        guard watching == nil else { return }
+        watching = NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                guard !due else { return }
+                due = true
+                DispatchQueue.main.async {
+                    due = false
+                    place()
+                }
+            }
+        }
+    }
+
+    /// The File menu moved to just after the app's menu, where it is in every Mac app.
+    static func place() {
+        guard let bar = NSApp.mainMenu, bar.items.count > 2 else { return }
+        let title = ClientModel.shared.menus["file"]?.title ?? "File"
+        guard let at = bar.items.firstIndex(where: { $0.title == title || $0.submenu?.title == title }), at > 1 else { return }
+        let file = bar.items[at]
+        bar.removeItem(at: at)
+        bar.insertItem(file, at: 1)
+    }
+}
+
 /// The Dock menu, the core's `dock` menu.
 @MainActor
 func dockMenu(_ model: ClientModel) -> NSMenu {
@@ -151,6 +188,8 @@ private final class DockTarget: NSObject {
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationDidFinishLaunching(_ notification: Notification) { MenuOrder.keepFileInPlace() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         // Opened for Go To from anywhere there is no `openWindow` yet: the system opens the main window itself, and

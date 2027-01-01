@@ -29,15 +29,6 @@ struct CoreApp: App {
     }
 }
 
-/// What the menu bar item's rows say, kept by the delegate: SwiftUI draws the menu before the core has started, and
-/// draws it again only when something it read changes.
-@MainActor @Observable
-final class CoreMenuState {
-    static let shared = CoreMenuState()
-    var openAtLogin = CoreDelegate.loginStatus
-    var nextEvent = false
-}
-
 @MainActor
 final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     static private(set) var shared: CoreDelegate?
@@ -88,9 +79,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         if let core { Updates.start(core: core, tree: tree) }
         if UserDefaults.standard.bool(forKey: "probeLongPaths") { probeLongPaths() }
         setUpNotifications()
-        if let wanted = UserDefaults.standard.string(forKey: "openAtLogin") { setOpenAtLogin(wanted == "on") }
+        if let wanted = UserDefaults.standard.string(forKey: "openAtLogin") { _ = CoreDelegate.registerAtLogin(wanted == "on", log: tree.log) }
         startMenuBar()
-        showInMenu()
         tree.log.notice("Open at Login: \(CoreDelegate.loginStatus, privacy: .public)")
         if UserDefaults.standard.bool(forKey: "postTestNotification") { postTestNotification() }
     }
@@ -386,21 +376,6 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
 
     static var loginStatus: String { loginSwitch.words }
 
-    /// Off when on; on when off, where turning it on in System Settings is the person's, which opens there.
-    func toggleOpenAtLogin() {
-        let now = CoreDelegate.loginSwitch
-        if !now.on && now.approveInSettings {
-            SMAppService.openSystemSettingsLoginItems()
-            return
-        }
-        setOpenAtLogin(!now.on)
-    }
-
-    private func setOpenAtLogin(_ on: Bool) {
-        _ = CoreDelegate.registerAtLogin(on, log: tree.log)
-        showInMenu()
-    }
-
     /// Registers the core as a login item or unregisters it, and says how `SMAppService` reads afterwards (a failure is
     /// the status it was). The Settings window's switch reaches it through the platform (MacPlatform.setLogin).
     nonisolated static func registerAtLogin(_ on: Bool, log: Logger) -> LoginStatus {
@@ -411,12 +386,6 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             log.error("Open at Login not switched \(on ? "on" : "off", privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
         return currentLoginStatus
-    }
-
-    /// The menu's rows from the switches as they now stand.
-    private func showInMenu() {
-        CoreMenuState.shared.openAtLogin = CoreDelegate.loginStatus
-        CoreMenuState.shared.nextEvent = showNextEventInMenuBar
     }
 
     // MARK: Quit Cera (section 5)

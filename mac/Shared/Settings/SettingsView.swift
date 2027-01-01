@@ -1,23 +1,57 @@
-// The Settings window (docs/design/mac.md, 3.6; mac-process-model.md, decision 6): the pages of the core's catalog
-// (cera_core::settings_rows, laid out by cera_core::settings_page) named as GNOME's, drawn as the Mac's tabs, the same
-// in every app. Every page, row, title, meaning, choice and order is the core's (View::Settings); this draws a control
+// The Settings window (docs/design/mac.md, 3.6; docs/design/mac-revamp.md, "Settings"; mac-process-model.md, decision
+// 6): laid out as macOS's System Settings (the maintainer, 2027-01-01, D-0050), the core's pages in a sidebar in the
+// core's runs and the page beside it, the same in every app. Every page, row, title, meaning, choice, group and order
+// is the core's (View::Settings: cera_core::settings_rows, laid out by cera_core::settings_page); this draws a control
 // for each kind of control the core says and sends a change by the row's setting name. Nothing here decides: a setting
 // Proton keeps says so under its row, and is written to Proton by the core.
 #if !CERA_CORE
 import CeraClientBridge
 import SwiftUI
 
-/// The Settings scene each app declares (⌘, opens it: the core's Settings… item in the app menu).
+/// The Settings scene each app declares (⌘, opens it: the core's Settings… item in the app menu). The system dims its
+/// minimize and zoom buttons, and it is not resized (HIG, Settings).
 struct SettingsWindow: Scene {
     let model: ClientModel
 
     var body: some Scene {
         Settings { SettingsView(model: model) }
+            // The size of its content, SettingsSize's.
+            .windowResizability(.contentSize)
     }
 }
 
+/// System Settings' size, 715 by 600 points, the same for every page, whose rows scroll (HIG, Settings: the window
+/// fits its pane, and nobody needs to make it bigger); and System Settings' toolbar, Back and the page's title in one
+/// row, where SwiftUI gives a Settings window the preference toolbar with the title above its items.
+private struct SettingsSize: NSViewRepresentable {
+    static let width: CGFloat = 715
+    static let height: CGFloat = 600
+
+    func makeNSView(context: Context) -> NSView { Hook() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class Hook: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window.toolbarStyle != .unified else { return }
+            window.toolbarStyle = .unified
+        }
+    }
+}
+
+/// A step into a page: an account's own page, and a Mail Rules page of that account over it (System Settings' way of
+/// opening a thing in place, with Back in the toolbar).
+enum SettingsStep: Hashable {
+    case account(String)
+    case rules(RulesTarget)
+}
+
+/// System Settings' window (docs/design/mac-revamp.md, "Settings"): the pages in a sidebar, in the core's runs, and the
+/// page beside it with its name as the window's title.
 struct SettingsView: View {
     @Bindable var model: ClientModel
+    @State private var path: [SettingsStep] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,49 +59,148 @@ struct SettingsView: View {
             if pages.isEmpty {
                 Waiting(words: "").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TabView(selection: shown) {
-                    ForEach(pages, id: \.head.key) { page in
-                        PageForm(model: model, page: page)
-                            .tabItem { Label(page.head.title, systemImage: symbol(of: page.head.page)) }
+                NavigationSplitView {
+                    SettingsSidebar(pages: pages, selection: shown)
+                        .navigationSplitViewColumnWidth(215)
+                        // System Settings' sidebar is always there: no button hides it.
+                        .toolbar(removing: .sidebarToggle)
+                } detail: {
+                    NavigationStack(path: $path) {
+                        if let page = pages.first(where: { $0.head.page == shown.wrappedValue }) {
+                            PageForm(model: model, page: page)
+                                // Each page its own view, so a page opens at its top, not where the last was scrolled.
+                                .id(page.head.page)
+                                .navigationTitle(page.head.title)
+                                .navigationDestination(for: SettingsStep.self) { step in destination(step, on: page) }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: SettingsSize.width, height: SettingsSize.height)
+        .background(SettingsSize())
+        // Back, as System Settings' and Finder's.
+        .background {
+            Button("") { if !path.isEmpty { path.removeLast() } }
+                .keyboardShortcut("[", modifiers: .command)
+                .hidden()
+        }
+        // Go To's card, for the pickers a row opens (Secondary Time Zone).
+        .goToCard(forSettings: true, covered: sheetTarget.wrappedValue != nil)
+        // A form that edits one thing (a filter, a folder, a copy's question) over the window; a page opens in place.
+        .sheet(item: sheetTarget) { target in RulesSheet(root: target) }
+        .onChange(of: model.rulesTarget) { _, target in
+            guard let target, target.page else { return }
+            model.rulesTarget = nil
+            let account = SettingsStep.account(target.account)
+            path = [account, .rules(target)]
+        }
+        .onChange(of: model.settingsPage) { _, _ in path = [] }
+        .onChange(of: model.settingsTarget, initial: true) { _, target in
+            // A row of an account's, named by Go To: that account's page.
+            guard let account = target?.account, model.settingsPage == "accounts" else { return }
+            path = [.account(account)]
+        }
+        .onAppear { model.settingsShown(true) }
+        .onDisappear { model.settingsShown(false) }
+        .environment(\.settingsMotion, !reduceMotion)
+    }
+
+    private var pages: [SettingsPage] { SettingsPage.pages(of: model.settings) }
+
+    /// A form that is a page of its own opens in place; the rest are sheets.
+    private var sheetTarget: Binding<RulesTarget?> {
+        Binding(
+            get: { model.rulesTarget.flatMap { $0.page ? nil : $0 } },
+            set: { model.rulesTarget = $0 }
+        )
+    }
+
+    /// The page in front: the one Go To named or the person chose, else the app's own.
+    private var shown: Binding<String> {
+        Binding(
+            get: { pages.contains { $0.head.page == model.settingsPage } ? model.settingsPage : model.ownPage(among: pages.map(\.head.page)) },
+            set: { model.settingsPage = $0 }
+        )
+    }
+
+    @ViewBuilder private func destination(_ step: SettingsStep, on page: SettingsPage) -> some View {
+        switch step {
+        case .account(let key):
+            AccountPage(model: model, key: key, rows: page.rows.filter { $0.key.hasPrefix("account:\(key):") })
+        case .rules(let target):
+            RulesPage(target: target) { if !path.isEmpty { path.removeLast() } }
+        }
+    }
+}
+
+/// The sidebar: the core's pages in its order, a space between the core's runs of them, each with its tile.
+private struct SettingsSidebar: View {
+    let pages: [SettingsPage]
+    @Binding var selection: String
+
+    var body: some View {
+        List(selection: Binding(get: { selection }, set: { if let page = $0 { selection = page } })) {
+            ForEach(runs, id: \.first?.head.key) { run in
+                Section {
+                    ForEach(run, id: \.head.key) { page in
+                        Label { Text(page.head.title) } icon: { PageTile(page: page.head.page) }
                             .tag(page.head.page)
                     }
                 }
             }
         }
-        .frame(width: 600, height: 520)
-        // Go To's card, for the pickers a row opens (Secondary Time Zone).
-        .goToCard(forSettings: true, covered: model.rulesTarget != nil)
-        // An account's Mail Rules form (Auto-Reply, Filters, Blocked Senders, Signatures), over the window.
-        .sheet(item: $model.rulesTarget) { target in RulesSheet(root: target) }
-        .onAppear { model.settingsShown(true) }
-        .onDisappear { model.settingsShown(false) }
+        .listStyle(.sidebar)
     }
 
-    private var pages: [SettingsPage] { SettingsPage.pages(of: model.settings) }
+    /// The pages in runs, as each page's head names its run.
+    private var runs: [[SettingsPage]] {
+        var runs: [[SettingsPage]] = []
+        for page in pages {
+            if let last = runs.last?.last, last.head.group == page.head.group {
+                runs[runs.count - 1].append(page)
+            } else {
+                runs.append([page])
+            }
+        }
+        return runs
+    }
+}
 
-    /// The page in front: the one Go To named, else the first.
-    private var shown: Binding<String> {
-        Binding(
-            get: { pages.contains { $0.head.page == model.settingsPage } ? model.settingsPage : (pages.first?.head.page ?? "") },
-            set: { model.settingsPage = $0 }
-        )
+/// A page's tile, as System Settings draws its pages: a white symbol on a rounded square of the page's colour.
+struct PageTile: View {
+    let page: String
+
+    var body: some View {
+        Image(systemName: look.symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(look.colour.gradient))
+            .accessibilityHidden(true)
     }
 
-    /// A page's picture in its tab.
-    private func symbol(of page: String) -> String {
+    /// A page's symbol and colour, by its key (the Mac's look, as System Settings' pages of the same kind).
+    private var look: (symbol: String, colour: Color) {
         switch page {
-        case "general": "gearshape"
-        case "accounts": "person.crop.circle"
-        case "appearance": "paintbrush"
-        case "notifications": "bell"
-        case "mail": "envelope"
-        case "calendar": "calendar"
-        case "contacts": "person.2"
-        case "privacy": "hand.raised"
-        case "agents": "sparkles"
-        default: "square.grid.2x2"
+        case "accounts": ("person.crop.circle.fill", .blue)
+        case "general": ("gearshape.fill", .gray)
+        case "appearance": ("circle.lefthalf.filled", .black)
+        case "notifications": ("bell.badge.fill", .red)
+        case "mail": ("envelope.fill", .blue)
+        case "calendar": ("calendar", .red)
+        case "contacts", "sync": ("arrow.triangle.2.circlepath", .green)
+        case "privacy": ("hand.raised.fill", .blue)
+        case "shortcuts": ("keyboard.fill", .gray)
+        case "agents": ("sparkles", .purple)
+        default: ("square.grid.2x2.fill", .gray)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Whether a scroll to the row Go To named may animate (Reduce Motion off).
+    @Entry var settingsMotion = true
 }
 
 /// A page: its head, and the rows after it up to the next head, in the core's order.
@@ -93,7 +226,9 @@ struct SettingsPage {
     }
 
     /// The row of the setting Go To named (and the account it is for), where this page has one.
-    func row(for target: SettingsTarget) -> SettingsRow? {
+    func row(for target: SettingsTarget) -> SettingsRow? { SettingsPage.row(for: target, in: rows) }
+
+    static func row(for target: SettingsTarget, in rows: [SettingsRow]) -> SettingsRow? {
         rows.first { row in
             row.setting == target.setting && (target.account == nil || row.slots.contains { $0.account == target.account })
         } ?? rows.first { $0.setting == target.setting }
@@ -140,7 +275,7 @@ private struct PageForm: View {
             Form {
                 ForEach(page.groups, id: \.title) { group in
                     Section(group.title) {
-                        ForEach(group.rows, id: \.key) { row in SettingRow(model: model, row: row).id(row.key) }
+                        ForEach(group.rows, id: \.key) { row in SettingRow(model: model, row: row) }
                     }
                 }
             }
@@ -149,50 +284,100 @@ private struct PageForm: View {
     }
 
     var body: some View {
+        content.scrolledToTarget(model: model, page: page.head.page, rows: page.rows)
+    }
+}
+
+extension View {
+    /// The row Go To named brought into view once, where this page holds it (animated unless Reduce Motion is on).
+    func scrolledToTarget(model: ClientModel, page: String, rows: [SettingsRow]) -> some View {
+        modifier(ScrolledToTarget(model: model, page: page, rows: rows))
+    }
+}
+
+private struct ScrolledToTarget: ViewModifier {
+    let model: ClientModel
+    let page: String
+    let rows: [SettingsRow]
+    @Environment(\.settingsMotion) private var motion
+
+    func body(content: Content) -> some View {
         ScrollViewReader { proxy in
-            content
-                .onChange(of: model.settingsTarget, initial: true) { _, target in
-                    guard let target, page.head.page == model.settingsPage else { return }
-                    if let row = page.row(for: target) { withAnimation { proxy.scrollTo(row.key, anchor: .top) } }
-                    model.settingsTarget = nil
+            content.onChange(of: model.settingsTarget, initial: true) { _, target in
+                guard let target, page == model.settingsPage,
+                      let row = SettingsPage.row(for: target, in: rows) else { return }
+                if motion {
+                    withAnimation { proxy.scrollTo(row.key, anchor: .top) }
+                } else {
+                    proxy.scrollTo(row.key, anchor: .top)
                 }
+                model.settingsTarget = nil
+            }
         }
     }
 }
 
-/// One setting: its control (or one for each account, where Proton keeps it for each), the line saying what it changes,
-/// and, where Proton keeps it, that.
+/// What a row says at its leading end, as System Settings' rows: the title (and the core's mark), the line saying what
+/// it changes under it, and Proton's line where the setting is Proton's.
+struct RowLabel: View {
+    let title: String
+    var mark: String?
+    var meaning: String = ""
+    var proton: String?
+    var words: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !title.isEmpty {
+                HStack(spacing: 6) {
+                    Text(title)
+                    if let mark { SettingMark(words: mark) }
+                    if let words { Text(words).foregroundStyle(.secondary) }
+                }
+            }
+            if !meaning.isEmpty {
+                Text(meaning).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let proton {
+                Label(proton, systemImage: "lock.shield").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+extension RowLabel {
+    init(row: SettingsRow, title: String? = nil) {
+        self.init(title: title ?? row.title, mark: row.mark, meaning: row.meaning, proton: row.proton)
+    }
+}
+
+/// One setting as System Settings draws one: its words at the leading end and its control at the trailing end; where
+/// Proton keeps it for each account, a row with its words and then one row per account, indented, each with the
+/// account's label and its control.
 struct SettingRow: View {
     let model: ClientModel
     let row: SettingsRow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if row.slots.count == 2, case .switch = row.slots[0].control, case .menu = row.slots[1].control {
-                // A thing of a list: its switch and its menu on one line.
-                HStack {
-                    SlotControl(model: model, row: row, slot: row.slots[0], title: row.title)
-                    SlotControl(model: model, row: row, slot: row.slots[1], title: "")
-                }
-            } else if row.slots.count > 1 {
-                HStack {
-                    Text(row.title)
-                    if let mark = row.mark { SettingMark(words: mark) }
-                }
-                ForEach(Array(row.slots.enumerated()), id: \.offset) { _, slot in
-                    SlotControl(model: model, row: row, slot: slot, title: slot.label ?? "")
-                }
-            } else if let slot = row.slots.first {
-                SlotControl(model: model, row: row, slot: slot, title: row.title)
+        if row.slots.count == 2, case .switch = row.slots[0].control, case .menu = row.slots[1].control {
+            // A thing of a list: its switch and its menu on one line.
+            HStack {
+                SlotControl(model: model, row: row, slot: row.slots[0], label: RowLabel(row: row))
+                SlotControl(model: model, row: row, slot: row.slots[1], label: RowLabel(title: ""))
+                    .fixedSize()
             }
-            if !row.meaning.isEmpty {
-                Text(row.meaning).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .id(row.key)
+        } else if row.slots.count > 1 {
+            RowLabel(row: row).id(row.key)
+            ForEach(Array(row.slots.enumerated()), id: \.offset) { _, slot in
+                SlotControl(model: model, row: row, slot: slot, label: RowLabel(title: slot.label ?? ""))
+                    .padding(.leading, 18)
             }
-            if let proton = row.proton {
-                Label(proton, systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
-            }
+        } else if let slot = row.slots.first {
+            SlotControl(model: model, row: row, slot: slot, label: RowLabel(row: row)).id(row.key)
+        } else {
+            RowLabel(row: row).id(row.key)
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -211,81 +396,84 @@ struct SettingMark: View {
     }
 }
 
-/// The control the core says, and nothing it does not.
+/// The control the core says, and nothing it does not, at the row's trailing end.
 private struct SlotControl: View {
     @Environment(\.rulesActions) private var rules
     let model: ClientModel
     let row: SettingsRow
     let slot: Slot
-    let title: String
+    let label: RowLabel
 
     var body: some View {
         switch slot.control {
         case .switch(let on, let words):
             Toggle(isOn: Binding(get: { on }, set: { model.change(row.setting, account: slot.account, to: .switch($0)) })) {
-                HStack {
-                    Text(title)
-                    if let mark = row.mark, row.slots.count == 1 { SettingMark(words: mark) }
-                    if let words { Text(words).foregroundStyle(.secondary) }
-                }
+                RowLabel(title: label.title, mark: label.mark, meaning: label.meaning, proton: label.proton, words: words)
             }
+            .toggleStyle(.switch)
         case .choice(let options, let selected):
-            Picker(title, selection: Binding(get: { selected }, set: { model.change(row.setting, account: slot.account, to: .choice($0)) })) {
+            Picker(selection: Binding(get: { selected }, set: { model.change(row.setting, account: slot.account, to: .choice($0)) })) {
                 ForEach(options, id: \.key) { option in Text(option.title).tag(option.key) }
+            } label: {
+                label
             }
         case .stepper(let value, let min, let max, let step, let unit):
-            Stepper(value: Binding(get: { value }, set: { model.change(row.setting, account: slot.account, to: .number($0)) }),
-                    in: min...max, step: Int(step)) {
-                Text("\(title): \(value) \(unit)")
+            LabeledContent {
+                HStack(spacing: 6) {
+                    Text("\(value) \(unit)").monospacedDigit().foregroundStyle(.secondary)
+                    Stepper("", value: Binding(get: { value }, set: { model.change(row.setting, account: slot.account, to: .number($0)) }),
+                            in: min...max, step: Int(step))
+                        .labelsHidden()
+                }
+            } label: {
+                label
             }
         case .text(let value, let placeholder):
-            NameField(title: title, value: value, placeholder: placeholder) {
-                model.change(row.setting, account: slot.account, to: .text($0))
+            LabeledContent {
+                NameField(value: value, placeholder: placeholder) {
+                    model.change(row.setting, account: slot.account, to: .text($0))
+                }
+                .frame(maxWidth: 260)
+            } label: {
+                label
             }
-        case .button(let label, let act, _, let words, let destructive, let asks):
-            HStack {
-                // The row's own title where it says more than the button does (an address, Filters).
-                if !title.isEmpty, title != label, title + "…" != label { Text(title) }
-                if let words, act != "copy-command", act != "copy-secret" { Text(words).foregroundStyle(.secondary) }
-                Spacer()
-                Button(label, role: destructive ? .destructive : nil) { pressed(act, asks) }
-            }
-            if let words, act == "copy-command" {
-                Text(words).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-            }
+        case .button(let title, let act, _, let words, let destructive, let asks):
+            ButtonRow(label: label, button: title, act: act, words: words, destructive: destructive) { pressed(act, asks) }
         case .note(let words):
-            HStack {
-                Text(title)
-                Spacer()
-                Text(words).foregroundStyle(.secondary)
+            LabeledContent {
+                Text(words).foregroundStyle(.secondary).textSelection(.enabled)
+            } label: {
+                label
             }
         case .zone(let zone, let words, let change):
-            HStack {
-                Text(title)
-                Spacer()
-                Text(words).foregroundStyle(.secondary)
-                Button(change) { GoToModel.shared.openZones(setting: row.setting, account: slot.account, current: zone) }
+            LabeledContent {
+                HStack {
+                    Text(words).foregroundStyle(.secondary)
+                    Button(change) { GoToModel.shared.openZones(setting: row.setting, account: slot.account, current: zone) }
+                }
+            } label: {
+                label
             }
         case .hotkey(let key, let words):
-            HotkeyField(title: title, key: key, words: words) {
-                model.change(row.setting, account: slot.account, to: .text($0))
+            HotkeyField(key: key, words: words, set: { model.change(row.setting, account: slot.account, to: .text($0)) }) {
+                label
             }
         case .area(let value, let placeholder, let mono):
-            VStack(alignment: .leading, spacing: 4) {
-                if !title.isEmpty { Text(title) }
+            VStack(alignment: .leading, spacing: 6) {
+                label
                 TextArea(value: value, placeholder: placeholder, mono: mono) {
                     model.change(row.setting, account: slot.account, to: .text($0))
                 }
             }
         case .date(let value):
-            DatePicker(title, selection: Binding(
+            DatePicker(selection: Binding(
                 get: { DayText.date(value) ?? Date() },
                 set: { model.change(row.setting, account: slot.account, to: .text(DayText.text($0))) }
-            ), displayedComponents: .date)
+            ), displayedComponents: .date) {
+                label
+            }
         case .menu(let menuTitle, let items):
-            HStack {
-                if !title.isEmpty { Text(title) }
-                Spacer()
+            LabeledContent {
                 Menu(menuTitle) {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                         Button(item.title, role: item.destructive ? .destructive : nil) { pick(item) }
@@ -294,10 +482,12 @@ private struct SlotControl: View {
                     }
                 }
                 .fixedSize()
+            } label: {
+                label
             }
         case .pictures(let options, let selected):
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title)
+            VStack(alignment: .leading, spacing: 8) {
+                label
                 HStack(spacing: 14) {
                     ForEach(options, id: \.key) { option in
                         PictureButton(option: option, chosen: option.key == selected) {
@@ -308,6 +498,54 @@ private struct SlotControl: View {
             }
         }
     }
+}
+
+/// A row with a button: a page the row opens in place (a Mail Rules page, System Settings' drill-down) is the whole row
+/// with a chevron; any other button stands at the trailing end, the row's words at the leading end (only the line of
+/// meaning where the title says what the button says), and a command to copy under them.
+private struct ButtonRow: View {
+    let label: RowLabel
+    let button: String
+    let act: String?
+    let words: String?
+    let destructive: Bool
+    let press: () -> Void
+
+    var body: some View {
+        if act?.hasPrefix("open:rules:") == true {
+            Button(action: press) {
+                HStack {
+                    label
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(button)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                LabeledContent {
+                    HStack {
+                        if let words, !copies { Text(words).foregroundStyle(.secondary) }
+                        Button(button, role: destructive ? .destructive : nil, action: press)
+                            .fixedSize()
+                    }
+                } label: {
+                    sameWords ? RowLabel(title: "", meaning: label.meaning, proton: label.proton) : label
+                }
+                if let words, act == "copy-command" {
+                    Text(words).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    /// The row's title says no more than its button.
+    private var sameWords: Bool { label.title.isEmpty || label.title == button || label.title + "…" == button }
+
+    /// A command or a secret the button copies: never drawn beside it (a password never at all).
+    private var copies: Bool { act == "copy-command" || act == "copy-secret" }
 }
 
 extension SlotControl {
@@ -414,15 +652,13 @@ private struct PictureButton: View {
 
 /// A name typed: kept when Return is pressed or the field is left, as the core takes it.
 private struct NameField: View {
-    let title: String
     let value: String
     let placeholder: String
     let commit: (String) -> Void
     @State private var draft: String
     @FocusState private var focused: Bool
 
-    init(title: String, value: String, placeholder: String, commit: @escaping (String) -> Void) {
-        self.title = title
+    init(value: String, placeholder: String, commit: @escaping (String) -> Void) {
         self.value = value
         self.placeholder = placeholder
         self.commit = commit
@@ -436,7 +672,9 @@ private struct NameField: View {
     }
 
     var body: some View {
-        TextField(title, text: $draft, prompt: Text(placeholder))
+        TextField("", text: $draft, prompt: Text(placeholder))
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
             .focused($focused)
             .onSubmit { send() }
             .onChange(of: focused) { _, now in if !now { send() } }

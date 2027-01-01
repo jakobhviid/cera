@@ -31,7 +31,7 @@ enum IntentCheck {
     static func launch() {
         guard IntentSupport.launchArgument == "new-message" else { return }
         Task {
-            var intent = NewMessageIntent()
+            let intent = NewMessageIntent()
             intent.to = ["cera-test-intent@example.com"]
             intent.subject = "Cera test: intent"
             do {

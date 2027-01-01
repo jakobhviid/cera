@@ -3849,7 +3849,17 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   and scrolls to the row), and on an account's page Auto-Reply…, Filters…, Blocked Senders… and Signatures…, each a
   sheet over the window with Back and Done and the core's words for anything it refuses (no name, no action, a Sieve
   script's problems by line); a filter is a row with its switch and a More menu (Edit, Move Up, Move Down, Apply to
-  Existing Mail… and Delete… asking first); Save closes the form where Proton took it.
+  Existing Mail… and Delete… asking first); Save closes the form where Proton took it. **Built (FM3, 2027-01-01),
+  laid out like System Settings (D-0050):** one window 715 by 600 points, as System Settings is, not resized (HIG,
+  Settings: the window fits its pane), its pages scrolling; the pages in a sidebar, each with a coloured tile, in GNOME's runs with a space between them (the core gives
+  each page head its run), the page's title in the toolbar; each app opens at its own page (Mail's at Mail, Calendar's
+  at Calendar, Contacts' at Sync), Go To at the setting's row. Accounts is a list of the accounts, each with its
+  address or "must sign in again", and Add Account… under it; an account opens its own page, with Back in the toolbar
+  and ⌘[, where its Mail Rules (Auto-Reply, Filters, Blocked Senders, Signatures, Folders and Labels) open in place as
+  one more page, and an edit (a filter, a signature) is a sheet over it sized to its form. Each setting's line is
+  under its title, its switch or menu on the right; with two accounts or more, one control per account, indented under
+  the setting. Scrolling to a row does not move with Reduce Motion on. The menu bar item's switches and the test
+  notification row went: Settings holds every setting.
 - **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
   when asked for again; Escape closes it. **It comes up over the window it was asked from, at that window's page,
   never raising another (maintainer, 2026-12-29):** from Calendar over Calendar at Calendar's page, from Mail over

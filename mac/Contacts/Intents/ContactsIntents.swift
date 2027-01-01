@@ -47,7 +47,7 @@ enum IntentCheck {
                 switch name {
                 case "new-contact": _ = try await NewContactIntent().perform()
                 case "find-contact":
-                    var intent = FindContactIntent()
+                    let intent = FindContactIntent()
                     intent.words = UserDefaults.standard.string(forKey: "intentWords") ?? ""
                     _ = try await intent.perform()
                 default: return

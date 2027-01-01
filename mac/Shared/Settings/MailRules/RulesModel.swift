@@ -14,6 +14,9 @@ struct RulesTarget: Identifiable, Hashable {
     let what: String
     let account: String
     let thing: String?
+    /// One of the account's Mail Rules pages, opened from the Accounts page (`open:rules:<what>`): it opens in place in
+    /// the Settings window; a form that edits one thing opens as a sheet.
+    var page = false
     /// Each opening is its own, so one shown again opens again.
     let id = UUID()
 
@@ -27,7 +30,7 @@ extension RulesTarget {
     static func of(act: String, account: String) -> RulesTarget? {
         let parts = act.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 2, parts[0] == "open" else { return nil }
-        if parts[1] == "rules", parts.count == 3 { return RulesTarget(what: parts[2], account: account, thing: nil) }
+        if parts[1] == "rules", parts.count == 3 { return RulesTarget(what: parts[2], account: account, thing: nil, page: true) }
         return RulesTarget(what: parts[1], account: account, thing: parts.count == 3 ? parts[2] : nil)
     }
 }

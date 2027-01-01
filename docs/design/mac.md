@@ -120,7 +120,7 @@ files being the core's on both leaves carrying them over possible later, and pro
 | Composer | One draft | `WindowGroup(for: DraftID.self)`, `NSTextView` inside | Mail's composer is a window; drafts survive a closed window |
 | Calendar | Sidebar, grid, optional inspector | `Window(id: "calendar")` | Calendar.app has one main window; ARCHITECTURE.md fixes one |
 | Contacts | Sidebar, list, card | `Window(id: "contacts")`, `NavigationSplitView` | Contacts.app has one window |
-| Settings | Tabs | `Settings` scene | HIG, Settings; ⌘, |
+| Settings | A sidebar of pages and the page, as System Settings (D-0050) | `Settings` scene, `NavigationSplitView` | HIG, Settings, Sidebars; ⌘, |
 | Menu bar item | A menu | `MenuBarExtra(style: .menu)`, in the core process | As Vox and Verso: answers the keyboard and VoiceOver as menus do |
 | Sign-in | First run and Add Account | `Window(id: "signin")`, in the app it was asked from | A small window of its own, as Mail's Add Account |
 
@@ -514,10 +514,10 @@ tray and the menu bar item"). Showing the next meeting's title as text in the me
 
 ### 3.6 Settings
 
-The Mac's own Settings window, as Verso's and Vox's are (maintainer, 2026-12-29: the native one, nothing invented):
-tabs in a toolbar, grouped forms, a line under each switch saying what it changes, applied at once, the window as
-tall as its tab, the last tab remembered (HIG, Settings). Each app has its own Settings window (⌘,) over the same core
-settings, opening on its own app's tab.
+The Mac's own Settings window (the `Settings` scene), laid out like macOS's System Settings (maintainer, 2027-01-01,
+D-0050, which replaced the tabs of 2026-12-29): a sidebar of pages and the page, grouped forms, a line under each
+setting saying what it changes, applied at once (HIG, Settings). Each app has its own Settings window (⌘,) over the
+same core settings, opening on its own app's page. How it is drawn, and why, is `docs/design/mac-revamp.md`.
 
 **Every setting's title, meaning and group are the core's catalog** (`cera_core::settings_rows`), the same as
 GNOME's, so a setting is called one thing on both and Go To's setting rows open it by name in whichever app they are
@@ -682,7 +682,7 @@ through data detectors and "Siri Found" suggestions. Cera's way, from that:
 ## 6. Where Cera differs from Vox Nubis and Verso
 
 Kept from the family as is: the menu bar as the map, no toasts, ⌘Z for what can be undone and alerts with no
-default button for what cannot, Settings as tabs with a line under each switch, notices as list rows, Liquid Glass only
+default button for what cannot, Settings as System Settings with a line under each setting, notices as list rows, Liquid Glass only
 from system components, Open at Login offered once, the menu bar item as a menu, the Keyboard Shortcuts window that
 reads the menus, the AI Agents tab, the non-affiliation notice.
 
