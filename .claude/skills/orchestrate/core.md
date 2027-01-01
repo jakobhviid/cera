@@ -62,7 +62,8 @@ applies: do not look for a way round it.
 
 Before this, read that, whole and from disk (`tools/agents/watch.sh rules NAME` prints it and notes that you did):
 - planning or cutting a wave: `planning` (paseo-wave-work-planning), and `orchestrate`, "Planning in Cera";
-- starting or pausing agents, or any question of usage: `paseo-orchestrator`;
+- starting, briefing, messaging or reviewing an agent: `subagents` (paseo-subagents); any question of usage, or
+  pausing at a limit: `usage` (paseo-usage); running many at once: `paseo-orchestrator`;
 - briefing the local model: `local-worker`, and `orchestrate`, "The local model";
 - a Mac package's brief: `mac-brief`; a build or a release: `release`;
 - away mode: `away` (paseo-away-mode), and `orchestrate`, "Away mode in Cera", which holds where the two differ;

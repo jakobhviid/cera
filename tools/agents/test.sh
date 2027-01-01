@@ -35,13 +35,13 @@ bash_json() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"
 tool_json() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":sys.argv[1],"cwd":sys.argv[2],"tool_input":json.loads(sys.argv[3])}))' "$1" "$2" "$3"; }
 
 # A scratch repository standing in for the main checkout, with a remote.
-mkdir -p "$T/main" "$T/skills/paseo-orchestrator" "$T/skills/paseo-wave-work-planning" "$T/skills/paseo-away-mode" "$T/worktrees"
+mkdir -p "$T/main" "$T/skills/paseo-orchestrator" "$T/skills/paseo-subagents" "$T/skills/paseo-usage" "$T/skills/paseo-wave-work-planning" "$T/skills/paseo-away-mode" "$T/worktrees"
 git init -q -b develop "$T/main"
 printf '# Design\n\nMonth pages: nothing is cut.\n' > "$T/main/DESIGN.md"
 printf '# Roadmap\n\n- an old line (approved 2026-12-30)\n' > "$T/main/ROADMAP.md"
 git -C "$T/main" add -A && git -C "$T/main" -c commit.gpgsign=false commit -q -m init
 git init -q --bare "$T/remote.git" && git -C "$T/main" remote add origin "$T/remote.git" && git -C "$T/main" push -q origin develop
-for s in paseo-orchestrator paseo-wave-work-planning paseo-away-mode; do echo "the $s skill" > "$T/skills/$s/SKILL.md"; done
+for s in paseo-orchestrator paseo-subagents paseo-usage paseo-wave-work-planning paseo-away-mode; do echo "the $s skill" > "$T/skills/$s/SKILL.md"; done
 
 # 1. Before the register exists: nothing is blocked, and nothing outward is granted.
 ok "open with no register" "$D" open; has "open with no register" "No register yet"

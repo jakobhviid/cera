@@ -239,7 +239,7 @@ def pre_create_agent(role, data):
                      "orchestrator read the sidebar, and how worktree.sh tells a worktree at work from a spare.")
     if "/" not in provider or not provider.split("/", 1)[1].strip():
         raise Refuse("model", "Name the model (provider: \"<provider>/<model>\"). Why: each package's model is "
-                     "chosen by its task, never left to a default (paseo-orchestrator, \"Choosing a model\").")
+                     "chosen by its task, never left to a default (paseo-subagents, \"Choosing the model and effort\").")
     if provider.startswith("claude") and not settings.get("thinkingOptionId"):
         raise Refuse("effort", "Set the effort (settings.thinkingOptionId). Why: effort is chosen by the thinking "
                      "the work needs, never high by habit (the maintainer, 2026-12-31: \"medium, low and high are "

@@ -37,6 +37,8 @@ rule_files() {
         printf 'card\t%s\n' "$ROOT/.claude/skills/orchestrate/core.md"
         printf 'orchestrate\t%s\n' "$ROOT/.claude/skills/orchestrate/SKILL.md"
         printf 'paseo-orchestrator\t%s\n' "$SKILLS/paseo-orchestrator/SKILL.md"
+        printf 'subagents\t%s\n' "$SKILLS/paseo-subagents/SKILL.md"
+        printf 'usage\t%s\n' "$SKILLS/paseo-usage/SKILL.md"
         printf 'planning\t%s\n' "$SKILLS/paseo-wave-work-planning/SKILL.md"
         printf 'away\t%s\n' "$SKILLS/paseo-away-mode/SKILL.md"
         ;;

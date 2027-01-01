@@ -1,17 +1,19 @@
 ---
 name: orchestrate
-description: Use when running Cera's work through several agents at once (the orchestrator) or when an agent must gate, merge or hand back a worktree - the worktrees and their names, the gate and the merge train (tools/agents/), the work packages in waves, briefs that work for Cera, the local model's place, the machine's limits, the decision register and what an open record blocks, the product owner's place, away mode's limits in Cera, and the traps met so far. The general rules are the paseo-orchestrator skill; this page is what holds for Cera only.
+description: Use when running Cera's work through several agents at once (the orchestrator) or when an agent must gate, merge or hand back a worktree - the worktrees and their names, the gate and the merge train (tools/agents/), the work packages in waves, briefs that work for Cera, the local model's place, the machine's limits, the decision register and what an open record blocks, the product owner's place, away mode's limits in Cera, and the traps met so far. The general rules are the paseo-orchestrator, paseo-subagents and paseo-usage skills; this page is what holds for Cera only.
 ---
 
 # Orchestrating Cera
 
-**Read the global `paseo-orchestrator` skill first, and fresh from disk each time** (load it with the Skill tool, or
-read `~/.agents/skills/paseo-orchestrator/SKILL.md`; it is managed by ctmgr as `context-registry:jakob/paseo-orchestrator`).
-It holds the general rules: usage and budgets, models, pausing and resuming, delegating, running many agents, keeping
-unmerged work and the plan in the project. This page adds only what holds for Cera: how its work is cut, gated and
-merged on this one machine, and what went wrong before. Where the two meet, this page gives Cera's specifics of a
-general rule there; a lesson that would hold for any project goes into the global skill (`ctmgr upload
-paseo-orchestrator`), not here. AGENTS.md's hard rules come first, always.
+**Read the global skills first, and fresh from disk each time** (load them with the Skill tool, or read
+`~/.agents/skills/NAME/SKILL.md`; ctmgr manages them as `context-registry:jakob/NAME`, and `tools/agents/watch.sh
+rules` prints each): `paseo-orchestrator` (running many agents over a long stretch: long runs, gates and merge trains,
+kept work, the plan in the project, reporting), `paseo-subagents` (delegating or not, the model, effort and paying
+account, naming, briefs, subscriptions, messages, review, archiving) and `paseo-usage` (the 5-hour and weekly
+windows, the budget and stop mark, pausing at a limit and resuming). This page adds only what holds for Cera: how its
+work is cut, gated and merged on this one machine, and what went wrong before. Where they meet, this page gives
+Cera's specifics of a general rule there; a lesson that would hold for any project goes into the global skill it
+belongs to (`ctmgr upload NAME`), not here. AGENTS.md's hard rules come first, always.
 
 **The rules of the role are the card beside this page, `core.md`,** printed whole by `tools/agents/watch.sh rules` at
 each start, after every summary and once a day; this page is procedure and know-how, read at the point of use. Where
