@@ -1076,7 +1076,10 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         Some(Parts::Days(parts)) => (parts, false),
         _ => (DaysParts::new(window), true),
     };
-    let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
+    // This computer's reminders, laid out after the events among them (D-0082): an index past `items` is one of them.
+    let reminders = super::reminders::shown_in(period.first, period.last(), window);
+    let mut events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
+    events.extend(reminders.iter().map(|shown| super::reminders::laid(shown, window)));
     // How tall an hour is drawn now: the layout counts a short event as tall as its tile, and a tile's lines follow it.
     let hour_now = f64::from(parts.grid.requested_height()) / 24.0;
     let laid = lay_out_days(&events, period, cera_core::calendar_zoom::least_minutes(hour_now));
@@ -1124,6 +1127,10 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     places.push((-1, -1, 0));
     for strip in &laid.all_day.strips {
         match strip {
+            Strip::Bar { event, row, first, end } if *event >= items.len() => {
+                bars.push(super::reminders::pill(window, &reminders[*event - items.len()], AreaKind::AllDay));
+                places.push((*first as i64, *end as i64, i32::try_from(*row).unwrap_or(0)));
+            }
             Strip::Bar { event, row, first, end } => {
                 let item = &items[*event];
                 let button = makes.button(window, item, AreaKind::AllDay, true, false, 1, cera_calendar::view::has_ended(&item.laid, now));
@@ -1163,6 +1170,11 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     let (title_line, time_line) = line_heights(parts.grid.upcast_ref());
     let mut lengths: Vec<i64> = Vec::new();
     for block in &laid.blocks {
+        if let Some(shown) = block.event.checked_sub(items.len()).and_then(|index| reminders.get(index)) {
+            blocks.push(super::reminders::pill(window, shown, AreaKind::Time));
+            spots.push((block.day, block.start, block.end, block.left, block.width));
+            continue;
+        }
         let item = &items[block.event];
         // The words fill the tile above the first event drawn over it.
         let open = block.covered_from.map_or(block.end, |from| from.min(block.end)) - block.start;
@@ -1364,7 +1376,10 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
         Some(Parts::Month(parts)) => parts,
         _ => MonthParts::new(window),
     };
-    let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
+    // This computer's reminders after the events, as in Day and Week.
+    let reminders = super::reminders::shown_in(period.first, period.last(), window);
+    let mut events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
+    events.extend(reminders.iter().map(|shown| super::reminders::laid(shown, window)));
     let now = now_minutes(&window.zone_of());
     let room = MONTH_ROOM.with(Cell::get);
     let weeks_laid = lay_out_month(&events, period, MonthSizes { room: f64::from(room), bar: f64::from(BAR + 2), dot: f64::from(DOT) });
@@ -1413,6 +1428,10 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
         // The bars of all-day and several-day events, then each day's dot rows of timed events below them.
         for strip in &laid.bars.strips {
             match strip {
+                Strip::Bar { event, row, first, end } if *event >= items.len() => {
+                    children.push(super::reminders::pill(window, &reminders[*event - items.len()], AreaKind::Month));
+                    spots.push((week, *first as i64, *end as i64, Spot::Bar(i32::try_from(*row).unwrap_or(0))));
+                }
                 Strip::Bar { event, row, first, end } => {
                     let item = &items[*event];
                     let button = makes.button(window, item, AreaKind::Month, true, true, 1, cera_calendar::view::has_ended(&item.laid, now));
@@ -1432,6 +1451,11 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
         for (day, dots) in laid.days.iter().enumerate() {
             let top = dots.top as i32;
             for (at, event) in dots.shown.iter().enumerate() {
+                if let Some(shown) = event.checked_sub(items.len()).and_then(|index| reminders.get(index)) {
+                    children.push(super::reminders::pill(window, shown, AreaKind::Month));
+                    spots.push((week, day as i64, day as i64 + 1, Spot::Dot(top + at as i32 * DOT)));
+                    continue;
+                }
                 let item = &items[*event];
                 let button = makes.dot_row(window, item, cera_calendar::view::has_ended(&item.laid, now));
                 keep_button(&mut buttons, &mut continued, item.key(), button.clone().upcast());

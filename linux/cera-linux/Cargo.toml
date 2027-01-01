@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 cera-core = { workspace = true }
+cera-calendar = { workspace = true }
+serde = { workspace = true }
 oo7 = { workspace = true }
 zbus = { workspace = true }
 futures-util = { workspace = true }

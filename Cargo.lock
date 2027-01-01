@@ -1117,10 +1117,12 @@ name = "cera-linux"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "cera-calendar",
  "cera-core",
  "futures-util",
  "jiff",
  "oo7",
+ "serde",
  "tempfile",
  "tokio",
  "tracing",

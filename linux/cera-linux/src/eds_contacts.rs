@@ -202,11 +202,11 @@ impl KeyFile {
         file
     }
 
-    fn has(&self, section: &str) -> bool {
+    pub(crate) fn has(&self, section: &str) -> bool {
         self.sections.contains_key(section)
     }
 
-    fn get(&self, section: &str, key: &str) -> Option<String> {
+    pub(crate) fn get(&self, section: &str, key: &str) -> Option<String> {
         self.sections.get(section)?.get(key).cloned()
     }
 }

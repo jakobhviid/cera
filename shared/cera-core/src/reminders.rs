@@ -223,6 +223,14 @@ impl Reminders {
         }
     }
 
+    /// Whether they show, as the window's own settings keep it where the core keeps none (GNOME's window process keeps
+    /// the settings file itself): nothing asked, nothing rung.
+    pub fn hold(&self, on: bool) {
+        if self.settings.is_none() {
+            *locked(&self.on_here) = on;
+        }
+    }
+
     /// Rings whenever what the windows show of them may have changed: a change made here, the setting, or the
     /// platform's store telling of a change made elsewhere ([`Reminders::changed`]).
     #[must_use]
@@ -450,10 +458,10 @@ impl Reminders {
             Taking::Write { before } => {
                 let now = locked(&self.known).get(&before.id).cloned();
                 match now {
-                Some(now) => self.store.write(&before, &now).await.map(|()| {
-                    locked(&self.known).insert(before.id.clone(), before);
-                }),
-                None => Err(GONE.to_owned()),
+                    Some(now) => self.store.write(&before, &now).await.map(|()| {
+                        locked(&self.known).insert(before.id.clone(), before);
+                    }),
+                    None => Err(GONE.to_owned()),
                 }
             }
             Taking::Remove { id } => self.store.remove(&id).await.map(|()| {

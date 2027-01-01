@@ -1502,6 +1502,33 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
     };
     let card = Card::new(&window.zone_of(), first.clone(), start, calendars.clone(), hooks);
     card_of.replace(Some(card.clone()));
+    // Event | Reminder at the card's top (D-0082): Reminder makes what is typed, at the card's time, a reminder of this
+    // computer's instead, adding no event (`reminders::new_with`, its popover opened).
+    {
+        use cera_calendar::reminders::{Due, UNTITLED, words};
+        let kinds = gtk::Box::builder().css_classes(["linked"]).halign(gtk::Align::Center).margin_bottom(6).build();
+        let event_toggle = gtk::ToggleButton::builder().label(words::EVENT).active(true).build();
+        let reminder_toggle = gtk::ToggleButton::builder().label(words::REMINDER).group(&event_toggle).build();
+        kinds.append(&event_toggle);
+        kinds.append(&reminder_toggle);
+        let (window, weak, escaped, close) = (window.clone(), card.downgrade(), Rc::clone(&escaped), Rc::clone(&close));
+        reminder_toggle.connect_toggled(move |toggle| {
+            let Some(inner) = weak.upgrade().filter(|_| toggle.is_active()) else { return };
+            let (title, when) = {
+                let card = Card(inner);
+                let state = card.state();
+                (state.reading.title.clone(), state.when())
+            };
+            escaped.set(true);
+            close();
+            let due = match when {
+                Times::Timed { start, .. } => Due::Timed(start),
+                Times::AllDay { first, .. } => Due::Day(first),
+            };
+            super::reminders::new_with(&window, if title.trim().is_empty() { UNTITLED } else { &title }, Some(due));
+        });
+        card.widget().prepend(&kinds);
+    }
     {
         let weak = card.downgrade();
         quick::on_contacts(Some(Rc::new(move || {
