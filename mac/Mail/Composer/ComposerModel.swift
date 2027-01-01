@@ -56,6 +56,8 @@ final class ComposerModel {
     private(set) var host: Host = .window
     /// Counted up to give the text the focus (Reply again, a reply begun).
     private(set) var focusing = 0
+    /// Counted up to give To the focus (a new message in a window begun with no one to write to).
+    private(set) var focusingTo = 0
     /// How tall the text is to be in a card: what it holds, between a few lines and what the pane can spare.
     private(set) var bodyHeight: CGFloat = 120
     /// The focus is in the card (its text or a field): its keys act only then, since the list is in the same window.
@@ -149,6 +151,11 @@ final class ComposerModel {
                 self.subject = state.subject
                 self.text.show(lines, plain: state.plain)
                 ClientModel.shared.note("a composer opened")
+                // A window takes the focus as Mail's does: To where there is no one to write to yet, else the text. A card
+                // never does (the inline reply asks for it itself), and the pane's draft never.
+                if host == .window {
+                    if tokens(.to).isEmpty { focusingTo += 1 } else { focus() }
+                }
                 // Files dropped on New Message, attached once there is a message to attach them to.
                 if !waitingFiles.isEmpty {
                     let files = waitingFiles

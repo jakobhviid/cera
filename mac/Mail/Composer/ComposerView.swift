@@ -47,6 +47,11 @@ struct ComposerView: View {
             .composerSheets(model, state)
             // Escape in a field or the subject closes the window too, as in the text (the core's rule).
             .onExitCommand { model.escape() }
+            .onChange(of: model.focusing, initial: true) { _, now in
+                // A reply in a window begun, or asked for again, takes the focus in its text.
+                guard now > 0 else { return }
+                DispatchQueue.main.async { model.text.window?.makeFirstResponder(model.text) }
+            }
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
