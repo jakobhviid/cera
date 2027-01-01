@@ -42,10 +42,18 @@ pub struct Week {
     pub zone: TimeZone,
 }
 
-/// The calendars whose events make the person busy: their own and those shared with them, not disabled. A
-/// subscribed calendar or Proton's holidays do not (a feed of someone else's times, a country's days off).
-pub fn counted(calendars: &[CalendarInfo]) -> Vec<CalendarInfo> {
-    calendars.iter().filter(|calendar| matches!(calendar.kind, CalendarKind::Mine | CalendarKind::Shared) && !calendar.disabled).cloned().collect()
+/// The calendars whose events make the person busy, by each one's "Show others when I'm busy" (`MakesUserBusy`), for
+/// every kind (the maintainer, 2027-01-01, D-0086): a subscription switched on counts, one left off does not, and the
+/// person's own and shared calendars follow their switch too. `shows_busy` is the setting as the store keeps it;
+/// where it is not known, Proton's default for a new calendar of the kind stands (on for one's own and a shared one,
+/// off for a subscription and Proton's holidays, as `calendar::adding` makes them). A disabled calendar never counts.
+pub fn counted(calendars: &[CalendarInfo], shows_busy: &dyn Fn(&CalendarInfo) -> Option<bool>) -> Vec<CalendarInfo> {
+    calendars
+        .iter()
+        .filter(|calendar| !calendar.disabled)
+        .filter(|calendar| shows_busy(calendar).unwrap_or(matches!(calendar.kind, CalendarKind::Mine | CalendarKind::Shared)))
+        .cloned()
+        .collect()
 }
 
 /// The span the week covers, from the start of today to the end of its last day, for the store's read.
@@ -277,6 +285,49 @@ mod tests {
         assert!(shown.cells[2].iter().all(|cell| *cell == Cell::Busy), "an all-day event marked busy shades its whole day");
         assert_eq!(&shown.cells[3][4..6], &[Cell::Busy, Cell::Busy], "a timed event that says nothing is busy");
         assert!(shown.cells[4].iter().all(|cell| *cell == Cell::Free), "a timed event marked free leaves the time free");
+    }
+
+    /// Free Times counts a calendar by its "Show others when I'm busy", whatever its kind (D-0086); Proton's default
+    /// for the kind where the store does not say; never a disabled one.
+    #[test]
+    fn a_calendar_counts_by_its_show_others_when_im_busy() {
+        let calendar = |id: &str, kind: CalendarKind, disabled: bool| CalendarInfo {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            color: "#000000".to_owned(),
+            kind,
+            email: String::new(),
+            owner: String::new(),
+            shown_at_proton: true,
+            member_id: String::new(),
+            description: String::new(),
+            writable: false,
+            disabled,
+        };
+        let calendars = [
+            calendar("own on", CalendarKind::Mine, false),
+            calendar("own off", CalendarKind::Mine, false),
+            calendar("own unknown", CalendarKind::Mine, false),
+            calendar("shared unknown", CalendarKind::Shared, false),
+            calendar("subscription on", CalendarKind::Subscribed, false),
+            calendar("subscription off", CalendarKind::Subscribed, false),
+            calendar("subscription unknown", CalendarKind::Subscribed, false),
+            calendar("holidays unknown", CalendarKind::Holidays, false),
+            calendar("holidays on", CalendarKind::Holidays, false),
+            calendar("disabled on", CalendarKind::Mine, true),
+        ];
+        let setting = |calendar: &CalendarInfo| {
+            let id = calendar.id.as_str();
+            if id.ends_with(" on") {
+                Some(true)
+            } else if id.ends_with(" off") {
+                Some(false)
+            } else {
+                None
+            }
+        };
+        let ids: Vec<String> = counted(&calendars, &setting).into_iter().map(|calendar| calendar.id).collect();
+        assert_eq!(ids, ["own on", "own unknown", "shared unknown", "subscription on", "holidays on"]);
     }
 
     #[test]

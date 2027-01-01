@@ -573,7 +573,17 @@ impl OpenAccount {
         let (from, to) = crate::free_times::span(now);
         let mut found = Vec::new();
         let mut own_free = HashMap::new();
-        for calendar in crate::free_times::counted(&calendars) {
+        // Each calendar's "Show others when I'm busy" as the store keeps it (D-0086): no request.
+        let mut shows_busy = HashMap::new();
+        for calendar in &calendars {
+            shows_busy.insert(calendar.id.clone(), self.kept_calendar_details(&calendar.id).await.and_then(|details| details.shows_busy));
+        }
+        let counted = crate::free_times::counted(&calendars, &|calendar| shows_busy.get(&calendar.id).copied().flatten());
+        for calendar in counted {
+            // A calendar the store has never read (no bootstrap kept) holds no times, and reading it would ask Proton.
+            if !matches!(store::bootstrap(&mut self.context().user_stash().connection(), &calendar.id).await, Ok(Some(_))) {
+                continue;
+            }
             match self.occurrences_read(&calendar.id, Some(&calendar.email), &from, &to, false, &mut own_free).await {
                 Ok(occurrences) => found.extend(occurrences),
                 Err(error) => tracing::warn!(calendar = %calendar.id, %error, "a calendar's busy times could not be read"),
