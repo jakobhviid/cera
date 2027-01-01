@@ -2332,6 +2332,11 @@ dragging mail in.
   removed by Remove Meet Link.
 - **On GNOME:** the event's pane is an `AdwOverlaySplitView`'s end sidebar, its sub-pages an `AdwNavigationView`,
   under 600sp an `AdwDialog` bottom sheet; Ctrl+Alt+I; "Attendees" as GNOME Calendar names them on the card.
+- **On the Mac, decided:** an event's details open in a popover by the event, as Apple's Calendar does, with no side
+  panel, not on ⌥⌘I either; Cera Calendar on the Mac leans on Apple's Calendar, the modern way, with what Proton adds
+  (meetings and the rest) built into it (the maintainer, 2027-01-01, D-0040: "i generally want it to lean on mac
+  calendar, but with the improvements and capabilities added in from it being proton (adding meetings etc) so so we
+  pick the apple calendar way, the moden way, not the old style panels"). As built, to change:
 - **On the Mac:** the pane is Calendar.app's inspector beside the grid (⌥⌘I, remembered per window); Calendar.app's
   Get Info (⌘I: the inspector with an event open, else the sidebar's calendar's settings); "Invitees" as Calendar.app
   names them. Its sub-pages are the Mac's own kinds (built 2026-12-31, 10E3): the time zone a link to Go To's zone
