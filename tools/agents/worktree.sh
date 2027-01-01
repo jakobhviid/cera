@@ -9,10 +9,16 @@
 #                                                       # task begins with the package's ID ("MR2 the frame"): a
 #                                                       # package an open decision blocks is refused, with the
 #                                                       # record's line (tools/agents/decisions.sh)
-#   tools/agents/worktree.sh release <worktree>         # after its merge: develop detached, its build removed,
-#                                                       # renamed spare, its checkout on the build Mac dropped
-#                                                       # (ci/mac.sh drop: apps unregistered, folder deleted; an
-#                                                       # unreachable Mac is said and the release goes on)
+#   tools/agents/worktree.sh release <worktree>         # after its merge: develop detached, its build KEPT (a warm
+#                                                       # cache: the next branch rebuilds only what changed), renamed
+#                                                       # spare, its checkout on the build Mac dropped (ci/mac.sh
+#                                                       # drop: apps unregistered, folder deleted; an unreachable Mac
+#                                                       # is said and the release goes on); then the disk rule
+#   tools/agents/worktree.sh disk [--dry-run]           # the disk rule alone: while /var/home has less than
+#                                                       # CERA_MIN_FREE_GB (default 100) free, the oldest spare's
+#                                                       # target/debug/incremental goes, and only when no spare has
+#                                                       # one left, the oldest spare's whole target/. Never a busy
+#                                                       # worktree's, never by age alone
 #
 #   tools/agents/worktree.sh roadmap                    # the orchestrator's own worktree (branch orchestrator/roadmap,
 #                                                       # in ~/.local/state/cera-agents/roadmap), made if missing
@@ -33,6 +39,35 @@ title_of() { # $1 path
 }
 id_of() { # $1 path
     workspaces | python3 -c 'import json,sys; p=sys.argv[1]; print(next((w["workspaceId"] for w in json.load(sys.stdin) if w.get("cwd")==p),""))' "$1"
+}
+free_gb() { df --output=avail -BG "$ROOT" | tail -n 1 | tr -dc '0-9'; }
+# The disk rule (D-0018): a spare's build is a warm cache, kept. Only below CERA_MIN_FREE_GB free does the oldest spare
+# lose its incremental folder (half of a build, cheap to make again, dependencies stay), and only when none has one left,
+# its whole target/. "Oldest" is the last move of its HEAD (its release). A busy worktree is never touched.
+disk_rule() { # $1 = --dry-run to say only
+    local min=${CERA_MIN_FREE_GB:-100} dry=${1:-} list w t kind
+    while [ "$(free_gb)" -lt "$min" ]; do
+        list=$(for w in "$ROOT"/*/; do
+            w=${w%/}
+            case "$(title_of "$w")" in "$PROJECT [spare]"*) ;; *) continue ;; esac
+            [ -z "$(git -C "$w" branch --show-current)" ] || continue
+            [ -z "$(git -C "$w" status --porcelain)" ] || continue
+            printf '%s %s\n' "$(git -C "$w" log -g -1 --date=unix --format=%gd HEAD 2>/dev/null | sed -n 's/.*@{\([0-9]*\)}.*/\1/p' | grep . || echo 0)" "$w"
+        done | sort -n | cut -d' ' -f2-)
+        t=; kind=
+        while IFS= read -r w; do
+            [ -n "$w" ] && [ -d "$w/target/debug/incremental" ] && { t=$w/target/debug/incremental; kind=incremental; break; }
+        done <<< "$list"
+        if [ -z "$t" ]; then
+            while IFS= read -r w; do
+                [ -n "$w" ] && [ -d "$w/target" ] && { t=$w/target; kind=target; break; }
+            done <<< "$list"
+        fi
+        [ -n "$t" ] || { echo "disk: $(free_gb) GB free, under $min, and no spare has a build to drop" >&2; return 0; }
+        echo "disk: $(free_gb) GB free, under $min: dropping the spare's $kind: $t"
+        [ -n "$dry" ] && return 0
+        rm -rf "$t"
+    done
 }
 size_of() { [ -e "$1/target" ] && du -sh "$1/target" 2>/dev/null | cut -f1 || echo 0; }
 short() { basename "$1" | sed 's/^claude-//'; }
@@ -59,7 +94,6 @@ take)
         [ -z "$(git -C "$w" branch --show-current)" ] || continue
         [ -z "$(git -C "$w" status --porcelain)" ] || continue
         git -C "$w" checkout -q -b "$branch" develop || exit 1
-        rm -rf "$w/target"
         id=$(id_of "$w")
         paseo workspace rename "$id" "$PROJECT [$model] $task" >/dev/null || echo "warning: the rename failed" >&2
         echo "path:      $w"
@@ -79,7 +113,6 @@ release)
         echo "refused: $b is not merged into develop" >&2; exit 1
     fi
     git -C "$w" checkout -q --detach develop || exit 1
-    rm -rf "$w/target"
     # The Mac's checkout of this worktree goes too; the Mac away is no reason to keep the release back.
     macsh=$(cd "$(dirname "$0")/../.." && pwd)/ci/mac.sh
     if ! timeout 120 "$macsh" drop "$w"; then
@@ -87,6 +120,10 @@ release)
     fi
     paseo workspace rename "$(id_of "$w")" "$PROJECT [spare] worktree $(short "$w")" >/dev/null || echo "warning: the rename failed" >&2
     echo "released $(basename "$w")"
+    disk_rule
+    ;;
+disk)
+    disk_rule "${2:-}"
     ;;
 roadmap)
     MAIN=${CERA_MAIN:-/var/home/jakob/developer/Private/cera}
@@ -113,7 +150,7 @@ roadmap)
     echo "land:   tools/agents/merge.sh $W   (a docs-only gate; an \"approved\" names its settled record)"
     ;;
 *)
-    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

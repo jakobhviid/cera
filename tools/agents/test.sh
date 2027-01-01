@@ -297,6 +297,58 @@ ok "the main checkout is still clean" test -z "$(git -C "$T/main" status --porce
 ok "and still on develop" test "$(git -C "$T/main" branch --show-current)" = develop
 ok "develop never moved" test "$(git -C "$T/main" rev-list --count develop)" = 1
 
+# 13. Spare worktrees keep their builds (D-0018): take and release never delete target/, and only below the free-space
+# floor does the disk rule drop the oldest spare's incremental folder, then, with none left, its whole target/.
+mkdir -p "$T/bin"
+printf 'target/\n' >> "$T/main/.git/info/exclude"
+cat > "$T/bin/paseo" <<'PASEO'
+#!/bin/bash
+[ "$1 $2" = "workspace ls" ] && { cat "$FAKE_PASEO_WORKSPACES"; exit 0; }
+exit 0
+PASEO
+chmod +x "$T/bin/paseo"
+export FAKE_PASEO_WORKSPACES=$T/workspaces.json
+spare() { # $1 = folder; made one after another, a second apart, so the reflog's seconds tell the oldest
+    sleep 1.1
+    git -C "$T/main" worktree add -q -b "tmp-$1" "$T/worktrees/$1" develop
+    git -C "$T/worktrees/$1" checkout -q --detach develop
+    mkdir -p "$T/worktrees/$1/target/debug/incremental" "$T/worktrees/$1/target/debug/deps"
+    echo unit > "$T/worktrees/$1/target/debug/incremental/unit"; echo dep > "$T/worktrees/$1/target/debug/deps/dep"
+}
+spare one; spare two; spare three
+git -C "$T/main" worktree add -q -b feat/busy "$T/worktrees/busy" develop; mkdir -p "$T/worktrees/busy/target/debug/incremental"
+python3 - "$T" > "$T/workspaces.json" <<'PY'
+import json,sys
+t=sys.argv[1]
+print(json.dumps([{"cwd":f"{t}/worktrees/{n}","workspaceId":n,"name":f"Cera [spare] worktree {n}"} for n in ("one","two","three")]
+  + [{"cwd":f"{t}/worktrees/busy","workspaceId":"busy","name":"Cera [Sonnet] FB builds"}]))
+PY
+ok "above the floor the disk rule does nothing" env PATH="$T/bin:$PATH" CERA_MIN_FREE_GB=1 "$HERE/worktree.sh" disk; hasnt "above the floor nothing is said" "dropping"
+ok "a dry run says which and deletes nothing" env PATH="$T/bin:$PATH" CERA_MIN_FREE_GB=99999999 "$HERE/worktree.sh" disk --dry-run
+has "the oldest spare's incremental is named first" "dropping the spare's incremental: $T/worktrees/one/target/debug/incremental"
+ok "a dry run deleted nothing" test -d "$T/worktrees/one/target/debug/incremental"
+# Below the floor every time, so the rule drops all it can, oldest first: incremental folders first, then whole targets.
+ok "the rule under the floor" env PATH="$T/bin:$PATH" CERA_MIN_FREE_GB=99999999 "$HERE/worktree.sh" disk
+order=$(grep -o 'worktrees/[a-z]*/target[a-z/]*' "$T/out" | tr '\n' ' ')
+ok "the incremental folders go first, oldest first" test "$order" = "worktrees/one/target/debug/incremental worktrees/two/target/debug/incremental worktrees/three/target/debug/incremental worktrees/one/target worktrees/two/target worktrees/three/target "
+ok "a busy worktree's build is never touched" test -d "$T/worktrees/busy/target/debug/incremental"
+ok "the spares' builds are gone at the end" test ! -e "$T/worktrees/three/target"
+# A spare with dependencies but no incremental folder: its whole target is what is left to drop.
+mkdir -p "$T/worktrees/one/target/debug/deps"
+ok "the whole target when no incremental folder is left" env PATH="$T/bin:$PATH" CERA_MIN_FREE_GB=99999999 "$HERE/worktree.sh" disk --dry-run
+has "the whole target is named" "dropping the spare's target: $T/worktrees/one/target"
+rm -rf "$T/worktrees/one/target"
+spare four; spare five
+python3 - "$T" > "$T/workspaces.json" <<'PY'
+import json,sys
+t=sys.argv[1]
+print(json.dumps([{"cwd":f"{t}/worktrees/{n}","workspaceId":n,"name":f"Cera [spare] worktree {n}"} for n in ("four","five")]))
+PY
+ok "take keeps a spare's build" env PATH="$T/bin:$PATH" "$HERE/worktree.sh" take feat/keeps Sonnet "FB1 keeps"
+has "take names the worktree it used" "worktree"
+ok "a taken spare kept its target" test -f "$T/worktrees/four/target/debug/deps/dep"
+ok "neither script deletes a build by hand" test -z "$(grep -n 'rm -rf "\$w/target"' "$HERE/worktree.sh")"
+
 if [ ${#FAILED[@]} -gt 0 ]; then
     printf 'agents-test FAILED: %s\n' "${FAILED[@]}"
     echo "agents-test: ${#FAILED[@]} failed, $PASS passed"
