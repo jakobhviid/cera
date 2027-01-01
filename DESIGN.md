@@ -1527,7 +1527,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   from what the store keeps of their mail and user settings, asking Proton nothing (`composer::proton_footer`). Proton's
   own footer text (`PMSignatureContent`) would come first, but Proton's SDK keeps no such setting, so Cera cannot know
   it and asks nothing more for it; it follows when the SDK carries it. A footer already saved with a draft is kept as
-  written. A plain-text draft keeps it as a plain line.
+  written. A plain-text draft keeps it as a plain line in the same words as an HTML one ("Sent with Proton Mail
+  secure email."), its link written out after it, never the SDK's "Sent from Proton Mail." (the maintainer,
+  2027-01-01, D-0092: "Then it’s approved"). Who gets the footer is Proton's alone: a free plan always, a paid one
+  while Proton's setting is on; Cera chooses no default of its own.
 - **Sending:** the window closes; during Proton's undo-send delay (Proton's setting, Undo Send in Composing) Undo takes it back to the
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
