@@ -2291,6 +2291,146 @@ async fn busy_times_ask_each_person_and_week_once_where_the_plan_has_them() {
     again.checked();
 }
 
+/// Busy Times from the Calendar app (`CalendarRequest::Busy` for an event's people, `BusyNew` for the new event card's),
+/// the wire path of the same reads: its own flow, since the handler picks the days (the week shown) and the calendar's
+/// account. The plan's entitlements are read once (one request); each person and week four requests (one for each kind
+/// of slot), kept, so the same list asked again, by the popover opened twice or by the new event's card for the same
+/// person and week, asks nothing; a person added asks for them alone; a free plan asks nothing at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
+    use cera_wire::calendar::CalendarView;
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, EventEdit};
+    let fake = crate::remote::kept_calendars().await;
+    entitlements(&fake, true).await;
+    busy_schedules(&fake).await;
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/addresses/canonical"))
+        .respond_with(|request: &wiremock::Request| {
+            let responses: Vec<serde_json::Value> = request
+                .url
+                .query_pairs()
+                .filter(|(key, _)| key == "Emails[]")
+                .map(|(_, email)| json!({ "Email": email, "Response": { "Code": 1000, "CanonicalEmail": email.to_lowercase() } }))
+                .collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .mount(fake.server())
+        .await;
+    let mut outside = mail_core_common::test_utils::addresses_public::testdata_address_keys_other_user();
+    outside.address_keys.keys.clear();
+    outside.address_keys.signed_key_list = None;
+    outside.proton_mx = false;
+    fake.proton.mock_get_keys_all("anna@example.com", outside).await;
+    let mut sent_message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    sent_message.metadata.label_ids = vec![
+        mail_core_api::services::proton::LabelId::from("2".to_owned()),
+        mail_core_api::services::proton::LabelId::from("7".to_owned()),
+    ];
+    let mut answer = json!({ "Code": 1000, "Sent": serde_json::to_value(&sent_message).expect("JSON") });
+    answer["Sent"]["Attachments"] = json!([]);
+    Mock::given(method("POST")).and(path("/api/mail/v4/messages/send/direct")).respond_with(ResponseTemplate::new(200).set_body_json(answer)).mount(fake.server()).await;
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/vtimezones"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Timezones": {} })))
+        .mount(fake.server())
+        .await;
+    let process = crate::remote::process(&fake).await;
+    let (app, _events) = crate::remote::app(&process, App::Calendar).await;
+    let (_period, key) = crate::guard::the_event_row(&app, "Lab review").await;
+
+    // Anna added to the event (held, then written: not what is counted here).
+    let writes = fake.requests("PUT", "/calendar/v1/cal1/events/sync").await.len();
+    let added = app.calendar(CalendarRequest::Edit { key: key.clone(), edit: EventEdit::AddPeople { text: "anna@example.com".into() }, scope: None }).await.expect("answer");
+    assert!(matches!(&added, CalendarAnswer::Done { undo: true, .. }), "{added:?}");
+    fake.waits_for_count("the held change's write", writes + 1, |request| request.url.path().ends_with("/calendar/v1/cal1/events/sync")).await;
+    fake.settled_exactly().await;
+
+    let busy = |key: String| {
+        let app = &app;
+        async move {
+            let answer = app.calendar(CalendarRequest::Busy { key, view: CalendarView::Week, date: "2026-12-28".into() }).await.expect("answer");
+            let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
+            people
+        }
+    };
+    let mut again = Again::new(&fake);
+    again
+        // The entitlements once (core/v5/entitlements) and anna's four kinds of slot for the week shown.
+        .flow("an event's Busy Times, the list opened", 1 + 4, 0, || async {
+            let people = busy(key.clone()).await;
+            assert_eq!(people.len(), 1, "{people:?}");
+            assert_eq!(people[0].email, "anna@example.com");
+            assert!(people[0].lines.iter().any(|line| line.contains(" to ")), "her slot in the week: {people:?}");
+        })
+        .await;
+    again
+        // The new event's card, the same person and week: read from what is kept.
+        .flow("the new event card's dots for the same person and week", 0, 0, || async {
+            let answer = app
+                .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2026-12-28".into() })
+                .await
+                .expect("answer");
+            let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
+            assert_eq!(people.len(), 1, "{people:?}");
+        })
+        .await;
+    again
+        // Another week of the new card: the four kinds again, and nothing after.
+        .flow("the new event card's dots for the next week", 4, 0, || async {
+            let answer = app
+                .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2027-01-04".into() })
+                .await
+                .expect("answer");
+            let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
+            assert_eq!(people.len(), 1, "{people:?}");
+        })
+        .await;
+    again
+        // A person added to the card: asked for alone.
+        .flow("a person added on the new event card", 4, 0, || async {
+            let answer = app
+                .calendar(CalendarRequest::BusyNew {
+                    account: None,
+                    people: vec!["anna@example.com".into(), "john@example.com".into()],
+                    view: CalendarView::Week,
+                    date: "2026-12-28".into(),
+                })
+                .await
+                .expect("answer");
+            let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
+            assert_eq!(people.len(), 2, "{people:?}");
+        })
+        .await;
+    again.checked();
+    process.quit();
+
+    // A free plan: nothing is asked, no list drawn.
+    let fake = crate::remote::kept_calendars().await;
+    busy_schedules(&fake).await;
+    Mock::given(method("GET"))
+        .and(path("/api/core/v5/entitlements"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "UserEntitlements": [], "MemberEntitlements": [], "OrganizationEntitlements": [] })))
+        .mount(fake.server())
+        .await;
+    let process = crate::remote::process(&fake).await;
+    let (app, _events) = crate::remote::app(&process, App::Calendar).await;
+    let (_period, _key) = crate::guard::the_event_row(&app, "Lab review").await;
+    let mut again = Again::new(&fake);
+    again
+        // The plan is asked once and kept (one request), no person after it.
+        .flow("Busy Times on a plan without busy slots", 1, 0, || async {
+            let answer = app
+                .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2026-12-28".into() })
+                .await
+                .expect("answer");
+            assert!(matches!(&answer, CalendarAnswer::Busy { people } if people.is_empty()), "{answer:?}");
+        })
+        .await;
+    again.checked();
+    process.quit();
+}
+
 /// "Show others when I'm busy" in Calendar Settings (DESIGN.md, "Get Info / Calendar Settings"), a write: with the
 /// settings' opening (the calendar's bootstrap and the plan's entitlements, each once), turning it on is one request,
 /// `PUT calendar/v1/{id}/settings` with `MakesUserBusy`, the same one the length and notifications go in; turning it to
