@@ -192,6 +192,7 @@ maintainer says; each with where it is and how it shows):
 - on the Mac, the Calendar window's layout kept between runs, and the Optional switch on an invitee's page once the wire carries its edit (FE's gaps, the maintainer, 2027-01-01, D-0085). Flatpak impact: none. (The layout with W21P7.)
 - on the Mac, a conversation row dragged out gives each of its messages as an .eml, not the first alone (docs/design/drag-and-drop.md, 'a conversation gives each of its messages'; W21P6 built the first only; D-0090, from the record), with the next Mac Mail package. Flatpak impact: none.
 - a plain-text message's footer in Proton's desktop words, 'Sent with Proton Mail secure email.' with its link written out, in place of the SDK's 'Sent from Proton Mail.' (cera_core's footer, both platforms; who gets it stays Proton's; the maintainer, 2027-01-01, D-0092). Flatpak impact: none.
+- @mentions in a plain-text draft as clean names (Enter writes 'Anna Berg' with no '@' or link, the person added to To; the run known while the composer is open, for To's removal and Backspace), and hovering a mention in a plain or rich draft showing the person popover with the card, taking no focus (cera_core::mentions, GNOME now, the Mac with its composer; the maintainer, 2027-01-01, D-0093). Flatpak impact: none.
 
 ### The found work's next waves (planned 2027-01-01)
 
