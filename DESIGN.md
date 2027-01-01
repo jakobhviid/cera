@@ -1558,8 +1558,12 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   - **When the list opens:** "@" at a word's start (the line's start, after a space, an opening bracket or quote)
     followed by a letter, in the person's own text of a rich draft, never in a link or a kept block. So
     "anna@example.com" opens nothing, "@ " opens nothing (the sign alone, as in Outlook), and the name may run on over
-    spaces as a name does, four words at most; a comma, a line's end or two spaces end it. A plain-text draft has no
-    links, so no mentions, as in Outlook.
+    spaces as a name does, four words at most; a comma, a line's end or two spaces end it. In a plain-text draft too
+    (the maintainer, 2027-01-01, D-0093: "@should also work in text, output just becomes the clean name (think fancy
+    autocomplete for names"): the same list, and Enter writes the person's clean name ("Anna Berg", no "@" and no link,
+    the address where the contact has no name), adds them to To as in a rich draft, and while the composer is open
+    Cera knows the name's run, so the last one removed takes them out of To and Backspace shortens it by words as
+    below; a plain draft opened again holds plain words.
   - **The list** is a list on Go To's engine under the "@" and keeps Go To's rules: the people of every open account
     (the recipients' suggestions, read from the store, asking Proton nothing), ranked by what follows the "@" as the
     recipient fields rank them, one row per address, eight at most, groups left out (a mention is one person); the
@@ -1592,6 +1596,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
     completion panel under the "@" as `NSTextView` shows its own, the same rows (the picture, the name, the work and
     the address, the note, "Person"), Return or a click taking the highlighted row, Escape closing it; the mention a
     link in the accent colour; Backspace as above, asked of the core's `shortened`.
+  - **Hovering a mention** (the same decision: "Hovering it should also show the contact card if possible"), in a
+    plain or a rich draft while the composer is open, shows the person popover after a short pause, taking no focus
+    so the typing goes on: the contact's card for a contact of an open account, Add to Contacts… for an address that
+    is none, as a token's click shows it ("Moving between the windows", 1).
   Flatpak impact: none.
 - **Sending, built on GNOME (2026-12-27):** Send (Ctrl+Return, taken before the text view's own new line) closes the
   window at once; the message goes through the action queue (`linux/cera/src/sending.rs`). The Mail window shows
