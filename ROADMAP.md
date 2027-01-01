@@ -85,6 +85,12 @@ package when it suits:**
   the page's other per-account sections the same way, and the Mac's Sync page for the same fault. Seen in the same
   screenshot (the orchestrator): the "both ways" tag sits inside the description's text ("Only both ways apps"),
   squeezed between its lines.
+- **Window at Launch goes** (maintainer, 2027-01-01, approved): every launcher already names its window (`cera
+  --mail`, `--calendar`, `--contacts`, and their actions), and on the Mac each app opens its own, so the setting
+  decides only a bare `cera`. Remove the row from Preferences, General (and from `settings_rows`, DESIGN.md and
+  docs/parity.md, its Mac row included); a start with nothing to restore and no window asked for opens Mail; the
+  windows open at quit still come back first; a kept value is ignored. Built with the Sync page's fix, both in
+  GNOME's Preferences.
 
 **From the Calendar review** (`docs/design/calendar-review.md`, 2026-12-30), each in its package there:
 
