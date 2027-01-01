@@ -227,3 +227,155 @@ made; its layout on macOS 26 and 27 is the one the pages above describe (Toolbar
 **Left as they are:** the core's words, orders and rules; the three columns (D-0042); the row's measures (MB); the
 conversation's cards and their order; the composer's window (its tokens, Insert and footer are FC's and MM's items,
 built beside this).
+
+# Cera Calendar and Cera Contacts (FM2)
+
+The second part of the revamp on the same direction, for the two windows FM2 owns. Written 2027-01-01, before the
+build; DESIGN.md holds what was built. The frame's rules above hold (titles, toolbars, states, moving between areas);
+what follows is each window's own.
+
+## What was read
+
+Apple's pages, read on 2027-01-01 (the guidelines' own data, `developer.apple.com/tutorials/data/design/human-interface-guidelines/<page>.json`,
+since the pages draw their text in the browser); the dates are their change logs':
+
+| Page | Last changed | What it settles here |
+|---|---|---|
+| [Popovers](https://developer.apple.com/design/human-interface-guidelines/popovers) | (no log shown) | "a calendar event popover makes it easy for people to change the date or time of an event, or to move it to another calendar"; always save work when a popover closes by itself, discard only on an explicit Cancel; one popover at a time, never one out of another; nothing over a popover but an alert; only as big as its content; a smooth change of size; "avoid using the word popover" in what people read; a popover may be detachable on the Mac |
+| [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) | 2023-06-21 | a segmented control switches views in a toolbar; text or symbols, never both; nouns; spring loading |
+| [Lists and tables](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables) | 2023-06-21 | the selected row stays lit where it leads to a detail; short row text |
+| [Context menus](https://developer.apple.com/design/human-interface-guidelines/context-menus) | 2023-12-05 | the commands most likely needed, few; every item also in the menu bar; **hide unavailable items, don't dim them**; no keyboard shortcuts in them; about three groups at most |
+| [Search fields](https://developer.apple.com/design/human-interface-guidelines/search-fields) | 2026-06-08 | placeholder text says what is searched; search as one types; the most relevant results first, in categories |
+| [Drag and drop](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop) | 2023-10-24 | "Calendar lets people drag an event to the Finder as a file"; a destination shows it accepts only while held over; ⌥ at drop time copies; spring loading on Calendar's view segments; undo a drop |
+| [Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets) | 2026-03-24 | a Done button is paired with Cancel; one sheet at a time; a self-contained task may be better in place than in a sheet |
+| [Pop-up buttons](https://developer.apple.com/design/human-interface-guidelines/pop-up-buttons) | 2023-10-24 | a choice among several, its value shown (the event's calendar) |
+| Toolbars, Sidebars, Split views | as FM3 read them | above |
+
+Apple's own apps, looked at on test VM 2 (macOS 27.2.1, build 26B131) with no account at all, since both work on
+"On My Mac" (so no demo account was set up; a test event and a test card were made there and deleted):
+
+- **Calendar.** The toolbar: at the leading end the sidebar's button and the inbox (invitations) together in one
+  capsule, then New Event (+) alone; in the centre Day | Week | Month | Year as text segments; at the trailing end
+  search as a round button that opens its field. The period's title is not in the toolbar: it is drawn large at the
+  content's top leading corner ("**January** 2027"), with ‹ Today › at the trailing end of the same line. The sidebar:
+  "On My Mac" and "Other" as section headings, each calendar a check in its colour, a subscribed calendar's antenna at
+  the trailing end, the mini month at the sidebar's foot with ‹ month ›. Today's number in a red disc. **A click on an
+  event selects it** (drawn solid); **a double click opens its popover** by it, pointing at it. The popover, about 290
+  points wide, is a column of rounded boxes, each a part of the event: the title (with the calendar's colour as a bar
+  along the title's and time's boxes); the time, one bold line with "Add Alert, Repeat, or Travel Time" dimmed under
+  it, which a click opens into labelled rows (All-day, Starts, Ends, Repeat, Travel Time, Alert: labels trailing-aligned
+  on the left, values on the right); "Add Location or Video Call"; "Add Invitees"; the calendar as a pop-up with its dot;
+  "Add Notes, URL, or Attachments"; and Delete at the foot's leading end. An event that cannot be changed shows only
+  what it has (its title, "1 Jan 2027", "Repeats yearly" with the repeat symbol, its calendar), and its foot's one
+  button ("Unsubscribe") at the trailing end. Empty boxes are prompts in secondary text, never headings over nothing.
+- **Contacts.** Three columns. The sidebar: All Contacts, then the lists. The list column has its own top: the search
+  field over the list and a round + at its trailing end, which is a menu (New Contact, New List, then Add Field to
+  Card). The rows: the picture or initials, the name, a second line. The card: the picture large and centred, the name
+  under it, a row of round action buttons (message, call, video, mail), then rounded boxes (Notes with its label over
+  the text, then Share Contact, Block Contact as rows); **Edit** at the card's top trailing corner. New Contact and Edit
+  turn the card into its form **in place** (the picture with First, Last and Company beside it, then rows with the
+  field's kind as a pop-up on a trailing-aligned label column and the value on the right), with **Done** (prominent)
+  where Edit was. Delete asks in an alert ("Are you sure you want to delete the selected card?", Cancel, Delete).
+
+## Cera Calendar
+
+**What Cera's did.** The toolbar held New Event at the leading end, the views in the centre, then Invitations, ‹ Today ›
+and the search field crowded at the trailing end, with the period's title as the window's title in the toolbar. A
+click on an event opened a small card, and a second, fuller view of the same event lived in an inspector beside the
+grid (⌥⌘I, Show or Hide Details), so the event had two forms that said different amounts; the card's parts were caption
+headings over plain controls, with a ⋯ menu beside a trash can in its header. A notice above the grid was a yellow
+strip; Search Events' "No Results" its own drawing; a context menu dimmed what did not apply.
+
+**What changes:**
+
+- **The toolbar is Calendar.app's:** the sidebar's button and Invitations (the tray symbol, with the count of those
+  waiting) together at the leading end, then New Event (+); Day | Week | Month | Year in the centre (text segments,
+  the core's nouns, spring-loaded as now); search at the trailing end. ‹ Today › leaves the toolbar for the period's
+  line.
+- **The period's line:** the core's title of the period, large and bold, at the content's top leading corner, with ‹
+  Today › at the trailing end of the same line, as Calendar.app draws them; the window's title stays the period (the
+  Window menu reads it) but is not drawn again in the toolbar.
+- **A click selects, a double click opens** (Calendar.app's; docs/design/mac.md, 3.3: "double click, Return, or
+  ⌘E"): a click on an event selects it, drawn lit in the accent as the selected event is now, and what acts on "the
+  event" (Delete, the move keys, Copy, Duplicate, Join, the answers, Get Info) acts on it; a double click, Return, ⌘E
+  (Edit Event) or ⌘I (Get Info) opens its popover. A click elsewhere lets the selection go.
+- **One popover, no inspector** (D-0040, the maintainer, 2027-01-01): the popover holds everything the inspector held,
+  and the inspector, its ⌥⌘I and View's Show or Hide Details go. It is Calendar.app's column of rounded boxes, in the
+  core's order (`cera_calendar::pane::ORDER`), each box a part of the event and only those the event has or can be
+  given:
+  - the **title**, a large field where it can change, with the calendar's colour as a bar along the title's and the
+    time's boxes; for a series with no one invited, This Event | All Events as a segmented control above it, in the
+    place Calendar.app keeps its Event | Reminder switch;
+  - for an invitation, the **answer**: who invited, Accept, Maybe and Decline as one segmented row, and Reply with a
+    Note under it;
+  - the **time**: the day in bold and the core's line under it; where the event can change, a click opens it into
+    labelled rows, labels trailing-aligned on the left as Calendar.app's: starts, ends, time zone (Go To's zone
+    picker, as now), repeat (the core's named choices, Custom… in place), reminders (each row its time and kind, Add
+    Reminder, Use the Calendar's). Closed, the box says under its line what is set, in the core's words, or what can be
+    added;
+  - the **meeting and the place**: the place's field ("Add Place"), the meeting's line with Join, the prominent button
+    from ten minutes before;
+  - the **calendar**, a pop-up with each calendar's dot;
+  - the **invitees**, a row each (their answer's mark, their name opening the person popover, a remove button where the
+    person organises), Add Invitees under them, the answers counted in the box's foot;
+  - the **notes**, a field of several lines;
+  - a change made offline or refused, as a notice at the top; a change kept until the popover closes (a series, an
+    event with invitees), its words and Discard and Send Now at the foot; and at the foot's leading end the event's
+    Delete (or Remove from Calendar), as a button in words, where Calendar.app puts it. The ⋯ menu goes: its items are
+    the event's context menu and the Event menu's (Context menus: every item also in the menu bar).
+- **How the popover behaves:** it points at the event, beside it; it stays while the person works in another app or in
+  Go To's zone picker (so Contacts can be dropped on Add Invitees, MM), and closes on a click elsewhere in the window,
+  Escape, or another event opened (Popovers: one at a time). What was typed is kept when it closes (the core's held
+  change goes then, as the inspector's did when it left the event); nothing is thrown away but by Discard. Custom
+  Repeat opens **in the popover**, a page with Back and Done, never a sheet over it; the series question ("Only This
+  Event", "All Future Events", "All Events") is an **alert**, the one thing the guidelines allow over a popover.
+- **Context menus hide** what does not apply, rather than dimming it (Context menus, 2023-12-05), on events, calendars
+  and booking pages; the Event menu keeps every item and dims (The menu bar).
+- **States** from FM3's shared pieces: the core's notice above the grid as a `NoticeRow`; Search Events' no-results
+  as an `EmptyState` with the core's words.
+- **Moving between areas:** the sidebar's calendars and the period (the grid, or the search's results) are the
+  window's areas for Tab and Shift+Tab (`.area`), the grid first at opening.
+- **Colours:** the Mac draws Vivid where Settings, Appearance, Colours says so (the core's `colours::Fill`, light and
+  dark), Soft otherwise, the same rule as GNOME's.
+
+**Left as they are:** the grid, Month, Year, the mini month and the sidebar's rows (built to Calendar.app's look in
+MH and 10D); the foot line with Undo; the new event's card (a sentence with its parsed lines, Return to make it).
+
+**Dropped with the inspector:** "Up next today" with no event chosen in Day (the inspector's own; GNOME's pane keeps
+it), and the new event's card's More…, which moved the card into the inspector: Return makes the event, whose popover
+then holds the rest.
+
+## Cera Contacts
+
+**What Cera's did.** The window's title was the app's name ("Contacts"); the search field and a + (New Contact) sat in
+the window's toolbar at its trailing end; the card was a column of sections with its Edit at the foot; New Contact and
+Edit opened a sheet over the window; the list's and the groups' context menus, the import's Stop, the duplicates'
+Merge All and Done, and the dialogs' OK were Swift's words.
+
+**What changes:**
+
+- **The window's title** is the place shown (All Contacts, the group's name), not drawn in the toolbar, as
+  Calendar's.
+- **The list's column has its own top** (Contacts.app's): the search field over the list, the core's placeholder; a +
+  at the column's trailing end, a menu of New Contact and New Group… (the core's words and order, as File has them).
+- **The card** (Contacts.app's): the picture or initials large and centred, the name and company under it, the core's
+  actions as a row of round symbol buttons with their names as tooltips (New Message, New Event With…, Copy Address);
+  then each section of fields a rounded box, the field's kind in small secondary text over its value; Notes, Groups,
+  Encryption, Recent Mail and Upcoming Events as boxes after, each with its heading. **Edit** at the card's top
+  trailing corner.
+- **Edit in place:** Edit and New Contact turn the card into its form where it stands (the picture and the name's
+  fields at the top, then the sections as now), with Cancel and **Done** (prominent, Return) where Edit was (Sheets: a
+  Done is paired with Cancel); Escape cancels. A group's name stays a small sheet (one field, a modal task).
+- **Every word the core's:** the list's and the groups' context menus (from the core, hiding what does not apply), the
+  + menu, Stop, Merge, Merge All, Done, OK, Cancel and Save.
+- **One account while copies are on** (FP's Mac half): the sidebar as the core's reads give it, with "Only in Work
+  (3)" under All Contacts, which shows a notice above its list with Bring In and Delete… for the contacts selected,
+  and the dim "Copied to Work" at the sidebar's foot opening Settings at Sync (the core passes `follows`, so the Mac's
+  list is GNOME's).
+- **States** from FM3's shared pieces: "No Contact Selected" and an empty list as `EmptyState`, the duplicates'
+  banner and the only-in notice as `NoticeRow`s.
+- **Moving between areas:** the sidebar, the list and the card, in that order; the window opens in the list.
+- **Drops:** cards onto a group join it, onto another account's All copy them there, as the core words it (MM).
+
+**Left as they are:** the sheets for import, duplicates, a card's QR code and choosing a group (each a modal task);
+the Encryption section's rows.
