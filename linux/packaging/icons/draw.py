@@ -17,6 +17,7 @@ symbolic icon one path.
                                                      (all three by default) side by side, at 128, 48 and 16 pixels and
                                                      16 to 48 enlarged, and the top bar icon's states, for looking at
                                                      a change
+    linux/packaging/icons/draw.py --meet-sheet FILE.png   Meet's icon concepts beside the three launchers, to choose
 
 writes:
     dev.hviid.Cera.svg                 the Linux app icon: Ivory, its dot red, in GNOME's frame (the landscape letter)
@@ -373,6 +374,160 @@ def tray_colour_icon(badge=None):
     return svg(body, defs)
 
 
+# -------------------------------------------------------------------------------------- Meet's icon, concepts to choose
+#
+# Meet's own launcher (the maintainer, 2027-01-01, D-0097): in Cera's family, the one dot of wax in a meeting's role,
+# never Proton's camera. These are the concepts the maintainer chooses from (`--meet-sheet FILE.png`); none is written
+# as an icon file until one is chosen. Each is drawn as the launchers are: on the three grounds, in GNOME's frame (its
+# own object with a lower edge) and the Mac's rounded square, the dot the only wax.
+#   tiles   a screen of four people, the dot the head of the one in the upper left: a meeting's grid, you in it
+#   table   people round a table, the dot the one speaking among them: as Calendar's today among the days
+#   two     two people side by side on a screen, the dot the head of one: a meeting of two
+#   voice   the dot on a screen with the sound going out either side: the dot speaking
+#   bubble  a speech bubble, the dot in it: the dot speaking, the bubble the object
+
+MEET_CONCEPTS = ("tiles", "table", "two", "voice", "bubble")
+MEET_NAMES = {"tiles": "A, tiles: you in a meeting's grid", "table": "B, table: the one speaking among the others",
+              "two": "C, two: a meeting of two", "voice": "D, voice: the dot speaking",
+              "bubble": "E, bubble: the dot speaking in a bubble"}
+# GNOME's frame for each: a landscape screen (the letter's width, a little taller), a round table's square, a bubble.
+MEET_OBJECTS = {"tiles": (0, 12, 128, 96), "table": (3, 0, 122, 122), "two": (0, 12, 128, 96), "voice": (0, 12, 128, 96),
+                "bubble": (0, 4, 128, 100)}
+
+
+def bubble_path(x, y, w, h, r, tail=22):
+    """A rounded rectangle with a tail down from its lower left: the speech bubble's outline."""
+    tx = x + w * 0.24
+    return (f"M{x + r},{y} H{x + w - r} Q{x + w},{y} {x + w},{y + r} V{y + h - r} Q{x + w},{y + h} {x + w - r},{y + h} "
+            f"H{tx + tail * 0.9:.2f} L{tx - tail * 0.35:.2f},{y + h + tail * 0.8:.2f} L{tx:.2f},{y + h} "
+            f"H{x + r} Q{x},{y + h} {x},{y + h - r} V{y + r} Q{x},{y} {x + r},{y}Z")
+
+
+def meet_concept(concept, ground, wax="red", frame="gnome", square=FULL_SQUARE):
+    """A concept of Meet's launcher as SVG, in the launchers' grounds and frames."""
+    t0, t1, f0, f1, b0, b1, seal, minor, mop, edge, line, lop = GROUNDS[ground]
+    defs = grad("g", t0, t1) + grad("f", f0, f1) + grad("b", b0, b1)
+    if seal is None or wax == "dev":
+        defs += grad("w", *WAX[wax], 0.2, 0, 0.8, 1)
+        seal = "url(#w)"
+    if frame == "mac":
+        cx0, cy0, half = square
+        x, y, w, h = cx0 - half, cy0 - half, 2 * half, 2 * half
+        shape = squircle(cx0, cy0, half)
+        under = ""
+    else:
+        x, y, w, h = MEET_OBJECTS[concept]
+        shape = bubble_path(x, y, w, h, CORNER) if concept == "bubble" else rrect(x, y, w, h, CORNER)
+        under = f'<path d="{shape}" fill="{edge}" transform="translate(0,{EDGE_DEPTH})"/>'
+    shadow = ' filter="url(#ts)"' if frame == "mac" and square == APPLE else ""
+    defs += (f'<clipPath id="c"><path d="{shape}"/></clipPath>'
+             '<filter id="ts" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="2" '
+             'stdDeviation="2.2" flood-color="#000" flood-opacity="0.26"/></filter>'
+             '<filter id="ms" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="1.6" '
+             'stdDeviation="1.7" flood-color="#000" flood-opacity="0.28"/></filter>')
+    b = f'<g{shadow}>{under}<path d="{shape}" fill="url(#g)"/></g>'
+    if lop:
+        inner = (squircle(*square[:2], square[2] - 0.5) if frame == "mac"
+                 else shape if concept == "bubble" else rrect(x + 0.5, y + 0.5, w - 1, h - 1, CORNER - 0.5))
+        b += f'<path d="{inner}" fill="none" stroke="{line}" stroke-opacity="{lop}" stroke-width="1"/>'
+    if frame == "mac":  # inside Apple's square, the drawing sits in a landscape area as on GNOME's screen
+        x, y, w, h = x + w * 0.06, y + h * 0.14, w * 0.88, h * 0.72
+    cx, cy = x + w / 2, y + h / 2
+    r = 0.135 * min(w, h) + 1
+
+    def person(px, py, size, head, body_fill, clip=True):
+        """A head and shoulders, as on Contacts' card: `py` is the head's centre, `size` its radius."""
+        sy = py + size + size * 0.45
+        sw = size * 1.75
+        bottom = py + size * 4.2
+        out = (f'<path d="M{px - sw:.2f},{bottom:.2f} V{sy + sw * 0.9:.2f} Q{px - sw:.2f},{sy:.2f} {px:.2f},{sy:.2f} '
+               f'Q{px + sw:.2f},{sy:.2f} {px + sw:.2f},{sy + sw * 0.9:.2f} V{bottom:.2f} Z" fill="{body_fill}" '
+               f'filter="url(#ms)"/>')
+        out += f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{size:.2f}" fill="{head}" filter="url(#ms)"/>'
+        return out
+
+    if concept == "tiles":
+        gap = w * 0.045
+        tw, th = (w - 3 * gap) / 2, (h - 3 * gap) / 2
+        for row in range(2):
+            for col in range(2):
+                tx, ty = x + gap + col * (tw + gap), y + gap + row * (th + gap)
+                b += f'<path d="{rrect(tx, ty, tw, th, 6)}" fill="url(#f)"/>'
+                b += f'<clipPath id="t{row}{col}"><path d="{rrect(tx, ty, tw, th, 6)}"/></clipPath>'
+                you = (row, col) == (0, 0)
+                head = seal if you else minor
+                b += (f'<g clip-path="url(#t{row}{col})"{"" if you else f" opacity=\"{mop}\""}>'
+                      f'{person(tx + tw / 2, ty + th * 0.42, th * (0.2 if you else 0.17), head, "url(#b)" if you else minor)}</g>')
+    elif concept == "table":
+        ring = min(w, h) * 0.30
+        for i in range(6):
+            a = -math.pi / 2 + i * math.pi / 3
+            px, py = cx + ring * math.cos(a), cy + ring * math.sin(a)
+            if i == 0:
+                continue
+            b += f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{r * 0.46:.2f}" fill="{minor}" fill-opacity="{mop}"/>'
+        b += f'<circle cx="{cx:.2f}" cy="{cy - ring:.2f}" r="{r * 0.72:.2f}" fill="{seal}" filter="url(#ms)"/>'
+    elif concept == "two":
+        b += f'<g clip-path="url(#c)">'
+        b += person(cx - w * 0.2, cy - h * 0.08, r * 0.95, seal, "url(#b)")
+        b += f'<g opacity="{max(mop, 0.75)}">{person(cx + w * 0.2, cy - h * 0.08, r * 0.8, minor, minor)}</g>'
+        b += '</g>'
+    elif concept == "voice":
+        b += f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{r:.2f}" fill="{seal}" filter="url(#ms)"/>'
+        for k, (rad, width) in enumerate(((r * 1.75, r * 0.34), (r * 2.55, r * 0.34))):
+            for side in (-1, 1):
+                a0, a1 = math.radians(-40), math.radians(40)
+                sx, sy = cx + side * rad * math.cos(a0), cy + rad * math.sin(a0)
+                ex, ey = cx + side * rad * math.cos(a1), cy + rad * math.sin(a1)
+                b += (f'<path d="M{sx:.2f},{sy:.2f} A{rad:.2f},{rad:.2f} 0 0 {1 if side > 0 else 0} {ex:.2f},{ey:.2f}" '
+                      f'fill="none" stroke="{minor}" stroke-opacity="{mop if k else min(1, mop + 0.15)}" '
+                      f'stroke-width="{width:.2f}" stroke-linecap="round"/>')
+    else:  # bubble
+        b += f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{r * 1.05:.2f}" fill="{seal}" filter="url(#ms)"/>'
+    return svg(b, defs)
+
+
+def meet_sheet(target: Path):
+    """Meet's concepts, each beside Cera's three launchers, on GNOME's light and dark backgrounds: Ivory at 128, 48 and
+    16 pixels and 16 and 32 enlarged, then in Ink and Red, and in the Mac's rounded square, at 48 and 16."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    font = ImageFont.load_default(size=18)
+    cell, zoom = 138, 80
+    width = 10 + 4 * cell + 16 + 4 * 56 + 16 + 2 * (zoom + 8) + 16 + 6 * 60 + 10
+    block = 36 + 2 * 150
+    page = Image.new("RGBA", (width, 40 + len(MEET_CONCEPTS) * block), "#c9c9c9")
+    draw = ImageDraw.Draw(page)
+    draw.text((14, 10), "Meet's own icon: five concepts beside Mail, Calendar and Contacts. Right: in Ink and Red, "
+              "then the Mac's square (Ivory, Ink, Red)", fill="#111", font=font)
+    top = 40
+    for concept in MEET_CONCEPTS:
+        draw.text((14, top + 8), MEET_NAMES[concept], fill="#111", font=font)
+        for row, background in enumerate(BACKGROUNDS):
+            y0 = top + 36 + row * 150
+            draw.rectangle((0, y0, width, y0 + 146), fill=background)
+            sources = [icon(what, "ivory") for what in GLYPHS] + [meet_concept(concept, "ivory")]
+            for i, source in enumerate(sources):
+                page.alpha_composite(render(source, 128), (10 + i * cell, y0 + 9))
+                x = 10 + 4 * cell + 16 + i * 56
+                page.alpha_composite(render(source, 48), (x, y0 + 20))
+                page.alpha_composite(render(source, 16), (x + 16, y0 + 100))
+            x = 10 + 4 * cell + 16 + 4 * 56 + 16
+            for k, side in enumerate((16, 32)):
+                page.alpha_composite(render(sources[3], side).resize((zoom, zoom), Image.NEAREST),
+                                     (x + k * (zoom + 8), y0 + 30))
+            x += 2 * (zoom + 8) + 16
+            others = [("ink", "gnome"), ("red", "gnome"), ("ivory", "mac"), ("ink", "mac"), ("red", "mac")]
+            for k, (ground, frame) in enumerate(others):
+                source = meet_concept(concept, ground, "red", frame)
+                page.alpha_composite(render(source, 48), (x + k * 60, y0 + 20))
+                page.alpha_composite(render(source, 16), (x + k * 60 + 16, y0 + 100))
+        top += block
+    target.parent.mkdir(parents=True, exist_ok=True)
+    page.convert("RGB").save(target)
+    print(f"wrote {target}")
+
+
 # ------------------------------------------------------------------------------------------------------------ the sheet
 
 BACKGROUNDS = ("#fafafb", "#222226")
@@ -453,6 +608,9 @@ def sheet(target: Path, apps=GLYPHS):
 
 def main():
     here = Path(__file__).resolve().parent
+    if sys.argv[1:2] == ["--meet-sheet"] and len(sys.argv) == 3:
+        meet_sheet(Path(sys.argv[2]).resolve())
+        return
     if sys.argv[1:2] == ["--sheet"] and len(sys.argv) >= 3 and all(app in APPS for app in sys.argv[3:]):
         sheet(Path(sys.argv[2]).resolve(), tuple(sys.argv[3:]) or GLYPHS)
         return
