@@ -31,7 +31,7 @@ use cera_core::actions::Pending;
 use cera_core::core::{Account, OpenAccount};
 use cera_core::notify::{Choices as NotifyChoices, NewMail};
 use cera_core::hover::HoverAction;
-use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, Density, LaunchWindow, MarkRead, MessageBackgrounds, Preferences, UnreadCount, ZOOM_STEPS};
+use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, Density, MarkRead, MessageBackgrounds, Preferences, UnreadCount, ZOOM_STEPS};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
 use cera_core::settings_rows::{
     CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SENDER_PICTURES, SettingId, SettingRow, TIME_ZONE, VIEW,
@@ -657,11 +657,8 @@ fn own_message_zoom() -> adw::ComboRow {
 /// General: Open at Login, Run in Background, and the top bar icon's Show in Top Bar, Unread Count and Colour Icon,
 /// Cera's own (DESIGN.md, "The tray and the menu bar item").
 fn general_page(host: &Host) -> adw::PreferencesPage {
-    use cera_core::settings_rows::{BACKGROUND, LAUNCH, TOP_BAR};
+    use cera_core::settings_rows::{BACKGROUND, TOP_BAR};
     let page = adw::PreferencesPage::new();
-    let launch = adw::PreferencesGroup::builder().title(LAUNCH).build();
-    launch.add(&own_choice(SettingId::LaunchWindow, &LaunchWindow::ALL, LaunchWindow::title, |kept| kept.launch_window, |kept, choice| kept.launch_window = choice));
-    page.add(&launch);
     let background = adw::PreferencesGroup::builder().title(BACKGROUND).build();
     background.add(&open_at_login_switch(host));
     background.add(&own_switch(SettingId::RunInBackground, |kept| kept.run_in_background, |kept, on| kept.run_in_background = on));

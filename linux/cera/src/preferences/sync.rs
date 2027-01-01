@@ -32,7 +32,7 @@ use cera_core::settings_rows::{BETWEEN_YOUR_ACCOUNTS, COPY_CONTACTS_TO, SettingI
 use gtk::glib;
 
 use super::{Accounts, Host, searchable, system};
-use crate::{settings, tasks};
+use crate::{local_dav, settings, tasks};
 
 /// How often the page reads the stores again while a copy goes on, and while nothing does (each a read of the stores
 /// alone).
@@ -62,16 +62,21 @@ pub fn page(host: &Host, accounts: &Accounts, signed_out: Vec<(String, String)>)
     page.add(&tagged(system::calendars_group(accounts), SettingId::SystemCalendars));
     page.add(&tagged(system::contacts_group(accounts), SettingId::SystemContacts));
     let opened = host.opened();
-    let several = accounts.len() > 1;
     let parent: gtk::Widget = page.clone().upcast();
-    for (at, held) in accounts.iter().enumerate() {
-        let Some((account, open)) = opened.iter().find(|(account, _)| account.user_id == held.account.user_id) else { continue };
-        let toast: Rc<dyn Fn(&str)> = {
-            let host = host.clone();
-            Rc::new(move |message| host.toast(message))
-        };
-        let group = crate::local_dav::group(&parent, toast, open, account, several.then_some(held.label.as_str()), at == 0);
-        page.add(&tagged(group, SettingId::ServeToOtherApps));
+    let toast: Rc<dyn Fn(&str)> = {
+        let host = host.clone();
+        Rc::new(move |message| host.toast(message))
+    };
+    // One section for every account: a row each inside it, never a section for each (DESIGN.md, "Sync").
+    let served: Vec<local_dav::Served> = accounts
+        .iter()
+        .filter_map(|held| {
+            let (account, open) = opened.iter().find(|(account, _)| account.user_id == held.account.user_id)?;
+            Some(local_dav::Served { open, account, label: held.label.as_str() })
+        })
+        .collect();
+    if !served.is_empty() {
+        page.add(&tagged(local_dav::group(&parent, toast, &served), SettingId::ServeToOtherApps));
     }
     if let Some(panel) = panel {
         // The panel lives as long as the page does: its handlers hold it weakly.
@@ -103,9 +108,10 @@ fn heading(title: &str, about: &str) -> adw::PreferencesGroup {
     group
 }
 
-/// The small tag at a row's end: which way it moves data.
+/// The small tag at a group's head: which way it moves data, on the title's line, the group's line above it never
+/// running into it.
 fn tag(direction: Direction) -> gtk::Label {
-    gtk::Label::builder().label(direction.tag()).valign(gtk::Align::Center).css_classes(["caption", "dim-label"]).build()
+    gtk::Label::builder().label(direction.tag()).valign(gtk::Align::Start).margin_top(2).css_classes(["caption", "dim-label"]).build()
 }
 
 /// The accounts as boxes: the main one first, the arrow, each follower; the arrow only while a copy is on.

@@ -15,7 +15,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::preferences::LaunchWindow;
 
 /// The file's name in the data folder.
 pub const FILE: &str = "windows.json";
@@ -66,16 +65,6 @@ impl Kind {
     /// read, which there may be several of, is not.
     pub fn reopens(self) -> bool {
         self != Kind::Viewer
-    }
-}
-
-impl From<LaunchWindow> for Kind {
-    fn from(window: LaunchWindow) -> Self {
-        match window {
-            LaunchWindow::Mail => Kind::Mail,
-            LaunchWindow::Calendar => Kind::Calendar,
-            LaunchWindow::Contacts => Kind::Contacts,
-        }
     }
 }
 
@@ -457,10 +446,10 @@ impl Windows {
     }
 
     /// Which windows a start with none asked for opens: the ones open when Cera quit, in Mail, Calendar, Contacts
-    /// order; with none (a first run, or Cera quit with every window closed), the one Preferences' Window at Launch
-    /// names.
-    pub fn at_start(&self, launch: LaunchWindow) -> Vec<Kind> {
-        if self.open.is_empty() { vec![launch.into()] } else { self.open.clone() }
+    /// order; with none (a first run, or Cera quit with every window closed), Mail. A kept `launchWindow` (the
+    /// setting Window at Launch, gone 2027-01-01) is ignored.
+    pub fn at_start(&self) -> Vec<Kind> {
+        if self.open.is_empty() { vec![Kind::Mail] } else { self.open.clone() }
     }
 
     /// The windows open now.
@@ -764,14 +753,13 @@ mod tests {
     }
 
     #[test]
-    fn a_start_opens_what_was_open_else_the_window_at_launch() {
+    fn a_start_opens_what_was_open_else_mail() {
         let mut windows = Windows::default();
-        assert_eq!(windows.at_start(LaunchWindow::Mail), [Kind::Mail], "a first run");
-        assert_eq!(windows.at_start(LaunchWindow::Calendar), [Kind::Calendar], "Window at Launch decides when none was open");
+        assert_eq!(windows.at_start(), [Kind::Mail], "a first run");
         windows.set_open(Kind::Calendar, true);
         windows.set_open(Kind::Mail, true);
-        assert_eq!(windows.at_start(LaunchWindow::Contacts), [Kind::Mail, Kind::Calendar], "what was open, whatever Window at Launch says");
+        assert_eq!(windows.at_start(), [Kind::Mail, Kind::Calendar], "what was open");
         windows.none_open();
-        assert_eq!(windows.at_start(LaunchWindow::Contacts), [Kind::Contacts]);
+        assert_eq!(windows.at_start(), [Kind::Mail], "none open: Mail");
     }
 }

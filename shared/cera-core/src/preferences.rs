@@ -244,29 +244,6 @@ impl UnreadCount {
     }
 }
 
-/// The window Cera opens when it is started with no window asked for (Preferences, General: Open at Launch; a launch
-/// at login opens none). Launching Cera again raises the window last used, whatever this says.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum LaunchWindow {
-    #[default]
-    Mail,
-    Calendar,
-    Contacts,
-}
-
-impl LaunchWindow {
-    pub const ALL: [LaunchWindow; 3] = [LaunchWindow::Mail, LaunchWindow::Calendar, LaunchWindow::Contacts];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            LaunchWindow::Mail => "Mail",
-            LaunchWindow::Calendar => "Calendar",
-            LaunchWindow::Contacts => "Contacts",
-        }
-    }
-}
-
 /// How tall the Mail list's rows are (Preferences, Mail: List Density; DESIGN.md, "The list"): Comfortable, the default,
 /// has air between the lines and a 40 pixel picture; Compact is the denser list with a 32 pixel picture; Relaxed has
 /// more air still, with a 48 pixel picture (maintainer, 2026-12-29). The numbers
@@ -506,9 +483,6 @@ pub struct Preferences {
     /// Invitations waiting for an answer notify.
     #[serde(default = "on")]
     pub notify_invitations: bool,
-    /// The window a start with no window asked for opens (Preferences, General: Open at Launch).
-    #[serde(default)]
-    pub launch_window: LaunchWindow,
     /// The Mac's global key for Go To from Anywhere, as the Mac writes a key (`cera_core::hotkey`); empty until the person
     /// records one in Settings: Cera binds none by itself.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -622,7 +596,6 @@ impl Default for Preferences {
             told_login: false,
             notify_reminders: true,
             notify_invitations: true,
-            launch_window: LaunchWindow::default(),
             go_to_key: String::new(),
             app_icon_light: None,
             app_icon_dark: None,
@@ -689,7 +662,6 @@ impl Preferences {
             told_login: field(&kept, "toldLogin", defaults.told_login),
             notify_reminders: field(&kept, "notifyReminders", defaults.notify_reminders),
             notify_invitations: field(&kept, "notifyInvitations", defaults.notify_invitations),
-            launch_window: field(&kept, "launchWindow", defaults.launch_window),
             go_to_key: field(&kept, "goToKey", defaults.go_to_key),
             app_icon_light: field(&kept, "appIconLight", defaults.app_icon_light),
             app_icon_dark: field(&kept, "appIconDark", defaults.app_icon_dark),
@@ -871,7 +843,6 @@ mod tests {
             told_login: true,
             notify_reminders: false,
             notify_invitations: false,
-            launch_window: LaunchWindow::Calendar,
             go_to_key: "⌃⌥J".to_owned(),
             app_icon_light: Some(Ground::Red),
             app_icon_dark: Some(Ground::Ink),
@@ -912,7 +883,6 @@ mod tests {
         assert!(defaults.signature_in_replies, "a reply and a forward begin with the signature (maintainer, 2026-12-30)");
         assert!(!defaults.copy_encryption_keys, "a copy carries the ordinary details only until Copy Encryption Keys Too");
         assert_eq!(defaults.contacts_added_outside, crate::contacts::bond::Outside::Ask, "a contact added outside Cera is asked about");
-        assert_eq!(defaults.launch_window, LaunchWindow::Mail);
         assert_eq!(defaults.app_icon(Platform::Linux, false).key(), "ivory");
         assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "ivory", "Ivory in the dark style too (maintainer, 2026-12-29)");
         assert_eq!(defaults.app_icon(Platform::Mac, true).key(), "ivory-rounded");
@@ -921,7 +891,6 @@ mod tests {
         assert_eq!(read.app_icon(Platform::Linux, true).key(), "ivory", "a ground that is not one is the default");
         assert_eq!(read.seal_wax, Wax::Red);
         assert_eq!(read.app_icon_frame, Frame::Object);
-        assert_eq!(read.launch_window, LaunchWindow::Contacts);
         assert_eq!(read.go_to_key, "", "no key of Cera's own: none until the person records one");
         // A look of the earlier icon (the tablets and envelopes, before 2026-12-29) is no ground: the default shows.
         let old = Preferences::from_json(br#"{"appIconLight": "tablet-rounded", "appIconDark": "envelope-blue-night", "sealWax": "violet"}"#);

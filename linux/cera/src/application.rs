@@ -412,7 +412,7 @@ enum Bare {
     Raise(usize),
     /// The Mail window opens (or shows, made hidden).
     OpenMail,
-    /// As a first start: the windows open at quit, else Window at Launch.
+    /// As a first start: the windows open at quit, else Mail.
     AtStart,
 }
 
@@ -631,9 +631,9 @@ pub fn run() -> glib::ExitCode {
             }
             Bare::OpenMail => present_mail(app, &held),
             // The windows open when Cera quit are open again; with none (a first run, or every window closed),
-            // Window at Launch (Preferences, General): Mail unless the person chose another (`cera_core::windows`).
+            // Mail (`cera_core::windows`).
             Bare::AtStart => {
-                for kind in crate::window_state::get().at_start(crate::settings::get().launch_window) {
+                for kind in crate::window_state::get().at_start() {
                     match kind {
                         Kind::Mail => present_mail(app, &held),
                         Kind::Calendar => present_calendar(app, &held),

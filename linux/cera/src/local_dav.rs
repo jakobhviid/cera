@@ -1,6 +1,7 @@
 //! Calendars and contacts for other apps on GNOME (DESIGN.md, "Calendars and contacts for other apps";
 //! `cera_core::dav`): the local CalDAV and CardDAV server, serving each open account the person turned it on for,
-//! and its section on each account's Preferences page.
+//! and its rows on Preferences' Sync page: one section, Serve to Other Apps, with a row for each account inside it
+//! (its switch, and while on, the server, the username and the password), never a section for each account.
 //!
 //! The server is the core's (`cera_core::dav::LocalServer`, which the Mac's core process runs too): one for every
 //! account, on loopback only, and only while an account is served; its port the one last used; each account's
@@ -74,14 +75,14 @@ fn told() {
     }
 }
 
-/// The rows of an account's section, kept to fill them as the server and the keyring answer.
+/// The rows of an account's place in the section, kept to fill them as the server and the keyring answer.
 struct Section {
-    switch: adw::SwitchRow,
+    /// The account's row: its switch, and the rows below it while on.
+    switch: adw::ExpanderRow,
     server: adw::ActionRow,
     username: adw::ActionRow,
     password: adw::ActionRow,
     reveal: gtk::ToggleButton,
-    regenerate: adw::ButtonRow,
     credentials: RefCell<Option<(String, String)>>,
     /// What a dialog the section asks for comes up over, and how it says something short (Preferences' toast).
     parent: gtk::Widget,
@@ -110,13 +111,9 @@ impl Section {
 
     /// The rows as things stand: hidden while off.
     fn fill(&self) {
-        let on = self.switch.is_active();
+        let on = self.switch.enables_expansion();
         let url = url();
         let credentials = self.credentials.borrow().clone();
-        for row in [&self.server, &self.username, &self.password] {
-            row.set_visible(on);
-        }
-        self.regenerate.set_visible(on);
         let line = if on { server().map(|server| server.line()).unwrap_or_default() } else { String::new() };
         self.server.set_subtitle(&url.clone().unwrap_or(line));
         match credentials {
@@ -158,20 +155,44 @@ impl Section {
     }
 }
 
-/// An account's section on the Sync page, in With Other Apps on This Computer: Serve to Other Apps (off until turned
-/// on), the server's URL, the username and password with their copy buttons, and New Password…. With several accounts
-/// (`label`) the switch says whose it is.
-pub fn group(parent: &gtk::Widget, toast: Rc<dyn Fn(&str)>, open: &Arc<OpenAccount>, account: &Account, label: Option<&str>, first: bool) -> adw::PreferencesGroup {
+/// What one account's row in the section needs.
+pub struct Served<'a> {
+    pub open: &'a Arc<OpenAccount>,
+    pub account: &'a Account,
+    /// The account's label, said under the switch where there are several accounts.
+    pub label: &'a str,
+}
+
+/// Serve to Other Apps on the Sync page, once: the title and its line above a row for each account (off until turned
+/// on; on, it opens to the server's URL, the username and password with their copy buttons, and New Password…). With
+/// several accounts each row's second line says whose it is.
+pub fn group(parent: &gtk::Widget, toast: Rc<dyn Fn(&str)>, accounts: &[Served]) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder()
         .title(cera_core::settings_rows::SERVE_TO_OTHER_APPS)
         .description(ABOUT)
         .build();
-    let switch = adw::SwitchRow::builder().title("Serve to Other Apps").build();
-    if let Some(label) = label {
-        switch.set_subtitle(label);
+    let several = accounts.len() > 1;
+    for (at, served) in accounts.iter().enumerate() {
+        // Go To lands on the first account's.
+        let row = account_row(parent, Rc::clone(&toast), served, several, at == 0);
+        group.add(&row);
+    }
+    group
+}
+
+/// One account's row in the section.
+fn account_row(parent: &gtk::Widget, toast: Rc<dyn Fn(&str)>, served: &Served, several: bool, first: bool) -> adw::ExpanderRow {
+    let (open, account) = (served.open, served.account);
+    let switch = adw::ExpanderRow::builder()
+        .title(cera_core::settings_rows::SERVE_TO_OTHER_APPS)
+        .use_markup(false)
+        .show_enable_switch(true)
+        .enable_expansion(false)
+        .build();
+    if several {
+        switch.set_subtitle(served.label);
     }
     if first {
-        // Go To lands on the first account's.
         switch.set_widget_name(cera_core::settings_rows::SettingId::ServeToOtherApps.key());
     }
     let server = adw::ActionRow::builder().title("Server").subtitle_selectable(true).build();
@@ -186,7 +207,6 @@ pub fn group(parent: &gtk::Widget, toast: Rc<dyn Fn(&str)>, open: &Arc<OpenAccou
         username: username.clone(),
         password: password.clone(),
         reveal: reveal.clone(),
-        regenerate: regenerate.clone(),
         credentials: RefCell::new(None),
         parent: parent.clone(),
         toast,
@@ -195,8 +215,8 @@ pub fn group(parent: &gtk::Widget, toast: Rc<dyn Fn(&str)>, open: &Arc<OpenAccou
     username.add_suffix(&section.copy_button("Username", |section| section.credentials.borrow().as_ref().map(|(username, _)| username.clone()), &section));
     password.add_suffix(&reveal);
     password.add_suffix(&section.copy_button("Password", |section| section.credentials.borrow().as_ref().map(|(_, password)| password.clone()), &section));
-    for row in [&switch.clone().upcast::<gtk::Widget>(), server.upcast_ref(), username.upcast_ref(), password.upcast_ref(), regenerate.upcast_ref()] {
-        group.add(row);
+    for row in [server.upcast_ref::<gtk::Widget>(), username.upcast_ref(), password.upcast_ref(), regenerate.upcast_ref()] {
+        switch.add_row(row);
     }
     section.fill();
 
@@ -214,7 +234,8 @@ pub fn group(parent: &gtk::Widget, toast: Rc<dyn Fn(&str)>, open: &Arc<OpenAccou
     tasks::run(async move { held.dav_on().await }, move |on| {
         let Some(section) = weak.upgrade() else { return };
         // Set before the person's handler is connected: this is the store's, not a change.
-        section.switch.set_active(on);
+        section.switch.set_enable_expansion(on);
+        section.switch.set_expanded(on);
         if on {
             Section::read(&section, &user_id, None);
         }
@@ -237,20 +258,21 @@ pub fn group(parent: &gtk::Widget, toast: Rc<dyn Fn(&str)>, open: &Arc<OpenAccou
     // Kept while its page is open, and filled again when the server starts or stops.
     SECTIONS.with(|sections| sections.borrow_mut().push(Rc::clone(&section)));
     let weak = Rc::downgrade(&section);
-    group.connect_destroy(move |_| {
+    switch.connect_destroy(move |_| {
         if let Some(closed) = weak.upgrade() {
             SECTIONS.with(|sections| sections.borrow_mut().retain(|section| !Rc::ptr_eq(section, &closed)));
         }
     });
-    group
+    switch
 }
 
 /// The person's switch: turning the account's serving on or off, kept in its store.
 fn connect_switch(section: &Rc<Section>, open: Arc<OpenAccount>, account: Account) {
     let weak = Rc::downgrade(section);
-    section.switch.connect_active_notify(move |switch| {
+    section.switch.connect_enable_expansion_notify(move |switch| {
         let Some(section) = weak.upgrade() else { return };
-        let on = switch.is_active();
+        let on = switch.enables_expansion();
+        switch.set_expanded(on);
         if on && section.credentials.borrow().is_none() {
             Section::read(&section, &account.user_id, None);
         }

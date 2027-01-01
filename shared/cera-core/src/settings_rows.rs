@@ -191,7 +191,6 @@ setting_ids! {
     BlockTrackers = "block-trackers",
     AskLinks = "ask-links",
     UsageDiagnostics = "usage-diagnostics",
-    LaunchWindow = "launch-window",
     Style = "style",
     Colours = "colours",
     AppIconLight = "app-icon-light",
@@ -280,7 +279,6 @@ pub const MENU_BAR: &str = "Menu Bar";
 pub const GO_TO_ANYWHERE: &str = "Outside Cera";
 pub const BLOCKED_SENDERS: &str = "Blocked Senders";
 pub const MAIL: &str = "Mail";
-pub const LAUNCH: &str = "Launch";
 pub const APP_ICON: &str = "App Icon";
 pub const STYLE: &str = "Style";
 pub const COLOURS: &str = "Colours";
@@ -639,13 +637,6 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "The icon of a sender you know, from their website. Cera asks the sender's own website, and DuckDuckGo through Proton when the website refuses",
         keywords: "favicons, site icons, brand icons",
         ..row(SettingId::WebsiteIcons, Page::Privacy, SENDER_PICTURES, "Website Icons", Owner::Cera)
-    },
-    SettingRow {
-        meaning: "The window Cera opens when you start it and no window was open when it last quit; the windows that were open come back first, a start at login opens none, and starting it again raises the window last used",
-        keywords: "first window, default window, start with",
-        // GNOME's one program starts with a window; each Mac app opens its own, and the core process none.
-        platforms: LINUX,
-        ..row(SettingId::LaunchWindow, Page::General, LAUNCH, "Window at Launch", Owner::Cera)
     },
     SettingRow {
         meaning: "Follow System, Light or Dark: Cera's windows as the desktop's style says, or always light or always dark",
@@ -1092,7 +1083,7 @@ mod tests {
             assert!(found(&outside, key), "{key} is found outside a sandbox");
             assert!(!found(&inside, key), "{key} cannot be applied by a Flatpak, so it is not offered");
         }
-        assert!(found(&inside, "ai-agents") && found(&inside, "launch-window"), "the rest is the same in a Flatpak");
+        assert!(found(&inside, "ai-agents") && found(&inside, "style"), "the rest is the same in a Flatpak");
         assert!(found(&inside, "style") && Page::Appearance.shown_on_linux_in(true), "Style is the app's own, so a Flatpak shows it");
         for row in ROWS.iter().filter(|row| row.page == Page::Appearance && row.group == APP_ICON) {
             assert!(row.unsandboxed_only, "{:?}: App Icon's rows hide in a Flatpak", row.id);
@@ -1114,8 +1105,6 @@ mod tests {
             ("rounded square", "app-icon-frame"),
             ("mcp", "ai-agents"),
             ("allow ai", "ai-agents"),
-            ("window at launch", "launch-window"),
-            ("default window", "launch-window"),
             ("global shortcut", "go-to-shortcut"),
             ("hotkey", "go-to-shortcut"),
         ] {
