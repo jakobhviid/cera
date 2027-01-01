@@ -3845,6 +3845,15 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   replaces all four as one build. Go To is served by the core and an act of another app is routed to it. Not a launchd
   agent: a bundle that is both a launchd job and an app that posts notifications meets Launch Services from two sides,
   and a job the system restarts could loop against Proton unseen.
+- **The conversation's tools are the core's over the wire** (ME, protocol 42): the lock, the shield, a message's
+  background, Print, Save as File, Report Phishing and Block Sender are `ReadingRequest`s (`remote::conversation_more`),
+  worded by the modules GNOME's window reads (`cera_core::lock`, `privacy`, `sender_actions`, `reading::print_head`), so
+  the Mac draws and sends and decides nothing. The shield is followed by a long ask that answers when the SDK's tracker
+  store changes (bounded at twenty seconds, `more` false after), so it asks Proton nothing. Sums a Swift view needs
+  (the column's width, a wide body's fit at the person's text size, the person pane's 1400-point rule) live in
+  `cera_wire::reading`, as the time grid's do in `cera_wire::zoom`, and `cera_core::body_fit` re-exports them for
+  GNOME. A text size changed in Mail (`zoom-in`, `zoom-out`, `zoom-reset` from a Mail app) is the preferences', told
+  to every open conversation's head; from Calendar the same commands are the grid's.
 - **What crosses between them is Rust at both ends:** `cera-wire`'s messages over a Unix socket in the App Group's
   container, served by `cera_core::remote` and spoken by `cera-client`, tested end to end on the fake Proton in the
   gate. Swift carries no message. The same build at both ends, checked at hello; a view is a subscription whose feed

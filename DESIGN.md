@@ -1158,7 +1158,12 @@ default, remembered per window.
   key's fingerprint where the message's lock has been read, and the actions of `cera_core::one_list::person_actions`
   (the popover's rows, acting as they do). It reads the store only and asks Proton nothing. Recent Mail and Upcoming
   Events wait for the contact card (MI).
-- **On the Mac:** an `.inspector` on ⌥⌘I and the toolbar.
+- **On the Mac** (built 2027-01-01, ME): an `.inspector` of the same 320, on ⌥⌘I (View's Show and Hide Person Pane, one
+  shown at a time) and a toolbar button, only where the window is 1400 points wide or more (`person_pane_fits`); it
+  follows the message with focus in the conversation, else the newest, and holds the card, the key section (the lock's
+  words and fingerprint as the head's lock read them) and the popover's rows, on a Go To session of its own so a popover
+  beside it never closes it. Left open by the person, it is kept for the next launch and closed while the window is
+  narrow.
 
 ### Search
 
