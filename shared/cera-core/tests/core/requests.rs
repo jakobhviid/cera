@@ -554,6 +554,12 @@ async fn calendar_again_asks_nothing() {
     let zone = jiff::tz::TimeZone::system();
     let mut again = Again::new(&fake);
     again
+        // Preferences' Default Calendar on a store that has not listed the calendars yet: none, and no request.
+        .flow("Preferences' Default Calendar, nothing listed yet", 0, 0, || async {
+            assert!(account.listed_calendars().await.expect("read").is_none());
+        })
+        .await;
+    again
         .flow("the Calendar window's first look", FIRST_LOOK, 0, || async {
             crate::guard::the_windows_first_look(&account, &zone).await;
         })

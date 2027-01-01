@@ -555,9 +555,9 @@ impl OpenAccount {
     }
 
     /// The calendars as last listed, from memory or else the store, and **no request**: `None` until they have been
-    /// listed once on this computer. For the system's calendar (`mirror`), which must tell a calendar gone from the
-    /// list from a list not read yet.
-    pub(crate) async fn listed_calendars(&self) -> Result<Option<Vec<CalendarInfo>>, MailError> {
+    /// listed once on this computer. For what only reads: the settings windows' Default Calendar on both platforms,
+    /// and the system's calendar (`mirror`), which must tell a calendar gone from the list from a list not read yet.
+    pub async fn listed_calendars(&self) -> Result<Option<Vec<CalendarInfo>>, MailError> {
         if let Some((_, list)) = &*self.calendar_list().list.lock().await {
             return Ok(Some(list.clone()));
         }

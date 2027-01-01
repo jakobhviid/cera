@@ -299,10 +299,13 @@ fn show_then(asked: Asked, then: impl FnOnce(&Host) + 'static) {
                 let mut read = Vec::new();
                 for (account, open) in opened {
                     let settings = open.proton_settings().await;
-                    // Default Calendar chooses among the calendars (kept by the core for the Calendar window too).
+                    // Default Calendar chooses among the calendars the person may write to: the list as last listed,
+                    // from memory or the store, and no request (a window reads the store only).
                     let calendars: Vec<(String, String)> = open
-                        .calendars()
+                        .listed_calendars()
                         .await
+                        .ok()
+                        .flatten()
                         .map(|calendars| calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name)).collect())
                         .unwrap_or_default();
                     // New mail's notifications, and the folders and labels they may follow: the store alone.
