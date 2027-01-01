@@ -188,6 +188,12 @@ final class BodyText: NSTextView {
             let paragraph = NSMutableParagraphStyle()
             paragraph.headIndent = line.keptKind == "quote" ? 14 : 0
             paragraph.firstLineHeadIndent = paragraph.headIndent
+            // Proton's footer is a block of its own, apart from the signature above it and smaller, as Proton's web
+            // app sets it (`KeptKind::Footer`): never words of the person's text or their address's signature.
+            if line.keptKind == "footer" {
+                paragraph.paragraphSpacingBefore = 10
+                attributes[.font] = NSFont.systemFont(ofSize: font.pointSize - 2)
+            }
             attributes[.paragraphStyle] = paragraph
             return NSAttributedString(string: line.keptText.isEmpty ? " " : line.keptText, attributes: attributes)
         }
@@ -436,10 +442,17 @@ final class BodyText: NSTextView {
                     }
                 }
                 if guarded { continue }
-                storage.addAttribute(.link, value: one.href, range: place)
-                made = true
+                // Through the text view's change protocol, so the link is an edit Undo takes back (⌘Z removes the link, a
+                // second the text), not an attribute put on the storage behind the undo manager's back.
+                if self.shouldChangeText(in: place, replacementString: nil) {
+                    storage.beginEditing()
+                    storage.addAttribute(.link, value: one.href, range: place)
+                    storage.endEditing()
+                    self.didChangeText()
+                    made = true
+                }
             }
-            if made { self.typed?() }
+            if made { self.undoManager?.setActionName("Add Link") }
         }
     }
 

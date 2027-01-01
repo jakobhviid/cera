@@ -20,14 +20,19 @@ struct ConversationToolbar: CustomizableToolbarContent {
         // What Customize Toolbar… offers besides (D-0067), the core's too: each group one item, a group of two a verb
         // and its opposite.
         let offered = groups(model.menus[row + "-offered"]?.items ?? [])
+        // The default's commands one item each, the person's to move and take out, a fixed space before each group
+        // after the first.
+        let commands = defaults.enumerated().flatMap { at, group in
+            group.enumerated().map { place, item in (item: item, spaced: at > 0 && place == 0) }
+        }
         // At the toolbar's trailing end, beside the search field, as Mail has them (the primary action's place is the
         // leading edge on the Mac); each group a capsule of its own (HIG, Toolbars: three at most).
         ToolbarSpacer(.flexible)
-        ForEach(Array(defaults.enumerated()), id: \.offset) { at, group in
-            ToolbarItem(id: Self.identifier(group), placement: .automatic, showsByDefault: true) {
-                ToolbarCommand(group: group, viewer: viewer)
+        ForEach(commands, id: \.item.title) { entry in
+            if entry.spaced { ToolbarSpacer(.fixed) }
+            ToolbarItem(id: Self.identifier([entry.item]), placement: .automatic, showsByDefault: true) {
+                ToolbarCommand(group: [entry.item], viewer: viewer)
             }
-            if at < defaults.count - 1 { ToolbarSpacer(.fixed) }
         }
         ForEach(Array(offered.enumerated()), id: \.offset) { _, group in
             ToolbarItem(id: Self.identifier(group), placement: .automatic, showsByDefault: false) {
@@ -36,7 +41,7 @@ struct ConversationToolbar: CustomizableToolbarContent {
         }
     }
 
-    /// A group's item keeps the name of its first command, so a person's arrangement outlives a change of words.
+    /// An item keeps the name of its (first) command, so a person's arrangement outlives a change of words.
     fileprivate static func identifier(_ group: [MenuItem]) -> String { "cera.mail.\(group.first?.command ?? "item")" }
 }
 
