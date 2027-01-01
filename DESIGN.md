@@ -2415,7 +2415,12 @@ dragging mail in.
   "Wed all day", at most eight lines, "Free in the days shown", "Asking Proton…" while asked, or "Availability
   unknown". The new event's card's rows say nothing of them: the grid behind it shows them. No switch turns them off
   and no "Find a Time" is offered (Proton has no such query; decided by the agent, 2027-01-01, to confirm: they show
-  only while inviting, so a switch would only hide what was asked for). **Requests:** the plan's entitlements once,
+  only while inviting, so a switch would only hide what was asked for). **Planned** (the maintainer, 2027-01-01,
+  D-0077): the new event's card's rows get the dot and "Availability unknown" as the pane's have; **Show Busy Times**
+  and **Hide Busy Times** for one person in their row's menu and their sub-page, as Proton's web calendar offers, with
+  no switch for all; **Find a Time** (the earliest time everyone is free, from the slots already fetched, no request
+  more) after the first release's basics; on the Mac the person's sub-page is a page inside the event's popover.
+  **Requests:** the plan's entitlements once,
   on a plan that may have busy slots (none on a free plan); then for each person and days shown four requests, one
   for each kind of busy slot, as the web calendar asks (`tests/core/requests.rs`, "busy times"): two people, a week,
   8; the same week again, or the event opened again within a quarter of an hour, 0; the next week 8, back 0; a person
