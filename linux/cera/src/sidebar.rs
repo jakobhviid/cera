@@ -479,6 +479,7 @@ impl Sidebar {
         let favorites = crate::favorites::get();
         let dragging = matches!(crate::drag::current(), Some(crate::drag::What::Place(..) | crate::drag::What::Pin(_)));
         let entries = entries(accounts, &self.users.borrow(), &favorites, dragging);
+        let entries_have_heading = entries.iter().any(|entry| entry.part == Part::FavoritesHeading);
         let listed = entries.iter().find(|entry| entry.part == Part::FavoritesHeading).map(|heading| {
             heading.children.iter().filter_map(|entry| entry.pin.clone()).collect::<Vec<String>>()
         });
@@ -527,6 +528,10 @@ impl Sidebar {
                 // Known only once it can open: a section that had nothing in it opens as at first when it gains a row.
                 if row.is_expandable() {
                     known.insert(entry.key);
+                } else if entry.part == Part::FavoritesHeading {
+                    // Forgotten while it is empty, so Pinned (its last one taken off) opens as at first when it gains a
+                    // row again, not closed as it was when it emptied.
+                    known.remove(&entry.key);
                 }
                 if opens {
                     row.set_expanded(true);
@@ -535,6 +540,10 @@ impl Sidebar {
                 }
             }
             at += 1;
+        }
+        // Pinned gone altogether (nothing pinned, nothing dragged) is forgotten too.
+        if !entries_have_heading {
+            known.remove(cera_core::favorites::SECTION);
         }
         drop(known);
         // A Favorite that is gone (unpinned, or its place is not listed now) leaves the person on its place, where it was.
@@ -2282,6 +2291,12 @@ mod tests {
             assert!(sidebar.show(&accounts).is_none());
             assert_eq!(sidebar.current_row().as_deref(), Some("place/0/5"));
             assert_eq!(*chosen.borrow(), ["place/0/5"], "nothing chosen again");
+            crate::favorites::change(|favorites| favorites.unpin("place:uJ==:3"));
+            assert!(sidebar.show(&accounts).is_none());
+            // Emptied, Pinned opens as at first when something is pinned again, not closed as it was when it emptied.
+            crate::favorites::change(|favorites| favorites.pin("place:uJ==:3"));
+            assert!(sidebar.show(&accounts).is_none());
+            assert_eq!([row_of_at(&sidebar, 2), row_of_at(&sidebar, 3)], ["favorites", "favorite:place:uJ==:3"], "Pinned is open again");
             crate::favorites::change(|favorites| favorites.unpin("place:uJ==:3"));
         });
     }
