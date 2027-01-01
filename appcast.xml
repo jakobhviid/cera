@@ -4,15 +4,15 @@
     <title>Cera</title>
     <link>https://jakob.hviid.phd/cera/</link>
     <item>
-      <title>Cera 2.5.0 (build 202612312139)</title>
-      <pubDate>Thu, 31 Dec 2026 22:27:13 +0000</pubDate>
-      <link>https://github.com/jakobhviid/cera/releases/tag/v2.5.0-build.202612312139</link>
-      <sparkle:version>202612312139</sparkle:version>
+      <title>Cera 2.5.0 (build 202701011923)</title>
+      <pubDate>Fri, 01 Jan 2027 19:58:45 +0000</pubDate>
+      <link>https://github.com/jakobhviid/cera/releases/tag/v2.5.0-build.202701011923</link>
+      <sparkle:version>202701011923</sparkle:version>
       <sparkle:shortVersionString>2.5.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
       <sparkle:channel>beta</sparkle:channel>
-      <enclosure url="https://github.com/jakobhviid/cera/releases/download/v2.5.0-build.202612312139/cera-2.5.0-202612312139-arm64.dmg" length="56845101" type="application/octet-stream"
-                 sparkle:edSignature="j03GmUbgvXPydfVYpZcEqtMH1vxL6LU1DiH+2ZB99LmsmkRgwcUIJJv3C9E/IcJO77J0Bh8cB9EAYAyOJGHaCQ=="/>
+      <enclosure url="https://github.com/jakobhviid/cera/releases/download/v2.5.0-build.202701011923/cera-2.5.0-202701011923-arm64.dmg" length="63453764" type="application/octet-stream"
+                 sparkle:edSignature="f/BMrKarNLanlTopwSCKjwRrm/Xm77U3uImKcP/fBCl/dGkU9jqMRLD7V5n41ds5sNqM5YsFheYMUrAnrUrKAw=="/>
     </item>
   </channel>
 </rss>
