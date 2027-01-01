@@ -65,7 +65,8 @@ impl UpNext {
         }
     }
 
-    /// Draws the list at `now` from `events` (a test's, or what the tray read).
+    /// Draws the list at `now` from `events`, as a test's clock and events say.
+    #[cfg(test)]
     pub fn show(&self, events: &[Event], now: &jiff::Zoned) {
         self.0.events.replace(events.to_vec());
         self.draw_at(now);
@@ -97,6 +98,19 @@ impl UpNext {
             root.append(&row_of(row, event, parent.as_ref()));
         }
         root.update_property(&[gtk::accessible::Property::Label(list::HEADING)]);
+    }
+}
+
+/// The window has read its period (a change made here or in Proton's own apps rang the store): while Up Next shows, the
+/// tray reads the store again at once, so a new event or a moved one is listed now rather than at the next minute. It
+/// reads what the store holds and asks Proton nothing.
+pub fn store_read(window: &super::CalendarWindow) {
+    if !crate::settings::get().show_up_next {
+        return;
+    }
+    let model = window.inner().model.borrow().clone();
+    if let Some(model) = model {
+        crate::tray::refresh(&model);
     }
 }
 

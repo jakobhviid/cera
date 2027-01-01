@@ -92,10 +92,11 @@ struct SettingsView: View {
         }
         .frame(width: SettingsSize.width, height: SettingsSize.height)
         .background(SettingsSize())
-        // Back, as System Settings' and Finder's; ⌘F, the search field, as System Settings'.
+        // Back, as System Settings' and Finder's (⌘[, or the key a Danish keyboard reaches: InputSource); ⌘F, the search
+        // field, as System Settings'.
         .background {
             Button("") { if !path.isEmpty { path.removeLast() } }
-                .keyboardShortcut("[", modifiers: .command)
+                .keyboardShortcut(shortcut(InputSource.shared.settingsBack))
                 .hidden()
             Button("") { searchFocused = true }
                 .keyboardShortcut("f", modifiers: .command)

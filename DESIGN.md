@@ -1846,10 +1846,26 @@ Fantastical brings natural-language entry; Notion Calendar the second time zone 
 dragging mail in.
 
 **Layout:** sidebar and grid.
-- **Up Next, planned** (the maintainer, 2027-01-01, D-0072): a list in the Calendar's sidebar of today's events still to
-  come, each with Join where its meeting has a link; off by default, turned on from the View menu (Show Up Next) and in
-  Settings, on GNOME and the Mac; the same list (`cera_calendar` and the core's one rule) serves the Mac's menu bar
-  redesign (D-0064), to make joining easy.
+- **Up Next** (the maintainer, 2027-01-01, D-0072; built on GNOME as W21P3): a list in the Calendar's sidebar, above the
+  mini month, of today's events still to come, in the order `cera_calendar::up_next` gives (timed ones by their start, an
+  event that began and has not ended first among them, all-day ones after; a declined or cancelled one is not there).
+  Each row is the calendar's colour as a bar, the title, the time ("14:00 to 15:00"; the next event alone adds " · in 8
+  min", or " · now" once begun), the place, and **Join**, named by its service ("Join Proton Meet"), under them on every
+  event with a meeting link: the accent's filled button from ten minutes before until it ends for a service Cera names, a
+  plain one otherwise. A click on an event opens it in the window; with nothing more today the list says "Nothing more
+  today". **Off by default** (it rules out Up Next on by default, D-0072), turned on from the main menu's **Show Up Next**
+  (GNOME's Calendar has no View menu; the entry is a check in the main menu, and Go To offers "Show Up Next" or "Hide Up
+  Next" over the window) and in Preferences, Calendar, View (Show Up Next); the setting is Cera's own, on this computer
+  (`Preferences::show_up_next`, `settings_rows`' `show-up-next`). It is the store's reading alone (the tray's, once a
+  minute and as the store changes: `OpenAccount::tray_reading`) and asks Proton nothing; it is drawn again every half
+  minute for the countdown and the events that ended. The same list serves the Mac's menu bar panel (D-0064). The core's
+  rows for it (`cera_core::calendar_up_next`, every word and order) are also what the Mac's Calendar receives as its
+  period's `up-next` and `up-next-event` rows (`cera_wire::calendar::PeriodRow`), today's whatever period is shown, read
+  from the store, present only while the setting is on, with Join's words, link and prominence on each row and the
+  event's key as any event row's (so opening one is an event's); the Mac's Calendar draws them in its sidebar above the
+  mini month (with the Calendar's revamp, W21P7). Its Show Up Next is in Settings, Calendar, View already, and the core
+  serves the `show-up-next` command (it turns the setting over, for every window at once) for the View menu to offer as
+  "Show Up Next" or "Hide Up Next" once the window says which. Flatpak impact: none.
 - **Reminders, planned** (the maintainer, 2027-01-01, D-0082: "The reminders stuff is approved"): the Calendar window
   shows this computer's reminders as Apple's Calendar shows Apple's: on the Mac Apple's Reminders (EventKit, asked
   for when the person turns it on), on GNOME Evolution Data Server's task lists. Only reminders with a date, at their
@@ -4963,10 +4979,14 @@ The full table, with each key's source, status and the clashes it was checked ag
   the keymap GNOME and KDE Plasma both send (GDK's keyboard device), and a Danish keyboard has a map of its own: Quote
   More and Quote Less on Ctrl+> and Ctrl+< in the brackets' place (AltGr+8 and AltGr+9 there), Zoom In on Ctrl+plus
   alone (`docs/shortcuts.md`, section 7). A switch of layout binds the keys again at once; Go To, the menus, the
-  tooltips and the shortcuts dialog say the keys of the layout in use. The Mac's menus are localised by AppKit: every
-  key a Mac menu holds is one a Danish Apple keyboard reaches without ⌥, which a test holds to
-  (`keymap::danish_mac_reaches`), so the core keeps no map for the Mac (seen with the Danish input source on test VM 2,
-  2026-12-30: ⌘, opens Settings).
+  tooltips and the shortcuts dialog say the keys of the layout in use. The Mac's menus are matched by AppKit by the
+  character a key types, and every key a Mac menu holds is one a Danish Apple keyboard reaches without ⌥, which a test
+  holds to (`keymap::danish_mac_reaches`), so the core keeps no map for them (D-0075, 2027-01-01; seen on test VM 2
+  with the input source switched between U.S. and Danish while the apps ran: the menus, Go To's rows and the Help
+  list say the same keys, ⇧⌘7 makes the numbered list, and ⌃⇧7 recorded as Go To's key opens it). The one key an app binds
+  itself that was out of reach is Settings' Back, ⌘[ (⌥8 there): on a Danish input source it is ⌘< (the key left of Z,
+  `cera_wire::keys::settings_back`), read by the apps from the system's active input source and switching with it, no
+  setting.
 - Listed in the shortcuts dialog (GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus). GNOME's
   dialog is made from the command tables for the layout in use: each window's keyed commands once, then General (the
   windows, Go To (Ctrl+K, in the composer too, where Add Link… is Ctrl+L), Preferences…, the dialog itself, Close and Quit);

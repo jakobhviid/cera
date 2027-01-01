@@ -1,6 +1,6 @@
-//! Up Next (DESIGN.md, "Up Next, planned", D-0072; the Mac's menu bar panel, D-0064): the one list of today's events
+//! Up Next (DESIGN.md, "Up Next", D-0072; the Mac's menu bar panel, D-0064): the one list of today's events
 //! still to come, each with Join where its meeting has a link, and which of them is the next. The Mac's menu bar panel
-//! draws it now; the Calendar's sidebar on GNOME and the Mac is to draw the same list (planned). No toolkit, no store:
+//! and the Calendar's sidebar on GNOME and the Mac draw it (`cera_core::calendar_up_next` makes the rows). No toolkit, no store:
 //! the events come from whoever read them, the rule is here.
 //!
 //! - **The list:** the events of today not over (those that started earlier and still run included), timed ones by

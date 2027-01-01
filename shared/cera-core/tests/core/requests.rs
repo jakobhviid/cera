@@ -756,6 +756,15 @@ async fn calendar_again_asks_nothing() {
             account.kept_calendar_details(crate::calendar::CALENDAR).await;
         })
         .await;
+    again
+        // Up Next (GNOME's sidebar reads the tray's summary; the Mac's rows read today from the store): the store alone.
+        .flow("Up Next read for today", 0, 0, || async {
+            account.tray_reading(&jiff::Zoned::now()).await.expect("the tray's reading");
+            let today = jiff::Zoned::now().start_of_day().expect("a day");
+            let tomorrow = today.checked_add(jiff::ToSpan::days(1)).expect("tomorrow");
+            account.held_period(&[crate::guard::info(crate::calendar::CALENDAR)], &today, &tomorrow).await.expect("today held");
+        })
+        .await;
     again.checked();
 }
 

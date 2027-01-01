@@ -3214,6 +3214,13 @@ pub fn settings_search_words(typed: String) -> SettingsSearchWords {
     }
 }
 
+/// The key of Settings' Back for the Mac's input source `source` (`com.apple.keylayout.Danish`), as a menu writes a key:
+/// a Danish Apple keyboard has no `[` without ⌥ (`cera_wire::keys`).
+#[uniffi::export]
+pub fn settings_back_key(source: String) -> String {
+    cera_wire::keys::settings_back(&source).to_owned()
+}
+
 #[uniffi::export]
 pub fn shortcuts_words() -> ShortcutsWords {
     ShortcutsWords { search: crate::words::SEARCH_SHORTCUTS.to_owned(), space: crate::words::SPACE.to_owned() }

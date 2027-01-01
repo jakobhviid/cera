@@ -1937,6 +1937,8 @@ impl CalendarWindow {
                 this.inner().items.replace(items);
                 this.inner().fresh.set(true);
                 this.render();
+                // What the window read is in the store now: Up Next follows it from there (the tray's reading, no request).
+                up_next::store_read(&this);
                 // What the store holds changed (a poll, a change): the finds are read again.
                 if this.inner().searching.get() {
                     search::load(&this);

@@ -73,6 +73,7 @@ means no key on purpose.
 | Mail window | none | ⌘0 | Mail; GNOME's Ctrl+0 is the HIG's zoom reset | Mac verified |
 | Settings, Preferences | Ctrl+, | ⌘, | both HIGs. On GNOME the application's key in every window (each main menu has Preferences…), and a line of the shortcuts dialog's General | verified (GNOME on the VM, 2026-12-27) |
 | Search Settings, Preferences | Ctrl+F in Preferences | ⌘F in Settings | System Settings' and GNOME Settings'. The search field at the top of the window's sidebar (D-0059; DESIGN.md, "Settings and Preferences"); Return opens the result selected, Escape clears the field (in an empty one, GNOME's Escape closes the window as ever) | GNOME built (FF, 2027-01-01); Mac built (FF) |
+| Back, in a Settings page | the page's Back button | ⌘[ (⌘< on a Danish input source) | System Settings' and Finder's ⌘[. `[` is ⌥8 on a Danish Apple keyboard, so the core's words give ⌘< there, beside Z, read from the system's input source and switching with it (`cera_wire::keys::settings_back`, section 7) | Mac built (W21P3, D-0075); seen on test VM 2 under both input sources (2027-01-01) |
 | Keyboard shortcuts | Ctrl+? | Help ▸ Keyboard Shortcuts | GNOME HIG; Apple's ⌘? opens the Help menu. On GNOME the dialog is made from the command tables for the keyboard's layout (section 7), every keyed command once, with Go To, Preferences and the composer's list keys; on the Mac a window read from the app's menus as it opens (Vox Nubis's), the menus being the core's | GNOME built (not yet VM-checked); Mac built in each app's Help menu (9D), seen on the test VM (2026-12-30) |
 | Main menu | F10 | the menu bar | GNOME HIG | GNOME verified |
 | Close window; close all | Ctrl+W; none | ⌘W; ⌥⌘W | HIGs; Mail | verified |
@@ -447,10 +448,11 @@ names are XKB's own, unlocalised ("Danish", "Danish (Macintosh)", "Danish (no de
 the keys again at once; GDK holds a US keymap for a moment after the start, so the real layout comes as such a switch.
 This reads the same in a Flatpak (the keymap comes over Wayland), so no Preferences setting chooses the map.
 
-**On the Mac, planned** (the maintainer, 2027-01-01, D-0075: "remember the DANISH keyboard layout automatically as with
-the linux version so i dont have to find impossible keys on the danish keyboard"): the same map from the core, read from
-the system's active input source and switching with it, no setting; the menus, Go To and the tooltips show the keys
-that work.
+**On the Mac** (the maintainer, 2027-01-01, D-0075: "remember the DANISH keyboard layout automatically as with the
+linux version so i dont have to find impossible keys on the danish keyboard"): the layout is the system's active input
+source (`com.apple.keylayout.Danish` and its variants), read by each app through Text Input Sources and followed as the
+person switches (`kTISNotifySelectedKeyboardInputSourceChanged`), with no setting. The menus, Go To's rows and the
+tooltips need no other map than the tables': see "The Mac" below.
 
 **The Danish map** (every Danish variant):
 
@@ -467,13 +469,23 @@ Ctrl+? opens the dialog, which lists Zoom In with Ctrl+plus alone; in the compos
 levels deep and Ctrl+< and Ctrl+Alt+' take both off. A test holds every key every window names to the rule that a
 Danish keyboard reaches it without AltGr (`cera_core::shortcuts`).
 
-**The Mac** needs no map of Cera's: AppKit localises a menu's key equivalents for the keyboard's input source itself,
-and every key the Mac tables name is one a Danish Apple keyboard reaches with no ⌥ (`cera_core::keymap::danish_mac_reaches`;
+**The Mac** needs no map for the command tables: AppKit matches a menu's key equivalent by the character the key
+types, and every key the Mac tables name is one a Danish Apple keyboard reaches with no ⌥ (`cera_core::keymap::danish_mac_reaches`;
 a test, `every_mac_key_is_reached_on_a_danish_mac_keyboard`, holds the Mail, Calendar, Contacts and composer tables to
 it: letters and digits, `'` (the key by Return), `+` (right of 0), `−` and `,`, the arrows and the named keys; `[`, `]`
-and `=` are the ones a Danish keyboard does not reach, and no Mac key uses them). Seen on the macOS VM with the Danish
-input source selected (2026-12-30): ⌘, opens Settings. ⌘+ and ⌘− name a command the Mac does not serve yet
-(message text zoom, M3), so they were not pressed; they are checked when that is built. ⌘' is the composer's Quote More (MF).
+and `=` are the ones a Danish keyboard does not reach, and no table's Mac key uses them). Seen on macOS test VM 2 with the
+input source switched between U.S. and Danish while the apps ran (2027-01-01): Mail's Message and View menus show the
+same keys in both (⌘+ and ⌘− in View's Zoom), Go To's rows say the same keys, ⇧⌘7 (the 7 key, not the "/" Shift gives
+it) makes the composer's numbered list, and a key recorded for Go To from
+Anywhere is named by the key, ⌃⇧7, not "/", and opens Go To (`mac/Shared/Settings/HotkeyField.swift`,
+`mac/Core/Hotkey/GoToHotkey.swift`, which already follow the input source).
+
+**The keys an app binds itself** and that no table holds are the ones a Danish keyboard can leave out of reach. Settings'
+Back is ⌘[ as System Settings' is, and `[` is ⌥8 on a Danish Apple keyboard: on a Danish input source it is ⌘<, the key
+left of Z, which types `<` with no modifier. The core's words say which (`cera_wire::keys::settings_back`, asked by the
+apps with the input source's id, `mac/Shared/Settings/InputSource.swift`), so the key follows a switch of source at
+once; seen on the VM: ⌘[ goes back under U.S., ⌘< under Danish, and the other does nothing in each. Calendar's ZoomKey
+(⌃⌘=, beside ⌃⌘+) needs Shift on a Danish keyboard and is only the extra; ⌃⌘+ is the key there.
 
 **Another layout** (Norwegian, Swedish, German, which put the brackets behind AltGr too) gets a map the same way: a
 list in `cera_core::keymap` and the layout's XKB name.

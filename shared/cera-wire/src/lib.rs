@@ -27,6 +27,7 @@ pub mod hello;
 pub mod intents;
 pub mod invitation;
 pub mod kept;
+pub mod keys;
 pub mod meeting;
 pub mod mention;
 pub mod messages;

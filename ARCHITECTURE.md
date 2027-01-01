@@ -2933,7 +2933,9 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   key whose `Act` the same `choose_menu_item` finds (`View::act`, the menu's rows then the panel's own keys), so the
   panel is one more drawing of what the menu says, deciding nothing in Swift. Which events are still to come today and
   tomorrow, their order, the next and each Join are one list, `cera_calendar::up_next` (D-0072), which the tray's Join
-  row also follows (`join_time`) and the Calendar's sidebar's Up Next is to draw. A message line names its account
+  row also follows (`join_time`) and the Calendar's sidebar's Up Next draws too (`cera_core::calendar_up_next`, W21P3:
+  GNOME's sidebar from the tray's store reading, the Mac's Calendar from its period's `up-next` rows, today's whatever
+  period is shown, read from the store alone, `Preferences::show_up_next`, off by default). A message line names its account
   (D-0038) by the account's tint (`Summary::tints`, from the served accounts) and label only while two or more are
   open. The bridge carries it as plain records (`MenuPanel`), in process, so the wire is unchanged by it.
   **Flatpak impact:** none (the Mac's).

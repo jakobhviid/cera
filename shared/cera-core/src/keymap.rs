@@ -4,8 +4,11 @@
 //! the keymap the compositor sends, GDK's `layout-names` and `active-layout-index`) and sets it here; the keys bound,
 //! the menus, the tooltips, Go To's rows and the shortcuts dialog then all read the same keys through [`linux`].
 //!
-//! The Mac needs no map of Cera's: AppKit localises a menu's key equivalents for the keyboard's input source by itself,
-//! and [`danish_mac_reaches`] holds every Mac key to the ones a Danish Apple keyboard reaches without ⌥.
+//! The Mac's tables need no map of Cera's: AppKit matches a menu's key equivalent by the character the key types, so
+//! every key they name fires as written on a Danish Apple keyboard (checked on the macOS VM with the input source
+//! switched), and [`danish_mac_reaches`] holds every Mac key to the ones that keyboard reaches without ⌥. The keys an app
+//! binds itself, that no table holds, take the input source's own key where the table's is out of reach
+//! (`cera_wire::keys`, Settings' Back).
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -139,14 +142,14 @@ const MAC_NAMED: &[&str] = &["Return", "Escape", "Delete", "Tab", "Space", "⌫"
 
 /// Whether a Danish Mac keyboard (Apple's Danish layout, "Danish" and its variants) reaches the Mac key `key` with the
 /// key it names, none behind ⌥: a letter or a digit, `'` (the key left of Return), `+` (right of 0), `-` and `,` and `.`
-/// on their own keys, or a named key. `[`, `]` and `=` are not reached: `[` and `]` are ⌥8 and ⌥9, `=` is ⇧0.
+/// on their own keys, `<` and `>` (the key left of Z), or a named key. `[`, `]` and `=` are not reached: `[` and `]` are ⌥8 and ⌥9, `=` is ⇧0.
 /// AppKit matches a menu's key equivalent by the character the key types, so a key reached here fires as written
 /// (docs/shortcuts.md, 7).
 pub fn danish_mac_reaches(key: &str) -> bool {
     let key = key.trim_start_matches(MAC_MODIFIERS);
     let single = key.chars().count() == 1;
     let plain = single && key.chars().all(|character| character.is_ascii_alphanumeric());
-    plain || MAC_NAMED.contains(&key) || ["'", "+", "-", "−", ",", "."].contains(&key)
+    plain || MAC_NAMED.contains(&key) || ["'", "+", "-", "−", ",", ".", "<", ">"].contains(&key)
 }
 
 /// Whether `accelerator` is a bare letter, which no command takes (DESIGN.md, "Keyboard shortcuts": no single-letter
@@ -205,11 +208,19 @@ mod tests {
 
     #[test]
     fn a_danish_mac_keyboard_reaches_what_a_mac_key_names() {
-        for key in ["⌘N", "⇧⌘7", "⌘'", "⌥⌘'", "⌘+", "⌘−", "⌘,", "⌥⌘↑", "⌃⌥→", "⌘⌫", "⌘Return", "Escape", "⌘4"] {
+        for key in ["⌘N", "⇧⌘7", "⌘'", "⌥⌘'", "⌘+", "⌘−", "⌘,", "⌘<", "⌥⌘↑", "⌃⌥→", "⌘⌫", "⌘Return", "Escape", "⌘4"] {
             assert!(danish_mac_reaches(key), "{key}");
         }
         for key in ["⌘[", "⇧⌘]", "⌘=", "⌘{", "⌘\\"] {
             assert!(!danish_mac_reaches(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_key_of_settings_back_is_reached_on_a_danish_keyboard_only_where_it_is_the_danish_one() {
+        for source in ["com.apple.keylayout.Danish", "com.apple.keylayout.US"] {
+            let key = cera_wire::keys::settings_back(source);
+            assert_eq!(danish_mac_reaches(key), cera_wire::keys::is_danish_source(source), "{source}: {key}");
         }
     }
 
