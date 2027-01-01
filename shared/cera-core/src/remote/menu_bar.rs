@@ -1,6 +1,7 @@
 //! The Mac's menu bar item, as the core process keeps it (docs/design/mac.md, 3.5; DESIGN.md, "The tray and the menu
 //! bar item"): the same [`Summary`] GNOME's tray is made from, read from the store of every open account on a minute's
-//! tick, when an account's places change, when an account signs in or is signed out, and when a setting changed, and
+//! tick, when an account's places or its calendar's store change (an event arriving shows in the next event at once, not
+//! at the next minute), when an account signs in or is signed out, and when a setting changed, and
 //! made into the menu's rows, the icon's state, its tooltip and, where the person asked, the next event's words for
 //! the bar. Swift draws what is said here ([`View`]) and carries each row's [`Act`] out: the rows, their order, their
 //! words and where each one goes are the core's.

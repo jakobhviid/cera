@@ -360,10 +360,15 @@ grid decides an event has left it toward the sidebar from its `bounds`. The even
 Contacts; the inspector's is the target. Not built on the Mac: spring-loading of the sidebar's disclosures (SwiftUI's
 outline exposes no expansion state), the month view's event bars as system drags to the calendar rows, `.ics` files on
 the calendar rows, cards on Contacts' groups and accounts, an inline picture dragged out, and New Message as a target.
-A recipient token dragged between the composer's fields does not run: AppKit cancels the drag with an
-`NSInternalInconsistencyException` in `NSFilePromiseReceiver` (line 300) whatever the provider holds (tried: the
-private type alone, with text, with a file, with own-process visibility, the `onDrag` outside the button); the core and
-the wire are tested.
+A recipient token dragged between the composer's fields runs (W21P6, seen on test VM 2, 2027-01-01): SwiftUI's `onDrag`
+item provider trips an assertion in `NSFilePromiseReceiver` (line 300) when the drop is in the same process, whatever
+the provider holds, so the token is dragged by AppKit itself: `DragSourceView` (`mac/Shared/Drag/DragSource.swift`,
+`.dragSource`) is an `NSDraggingSource` overlay that takes no clicks (`hitTest` is nil, so the token's menu and Delete
+work), starts `beginDraggingSession` after 4 points of travel with an `NSPasteboardItem` carrying Cera's own item, draws
+a capsule of the token's text, and offers move inside Cera and copy outside. A list row's file is the table's own:
+`pasteboardWriterForRow` returns the `NSFilePromiseProvider` for the row's first message (a promise written onto the
+pasteboard after the drag began is one Finder never asks for, so the rewrite in `willBegin` wrote no file); a
+conversation's other messages are not promised, since AppKit takes one writer a row.
 
 ## 12. Facts checked, 2026-12-26
 
