@@ -449,12 +449,25 @@ fn ask_name(
     // Colour: Automatic first, then Proton's twenty by their names; Return in the name still makes it.
     let palette = cera_core::places::palette();
     let colour = coloured.then(|| {
+        let capitalised: Vec<String> = palette
+            .iter()
+            .map(|(name, _)| {
+                let mut letters = name.chars();
+                letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+            })
+            .collect();
         let mut names = vec!["Automatic"];
-        names.extend(palette.iter().map(|(name, _)| *name));
+        names.extend(capitalised.iter().map(String::as_str));
         let drop = gtk::DropDown::from_strings(&names);
+        drop.set_hexpand(true);
         drop.update_property(&[gtk::accessible::Property::Label("Colour")]);
-        drop.set_tooltip_text(Some("Colour"));
-        extra.append(&drop);
+        drop.set_tooltip_text(Some("One of Proton\u{2019}s colours; Automatic picks one from the name"));
+        let label = gtk::Label::builder().label("Colour").xalign(0.0).css_classes(["dimmed"]).build();
+        label.set_mnemonic_widget(Some(&drop));
+        let line = gtk::Box::builder().spacing(12).build();
+        line.append(&label);
+        line.append(&drop);
+        extra.append(&line);
         drop
     });
     dialog.set_extra_child(Some(&extra));

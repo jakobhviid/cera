@@ -235,11 +235,13 @@ fn editor(page: &Rc<Page>, kind: Kind, place: Option<&Place>) {
 /// The colours to choose from: Proton's twenty as dots, `first` the one a place has now, and for a new place
 /// (`automatic`) Automatic before them, chosen to begin with: the colour Cera picks from the name (the sidebar's choice),
 /// saved to Proton as the place's colour (D-0060). `chosen` follows the choice: none for Automatic.
-fn colour_grid(automatic: bool, first: Option<&str>, chosen: &Rc<RefCell<Option<String>>>) -> gtk::FlowBox {
+fn colour_grid(automatic: bool, first: Option<&str>, chosen: &Rc<RefCell<Option<String>>>) -> gtk::Box {
+    let holder = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).valign(gtk::Align::Center).build();
     let grid = gtk::FlowBox::builder().max_children_per_line(10).min_children_per_line(5).selection_mode(gtk::SelectionMode::None).valign(gtk::Align::Center).build();
     let mut group_of: Option<gtk::ToggleButton> = None;
     if automatic {
-        let automatic = gtk::ToggleButton::builder().label("Automatic").active(true).css_classes(["flat"]).build();
+        // Its own line above the dots, so the dots keep their columns.
+        let automatic = gtk::ToggleButton::builder().label("Automatic").active(true).halign(gtk::Align::Start).css_classes(["flat"]).build();
         automatic.set_tooltip_text(Some("One of Proton\u{2019}s colours, chosen from the name"));
         automatic.update_property(&[gtk::accessible::Property::Label("Automatic")]);
         group_of = Some(automatic.clone());
@@ -249,7 +251,7 @@ fn colour_grid(automatic: bool, first: Option<&str>, chosen: &Rc<RefCell<Option<
                 *chosen.borrow_mut() = None;
             }
         });
-        grid.insert(&automatic, -1);
+        holder.append(&automatic);
     }
     for (words, hex) in palette() {
         let dot = gtk::Label::new(None);
@@ -270,7 +272,8 @@ fn colour_grid(automatic: bool, first: Option<&str>, chosen: &Rc<RefCell<Option<
         });
         grid.insert(&button, -1);
     }
-    grid
+    holder.append(&grid);
+    holder
 }
 
 /// Delete…: asks first, saying what happens to the messages in it, as the sidebar's Delete… asks.
@@ -318,8 +321,19 @@ mod tests {
         });
     }
 
-    fn buttons(grid: &gtk::FlowBox) -> Vec<gtk::ToggleButton> {
-        std::iter::successors(grid.child_at_index(0), |child| grid.child_at_index(child.index() + 1)).filter_map(|child| child.child().and_downcast::<gtk::ToggleButton>()).collect()
+    /// Every toggle in the choice, Automatic (where there is one) first, then Proton's twenty in the palette's order.
+    fn buttons(holder: &gtk::Box) -> Vec<gtk::ToggleButton> {
+        let mut found = Vec::new();
+        let mut child = holder.first_child();
+        while let Some(widget) = child {
+            if let Some(button) = widget.downcast_ref::<gtk::ToggleButton>() {
+                found.push(button.clone());
+            } else if let Some(grid) = widget.downcast_ref::<gtk::FlowBox>() {
+                found.extend(std::iter::successors(grid.child_at_index(0), |child| grid.child_at_index(child.index() + 1)).filter_map(|child| child.child().and_downcast::<gtk::ToggleButton>()));
+            }
+            child = widget.next_sibling();
+        }
+        found
     }
 
     /// A new folder's or label's colour offers Automatic before Proton's twenty, chosen to begin with, and choosing a
