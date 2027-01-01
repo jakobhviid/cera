@@ -4072,6 +4072,9 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
     with the same rows and words (`cera_core::rules::places`): the list, each place's **Edit…** opening its editor, a
     new place's colour **Automatic** (the sidebar's choice by name) beside Proton's twenty, and Inherit Color from
     Parent Folder shown as a note ("Turn on Use Folder Colors first") while folder colours are off, where GNOME dims it.
+    **A new place's colour offers Automatic on both platforms** (the maintainer, 2027-01-01, D-0060: "A."): beside
+    Proton's twenty, the colour Cera picks from the name (the sidebar's choice by name), saved to Proton as the place's
+    colour; kept on the Mac, to be added to GNOME's editor and its New Folder… and New Label…. Flatpak impact: none.
   - **Blocked Senders:** the account's list as on the Accounts page.
 
 ## Sign-in and accounts
