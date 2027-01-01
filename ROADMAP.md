@@ -16,8 +16,8 @@ release; F1 and F2), so the next wave is **W21**, its packages W21P1, W21P2 and 
 Packages planned before this (FM1b, FF, FE, FG) keep their names until they merge. `tools/agents/progress.sh` prints
 the standard tables.
 
-**Released:** stable 2.4.0 (2026-12-30), GNOME's tarball and Flatpak; on beta 2.5.0 (build 202612312139,
-2026-12-31), the first with the Mac's notarised disk image beside GNOME's, from one build. The next release is
+**Released:** stable 2.4.0 (2026-12-30), GNOME's tarball and Flatpak; on beta 2.5.0 (build 202701011923,
+2027-01-01), GNOME's tarball and Flatpak and the Mac's notarised disk image, from one build. The next release is
 `ci/release.sh build`, the VM checks, then `publish BUILD beta` once the maintainer says so (the `release` skill).
 
 **Next, in order:**
