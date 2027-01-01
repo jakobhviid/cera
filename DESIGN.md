@@ -1425,7 +1425,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   line per page, by name, with several); **Insert ▸ Free Times…**, always there ("Moving between the windows", 6;
   built on GNOME, 2027-01-01: the seven days from today, 08:00 to 20:00 in half hours, the times the person's own and
   shared calendars hold shaded from what this computer keeps, asking Proton nothing; a declined or cancelled event
-  and an all-day one leave the time free; the past is not markable; a click, Space or a drag marks a cell and a drag
+  and an all-day one leave the time free, unless the event itself says busy (its `TRANSP`), and a timed one marked free leaves it free too (planned, the maintainer, 2027-01-01, D-0056); the past is not markable; a click, Space or a drag marks a cell and a drag
   clears when it starts on a marked one; Insert puts "Tuesday 14:00 to 15:00, Wednesday 10:00 to 11:30 (Copenhagen)"
   at the caret, a space first after a word, in the desktop's clock, the city from the zone; the rule is the core's
   `free_times`); and **Request
@@ -1458,7 +1458,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   turned off (built on GNOME, 2026-12-30; the Mac follows, the rule is the core's `reply_draft_with`). On a free
   plan, Proton's footer stays either way: the line the SDK writes under the signature is shown as Proton's web app
   shows it, a block of its own under the signature, "Sent with Proton Mail secure email." with Proton Mail linked,
-  not as words of the signature (built on GNOME, 2027-01-01; `KeptKind::Footer`).
+  not as words of the signature (built on GNOME, 2027-01-01; `KeptKind::Footer`). Planned (the maintainer, 2027-01-01,
+  D-0056): its link follows the person's Proton setting as the web app's does, their referral link while
+  `PMSignatureReferralLink` is on, else Proton Mail's home page, and Proton's own footer text (`PMSignatureContent`)
+  when Proton gives one; a plain-text draft keeps it as a plain line.
 - **Sending:** the window closes; during Proton's undo-send delay (Proton's setting, Undo Send in Composing) Undo takes it back to the
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
