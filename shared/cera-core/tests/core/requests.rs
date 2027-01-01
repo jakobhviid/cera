@@ -1615,6 +1615,35 @@ async fn delete_forever_on_the_mac_asks_one_delete_and_again_nothing() {
     process.quit();
 }
 
+/// The person inspector's Recent Mail and Upcoming Events in Mail's window (FM1, `ReadingRequest::PersonLists`): read
+/// from every open account's store, as the Contacts card reads them, asking Proton nothing, the first time or again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_person_inspectors_lists_ask_nothing() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{ReadingAnswer, ReadingRequest};
+    use cera_wire::views::View;
+    let (fake, key, _) = crate::guard::conversation_kept(1, false, false).await;
+    let process = crate::remote::process(&fake).await;
+    let (app, _events) = crate::remote::app(&process, App::Mail).await;
+    let mut opened = app.open(View::Conversation { key, whole: false }).await.expect("open");
+    let rows = crate::remote::until(&mut opened, |rows| crate::remote::cards(rows).len() == 1).await;
+    let card = crate::remote::cards(&rows)[0].clone();
+    let view = opened.view();
+    crate::guard::bodies_read(&app, view, &[card.id]).await;
+    let address = card.people[0].address.clone();
+    for time in ["the first time", "again"] {
+        let before = fake.settled_count().await;
+        let (answer, _) = app.reading(ReadingRequest::PersonLists { view, message: card.id, address: address.clone() }).await.expect("the lists");
+        let ReadingAnswer::PersonLists { rows } = answer else { panic!("{time}: {answer:?}") };
+        let sections: Vec<&str> = rows.iter().map(|row| row.section.as_str()).collect();
+        assert!(sections.contains(&cera_core::person_lists::RECENT_MAIL) && sections.contains(&cera_core::person_lists::UPCOMING_EVENTS), "{time}: {rows:?}");
+        let (_, asked) = asked_since(&fake, before).await;
+        assert!(asked.is_empty(), "{time}: {asked:#?}");
+    }
+    drop(opened);
+    process.quit();
+}
+
 /// A message sent, shown in its conversation at once (DESIGN.md, "The composer", Sending): the store has it as a
 /// message, no longer a draft, as soon as the send is queued, and its body opens from what the composer wrote. As
 /// Proton's web app keeps the send's own answer, nothing is asked beyond the send itself, the first time or again.

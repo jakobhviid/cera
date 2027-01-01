@@ -1473,6 +1473,7 @@ pub enum ReadingAnswer {
     Shield { shield: ShieldShown },
     Print { title: String },
     Asks { question: Question },
+    PersonLists { rows: Vec<CardRow> },
 }
 
 #[uniffi::remote(Record)]
@@ -1569,6 +1570,7 @@ pub enum ReadingAsk {
     Print { message: u64 },
     SaveAsFile { message: u64, confirmed: bool },
     Sender { message: u64, act: String, confirmed: bool },
+    PersonLists { message: u64, address: String },
 }
 
 impl ReadingAsk {
@@ -1595,6 +1597,7 @@ impl ReadingAsk {
             Self::Print { message } => ReadingRequest::Print { view, message },
             Self::SaveAsFile { message, confirmed } => ReadingRequest::SaveAsFile { view, message, confirmed },
             Self::Sender { message, act, confirmed } => ReadingRequest::Sender { view, message, act, confirmed },
+            Self::PersonLists { message, address } => ReadingRequest::PersonLists { view, message, address },
         }
     }
 }

@@ -193,6 +193,9 @@ pub enum ReadingRequest {
     /// ([`ReadingAnswer::Asks`]) unless `confirmed`, then done ([`ReadingAnswer::Done`]); Block Sender's Undo is the
     /// core's one Undo (`undo`).
     Sender { view: ViewId, message: u64, act: String, confirmed: bool },
+    /// The person inspector's Recent Mail and Upcoming Events for `address`, met on the message `message`: read from
+    /// every open account's store (`cera_core::person_lists`), asking Proton nothing; [`ReadingAnswer::PersonLists`].
+    PersonLists { view: ViewId, message: u64, address: String },
 }
 
 impl ReadingRequest {
@@ -227,7 +230,8 @@ impl ReadingRequest {
             | Self::Background { view, message, .. }
             | Self::Print { view, message }
             | Self::SaveAsFile { view, message, .. }
-            | Self::Sender { view, message, .. } => (*view, *message),
+            | Self::Sender { view, message, .. }
+            | Self::PersonLists { view, message, .. } => (*view, *message),
         }
     }
 }
@@ -284,6 +288,9 @@ pub enum ReadingAnswer {
     Print { title: String },
     /// Asked before it is done: the question with its two buttons.
     Asks { question: Question },
+    /// A person's Recent Mail and Upcoming Events, as the Contacts card's rows say them (`CardRow`s of the kinds
+    /// `recent-mail`, `upcoming-event`, `list-empty`, `list-act`), each line opening where its `route` says.
+    PersonLists { rows: Vec<crate::views::CardRow> },
 }
 
 /// A body as its card shows it besides its HTML: the lines of notices over it, its quote's button, its files, and how

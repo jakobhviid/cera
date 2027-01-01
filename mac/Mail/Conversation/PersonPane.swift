@@ -108,6 +108,10 @@ struct PersonPaneView: View {
                         if let target, let lock = conversation?.locks[target.id] { EncryptionSection(lock: lock) }
                         Divider()
                         PersonActions(person: pane.person)
+                        if let target, let conversation,
+                           let from = target.people.first(where: { $0.role == "from" }), !from.address.isEmpty {
+                            PersonLists(conversation: conversation, message: target.id, address: from.address)
+                        }
                     } else {
                         ProgressView().controlSize(.small).padding(20)
                     }
@@ -162,6 +166,58 @@ private struct PersonActions: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(person.head?.placeholder ?? "")
+    }
+}
+
+/// Recent Mail and Upcoming Events for the person (`cera_core::person_lists`, as the Contacts card has them): each line
+/// opens where the core's route says, a list with none says the core's words. Read from the stores when the person
+/// changes, asking Proton nothing.
+private struct PersonLists: View {
+    let conversation: ConversationModel
+    let message: UInt64
+    let address: String
+    @State private var rows: [CardRow] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(sections, id: \.self) { section in
+                Text(section).font(.caption).foregroundStyle(.secondary).padding(.top, 10).padding(.bottom, 2)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(rows.filter { $0.section == section }, id: \.key) { row in line(row) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: "\(message)/\(address)") { rows = await conversation.personLists(message: message, address: address) }
+    }
+
+    /// The sections in the order the core gave them.
+    private var sections: [String] {
+        rows.reduce(into: [String]()) { if !$0.contains($1.section) { $0.append($1.section) } }
+    }
+
+    @ViewBuilder
+    private func line(_ row: CardRow) -> some View {
+        switch row.kind {
+        case "list-empty":
+            Text(row.value).font(.callout).foregroundStyle(.secondary)
+        default:
+            Button {
+                guard let route = row.route else { return }
+                switch route {
+                case .event: ClientModel.shared.show(.calendar, route: route)
+                default: ClientModel.shared.show(.mail, route: route)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.label).fontWeight(row.on == true ? .semibold : .regular).lineLimit(1)
+                    if let detail = row.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, 3)
+        }
     }
 }
 

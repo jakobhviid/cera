@@ -80,7 +80,8 @@ pub fn route_of(id: &str) -> Option<(App, Route)> {
         Opens::Event { user_id, calendar_id, event_id, start, all_day } => {
             Some((App::Calendar, Route::Event { account: user_id, calendar: calendar_id, event: event_id, start, all_day }))
         }
-        Opens::Message { user_id, id } => Some((App::Mail, Route::Message { account: user_id, id })),
+        // The message wherever it is kept, as a search's row opens it (Spotlight finds mail of every place).
+        Opens::Message { user_id, id } => Some((App::Mail, Route::Found { key: super::search::found_key(&user_id, id) })),
         // A contact without a card of its own to open: Contacts' window alone.
         Opens::Contact { .. } => Some((App::Contacts, Route::Present)),
     }
@@ -242,7 +243,7 @@ mod tests {
     #[test]
     fn an_entrys_id_says_what_a_click_opens() {
         assert_eq!(route_of("card\tu1/42"), Some((App::Contacts, Route::ShowContact { card: "u1/42".into(), edit: false })));
-        assert_eq!(route_of("message\tu1\t9"), Some((App::Mail, Route::Message { account: "u1".into(), id: 9 })));
+        assert_eq!(route_of("message\tu1\t9"), Some((App::Mail, Route::Found { key: super::super::search::found_key("u1", 9) })));
         assert_eq!(
             route_of("event\tu1\tcal\tev\t100\t1"),
             Some((App::Calendar, Route::Event { account: "u1".into(), calendar: "cal".into(), event: "ev".into(), start: 100, all_day: true }))

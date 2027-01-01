@@ -502,6 +502,15 @@ final class ConversationModel {
         }
     }
 
+    /// The person inspector's Recent Mail and Upcoming Events for `address`, met on the message `message`: the core's
+    /// rows, read from the stores; none where the core could not say.
+    func personLists(message: UInt64, address: String) async -> [CardRow] {
+        guard let view else { return [] }
+        let reply = await view.reading(ask: .personLists(message: message, address: address))
+        if case .personLists(let rows) = reply.answer { return rows }
+        return []
+    }
+
     /// Show Headers or Show Original: the core's text, in a window of its own.
     func text(of card: MessageCard, original: Bool) {
         guard let view else { return }

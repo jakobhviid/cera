@@ -526,7 +526,7 @@ fn mac_route(route: &Route) -> Route {
 /// The card's Recent Mail and Upcoming Events: for each list its lines (each opening where its `route` says), or the words
 /// the list says when the stores hold nothing; Show All Mail last under the mail where the Mac serves it. Every word and
 /// every choice is the core's (`person_lists`), as GNOME's card and person pane read them.
-fn person_list_rows(lists: &crate::person_lists::Lists) -> Vec<CardRow> {
+pub(super) fn person_list_rows(lists: &crate::person_lists::Lists) -> Vec<CardRow> {
     let show_all = crate::mac_menus::CARD_ACTS.contains(&"show-mail");
     let mut rows = Vec::new();
     for (at, section) in lists.sections(show_all).into_iter().enumerate() {

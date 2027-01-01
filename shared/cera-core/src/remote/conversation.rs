@@ -648,6 +648,16 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
                 }
             }
         }
+        // The person inspector's lists: every open account's store read, no request, as the Contacts card reads them.
+        ReadingRequest::PersonLists { address, .. } => {
+            let lists_from: Vec<crate::one_list::people::Labelled> = {
+                let accounts = inner.accounts.borrow();
+                let several = accounts.iter().filter(|served| served.open.is_some()).count() > 1;
+                accounts.iter().filter_map(|served| served.open.clone().map(|open| (served.account.user_id.clone(), several.then(|| served.label.clone()), open))).collect()
+            };
+            let lists = crate::person_lists::read(&lists_from, &[address], &jiff::Zoned::now(), &*inner.serving.clock).await;
+            (ReadingAnswer::PersonLists { rows: super::contacts::person_list_rows(&lists) }, Vec::new())
+        }
         ReadingRequest::Invitation { afresh, .. } => invitation_read(inner, &state, &open, message, afresh).await,
         ReadingRequest::InvitationAnswer { answer, note, .. } => Box::pin(invitation_answered(inner, conversation, &state, &open, message, &answer, note)).await,
         ReadingRequest::InvitationSettle { hold, .. } => Box::pin(invitation_settled(inner, conversation, &state, &open, message, hold)).await,

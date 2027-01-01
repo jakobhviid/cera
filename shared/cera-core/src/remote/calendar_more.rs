@@ -87,7 +87,12 @@ pub(super) async fn note(inner: &Arc<Inner>, key: &str, note: &str, answer: Opti
 pub(super) async fn mail(inner: &Arc<Inner>, key: &str, act: &str) -> CalendarAnswer {
     let Some(found) = inner.calendars.found(key) else { return gone() };
     let (open, item) = (&found.open, &found.item);
-    let show_message = |row: crate::mail::MessageRow| CalendarAnswer::Show { app: app_name(App::Mail), route: Route::Message { account: item.user_id.clone(), id: row.id } };
+    // The message wherever it is kept (Archive, a folder), not only where the Inbox lists it: opened as a search's row
+    // opens, in the conversation pane with the list's selection let go.
+    let show_message = |row: crate::mail::MessageRow| CalendarAnswer::Show {
+        app: app_name(App::Mail),
+        route: Route::Found { key: super::search::found_key(&item.user_id, row.id) },
+    };
     match act {
         "show-invitation" => {
             let organiser = item.occurrence.organizer.as_ref().map(|organiser| organiser.email.clone());
