@@ -260,7 +260,7 @@ swipes), but it no longer leads on the reading and triage experience.
 | Canary, Airmail | PGP in a desktop client; heavy customisation | Little: Proton already encrypts; customisation is the toolbar's |
 
 **Layout.** Three columns: sidebar, message list, conversation. No "classic" layout (list above message) in the first
-release (open question 3).
+release (maintainer, 2027-01-01, D-0042).
 
 **The sidebar** (Mail's structure, Proton's places):
 - **Mailboxes,** merged across accounts as Mail merges them, in the core's one order, GNOME's too (DESIGN.md, "The
@@ -289,7 +289,7 @@ release (open question 3).
 **The list row.** Mail's: sender (semibold while unread, with the unread dot), date at the trailing edge, subject,
 two lines of preview (Settings: None to 5, Mail's). Proton's additions, in fixed places so the eye learns them:
 - the account's label at the trailing edge of the sender line, with two or more accounts (ARCHITECTURE.md, "Accounts");
-- label chips under the preview: the first two, then "+3" (open question 4), each a small capsule in its colour;
+- label chips under the preview: the first two, then "+3" (D-0043), each a small capsule in its colour;
 - a thread count capsule, a paperclip, a star;
 - an hourglass with "Expires in 3 days" for an expiring message, a clock with the time in Snoozed and Scheduled;
 - a red exclamation and "Not Sent" for a failed send, with Retry in its context menu.
@@ -425,8 +425,8 @@ barely changed for years (its only macOS 26 change was the look). The others add
   start and end); repeat; calendar (a pop-up grouped by account, colours shown); invitees; reminders (notification or
   email, as Proton has them); video ("Add Proton Meet Link", or Proton's automatic link when invitees are added, as
   the Proton setting says); notes. Changes save as one leaves each field, as Calendar.app does.
-- **The inspector** (⌥⌘I) shows the same form beside the grid for long edits and many invitees, BusyCal's and Notion
-  Calendar's way (open question 1).
+- **No inspector:** an event's details open in the popover only, with no side panel, not on ⌥⌘I either (the
+  maintainer, 2027-01-01, D-0040).
 - **Repeating events:** a change asks Calendar.app's question: "Only This Event", "All Future Events", "All Events"
   (where Proton allows all three).
 - **Invitees:** tokens with each one's answer (a check, a question mark, a cross); a click opens the person popover.
@@ -462,7 +462,7 @@ Fantastical's calendar sets do, without a second concept of "sets".
 **What leads now.** Contacts.app is the base: three columns, a card that turns into a form with Edit. It knows nothing
 about the person beyond the fields. Cardhop adds a natural-language field and quick actions; modern relationship
 managers (Folk, Dex, Clay) add the history of contact. Cera takes the field, the actions, and a short history from mail
-and calendar it already holds; it does not become a CRM (open question 2).
+and calendar it already holds; it does not become a CRM (open question 1).
 
 **Layout.** Sidebar, list, card, as Contacts.app.
 - **Sidebar:** All Contacts (merged across accounts), then per account under its label: All, and its **Groups**. On
@@ -706,12 +706,12 @@ The decisions that shape the build (distribution, the bundle, Settings' pages, t
 the background) are settled (maintainer, 2026-12-29): mac-process-model.md, section 10. What is
 left here is taste inside a window, the recommendation first.
 
-1. **Event details: popover or inspector by default?** Recommend Calendar.app's popover, the inspector on ⌥⌘I for
-   those who want it, remembered per window.
-2. **How far towards a relationship manager?** Recommend Recent Mail and Upcoming Events on the card and nothing more
+1. **How far towards a relationship manager?** Recommend Recent Mail and Upcoming Events on the card and nothing more
    for M3; keep-in-touch reminders or "last contacted" later if wanted, computed from what the store holds.
-3. **Mail's classic layout** (list above the message)? Recommend not in the first release; the three columns first.
-4. **Label chips in rows:** recommend the first two and a count; all of them makes rows uneven.
+
+Settled of the first four: an event's details in a popover, no inspector (DESIGN.md, D-0040); Mail's three columns only in the
+first release, no classic layout (maintainer, 2027-01-01, D-0042); label chips in rows, the first two and a count
+(DESIGN.md, "The list", D-0043).
 
 **Settled since the first draft** (the maintainer; ROADMAP.md, "To decide with the maintainer"; DESIGN.md): replies
 inline, with Reply in a New Window as a setting; no single-letter keys, and no option for Proton's; each app stays in
@@ -774,5 +774,4 @@ The family: `vox-nubis/docs/mac-design.md`, `vox-nubis/docs/mac-ux-principles.md
 - Menu bar item: a menu in the core process, on by default, next meeting with Join first. Three Dock icons.
 - The frame is the Mac's, the content and its words Proton's, and the map (names, the order of the main actions, Go
   To, the settings' names, the places, the defaults) the core's and the same as GNOME's.
-- Open: the process model's fourteen decisions; here, popover or inspector, CRM depth, the classic layout, label
-  chips.
+- Open: CRM depth (the process model's decisions are settled, mac-process-model.md, section 10).
