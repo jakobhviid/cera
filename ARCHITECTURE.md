@@ -160,7 +160,9 @@ the platform and product: "Proton Mail for GNU/Linux requested to sign in", whic
 `muon` parses a product with a section only with its `other-product` feature, which Cera turns on. The session reaches
 Mail, Calendar and Contacts (checked 2026-12-25). Presenting as Proton's own desktop app would be posing as Proton (PRINCIPLES.md, 9), so it is not a fallback Cera
 takes on its own: if Proton refuses every honest identity, that is the maintainer's decision (ROADMAP.md). Which
-identity Cera sends is decided once, in the core.
+identity Cera sends is decided once, in the core. Proton is not told of Cera by an agent: Cera breaks none of Proton's rules, so there is no need,
+and the maintainer may tell Proton in their own time (maintainer, 2027-01-01, D-0034: "no need to tell them, we are
+not breaking any rules, but, i will do this myself in my own time at some point").
 
 **Human verification during use:** Proton may ask for a CAPTCHA after sign-in too, when sending for example (the
 SDK's `ChallengeNotifier`). The browser cannot hand the token back without a URL scheme, so this one challenge shows
