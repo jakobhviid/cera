@@ -407,7 +407,7 @@ final class ContactsModel {
             // core's route says.
             guard let route = row.route else { return }
             switch route {
-            case .message: ClientModel.shared.show(.mail, route: route)
+            case .message, .found: ClientModel.shared.show(.mail, route: route)
             case .event: ClientModel.shared.show(.calendar, route: route)
             default: ClientModel.shared.note("a line opens a route this build does not know: \(route)")
             }

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use cera_wire::frame::Frame;
-use cera_wire::messages::ViewId;
+use cera_wire::messages::{Route, ViewId};
 use cera_wire::views::{CardRow, ContactRow, ListOrder, NameStyle, Rows, SidebarRow, ViewChanges};
 use tokio::sync::{mpsc, watch};
 
@@ -486,6 +486,15 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
     rows
 }
 
+/// Where a line opens on the Mac: a message in Cera Mail's conversation pane at it, as a search's found message opens,
+/// since the Mac's Mail window takes a plain message route only for a message in the Inbox; an event as it is.
+fn mac_route(route: &Route) -> Route {
+    match route {
+        Route::Message { account, id } => Route::Found { key: super::search::found_key(account, *id) },
+        other => other.clone(),
+    }
+}
+
 /// The card's Recent Mail and Upcoming Events: for each list its lines (each opening where its `route` says), or the words
 /// the list says when the stores hold nothing; Show All Mail last under the mail where the Mac serves it. Every word and
 /// every choice is the core's (`person_lists`), as GNOME's card and person pane read them.
@@ -502,7 +511,7 @@ fn person_list_rows(lists: &crate::person_lists::Lists) -> Vec<CardRow> {
             row.value = line.title.clone();
             row.detail = Some(line.detail.clone());
             row.on = Some(line.unread);
-            row.route = Some(line.route.clone());
+            row.route = Some(mac_route(&line.route));
             row.acts.push("open-route".into());
             rows.push(row);
         }
@@ -854,7 +863,7 @@ mod tests {
         assert_eq!(keys, expected);
         assert_eq!((rows[0].section.as_str(), rows[0].kind.as_str()), ("Recent Mail", "recent-mail"));
         assert_eq!((rows[0].value.as_str(), rows[0].detail.as_deref(), rows[0].on), ("Budget", Some("Anna \u{b7} Yesterday"), Some(true)));
-        assert_eq!(rows[0].route, Some(Route::Message { account: "u".into(), id: 7 }));
+        assert_eq!(rows[0].route, Some(Route::Found { key: super::super::search::found_key("u", 7) }));
         assert_eq!(rows[0].acts, ["open-route"]);
         let empty = rows.last().expect("a row");
         assert_eq!((empty.kind.as_str(), empty.value.as_str(), empty.route.clone()), ("list-empty", NO_EVENTS, None));
