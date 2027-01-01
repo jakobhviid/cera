@@ -1555,7 +1555,6 @@ pub struct ContactsWords {
     /// "Only in Work"'s two buttons.
     pub bring_in: String,
     pub delete_own: String,
-    pub show_all_waits: String,
     /// The form's fields, sections and buttons.
     pub form: ContactsFormWords,
     /// Every entry a context menu may hold: its title and its command's name.

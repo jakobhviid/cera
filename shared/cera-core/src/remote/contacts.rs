@@ -548,12 +548,15 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
     head.whose = entry.whose.clone();
     head.picture = state.read.as_ref().and_then(|read| read.picture.as_deref()).map(base64);
     rows.push(head);
-    // The card's actions the Mac does now (`mac_menus::CARD_ACTS`): Show Mail waits for Mail's search.
+    // The card's actions the Mac does (`mac_menus::CARD_ACTS`); Show Mail carries Mail's search for the first address.
     let actions = [("show-mail", "Show Mail"), ("new-message", "New Message"), ("new-event-with", "New Event With…"), ("copy-address", "Copy Address")];
     for (act, title) in actions.into_iter().filter(|(act, _)| crate::mac_menus::CARD_ACTS.contains(act)) {
         let mut row = card_row(&format!("action:{act}"), "action");
         row.label = title.into();
         row.acts.push(act.into());
+        if act == "show-mail" {
+            row.route = entry.emails.first().map(|address| mail_search(address));
+        }
         // Only a contact with an address can be written to, shown mail with or met at an event.
         row.dimmed = entry.emails.is_empty();
         row.detail = (act == "new-message").then(|| "suggested".to_owned());
@@ -624,7 +627,7 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
             rows.extend(encryption_rows(&encryption.addresses));
         }
         if let Some(lists) = &state.lists {
-            rows.extend(person_list_rows(lists));
+            rows.extend(person_list_rows(lists, entry.emails.first().map(String::as_str)));
         }
         if extras.encryption.as_ref().is_some_and(|encryption| encryption.signed) {
             let mut row = card_row("signed", "signed");
@@ -656,11 +659,18 @@ fn mac_route(route: &Route) -> Route {
     }
 }
 
+/// Cera Mail's search for a person (Show Mail, Show All Mail): every message with their address, as GNOME's card and Go
+/// To's `act:show-mail` search for it.
+pub(super) fn mail_search(address: &str) -> Route {
+    Route::Search { query: cera_wire::views::SearchQuery { words: address.to_owned(), tokens: Vec::new() } }
+}
+
 /// The card's Recent Mail and Upcoming Events: for each list its lines (each opening where its `route` says), or the words
-/// the list says when the stores hold nothing; Show All Mail last under the mail where the Mac serves it. Every word and
-/// every choice is the core's (`person_lists`), as GNOME's card and person pane read them.
-pub(super) fn person_list_rows(lists: &crate::person_lists::Lists) -> Vec<CardRow> {
-    let show_all = crate::mac_menus::CARD_ACTS.contains(&"show-mail");
+/// the list says when the stores hold nothing; Show All Mail last under the mail where the Mac serves it, with Mail's
+/// search for `address` (the person's first). Every word and every choice is the core's (`person_lists`), as GNOME's
+/// card and person pane read them.
+pub(super) fn person_list_rows(lists: &crate::person_lists::Lists, address: Option<&str>) -> Vec<CardRow> {
+    let show_all = crate::mac_menus::CARD_ACTS.contains(&"show-mail") && address.is_some();
     let mut rows = Vec::new();
     for (at, section) in lists.sections(show_all).into_iter().enumerate() {
         let kind = if at == 0 { "recent-mail" } else { "upcoming-event" };
@@ -687,6 +697,7 @@ pub(super) fn person_list_rows(lists: &crate::person_lists::Lists) -> Vec<CardRo
             row.section = section.title.into();
             row.label = title.into();
             row.acts.push("show-mail".into());
+            row.route = address.map(mail_search);
             rows.push(row);
         }
     }
@@ -1059,14 +1070,16 @@ mod tests {
         let entry = Entry { user_id: "u".into(), id: 1, name: "Anna Berg".into(), emails: vec!["anna@example.org".into()], whose: None };
         let rows = card_rows(&CardState { entry: Some(entry), ..CardState::default() });
         let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
-        // The card's actions the Mac does (`mac_menus::CARD_ACTS`): Show Mail waits for Mail's search.
-        assert_eq!(kinds, ["head", "action", "action", "action", "line"]);
+        // The card's actions the Mac does (`mac_menus::CARD_ACTS`), Show Mail with Mail's search for the first address.
+        assert_eq!(kinds, ["head", "action", "action", "action", "action", "line"]);
         let acts: Vec<&str> = rows.iter().filter(|row| row.kind == "action").map(|row| row.acts[0].as_str()).collect();
         assert_eq!(acts, crate::mac_menus::CARD_ACTS);
+        assert_eq!(rows[1].route, Some(mail_search("anna@example.org")), "Show Mail: every message with her address");
+        assert!(rows[2..5].iter().all(|row| row.route.is_none()), "the others open no route");
         assert_eq!(rows[0].value, "Anna Berg");
         assert_eq!(rows[0].initials.as_deref(), Some("AB"));
-        assert_eq!(rows[4].acts, ["copy", "new-message"]);
-        assert_eq!(rows[4].helps, ["Copy Address", "New Message"], "each act's words, in its order");
+        assert_eq!(rows[5].acts, ["copy", "new-message"]);
+        assert_eq!(rows[5].helps, ["Copy Address", "New Message"], "each act's words, in its order");
     }
 
     /// Recent Mail and Upcoming Events as rows: each line opens where the core says, an empty list says so, and Show All Mail is
@@ -1075,7 +1088,8 @@ mod tests {
     fn the_lists_are_rows_that_open_where_the_core_says() {
         use crate::person_lists::{Line, Lists, NO_EVENTS, Route};
         let mail = Line::new("Budget", "Anna \u{b7} Yesterday", "Unread, Budget, Anna, Yesterday", true, Route::Message { account: "u".into(), id: 7 });
-        let rows = person_list_rows(&Lists { mail: vec![mail], events: vec![] });
+        let lists = Lists { mail: vec![mail], events: vec![] };
+        let rows = person_list_rows(&lists, Some("anna@example.org"));
         let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
         let shows_all = crate::mac_menus::CARD_ACTS.contains(&"show-mail");
         let mut expected = vec!["recent:0"];
@@ -1084,6 +1098,12 @@ mod tests {
         }
         expected.push("empty:Upcoming Events");
         assert_eq!(keys, expected);
+        if shows_all {
+            let all = rows.iter().find(|row| row.kind == "list-act").expect("Show All Mail");
+            assert_eq!((all.acts.as_slice(), all.route.clone()), (["show-mail".to_owned()].as_slice(), Some(mail_search("anna@example.org"))));
+        }
+        let nobody = person_list_rows(&lists, None);
+        assert!(!nobody.iter().any(|row| row.kind == "list-act"), "no address, nothing to search for: no Show All Mail");
         assert_eq!((rows[0].section.as_str(), rows[0].kind.as_str()), ("Recent Mail", "recent-mail"));
         assert_eq!((rows[0].value.as_str(), rows[0].detail.as_deref(), rows[0].on), ("Budget", Some("Anna \u{b7} Yesterday"), Some(true)));
         assert_eq!(rows[0].route, Some(Route::Found { key: super::super::search::found_key("u", 7) }));

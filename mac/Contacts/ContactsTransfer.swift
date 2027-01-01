@@ -391,6 +391,12 @@ extension ContactsModel {
         ClientModel.shared.show(.calendar, route: .newEventWith(name: contact.title, address: address, account: contact.account))
     }
 
+    /// Show Mail in the menus: Cera Mail's search for the contact shown, as the card's Show Mail carries it (the core's).
+    func showMailOfSelected() {
+        guard let route = card.first(where: { $0.kind == "action" && $0.acts.contains("show-mail") })?.route else { return }
+        ClientModel.shared.show(.mail, route: route)
+    }
+
     func copyAddress() {
         let address = firstAddress
         guard !address.isEmpty else { return }

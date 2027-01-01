@@ -283,9 +283,9 @@ pub fn calendar_go_to_serves(id: &str) -> bool {
     }
 }
 
-/// The actions of a contact's card the Mac does now: a new message to them in Cera Mail's composer, a new event with
-/// them in Cera Calendar (10G), Copy Address. Show Mail waits for Mail's search.
-pub const CARD_ACTS: &[&str] = &["new-message", "new-event-with", "copy-address"];
+/// The actions of a contact's card the Mac does: their mail in Cera Mail's search (Show Mail, and Show All Mail under
+/// Recent Mail), a new message to them in Cera Mail's composer, a new event with them in Cera Calendar (10G), Copy Address.
+pub const CARD_ACTS: &[&str] = &["show-mail", "new-message", "new-event-with", "copy-address"];
 
 /// Whether Go To over the Contacts window offers the row `id`: one of the commands the Contacts app does itself.
 pub fn contacts_go_to_serves(id: &str) -> bool {

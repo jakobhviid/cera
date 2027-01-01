@@ -126,8 +126,6 @@ pub const NONE_ONLY_IN: &str = "Those contacts are not only in an account that h
 /// A drop before the contacts are read, or on a row that has gone meanwhile.
 pub const NOT_READ: &str = "The contacts are not read yet";
 pub const ROW_GONE: &str = "That place is no longer in the sidebar";
-/// Show All Mail, while the Mac's Mail has no search to show it in.
-pub const SHOW_ALL_WAITS: &str = "Show All Mail waits for Mail's search";
 
 /// A card line's buttons, by the act they do: its tooltip and what VoiceOver says of it.
 pub const COPY: &str = "Copy";

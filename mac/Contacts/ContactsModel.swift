@@ -471,7 +471,7 @@ final class ContactsModel {
         case "new-message-to": newMessageToSelected()
         case "new-event-with": newEventWithSelected()
         case "copy-address": copyAddress()
-        case "show-mail-with": say(word(\.showAllWaits))
+        case "show-mail-with": showMailOfSelected()
         case "undo": undo()
         case "sidebar": sidebarShown.toggle()
         case "find-contacts": focusSearch()
@@ -508,9 +508,8 @@ final class ContactsModel {
             default: ClientModel.shared.note("a line opens a route this build does not know: \(route)")
             }
         case "show-mail":
-            // Show All Mail: the Mail window's search for the person, once Mail's search is built (the core offers the row
-            // only where the Mac serves it).
-            say(word(\.showAllWaits))
+            // Show Mail, Show All Mail: Cera Mail's search for the person, the route the core put on the row.
+            if let route = row.route { ClientModel.shared.show(.mail, route: route) }
         case "try-again": tryAgain()
         case "join-group": if let group = row.group { setGroup(group, member: true) }
         case "leave-group": if let group = row.group { setGroup(group, member: false) }

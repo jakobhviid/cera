@@ -45,7 +45,6 @@ pub(super) fn words() -> ContactsAnswer {
             no_contact_selected: text(window::NO_CONTACT_SELECTED),
             bring_in: text(say::BRING_IN),
             delete_own: text(window::DELETE_OWN),
-            show_all_waits: text(window::SHOW_ALL_WAITS),
             form: ContactsFormWords {
                 account: text(form::ACCOUNT),
                 name: text(form::NAME),

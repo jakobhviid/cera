@@ -946,7 +946,6 @@ pub struct ContactsWords {
     pub no_contact_selected: String,
     pub bring_in: String,
     pub delete_own: String,
-    pub show_all_waits: String,
     pub form: ContactsFormWords,
     pub commands: Vec<MenuItem>,
 }

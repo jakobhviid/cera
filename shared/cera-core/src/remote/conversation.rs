@@ -655,8 +655,8 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
                 let several = accounts.iter().filter(|served| served.open.is_some()).count() > 1;
                 accounts.iter().filter_map(|served| served.open.clone().map(|open| (served.account.user_id.clone(), several.then(|| served.label.clone()), open))).collect()
             };
-            let lists = crate::person_lists::read(&lists_from, &[address], &jiff::Zoned::now(), &*inner.serving.clock).await;
-            (ReadingAnswer::PersonLists { rows: super::contacts::person_list_rows(&lists) }, Vec::new())
+            let lists = crate::person_lists::read(&lists_from, std::slice::from_ref(&address), &jiff::Zoned::now(), &*inner.serving.clock, &inner.serving.names).await;
+            (ReadingAnswer::PersonLists { rows: super::contacts::person_list_rows(&lists, Some(&address)) }, Vec::new())
         }
         ReadingRequest::Invitation { afresh, .. } => invitation_read(inner, &state, &open, message, afresh).await,
         ReadingRequest::InvitationAnswer { answer, note, .. } => Box::pin(invitation_answered(inner, conversation, &state, &open, message, &answer, note)).await,

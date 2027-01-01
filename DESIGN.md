@@ -2862,7 +2862,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     "Signed". The lists follow the stores: mail that comes, and an event that arrives, show within a moment with
     the card or the pane open, read from the store and never fetched. On the Mac the same lines are the card's rows; the person pane's on the Mac is the conversation's
     inspector (ME), which reads the same lists. Built 2027-01-01 on GNOME's card and pane and the Mac's card;
-    Show All Mail waits on the Mac for Mail's search. Flatpak impact: none.
+    Show All Mail on the Mac since FM2, Cera Mail's search for the person's first address. Flatpak impact: none.
   - **A person's history, planned** (the maintainer, 2027-01-01, D-0041 and D-0062): everything the card shows is
     derived from Proton's data alone, nothing kept on one machine, so every computer shows the same; Cera is not a
     relationship manager ("It must be derivable from the data we have"). No settings of its own; it asks Proton
@@ -2972,7 +2972,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   screen, the person can tell exactly what Enter will do, without remembering anything done earlier in the list; there is
   no checkbox, no Apply button, no modifier on Enter and no hidden key. New Event With… on the card, the Contact menu
   and Go To opens Cera Calendar's new event's card in the contact's account, and New Message Cera Mail's composer (10G);
-  Show Mail waits for Mail's search.
+  Show Mail Cera Mail's search for the contact's first address, the route the core puts on the card (FM2).
   Settings has a Sync page with Main Contacts Account (two accounts or more). Flatpak impact: none.
 - **Built on GNOME (2026-12-27), seeing the contacts:** the window opens by Ctrl+Alt+3, "Contacts" in the main menu's
   first section of Mail and Calendar (and "Mail", "Calendar" in its own) and Go To's "Go to Contacts"; one window,
