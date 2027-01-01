@@ -690,6 +690,65 @@ async fn open_meet_links_in_and_its_route_ask_nothing() {
     process.quit();
 }
 
+/// A Proton Meet meeting joined in Cera (MN2; GNOME's Meet window, MN4): what Cera's core asks Proton is the fork of
+/// the account's session for Meet's core, one request each time, `POST auth/v4/sessions/forks` for Cera's own client
+/// with no payload (the key passphrase stays in memory), counted by the request guard though it is under `auth/`. The
+/// rest of a meeting, the lobby, joining, admitting and leaving, is Meet's core's, on that fork, and counted there
+/// (`shared/cera-meet/tests/budget.rs`: 13 to join and leave, 8 to leave from the lobby, the fork always ended with
+/// `Child=1`). GNOME's window draws the meeting's state and asks nothing; a meeting's view, and an app's ask where the
+/// build has no Meet core, ask nothing either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meeting_forks_the_session_once_and_its_view_asks_nothing() {
+    use cera_wire::hello::App;
+    use cera_wire::meeting::{MeetingAnswer, MeetingRequest, MeetingRow};
+    use cera_wire::views::{Rows, View};
+    use mail_common::test_utils::message_body::TEST_USER_ID;
+    use secrecy::ExposeSecret as _;
+    let fake = FakeProton::new().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/v4/sessions/forks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Selector": "meetSelectorMeetSelect", "UserCode": "X" })))
+        .mount(fake.server())
+        .await;
+    let (core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake);
+    again
+        .flow("a meeting's fork: POST auth/v4/sessions/forks", 1, 1, || async {
+            let fork = account.meet_fork().await.expect("forked");
+            assert_eq!(fork.selector.expose_secret(), "meetSelectorMeetSelect");
+            assert!(!fork.passphrase.expose_secret().is_empty(), "the key passphrase goes beside it, in memory");
+        })
+        .await;
+    again.checked();
+    let asked = fake.requests("POST", "/auth/v4/sessions/forks").await;
+    assert_eq!(asked.len(), 2, "one fork each time, and nothing else");
+    let body: serde_json::Value = serde_json::from_slice(&asked[0].body).expect("json");
+    assert_eq!(body["ChildClientID"], cera_core::identity::client_id());
+    assert_eq!(body["Independent"], 0);
+    assert!(body.get("Payload").is_none(), "the passphrase never goes to Proton in the fork");
+    assert!(core.guard().sent(TEST_USER_ID).iter().any(|(kind, count)| kind.contains("forks") && *count == 2), "counted by the guard");
+    drop((account, core));
+
+    // Over the wire, with no Meet core in this build: refused in words, and the view says the meeting is not open.
+    let process = crate::remote::process(&fake).await;
+    let (mail, _) = crate::remote::app(&process, App::Mail).await;
+    let href = "https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1";
+    let mut again = Again::new(&fake);
+    again
+        .flow("a meeting asked of a build with no Meet core, and its view", 0, 0, || async {
+            let answer = mail.meeting(MeetingRequest::Open { account: None, href: href.to_owned() }).await.expect("answered");
+            assert_eq!(answer, MeetingAnswer::Refused { words: "Proton Meet is not in this build of Cera".to_owned() });
+            let mut view = mail.open(View::Meeting { meeting: "meeting-1".to_owned() }).await.expect("open");
+            let rows = crate::remote::until(&mut view, |rows| matches!(rows, Rows::Meeting(_))).await;
+            let Rows::Meeting(rows) = rows else { unreachable!() };
+            assert!(matches!(&rows[1], MeetingRow::Note(note) if note.title == "This meeting is no longer open"));
+            view
+        })
+        .await;
+    again.checked();
+    process.quit();
+}
+
 /// GNOME's Mail sidebar with Pinned and More (`cera_core::favorites`, `pickers::favorites_first`): the places read from
 /// the store, a place pinned by a drop, Move Up and Move Down, a merged place hidden under More, what is pinned and
 /// hidden kept in the data folder and read again, and Move to… listing the pinned places first. They are a view kept on

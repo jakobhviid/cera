@@ -10731,56 +10731,6 @@ async fn the_calendar_apps_settings_export_and_import_ask_what_gnomes_dialogs_as
     process.quit();
 }
 
-/// A Proton Meet meeting opened in Cera (MN2): the fork of the account's session for Meet's core, one request each time
-/// (`POST auth/v4/sessions/forks`, for Cera's own client, with no payload), counted by the request guard though it is
-/// under `auth/`. The rest of a meeting is Meet's core's, on that fork, and counted there
-/// (`shared/cera-meet/tests/budget.rs`). A meeting's view and an app's ask where the build has no Meet core ask nothing.
-const MEETING_FORKED: Budget = Budget { first: 1, again: 1 };
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_meeting_forks_the_session_once_and_its_view_asks_nothing() {
-    use cera_wire::hello::App;
-    use cera_wire::meeting::{MeetingAnswer, MeetingRequest, MeetingRow};
-    use cera_wire::views::{Rows, View};
-    use secrecy::ExposeSecret as _;
-    let fake = FakeProton::new().await;
-    Mock::given(method("POST"))
-        .and(path("/api/auth/v4/sessions/forks"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Selector": "meetSelectorMeetSelect", "UserCode": "X" })))
-        .mount(fake.server())
-        .await;
-    let (core, account) = fake.sign_in().await;
-    let before = fake.settled_count().await;
-    let fork = account.meet_fork().await.expect("forked");
-    assert_eq!(fork.selector.expose_secret(), "meetSelectorMeetSelect");
-    assert!(!fork.passphrase.expose_secret().is_empty(), "the key passphrase goes beside it, in memory");
-    let first = fake.settled_count().await - before;
-    let asked = fake.requests("POST", "/auth/v4/sessions/forks").await;
-    let body: Value = serde_json::from_slice(&asked[0].body).expect("json");
-    assert_eq!(body["ChildClientID"], cera_core::identity::client_id());
-    assert_eq!(body["Independent"], 0);
-    assert!(body.get("Payload").is_none(), "the passphrase never goes to Proton in the fork");
-    assert!(core.guard().sent(TEST_USER_ID).iter().any(|(kind, count)| kind.contains("forks") && *count == 1), "counted by the guard");
-    let again_before = fake.settled_count().await;
-    account.meet_fork().await.expect("forked again");
-    let again = fake.settled_count().await - again_before;
-    within("a meeting's fork", &MEETING_FORKED, first, again);
-    drop((account, core));
-
-    // Over the wire, with no Meet core in this build: refused in words, and the view says the meeting is not open.
-    let process = remote::process(&fake).await;
-    let (mail, _) = remote::app(&process, App::Mail).await;
-    let before = fake.settled_count().await;
-    let href = "https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1";
-    let answer = mail.meeting(MeetingRequest::Open { account: None, href: href.to_owned() }).await.expect("answered");
-    assert_eq!(answer, MeetingAnswer::Refused { words: "Proton Meet is not in this build of Cera".to_owned() });
-    let mut view = mail.open(View::Meeting { meeting: "meeting-1".to_owned() }).await.expect("open");
-    let rows = remote::until(&mut view, |rows| matches!(rows, Rows::Meeting(_))).await;
-    let Rows::Meeting(rows) = rows else { unreachable!() };
-    assert!(matches!(&rows[1], MeetingRow::Note(note) if note.title == "This meeting is no longer open"));
-    assert_eq!(fake.settled_count().await - before, 0, "nothing asked");
-}
-
 /// A colour chosen for a folder on an account with "Use folder colors" off (the sidebar's Colour, which is always
 /// offered): the folder's update and the setting turned on, one request each (`PUT core/v4/labels/{id}`,
 /// `PUT mail/v4/settings/enablefoldercolor`); the toast's Undo turns the setting off again with one more, and asks

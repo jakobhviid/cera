@@ -3158,7 +3158,7 @@ under Open Meet Links In:
   the devices as they chose them (`State::microphone`, `State::camera`), not LiveKit's word for their own participant,
   which comes once as they join, before Cera has published anything.
 - **What a meeting asks** (`shared/cera-meet/tests/budget.rs`, on a fake Meet core whose requests are the live
-  runs' shapes; `tests/core/guard.rs`, `a_meeting_forks_the_session_once_and_its_view_asks_nothing`): the fork, 1,
+  runs' shapes; `tests/core/requests.rs`, `a_meeting_forks_the_session_once_and_its_view_asks_nothing`): the fork, 1,
   from Cera's core; joining alone and leaving, 13 of Meet's core (taking the fork, the user and its addresses, the
   link's info, its password proved, the meeting, the call's token, the MLS session, the key service, the MLS socket,
   the group's info read and joined; and at the end `DELETE core/v4/auth?Child=1`), MN1's 14 less the upcoming
@@ -4137,8 +4137,9 @@ and drag and drop between the apps and out to others.
   request to come in with Admit and Deny, each person (name, "You", "Host", devices, speaking, what VoiceOver says)
   and each chat line (who, the time in the person's zone, the text, "Sending…" or "Not sent"). A meeting no longer
   open is its ending's note; an unknown key no rows. The view reads the meeting's state only, so it asks Proton
-  nothing (`a_meeting_forks_the_session_once_and_its_view_asks_nothing`). The core process's build has no Meet host
-  yet (MN4 links it), so Open is refused there with "Proton Meet is not in this build of Cera". Tested over the
+  nothing (`a_meeting_forks_the_session_once_and_its_view_asks_nothing`). The Mac's core process has no Meet host
+  yet (MN5 links it; GNOME's app has its own since MN4), so Open is refused there with "Proton Meet is not in this
+  build of Cera". Tested over the
   socket with a fake host (`a_meeting_is_opened_joined_and_left_over_the_wire_its_rows_the_cores`).
 - **Drag and drop** (`ToCore::Drag`, `FromCore::Drag`; `cera_wire::drag`, `remote::drag`; protocol 25): what a drag
   carries between Cera's apps is the private pasteboard type `dev.hviid.cera.items` (exported in each app's
