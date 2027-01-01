@@ -87,6 +87,31 @@ impl EdsCalendars {
     }
 }
 
+/// GNOME's calendars for the core's runner (`cera_core::system_calendars::Runner`): EDS asks the person nothing, so
+/// access is always allowed and a calendar that cannot be read says why where it is read.
+#[async_trait::async_trait]
+impl cera_core::system_calendars::Calendars for EdsCalendars {
+    async fn access(&self) -> cera_core::system_contacts::Access {
+        cera_core::system_contacts::Access::Allowed
+    }
+
+    async fn ask(&self) -> cera_core::system_contacts::Access {
+        cera_core::system_contacts::Access::Allowed
+    }
+
+    async fn calendars(&self) -> Result<Vec<cera_core::system_calendars::Source>, String> {
+        if !self.available().await {
+            return Err(crate::eds_contacts::NOT_THERE.to_owned());
+        }
+        let calendars = EdsCalendars::calendars(self).await?;
+        Ok(calendars.into_iter().map(|book| cera_core::system_calendars::Source { id: book.id, name: book.name, place: book.place }).collect())
+    }
+
+    async fn events(&self, calendar: &str) -> Result<Vec<String>, String> {
+        EdsCalendars::events(self, calendar).await
+    }
+}
+
 /// The calendars among the registry's `sources`, as [`with_section`] finds them, less Cera's own copies.
 fn calendars_of(sources: &[(String, crate::eds_contacts::KeyFile)]) -> Vec<Book> {
     with_section(sources, "Calendar").into_iter().filter(|book| !book.id.starts_with(CERAS_OWN)).collect()

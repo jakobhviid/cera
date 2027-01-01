@@ -1,60 +1,51 @@
 //! Contacts into Proton from the system's address books, in the background (DESIGN.md, "Contacts from the system";
-//! `cera_core::contacts::sync`, `cera_linux::eds_contacts`): each account's chosen books read from Evolution Data
-//! Server and synced, one book after another on the core's runtime, never on the window's thread. A run starts a while
-//! after the accounts open, then every quarter of an hour, and at once when the person chooses a book or answers a
-//! question in Preferences; two runs never overlap (one asked for meanwhile runs after). Not while the request guard
-//! has stopped anything, nor on a metered connection, unless the person asked. A quit part way leaves Proton and the
-//! record consistent, and the next start goes on.
+//! `cera_core::system_contacts`, `cera_linux::eds_contacts`): the core's runner over Evolution Data Server's address
+//! books, the one the Mac's core process runs over its own. It syncs each account's chosen books one after another on
+//! the core's runtime, never on the window's thread, with the core's state and words. What is GNOME's here is when a
+//! run starts: a while after the accounts open ([`FIRST_AFTER`]), then every quarter of an hour ([`EVERY`]), and at
+//! once when the person chooses a book or answers a question in Preferences; never while the request guard has
+//! stopped anything, nor on a metered connection, unless the person asked. Two runs never overlap (one asked for
+//! meanwhile runs after), and a quit part way leaves Proton and the record consistent: the next start goes on.
 //!
-//! What each book's last run said, its progress and what it holds back are kept here for Preferences, which listens.
+//! Preferences listens for the runner's state changes (its `told` channel, carried to the window's thread).
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
 
-use cera_core::contacts::{Conflict, SYNC_GAP, Take};
-use cera_core::core::OpenAccount;
-use cera_linux::eds_contacts::EdsContacts;
 use adw::prelude::*;
+use cera_core::contacts::Take;
+use cera_core::core::OpenAccount;
+use cera_core::system_contacts::Runner;
+use cera_linux::eds_contacts::EdsContacts;
 use gtk::gio;
 use gtk::glib;
 
 use crate::model::Model;
 use crate::tasks;
 
-/// The first run, after the accounts open and the first looks are made.
-pub const FIRST_AFTER: Duration = Duration::from_secs(40);
-/// The time between two runs.
-pub const EVERY: Duration = Duration::from_secs(15 * 60);
-
-/// What Preferences shows of one account's book: the core's, with its words (`cera_core::system_contacts`).
-pub use cera_core::system_contacts::State;
-
-/// An account's book: its user ID and the book's ID. Every account is a key.
-type Key = (String, String);
-
-/// Each account's books' states.
-fn states() -> &'static Mutex<HashMap<Key, State>> {
-    static STATES: OnceLock<Mutex<HashMap<Key, State>>> = OnceLock::new();
-    STATES.get_or_init(Mutex::default)
-}
-
-/// The deletions the person said yes to, by account and book.
-fn allowed() -> &'static Mutex<HashMap<Key, BTreeSet<String>>> {
-    static ALLOWED: OnceLock<Mutex<HashMap<Key, BTreeSet<String>>>> = OnceLock::new();
-    ALLOWED.get_or_init(Mutex::default)
-}
-
-static RUNNING: AtomicBool = AtomicBool::new(false);
-static AGAIN: AtomicBool = AtomicBool::new(false);
+pub use cera_core::system_contacts::{EVERY, FIRST_AFTER, State};
 
 /// Evolution Data Server's address books.
-pub fn eds() -> &'static EdsContacts {
-    static EDS: OnceLock<EdsContacts> = OnceLock::new();
-    EDS.get_or_init(EdsContacts::new)
+pub fn eds() -> &'static Arc<EdsContacts> {
+    static EDS: OnceLock<Arc<EdsContacts>> = OnceLock::new();
+    EDS.get_or_init(|| Arc::new(EdsContacts::new()))
+}
+
+/// The core's runner over them, whose changes Preferences is told of.
+fn runner() -> &'static Arc<Runner> {
+    static RUNNER: OnceLock<Arc<Runner>> = OnceLock::new();
+    RUNNER.get_or_init(|| {
+        let runner = Runner::new(Arc::clone(eds()) as Arc<_>);
+        let mut told = runner.told();
+        tasks::runtime().spawn(async move {
+            while told.changed().await.is_ok() {
+                changed();
+            }
+        });
+        runner
+    })
 }
 
 thread_local! {
@@ -79,19 +70,12 @@ fn changed() {
 
 /// The state of `user_id`'s book `book`.
 pub fn state(user_id: &str, book: &str) -> State {
-    states().lock().map(|states| states.get(&(user_id.to_owned(), book.to_owned())).cloned().unwrap_or_default()).unwrap_or_default()
-}
-
-fn set_state(user_id: &str, book: &str, change: impl FnOnce(&mut State)) {
-    if let Ok(mut states) = states().lock() {
-        change(states.entry((user_id.to_owned(), book.to_owned())).or_default());
-    }
-    changed();
+    runner().state(user_id, book)
 }
 
 /// Whether a run is under way: quitting then says so.
 pub fn running() -> bool {
-    RUNNING.load(Ordering::SeqCst)
+    runner().running()
 }
 
 /// Starts the runs for `model`'s accounts: the first after [`FIRST_AFTER`], then every [`EVERY`].
@@ -124,126 +108,36 @@ fn background_run(model: &Model) {
 /// Runs every chosen book of `accounts`, one after another, in the background; asked for while one runs, it runs again
 /// after.
 pub fn run(accounts: Vec<Arc<OpenAccount>>) {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        AGAIN.store(true, Ordering::SeqCst);
-        return;
-    }
-    let weak: Vec<std::sync::Weak<OpenAccount>> = accounts.iter().map(Arc::downgrade).collect();
-    drop(accounts);
-    tasks::runtime().spawn(async move {
-        loop {
-            for account in &weak {
-                // Held for one book at a time, so signing the account out waits for that book alone.
-                let Some(open) = account.upgrade() else { continue };
-                let books = match open.system_books().await {
-                    Ok(books) => books,
-                    Err(error) => {
-                        tracing::warn!(%error, "the chosen address books could not be read");
-                        continue;
-                    }
-                };
-                drop(open);
-                for book in books {
-                    let Some(open) = account.upgrade() else { break };
-                    sync_one(&open, &book.id).await;
-                }
-            }
-            if !AGAIN.swap(false, Ordering::SeqCst) {
-                break;
-            }
+    // The runner spawns its task on the runtime it is called in.
+    let _in_runtime = tasks::runtime().enter();
+    runner().run(accounts);
+}
+
+/// The person said yes to the deletions waiting in `open`'s book `book`: they go at the next run, which starts now.
+pub fn allow_deletions(open: &Arc<OpenAccount>, book: &str) {
+    let _in_runtime = tasks::runtime().enter();
+    runner().allow_deletions(open, book);
+}
+
+/// The person took `take` for the conflict of the system's contact `uid` in `open`'s book `book`: kept, then a run.
+pub fn resolve(open: &Arc<OpenAccount>, book: &str, uid: &str, take: Take) {
+    let (open, book, uid) = (Arc::clone(open), book.to_owned(), uid.to_owned());
+    tasks::run(async move { runner().resolve(&open, &book, &uid, take).await }, |result| {
+        if let Err(error) = result {
+            tracing::warn!(%error, "a conflict's choice could not be kept");
         }
-        RUNNING.store(false, Ordering::SeqCst);
-        changed();
     });
-}
-
-async fn sync_one(open: &Arc<OpenAccount>, book: &str) {
-    let user_id = open.user_id.clone();
-    set_state(&user_id, book, |state| state.running = Some((0, 0)));
-    let read = eds().cards(book).await;
-    let key = (user_id.clone(), book.to_owned());
-    let yes = allowed().lock().ok().and_then(|allowed| allowed.get(&key).cloned()).unwrap_or_default();
-    let progress = {
-        let (user_id, book) = (user_id.clone(), book.to_owned());
-        move |done, total| set_state(&user_id, &book, |state| state.running = Some((done, total)))
-    };
-    match open.sync_from_system(book, read, &yes, SYNC_GAP, progress).await {
-        Ok(synced) => {
-            tracing::info!(
-                made = synced.made,
-                changed = synced.changed,
-                deleted = synced.deleted,
-                unchanged = synced.unchanged,
-                asked = synced.asked,
-                conflicts = synced.conflicts.len(),
-                held = synced.held.len(),
-                stopped = ?synced.stopped,
-                "an address book synced into Proton"
-            );
-            if synced.held.is_empty()
-                && let Ok(mut allowed) = allowed().lock()
-            {
-                allowed.remove(&key);
-            }
-            set_state(&user_id, book, |state| *state = State::of(&synced));
-        }
-        Err(error) => {
-            tracing::warn!(%error, "an address book could not be synced into Proton");
-            set_state(&user_id, book, |state| {
-                state.running = None;
-                state.line = Some(format!("Not synced: {error}"));
-            });
-        }
-    }
-}
-
-/// The person said yes to the deletions `uids` of `open`'s book `book`: they go at the next run, which starts now.
-pub fn allow_deletions(open: &Arc<OpenAccount>, book: &str, uids: BTreeSet<String>) {
-    if let Ok(mut allowed) = allowed().lock() {
-        allowed.entry((open.user_id.clone(), book.to_owned())).or_default().extend(uids);
-    }
-    run(vec![Arc::clone(open)]);
-}
-
-/// The person took `take` for `conflict` of `open`'s book `book`: kept, then a run.
-pub fn resolve(open: &Arc<OpenAccount>, book: &str, conflict: Conflict, take: Take) {
-    let (open, book) = (Arc::clone(open), book.to_owned());
-    tasks::run(
-        {
-            let (open, book) = (Arc::clone(&open), book.clone());
-            async move { open.resolve_system_conflict(&book, &conflict, take).await }
-        },
-        move |result| match result {
-            Ok(()) => run(vec![open]),
-            Err(error) => tracing::warn!(%error, "a conflict's choice could not be kept"),
-        },
-    );
 }
 
 /// Chooses `open`'s book `book` (named `name`) or no longer, then runs; a book no longer chosen forgets its state.
 pub fn choose(open: &Arc<OpenAccount>, book: &str, name: &str, on: bool, then: impl FnOnce() + 'static) {
-    let (task_open, book, name) = (Arc::clone(open), book.to_owned(), name.to_owned());
-    let user_id = open.user_id.clone();
-    let open = Arc::clone(open);
-    tasks::run(
-        {
-            let book = book.clone();
-            async move { task_open.choose_system_book(&book, &name, on).await }
-        },
-        move |result| {
-            match result {
-                Ok(()) if on => run(vec![open]),
-                Ok(()) => {
-                    if let Ok(mut states) = states().lock() {
-                        states.remove(&(user_id, book));
-                    }
-                    changed();
-                }
-                Err(error) => tracing::warn!(%error, "an address book's choice could not be kept"),
-            }
-            then();
-        },
-    );
+    let (open, book, name) = (Arc::clone(open), book.to_owned(), name.to_owned());
+    tasks::run(async move { runner().choose(&open, &book, &name, on).await }, move |result| {
+        if let Err(error) = result {
+            tracing::warn!(%error, "an address book's choice could not be kept");
+        }
+        then();
+    });
 }
 
 /// Asks before quitting while a run is under way (of the contacts or the calendars from the system), on `window`: quits at

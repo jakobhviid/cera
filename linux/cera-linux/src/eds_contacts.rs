@@ -103,6 +103,31 @@ impl EdsContacts {
     }
 }
 
+/// GNOME's address books for the core's runner (`cera_core::system_contacts::Runner`): EDS asks the person nothing, so
+/// access is always allowed and a book that cannot be read says why where it is read.
+#[async_trait::async_trait]
+impl cera_core::system_contacts::Books for EdsContacts {
+    async fn access(&self) -> cera_core::system_contacts::Access {
+        cera_core::system_contacts::Access::Allowed
+    }
+
+    async fn ask(&self) -> cera_core::system_contacts::Access {
+        cera_core::system_contacts::Access::Allowed
+    }
+
+    async fn books(&self) -> Result<Vec<cera_core::system_contacts::SystemBook>, String> {
+        if !self.available().await {
+            return Err(NOT_THERE.to_owned());
+        }
+        let books = EdsContacts::books(self).await?;
+        Ok(books.into_iter().map(|book| cera_core::system_contacts::SystemBook { id: book.id, name: book.name, place: book.place }).collect())
+    }
+
+    async fn cards(&self, book: &str) -> Result<Vec<SystemCard>, String> {
+        EdsContacts::cards(self, book).await
+    }
+}
+
 pub(crate) fn eds(error: impl std::fmt::Display) -> String {
     format!("{NOT_THERE}: {error}")
 }

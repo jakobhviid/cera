@@ -461,7 +461,7 @@ fn shown(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>) {
         for (label, take) in [(cera_core::system_contacts::USE_THIS_COMPUTERS, Take::System), (cera_core::system_contacts::KEEP_PROTONS, Take::Proton)] {
             let button = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
             let (open, book, conflict) = (Arc::clone(open), rows.book.id.clone(), conflict.clone());
-            button.connect_clicked(move |_| system_contacts::resolve(&open, &book, conflict.clone(), take));
+            button.connect_clicked(move |_| system_contacts::resolve(&open, &book, &conflict.system_uid, take));
             row.add_suffix(&button);
         }
         added.push(row.upcast());
@@ -496,7 +496,6 @@ fn deletions_row(rows: &Rc<BookRows>, open: &Arc<OpenAccount>, state: &State) ->
         .subtitle(state.held_line())
         .build();
     let delete = gtk::Button::builder().label("Delete…").valign(gtk::Align::Center).css_classes(["destructive-action"]).build();
-    let uids: BTreeSet<String> = state.held.iter().map(|(uid, _)| uid.clone()).collect();
     let (open, book, name, weak) = (Arc::clone(open), rows.book.id.clone(), rows.book.name.clone(), rows.row.downgrade());
     delete.connect_clicked(move |_| {
         let dialog = adw::AlertDialog::new(
@@ -506,8 +505,8 @@ fn deletions_row(rows: &Rc<BookRows>, open: &Arc<OpenAccount>, state: &State) ->
         dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         dialog.set_close_response("cancel");
-        let (open, book, uids) = (Arc::clone(&open), book.clone(), uids.clone());
-        dialog.connect_response(Some("delete"), move |_, _| system_contacts::allow_deletions(&open, &book, uids.clone()));
+        let (open, book) = (Arc::clone(&open), book.clone());
+        dialog.connect_response(Some("delete"), move |_, _| system_contacts::allow_deletions(&open, &book));
         if let Some(row) = weak.upgrade() {
             dialog.present(Some(&row));
         }
@@ -773,7 +772,7 @@ fn calendar_shown(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAccoun
         for (label, take) in [("Use This Computer’s", cera_core::calendar::from_system::Take::System), ("Keep Proton’s", cera_core::calendar::from_system::Take::Proton)] {
             let button = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
             let (open, source, conflict) = (Arc::clone(open), rows.calendar.id.clone(), conflict.clone());
-            button.connect_clicked(move |_| system_calendars::resolve(&open, &source, conflict.clone(), take));
+            button.connect_clicked(move |_| system_calendars::resolve(&open, &source, &conflict.series, take));
             row.add_suffix(&button);
         }
         added.push(row.upcast());
@@ -815,28 +814,23 @@ fn calendar_line(state: &system_calendars::State, synced_before: bool) -> String
 
 /// The deletions waiting for the person, with Delete….
 fn calendar_deletions_row(rows: &Rc<CalendarRows>, open: &Arc<OpenAccount>, state: &system_calendars::State) -> adw::ActionRow {
-    let count: usize = state.held.iter().map(|(_, _, count)| count).sum();
-    let names: Vec<&str> = state.held.iter().take(3).map(|(_, name, _)| name.as_str()).collect();
+    let count = state.held_count();
     let row = adw::ActionRow::builder().use_markup(false)
-        .title(format!("{count} events or occurrences were deleted from this calendar"))
-        .subtitle(format!("{}{}: still in Proton until you choose", names.join(", "), if state.held.len() > 3 { ", …" } else { "" }))
+        .title(cera_core::system_calendars::held_title(count))
+        .subtitle(state.held_line())
         .build();
     let delete = gtk::Button::builder().label("Delete…").valign(gtk::Align::Center).css_classes(["destructive-action"]).build();
-    let series: BTreeSet<String> = state.held.iter().map(|(uid, _, _)| uid.clone()).collect();
     let (open, source, name, weak) = (Arc::clone(open), rows.calendar.id.clone(), rows.calendar.name.clone(), rows.row.downgrade());
     delete.connect_clicked(move |_| {
         let dialog = adw::AlertDialog::new(
-            Some(&format!("Delete {count} Events from Proton?")),
-            Some(&format!(
-                "They were deleted from “{name}”. Cera first saves them in an iCalendar file, in its own folder’s \
-                 system-calendars/backups, then deletes them from Proton."
-            )),
+            Some(&cera_core::system_calendars::delete_title(count)),
+            Some(&cera_core::system_calendars::delete_words(&name)),
         );
         dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         dialog.set_close_response("cancel");
-        let (open, source, series) = (Arc::clone(&open), source.clone(), series.clone());
-        dialog.connect_response(Some("delete"), move |_, _| system_calendars::allow_deletions(&open, &source, series.clone()));
+        let (open, source) = (Arc::clone(&open), source.clone());
+        dialog.connect_response(Some("delete"), move |_, _| system_calendars::allow_deletions(&open, &source));
         if let Some(row) = weak.upgrade() {
             dialog.present(Some(&row));
         }

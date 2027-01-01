@@ -1,6 +1,7 @@
 //! Calendars into Proton from the system's calendars, run in the background over one platform's calendars
-//! ([`Calendars`]: the Mac's EventKit, `calendar::event_store::RecordCalendars`; GNOME reads Evolution Data Server
-//! through its own runner, with this state and these words): each account's chosen calendars synced one after another
+//! ([`Calendars`]: the Mac's EventKit, `calendar::event_store::RecordCalendars`; GNOME's Evolution Data Server,
+//! `cera_linux::eds_calendars::EdsCalendars`, which its window process runs this [`Runner`] over, starting the runs
+//! itself): each account's chosen calendars synced one after another
 //! (`calendar::from_system`), never on a window's thread. A run starts a while after the accounts open
 //! ([`FIRST_AFTER`], after the contacts' first), then every [`EVERY`], and at once when the person chooses a calendar or
 //! answers a question in Settings; two runs never overlap (one asked for meanwhile runs after). Not while the request

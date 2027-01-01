@@ -1,24 +1,23 @@
 //! Calendars into Proton from the system's calendars, in the background (DESIGN.md, "Calendars from the system";
-//! `cera_core::calendar::from_system`, `cera_linux::eds_calendars`): each account's chosen calendars read from
-//! Evolution Data Server and synced, one after another on the core's runtime, never on the window's thread, so a first
-//! run of thousands of events is minutes of steady requests with its progress in Preferences and the windows free. A
-//! run starts a while after the accounts open, then every quarter of an hour, and at once when the person chooses a
-//! calendar or answers a question in Preferences; two runs never overlap (one asked for meanwhile runs after). Not
-//! while the request guard has stopped anything, nor on a metered connection, unless the person asked. A quit part way
-//! leaves Proton and the record consistent, and the next start goes on.
+//! `cera_core::system_calendars`, `cera_linux::eds_calendars`): the core's runner over Evolution Data Server's
+//! calendars, the one the Mac's core process runs over EventKit. It syncs each account's chosen calendars one after
+//! another on the core's runtime, never on the window's thread, so a first run of thousands of events is minutes of
+//! steady requests with its progress in Preferences and the windows free. What is GNOME's here is when a run starts: a
+//! while after the accounts open ([`FIRST_AFTER`]), then every quarter of an hour ([`EVERY`]), and at once when the
+//! person chooses a calendar or answers a question in Preferences; never while the request guard has stopped
+//! anything, nor on a metered connection, unless the person asked. Two runs never overlap (one asked for meanwhile
+//! runs after), and a quit part way leaves Proton and the record consistent: the next start goes on.
 //!
-//! What each calendar's last run said, its progress and what it holds back are kept here for Preferences, which
-//! listens.
+//! Preferences listens for the runner's state changes (its `told` channel, carried to the window's thread).
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
 
-use cera_core::calendar::from_system::{Conflict, SYNC_GAP, Take};
+use cera_core::calendar::from_system::Take;
 use cera_core::core::OpenAccount;
+use cera_core::system_calendars::Runner;
 use cera_linux::eds_calendars::EdsCalendars;
 use gtk::gio;
 use gtk::glib;
@@ -27,35 +26,27 @@ use gtk::prelude::*;
 use crate::model::Model;
 use crate::tasks;
 
-/// The first run, after the accounts open and the contacts' first run.
-pub const FIRST_AFTER: Duration = Duration::from_secs(55);
-/// The time between two runs.
-pub const EVERY: Duration = Duration::from_secs(15 * 60);
-
-/// What Preferences shows of one account's calendar: the core's, with its words (`cera_core::system_calendars`).
-pub use cera_core::system_calendars::State;
-
-/// An account's calendar: its user ID and the system calendar's ID. Every account is a key.
-type Key = (String, String);
-
-fn states() -> &'static Mutex<HashMap<Key, State>> {
-    static STATES: OnceLock<Mutex<HashMap<Key, State>>> = OnceLock::new();
-    STATES.get_or_init(Mutex::default)
-}
-
-/// The series whose deletions the person said yes to, by account and calendar.
-fn allowed() -> &'static Mutex<HashMap<Key, BTreeSet<String>>> {
-    static ALLOWED: OnceLock<Mutex<HashMap<Key, BTreeSet<String>>>> = OnceLock::new();
-    ALLOWED.get_or_init(Mutex::default)
-}
-
-static RUNNING: AtomicBool = AtomicBool::new(false);
-static AGAIN: AtomicBool = AtomicBool::new(false);
+pub use cera_core::system_calendars::{EVERY, FIRST_AFTER, State};
 
 /// Evolution Data Server's calendars.
-pub fn eds() -> &'static EdsCalendars {
-    static EDS: OnceLock<EdsCalendars> = OnceLock::new();
-    EDS.get_or_init(EdsCalendars::new)
+pub fn eds() -> &'static Arc<EdsCalendars> {
+    static EDS: OnceLock<Arc<EdsCalendars>> = OnceLock::new();
+    EDS.get_or_init(|| Arc::new(EdsCalendars::new()))
+}
+
+/// The core's runner over them, whose changes Preferences is told of.
+fn runner() -> &'static Arc<Runner> {
+    static RUNNER: OnceLock<Arc<Runner>> = OnceLock::new();
+    RUNNER.get_or_init(|| {
+        let runner = Runner::new(Arc::clone(eds()) as Arc<_>);
+        let mut told = runner.told();
+        tasks::runtime().spawn(async move {
+            while told.changed().await.is_ok() {
+                changed();
+            }
+        });
+        runner
+    })
 }
 
 thread_local! {
@@ -80,19 +71,12 @@ fn changed() {
 
 /// The state of `user_id`'s system calendar `source`.
 pub fn state(user_id: &str, source: &str) -> State {
-    states().lock().map(|states| states.get(&(user_id.to_owned(), source.to_owned())).cloned().unwrap_or_default()).unwrap_or_default()
-}
-
-fn set_state(user_id: &str, source: &str, change: impl FnOnce(&mut State)) {
-    if let Ok(mut states) = states().lock() {
-        change(states.entry((user_id.to_owned(), source.to_owned())).or_default());
-    }
-    changed();
+    runner().state(user_id, source)
 }
 
 /// Whether a run is under way: quitting then says so.
 pub fn running() -> bool {
-    RUNNING.load(Ordering::SeqCst)
+    runner().running()
 }
 
 /// Starts the runs for `model`'s accounts: the first after [`FIRST_AFTER`], then every [`EVERY`].
@@ -125,125 +109,36 @@ fn background_run(model: &Model) {
 /// Runs every chosen calendar of `accounts`, one after another, in the background; asked for while one runs, it runs
 /// again after.
 pub fn run(accounts: Vec<Arc<OpenAccount>>) {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        AGAIN.store(true, Ordering::SeqCst);
-        return;
-    }
-    let weak: Vec<std::sync::Weak<OpenAccount>> = accounts.iter().map(Arc::downgrade).collect();
-    drop(accounts);
-    tasks::runtime().spawn(async move {
-        loop {
-            for account in &weak {
-                // Held for one calendar at a time, so signing the account out waits for that calendar alone.
-                let Some(open) = account.upgrade() else { continue };
-                let chosen = match open.calendars_from_system().await {
-                    Ok(chosen) => chosen,
-                    Err(error) => {
-                        tracing::warn!(%error, "the chosen system calendars could not be read");
-                        continue;
-                    }
-                };
-                drop(open);
-                for calendar in chosen {
-                    let Some(open) = account.upgrade() else { break };
-                    sync_one(&open, &calendar.id).await;
-                }
-            }
-            if !AGAIN.swap(false, Ordering::SeqCst) {
-                break;
-            }
+    // The runner spawns its task on the runtime it is called in.
+    let _in_runtime = tasks::runtime().enter();
+    runner().run(accounts);
+}
+
+/// The person said yes to the deletions waiting in `open`'s system calendar `source`: they go at the next run, which
+/// starts now.
+pub fn allow_deletions(open: &Arc<OpenAccount>, source: &str) {
+    let _in_runtime = tasks::runtime().enter();
+    runner().allow_deletions(open, source);
+}
+
+/// The person took `take` for the conflict of the series `series` of `open`'s system calendar `source`: kept, then a
+/// run.
+pub fn resolve(open: &Arc<OpenAccount>, source: &str, series: &str, take: Take) {
+    let (open, source, series) = (Arc::clone(open), source.to_owned(), series.to_owned());
+    tasks::run(async move { runner().resolve(&open, &source, &series, take).await }, |result| {
+        if let Err(error) = result {
+            tracing::warn!(%error, "a conflict's choice could not be kept");
         }
-        RUNNING.store(false, Ordering::SeqCst);
-        changed();
     });
-}
-
-async fn sync_one(open: &Arc<OpenAccount>, source: &str) {
-    let user_id = open.user_id.clone();
-    set_state(&user_id, source, |state| state.running = Some((0, 0)));
-    let read = eds().events(source).await;
-    let key = (user_id.clone(), source.to_owned());
-    let yes = allowed().lock().ok().and_then(|allowed| allowed.get(&key).cloned()).unwrap_or_default();
-    let progress = {
-        let (user_id, source) = (user_id.clone(), source.to_owned());
-        move |done, total| set_state(&user_id, &source, |state| state.running = Some((done, total)))
-    };
-    match open.sync_calendar_from_system(source, read, &yes, SYNC_GAP, progress).await {
-        Ok(synced) => {
-            tracing::info!(
-                made = synced.made,
-                changed = synced.changed,
-                deleted = synced.deleted,
-                unchanged = synced.unchanged,
-                asked = synced.asked,
-                conflicts = synced.conflicts.len(),
-                held = synced.held.len(),
-                skipped = synced.skipped.len(),
-                stopped = ?synced.stopped,
-                "a system calendar synced into Proton"
-            );
-            if synced.held.is_empty()
-                && let Ok(mut allowed) = allowed().lock()
-            {
-                allowed.remove(&key);
-            }
-            set_state(&user_id, source, |state| *state = State::of(&synced));
-        }
-        Err(error) => {
-            tracing::warn!(%error, "a system calendar could not be synced into Proton");
-            set_state(&user_id, source, |state| {
-                state.running = None;
-                state.line = Some(format!("Not synced: {error}"));
-            });
-        }
-    }
-}
-
-/// The person said yes to the deletions of the series `series` of `open`'s system calendar `source`: they go at the
-/// next run, which starts now.
-pub fn allow_deletions(open: &Arc<OpenAccount>, source: &str, series: BTreeSet<String>) {
-    if let Ok(mut allowed) = allowed().lock() {
-        allowed.entry((open.user_id.clone(), source.to_owned())).or_default().extend(series);
-    }
-    run(vec![Arc::clone(open)]);
-}
-
-/// The person took `take` for `conflict` of `open`'s system calendar `source`: kept, then a run.
-pub fn resolve(open: &Arc<OpenAccount>, source: &str, conflict: Conflict, take: Take) {
-    let (open, source) = (Arc::clone(open), source.to_owned());
-    tasks::run(
-        {
-            let (open, source) = (Arc::clone(&open), source.clone());
-            async move { open.resolve_calendar_from_system(&source, &conflict, take).await }
-        },
-        move |result| match result {
-            Ok(()) => run(vec![open]),
-            Err(error) => tracing::warn!(%error, "a conflict's choice could not be kept"),
-        },
-    );
 }
 
 /// Chooses `open`'s system calendar `source` (named `name`) into its calendar `into`, or no longer, then runs; a
 /// calendar no longer chosen forgets its state.
 pub fn choose(open: &Arc<OpenAccount>, source: &str, name: &str, into: Option<String>) {
-    let (task_open, source, name) = (Arc::clone(open), source.to_owned(), name.to_owned());
-    let user_id = open.user_id.clone();
-    let open = Arc::clone(open);
-    let on = into.is_some();
-    tasks::run(
-        {
-            let source = source.clone();
-            async move { task_open.choose_calendar_from_system(&source, &name, into.as_deref()).await }
-        },
-        move |result| match result {
-            Ok(()) if on => run(vec![open]),
-            Ok(()) => {
-                if let Ok(mut states) = states().lock() {
-                    states.remove(&(user_id, source));
-                }
-                changed();
-            }
-            Err(error) => tracing::warn!(%error, "a system calendar's choice could not be kept"),
-        },
-    );
+    let (open, source, name) = (Arc::clone(open), source.to_owned(), name.to_owned());
+    tasks::run(async move { runner().choose(&open, &source, &name, into.as_deref()).await }, |result| {
+        if let Err(error) = result {
+            tracing::warn!(%error, "a system calendar's choice could not be kept");
+        }
+    });
 }

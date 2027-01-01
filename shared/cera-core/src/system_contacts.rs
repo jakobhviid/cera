@@ -1,5 +1,6 @@
 //! Contacts into Proton from the system's address books, run in the background over one platform's books
-//! ([`Books`]: the Mac's Contacts framework; GNOME reads Evolution Data Server through its own runner): each account's
+//! ([`Books`]: the Mac's Contacts framework; GNOME's Evolution Data Server, `cera_linux::eds_contacts::EdsContacts`,
+//! which its window process runs this [`Runner`] over, starting the runs itself): each account's
 //! chosen books synced one after another (`contacts::sync`), never on a window's thread. A run starts a while after the
 //! accounts open ([`FIRST_AFTER`]), then every [`EVERY`], and at once when the person chooses a book or answers a
 //! question in Settings; two runs never overlap (one asked for meanwhile runs after). Not while the request guard has
