@@ -18,6 +18,9 @@ mac/Icons/, one folder for each app and one for the core process:
                                      App Icon shows and the app sets as the Dock's and the app switcher's icon while it
                                      runs (`NSApplication.applicationIconImage`)
             AppIconImageDev-<ground>.imageset the Dev build's: its blue dot on each ground
+            MeetIconImage-<look>.imageset, MeetIconImageDev-<ground>.imageset
+                                     in Mail's alone: the Meet window's icon (draw.py's `meet_icon`, the tiles), in
+                                     each look of the rounded square, for the window to show in the look chosen
     Core/
         AppIcon.icon, AppIconDev.icon, Assets.xcassets/AppIcon.appiconset, AppIconDev.appiconset
                                      the core process's mark, which notifications and Login Items show: Cera Mail's
@@ -210,6 +213,17 @@ def app(name, glyph, out):
         imageset(catalog / f"AppIconImage-{look}.imageset", draw.icon(glyph, ground, wax, "mac", square=draw.APPLE), IMAGE_PIXELS)
     for ground in DEV_GROUNDS:
         imageset(catalog / f"AppIconImageDev-{ground}.imageset", draw.icon(glyph, ground, "dev", "mac", square=draw.APPLE), IMAGE_PIXELS)
+    if name == "Mail":
+        meet(catalog)
+
+
+def meet(catalog):
+    """The Meet window's icon in every look of the rounded square, beside Mail's, whose app opens a meeting."""
+    for ground, wax in draw.LOOKS:
+        look = draw.look_name(ground, wax, "gnome")
+        imageset(catalog / f"MeetIconImage-{look}.imageset", draw.meet_icon(ground, wax, "mac", square=draw.APPLE), IMAGE_PIXELS)
+    for ground in DEV_GROUNDS:
+        imageset(catalog / f"MeetIconImageDev-{ground}.imageset", draw.meet_icon(ground, "dev", "mac", square=draw.APPLE), IMAGE_PIXELS)
 
 
 # ------------------------------------------------------------------------------------------- the menu bar's images
