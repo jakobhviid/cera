@@ -764,6 +764,10 @@ async fn go_to_over_the_mail_window_acts_on_the_selection_and_a_hover_rows_picke
         assert!(titles.contains(&present), "{present}: {titles:?}");
     }
     assert!(!titles.contains(&"Label As Later"), "Later is on the one row selected already: {titles:?}");
+    // A message to the account alone: Reply All is left out, read from the store, never offered to be refused.
+    let answer = go(GoTo::Type { text: "reply".into() }).await;
+    let (titles, _, _) = listed(&answer);
+    assert!(titles.contains(&"Reply") && !titles.contains(&"Reply All"), "{titles:?}");
     let answer = go(GoTo::Type { text: "move".into() }).await;
     let (titles, _, _) = listed(&answer);
     assert!(titles.contains(&"Move to…"), "{titles:?}");

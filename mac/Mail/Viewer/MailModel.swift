@@ -375,6 +375,8 @@ final class MailModel {
             return
         }
         guard let client = ClientModel.shared.client, !keys.isEmpty, !own(name, on: keys) else { return }
+        // Delete Forever… asks the core's question first, for the rows selected.
+        if keys == selected, let question = selection?.question(name), !ClientModel.shared.confirm(question) { return }
         ClientModel.shared.note("asked: \(name) on \(keys.count)")
         let command = Command(
             name: name, account: nil, ids: [], threads: false, place: nil, rows: keys, view: list?.wire(), to: nil)
@@ -484,6 +486,13 @@ final class MailModel {
         guard let selection, selection.on.contains(command) else { return false }
         run(command, on: selected)
         return true
+    }
+}
+
+extension Selection {
+    /// What the command `name` asks before it is sent on the rows selected, as the core words it (Delete Forever…).
+    func question(_ name: String) -> Question? {
+        (menu + (several?.actions ?? [])).first { $0.command == name && $0.confirm != nil }?.confirm
     }
 }
 

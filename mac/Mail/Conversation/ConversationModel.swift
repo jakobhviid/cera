@@ -414,6 +414,8 @@ final class ConversationModel {
     /// An item of a card's own menu or its answers: the core's command on that message alone, or a tool the window does.
     func choose(_ item: MenuItem, on card: MessageCard) {
         guard item.served else { return }
+        // Delete Forever… asks the core's question first, of this message.
+        if let question = item.confirm, !ClientModel.shared.confirm(question) { return }
         if let command = item.command, answer(command, to: card) { return }
         if let act = item.act {
             switch act {
@@ -435,19 +437,26 @@ final class ConversationModel {
         ClientModel.shared.show(.calendar, route: .newEventFromMessage(account: card.account, id: card.id))
     }
 
-    /// Reply, Reply All or Forward of `card` in a composer window (10C); false for any other command, and for Reply All
-    /// where no one else is on it.
+    /// Reply, Reply All or Forward of `card` in the conversation's reply (10C), or Forward as Attachment in a window of
+    /// its own (a new message with `card` attached); false for any other command, and for Reply All where no one else
+    /// is on it.
     @discardableResult
     func answer(_ command: String, to card: MessageCard) -> Bool {
         guard Self.answers.contains(command), !card.draft, command != "reply-all" || card.replyAllOff == nil else {
             return false
         }
-        Composers.shared.reply(command, account: card.account, id: card.id, in: self)
+        if command == Self.forwardAsAttachment {
+            Composers.shared.open(.reply(account: card.account, id: card.id, how: command))
+        } else {
+            Composers.shared.reply(command, account: card.account, id: card.id, in: self)
+        }
         return true
     }
 
-    /// The conversation's own answers, on its newest message (GNOME's header bar's Reply).
-    static let answers = ["reply", "reply-all", "forward"]
+    /// The conversation's own answers, on its message with focus, else its newest (GNOME's header bar's Reply).
+    static let answers = ["reply", "reply-all", "forward", forwardAsAttachment]
+    /// Forward as Attachment, which opens a new message in a window rather than the conversation's reply.
+    static let forwardAsAttachment = "forward-as-attachment"
 
     /// Whether the conversation's newest message takes `command` (one of [`answers`]).
     func answers(_ command: String) -> Bool {
@@ -473,7 +482,9 @@ final class ConversationModel {
     func run(_ name: String, on card: MessageCard) { run(name, onRow: card.key) }
 
     /// The core's command on a mailbox row by its key: a message's, or the conversation's own (its window's toolbar).
+    /// A viewer's Delete Forever… asks the core's question first.
     func run(_ name: String, onRow key: String) {
+        if viewer, key == self.key, let question = selection?.question(name), !ClientModel.shared.confirm(question) { return }
         if ["move-to", "label-as", "snooze"].contains(name) {
             // Go To's card with the core's picker, on this row alone, named in its title.
             GoToModel.shared.openPicker(name, rows: [key], view: nil)

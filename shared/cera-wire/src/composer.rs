@@ -61,7 +61,8 @@ pub enum ComposerOpening {
     /// the text of the message are made there, nothing is sent, nothing asked of Proton until the person sends it, and a
     /// share chooses no recipient or sender.
     Share { title: String, text: String, link: String },
-    /// A reply, Reply All or Forward (`how`: `reply`, `reply-all`, `forward`) of the message `id` of `account`.
+    /// A reply, Reply All or Forward (`how`: `reply`, `reply-all`, `forward`) of the message `id` of `account`, or
+    /// Forward as Attachment (`forward-as-attachment`): a new message with it attached as an `.eml`, nothing quoted.
     Reply { account: String, id: u64, how: String },
     /// The draft `id` of `account`, as it was saved.
     Draft { account: String, id: u64 },

@@ -450,9 +450,11 @@ fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, f
             "delete-forever" if !crate::triage::deletes_forever(state.kind) => continue,
             other => other,
         };
-        // Move to… and Label As… open Go To's card at their picker on this message alone (MC).
-        let served = super::mailbox::ON_ROWS.contains(&name) || matches!(name, "move-to" | "label-as");
-        menu.push(item(name, None, served));
+        // Move to… and Label As… open Go To's card at their picker on this message alone (MC); Delete Forever… asks
+        // first, of this one message.
+        let served = super::mailbox::ON_ROWS.contains(&name) || matches!(name, "move-to" | "label-as" | super::mailbox::DELETE_FOREVER);
+        let confirm = (name == super::mailbox::DELETE_FOREVER).then(|| crate::triage::delete_question(1, false));
+        menu.push(MenuItem { confirm, ..item(name, None, served) });
     }
     menu.push(MenuItem { separator: true, ..MenuItem::default() });
     // Its tools, those the Mac's window serves on (Show Headers and Show Original read the store), the others dimmed.

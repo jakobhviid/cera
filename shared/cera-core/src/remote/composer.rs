@@ -671,6 +671,10 @@ pub(super) async fn run(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc
     answer
 }
 
+/// The way of answering a message that opens a new message with it attached, on the wire (`ComposerOpening::Reply`'s
+/// `how`, a command's name).
+pub(crate) const FORWARD_AS_ATTACHMENT: &str = "forward-as-attachment";
+
 async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<Frame>, how: ComposerOpening) -> ComposerAnswer {
     let prefs = preferences(inner);
     let (user_id, open, began) = match &how {
@@ -729,12 +733,15 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
                 Ok(found) => found,
                 Err(words) => return refused(words),
             };
-            let how = match how.as_str() {
-                "reply-all" => Reply::All,
-                "forward" => Reply::Forward,
-                _ => Reply::Sender,
+            // Forward as Attachment (DESIGN.md, "Forward as Attachment, built on GNOME"): a new message with the message
+            // attached as an `.eml`, nothing quoted, in a window of its own.
+            let began = match how.as_str() {
+                FORWARD_AS_ATTACHMENT => open.forward_as_attachment(*id).await,
+                "reply-all" => open.reply_draft_with(*id, Reply::All, prefs.signature_in_replies).await,
+                "forward" => open.reply_draft_with(*id, Reply::Forward, prefs.signature_in_replies).await,
+                _ => open.reply_draft_with(*id, Reply::Sender, prefs.signature_in_replies).await,
             };
-            match open.reply_draft_with(*id, how, prefs.signature_in_replies).await {
+            match began {
                 Ok(draft) => (user_id, open, Some(draft)),
                 Err(error) => return refused(SaveState::CannotOpen(error.to_string()).words()),
             }

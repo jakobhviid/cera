@@ -63,6 +63,8 @@ pub const SERVED: &[&str] = &[
     "mark-unread",
     "star",
     "unstar",
+    // Delete Forever… (FM1): the app asks the core's question first (`MenuItem::confirm`), then the core deletes.
+    "delete-forever",
     "open-in-window",
     "show-headers",
     "show-original",
@@ -135,6 +137,7 @@ const ON_SELECTION: &[&str] = &[
     "mark-unread",
     "star",
     "unstar",
+    "delete-forever",
     "open-in-window",
     "show-headers",
     "show-original",
@@ -300,7 +303,7 @@ pub const CALENDAR_EVENT_ACTS: &[&str] = &["open-event", "join", "accept", "mayb
 
 /// The commands of a message the Mac's Mail window does itself from Go To, as its menus do them: the replies, in a
 /// composer (10C), on the one row selected; and New Viewer Window (MV), a second whole Mail window.
-pub const MAIL_WINDOW_DOES: &[&str] = &["reply", "reply-all", "forward", "new-viewer-window"];
+pub const MAIL_WINDOW_DOES: &[&str] = &["reply", "reply-all", "forward", "forward-as-attachment", "new-viewer-window"];
 
 /// Whether Go To over the Mail window, which knows the window's list and the rows selected in it (`GoTo::OpenMail`),
 /// offers the row `id`: what [`go_to_serves`] offers everywhere, the commands on the rows selected and on the place

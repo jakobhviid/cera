@@ -1480,6 +1480,9 @@ async fn a_composer_opened_from_a_mailto_link_asks_for_nothing_but_its_addresses
     people.discard().await.expect("discarded").done(WAIT).await.expect("done");
 }
 
+/// What any composer's opening asks once in a process: the booking pages, for Insert's Booking Link.
+const A_COMPOSERS_BOOKING_PAGES: &str = "GET /api/calendar/v1/booking";
+
 /// The one request a new recipient asks, `GET core/v4/keys/all` for its address: whether it can be written to and how
 /// mail to it goes (its lock) both read from the one answer (patch 0039; the SDK asked it twice, once for each).
 const A_RECIPIENT_LOOKED_UP: &str = "GET /api/core/v4/keys/all";
@@ -1518,6 +1521,98 @@ async fn email_attendees_asks_what_a_new_message_to_them_asks() {
         let (_, asked) = asked_since(&fake, before).await;
         assert_eq!(asked, [A_RECIPIENT_LOOKED_UP; 2], "with the subject {with_subject}: the two addresses, each once: {:#?}", fake.requests_after(before).await);
     }
+}
+
+/// Forward as Attachment on the Mac (`ComposerOpening::Reply` with `forward-as-attachment`): the composer opens on a new
+/// message with the message attached as an `.eml`, asking what any composer's opening asks (the booking pages, once per
+/// process) and nothing more: the message's body is the store's (filled for content search as the account opened, its
+/// one `GET mail/v4/messages/{id}` in all, which the fake holds it to), and the new message waits for its first save.
+/// Forwarded again, nothing at all; closed with nothing written, it is thrown away with nothing sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn forward_as_attachment_on_the_mac_asks_what_a_composer_asks_and_nothing_more() {
+    use cera_wire::composer::{ComposerAnswer, ComposerOpening, ComposerRequest, Written};
+    use cera_wire::hello::App;
+    use mail_common::test_utils::message_body::TEST_USER_ID;
+    let mut message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    message.metadata.id = "forwarded-1".into();
+    message.metadata.subject = "Budget for 2027".to_owned();
+    let fake = crate::mail::one_in_the_inbox(&message).await;
+    let (core, account) = fake.sign_in().await;
+    let id = account.inbox(10, crate::mail::WAIT).await.expect("the inbox")[0].id;
+    fake.settled_count().await;
+    drop((account, core));
+    let process = crate::remote::process(&fake).await;
+    let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+    let body = format!("/mail/v4/messages/{}", message.metadata.id);
+    assert_eq!(fake.requests("GET", &body).await.len(), 1, "the body, filled as the account opened");
+    for (time, wanted) in [("the first time", vec![A_COMPOSERS_BOOKING_PAGES]), ("again", vec![])] {
+        let before = fake.settled_count().await;
+        let how = ComposerOpening::Reply { account: TEST_USER_ID.to_owned(), id, how: "forward-as-attachment".into() };
+        let (opened, _) = mail.composer(ComposerRequest::Open { how }, Vec::new()).await.expect("answered");
+        let ComposerAnswer::Opened { composer, state, lines } = opened else { panic!("not opened: {opened:?}") };
+        assert_eq!(state.subject, "Fw: Budget for 2027");
+        assert_eq!(state.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["Budget for 2027.eml"], "{:?}", state.files);
+        let (_, asked) = asked_since(&fake, before).await;
+        assert_eq!(asked, wanted, "{time}");
+        let before = fake.settled_count().await;
+        let written = Written { subject: state.subject.clone(), lines };
+        let (closed, _) = mail.composer(ComposerRequest::Close { composer, written, quiet: false }, Vec::new()).await.expect("answered");
+        assert_eq!(closed, ComposerAnswer::Gone, "{time}");
+        let (_, asked) = asked_since(&fake, before).await;
+        assert!(asked.is_empty(), "closed with nothing written, {time}: {asked:#?}");
+    }
+    process.quit();
+}
+
+/// Delete Forever… on the Mac (FM1): the app asks the core's question first (`MenuItem::confirm`, asking nothing), then
+/// sends the command on the row, here one message of a conversation in Trash from its own "…" menu, whose row no list
+/// shows: the core reads the place from the store and deletes it, one request (`PUT mail/v4/messages/delete`, as
+/// Proton's web app's `usePermanentDelete`), that message alone; the same command again, with the message gone, asks
+/// nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_forever_on_the_mac_asks_one_delete_and_again_nothing() {
+    use cera_core::actions::Act;
+    use cera_core::places::Kind;
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Command, Outcome};
+    use mail_common::test_utils::message_body::TEST_USER_ID;
+    let (fake, _conversation, messages) = crate::threads::conversation_of_three_labelled(Vec::new()).await;
+    for at in ["label", "delete"] {
+        Mock::given(method("PUT"))
+            .and(path(format!("/api/mail/v4/messages/{at}")))
+            .respond_with(|request: &wiremock::Request| {
+                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+                let responses: Vec<serde_json::Value> =
+                    body["IDs"].as_array().cloned().unwrap_or_default().into_iter().map(|id| json!({ "ID": id, "Response": { "Code": 1000 } })).collect();
+                ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses, "UndoToken": null }))
+            })
+            .mount(fake.server())
+            .await;
+    }
+    let (trash, one) = {
+        let (core, account) = fake.sign_in().await;
+        let id = account.threads(10, WAIT).await.expect("the threads")[0].id;
+        let one = account.thread(id).await.expect("the conversation")[1].id;
+        let trash = crate::sender::place_id(&account, Kind::Trash).await;
+        account.act(Act::MoveTo(trash), &[one]).await.expect("trashed").done(WAIT).await.expect("Proton has it");
+        fake.settled_count().await;
+        drop((account, core));
+        (trash, one)
+    };
+    let process = crate::remote::process(&fake).await;
+    let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+    let command = Command { name: "delete-forever".into(), rows: vec![format!("{TEST_USER_ID}/{trash}/m{one}")], ..Command::default() };
+    for (time, wanted) in [("the first time", vec!["PUT /api/mail/v4/messages/delete"]), ("again", vec![])] {
+        let before = fake.settled_count().await;
+        let (_, outcome) = mail.command(command.clone()).await.expect("answered");
+        assert!(matches!(outcome, Outcome::Done { .. }), "{time}: {outcome:?}");
+        let (_, asked) = asked_since(&fake, before).await;
+        assert_eq!(asked, wanted, "{time}");
+    }
+    let deleted = fake.requests("PUT", "/mail/v4/messages/delete").await;
+    let body: serde_json::Value = serde_json::from_slice(&deleted[0].body).expect("a body");
+    assert_eq!(body["IDs"], json!([messages[1].metadata.id.to_string()]), "that message alone");
+    process.quit();
 }
 
 /// A message sent, shown in its conversation at once (DESIGN.md, "The composer", Sending): the store has it as a

@@ -25,7 +25,7 @@ struct ComposerKey: Codable, Hashable {
 
     /// A forward, whose fields start open at To.
     var forward: Bool {
-        if case .reply(_, _, let how) = how { how == "forward" } else { false }
+        if case .reply(_, _, let how) = how { how == "forward" || how == "forward-as-attachment" } else { false }
     }
 
     var opening: ComposerOpening {
@@ -261,9 +261,10 @@ final class Composers {
         if was?.host == .window { for home in panes.keys { settle(home) } }
     }
 
-    /// The commands of the menus a composer does (New Message; Reply, Reply All and Forward on a message selected in
-    /// the list, or on the newest message of the conversation shown): on, where the selection says.
-    private static let composing = ["new-message", "reply", "reply-all", "forward"]
+    /// The commands of the menus a composer does (New Message; Reply, Reply All, Forward and Forward as Attachment on
+    /// a message selected in the list, or on the message of the conversation shown that the replies answer): on, where
+    /// the selection says.
+    private static let composing = ["new-message"] + ConversationModel.answers
 
     func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
         guard let command = item.command, Self.composing.contains(command) else { return nil }
@@ -278,7 +279,9 @@ final class Composers {
             return true
         }
         guard let answered = replying(command) else { return false }
-        if let shown = MailWindows.front?.conversation {
+        if command == ConversationModel.forwardAsAttachment {
+            open(.reply(account: answered.account, id: answered.id, how: command))
+        } else if let shown = MailWindows.front?.conversation {
             reply(command, account: answered.account, id: answered.id, in: shown)
         } else {
             open(.reply(account: answered.account, id: answered.id, how: command))

@@ -1078,6 +1078,7 @@ pub struct MenuItem {
     pub account: Option<String>,
     pub served: bool,
     pub separator: bool,
+    pub confirm: Option<Question>,
 }
 
 #[uniffi::remote(Record)]

@@ -551,6 +551,13 @@ pub fn delete_words(count: usize, threads: bool) -> (&'static str, String) {
     ("Delete Forever?", format!("{} will be deleted for good. This cannot be undone.", counted(count, threads, true)))
 }
 
+/// The question Delete Forever asks on the Mac before it is sent ([`delete_words`], its button "Delete Forever"), as
+/// GNOME's dialog asks it.
+pub fn delete_question(count: usize, threads: bool) -> cera_wire::messages::Question {
+    let (title, words) = delete_words(count, threads);
+    cera_wire::messages::Question { title: title.to_owned(), words, confirm: "Delete Forever".to_owned(), cancel: "Cancel".to_owned() }
+}
+
 /// A move's toast and the name its undo says: "Conversation archived" and "Archive", "3 messages moved to Work" and
 /// "Move to Work".
 pub fn move_words(to: &To, count: usize, threads: bool) -> (String, String) {

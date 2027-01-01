@@ -737,9 +737,15 @@ pub(super) fn selection_over(rows: &[FeedRow], here: Option<Kind>, context: &cra
                 key,
                 command: Some(entry.command.to_owned()),
                 served: crate::mac_menus::SERVED.contains(&entry.command),
+                confirm: asks(entry.command, rows),
                 ..MenuItem::default()
             });
         }
+    }
+    // A viewer draws no context menu: its menu holds only what its Message menu asks before it is sent.
+    if viewer && on.iter().any(|name| name == DELETE_FOREVER) {
+        let title = crate::commands::definition(DELETE_FOREVER).map_or(DELETE_FOREVER, |definition| definition.title);
+        items.push(MenuItem { title: title.to_owned(), command: Some(DELETE_FOREVER.to_owned()), served: true, confirm: asks(DELETE_FOREVER, rows), ..MenuItem::default() });
     }
     // Several rows selected: the pane's title and the actions for all of them, as the core words them.
     let several = (rows.len() > 1).then(|| {
@@ -752,6 +758,7 @@ pub(super) fn selection_over(rows: &[FeedRow], here: Option<Kind>, context: &cra
                 key: crate::commands::definition(entry.command).and_then(|definition| definition.key(crate::commands::Platform::Mac)),
                 command: Some(entry.command.to_owned()),
                 served: crate::mac_menus::SERVED.contains(&entry.command),
+                confirm: asks(entry.command, rows),
                 ..MenuItem::default()
             })
             .collect();
@@ -759,6 +766,14 @@ pub(super) fn selection_over(rows: &[FeedRow], here: Option<Kind>, context: &cra
     });
     cera_wire::messages::Selection { on, off, hidden, menu: items, several }
 }
+
+/// What the command `name` asks before it is sent on `rows`: Delete Forever's question, with how many it deletes.
+pub(super) fn asks(name: &str, rows: &[FeedRow]) -> Option<cera_wire::messages::Question> {
+    (name == DELETE_FOREVER).then(|| crate::triage::delete_question(rows.len(), !rows.is_empty() && rows.iter().all(|row| row.row.conversation)))
+}
+
+/// Delete Forever, by its name on the wire.
+pub(super) const DELETE_FOREVER: &str = "delete-forever";
 
 /// The rows of `keys` the list `state` holds, in the order of the keys.
 pub(super) fn rows_of(state: &State, keys: &[String]) -> Vec<FeedRow> {

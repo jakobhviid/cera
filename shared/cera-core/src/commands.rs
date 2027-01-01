@@ -58,6 +58,10 @@ pub struct Context {
     pub person_pane: Option<bool>,
     /// How many Favorites the sidebar lists now, of which the first nine are on keys (`favorites`).
     pub favorites: usize,
+    /// The message a reply to the one row selected answers has no one on it but its sender and the account's own
+    /// addresses (`mail::has_others_to_reply_to`): Reply All is left out, as a message's own Reply All is dimmed with
+    /// "No one else to reply to". The Mac's Go To reads it from the store; GNOME's window leaves it false.
+    pub no_one_else: bool,
 }
 
 impl Context {
@@ -216,6 +220,11 @@ fn answerable(context: &Context) -> bool {
     context.selected == 1 && !in_place(context, &[PlaceKind::Drafts, PlaceKind::Scheduled])
 }
 
+/// Reply All: [`answerable`], with someone else on the message to answer.
+fn answerable_to_all(context: &Context) -> bool {
+    answerable(context) && !context.no_one_else
+}
+
 /// The places Delete Forever… is offered in, as Proton's web app offers its Delete.
 pub const DELETES_FOREVER: [PlaceKind; 4] = [PlaceKind::Trash, PlaceKind::Spam, PlaceKind::Drafts, PlaceKind::Sent];
 
@@ -279,7 +288,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control><Shift>r"],
         mac: Some("⇧⌘R"),
         places: &[HeaderBar, Menu, ContextMenu, Key],
-        ..command("reply-all", "Reply All", answerable)
+        ..command("reply-all", "Reply All", answerable_to_all)
     },
     Definition {
         aliases: "fwd, send on",
@@ -865,6 +874,19 @@ mod tests {
         let sorted = titles(&Context { shape: Shape { unread: true, sort: Sort::Sender, ..Shape::default() }, shaped: true, ..inbox(0, 0, 0) });
         assert!(sorted.contains(&"Sort by Date".to_owned()) && !sorted.contains(&"Sort by Sender".to_owned()));
         assert!(!sorted.contains(&"Show Unread Only".to_owned()) && sorted.contains(&"Show All Messages".to_owned()));
+    }
+
+    /// Reply All is left out where the message answered has no one else on it, never offered to be refused; Reply and
+    /// Forward stay.
+    #[test]
+    fn reply_all_is_left_out_with_no_one_else_to_reply_to() {
+        let offered = titles(&inbox(1, 0, 0));
+        assert!(offered.contains(&"Reply All".to_owned()), "{offered:?}");
+        let alone = titles(&Context { no_one_else: true, ..inbox(1, 0, 0) });
+        assert!(!alone.contains(&"Reply All".to_owned()), "{alone:?}");
+        for title in ["Reply", "Forward", "Forward as Attachment"] {
+            assert!(alone.contains(&title.to_owned()), "{title}: {alone:?}");
+        }
     }
 
     /// A viewer's Go To lists what is done to its message and what the message offers, in the places the message is

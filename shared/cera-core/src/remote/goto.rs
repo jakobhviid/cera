@@ -202,6 +202,17 @@ pub(super) struct MailHere {
     snooze: Option<Arc<Snoozing>>,
 }
 
+/// Whether the message a reply to the row `one` answers (its newest that is not a draft, as the Mac's Reply takes it)
+/// has no one on it but its sender and the account, so Go To leaves Reply All out: read from the store, no request. A
+/// thread the store has no message of yet is taken as having others, as a row's Reply All is on until its card says.
+async fn no_one_else(state: &super::mailbox::State, one: &crate::views::feed::FeedRow) -> bool {
+    let Some((open, _)) = state.opened.get(one.account) else { return false };
+    let Ok(crate::threads::Stored::Messages(messages)) = open.stored_thread(one.row.id, one.row.conversation).await else { return false };
+    let Some(answered) = messages.iter().rev().find(|message| !message.draft) else { return false };
+    let own = open.own_addresses().await.unwrap_or_default();
+    !crate::mail::has_others_to_reply_to(&answered.from, &answered.recipients, &own)
+}
+
 /// The rows `keys` of the Mail list as the verbs take them, read from the stores of the open accounts (no request but the
 /// labels' counts, which are a read of the store too): see `GoTo::picking`.
 pub(super) async fn picking_of(inner: &Inner, keys: &[String], view: Option<u64>, count: bool) -> Result<Picking, String> {
@@ -1064,6 +1075,9 @@ impl Session {
                 let mut context = super::mailbox::context(state, &rows, can_undo);
                 // The Mac shows the conversation of the one row selected beside the list; under Drafts its composer.
                 context.conversation = rows.len() == 1 && state.opening.kind != Some(PlaceKind::Drafts);
+                if let [one] = rows.as_slice() {
+                    context.no_one_else = no_one_else(state, one).await;
+                }
                 let sender = match rows.as_slice() {
                     [one] => state.users.get(one.account).map(|user| {
                         let given = one.row.senders.first().map(|sender| sender.name.clone()).filter(|name| !name.trim().is_empty());

@@ -983,6 +983,8 @@ impl MailWindow {
             sidebar: self.overlay.borrow().as_ref().is_some_and(|overlay| overlay.shows_sidebar()),
             person_pane: self.person_pane_state(),
             favorites: self.favorites_listed().len(),
+            // Reply All stays offered here: the inline reply says when no one else is on the message.
+            no_one_else: false,
         }
     }
 

@@ -62,6 +62,9 @@ pub(super) async fn run(inner: &Arc<Inner>, command: Command) -> Ran {
     let _one_at_a_time = inner.commands.lock().await;
     match command.name.as_str() {
         name if !command.rows.is_empty() && super::mailbox::ON_ROWS.contains(&name) => on_rows(inner, command).await,
+        // Delete Forever, once the app has asked the core's question (`MenuItem::confirm`): never from Go To's Enter
+        // alone, which hands it to the window to ask.
+        super::mailbox::DELETE_FOREVER if !command.rows.is_empty() => on_rows(inner, command).await,
         "mark-read" => mark_read(inner, command).await,
         // Refresh waits for each account's poll: the one-at-a-time lock is let go first.
         "refresh" => {
@@ -203,8 +206,15 @@ async fn on_rows(inner: &Inner, command: Command) -> Ran {
         let feed = states.iter().find_map(|state| state.row(key).cloned());
         rows.push((user.to_owned(), place, conversation, id, feed));
     }
-    // The place they are shown in, as the list that has them names it.
-    let here = states.iter().find(|state| command.rows.iter().any(|key| state.row(key).is_some())).and_then(|state| state.opening.kind);
+    // The place they are shown in, as the list that has them names it; for a row no list shows (a message's own menu
+    // in a conversation), the place its key names, read from the store.
+    let mut here = states.iter().find(|state| command.rows.iter().any(|key| state.row(key).is_some())).and_then(|state| state.opening.kind);
+    if here.is_none()
+        && let Some((user, place, _, _, None)) = rows.first()
+        && let Some(open) = open_of(inner, user)
+    {
+        here = open.kind_of(*place).await.ok().flatten();
+    }
     let feeds: Vec<crate::views::feed::FeedRow> = rows
         .iter()
         .map(|(_, _, conversation, id, feed)| {
@@ -216,6 +226,7 @@ async fn on_rows(inner: &Inner, command: Command) -> Ran {
         })
         .collect();
     let verb = match command.name.as_str() {
+        super::mailbox::DELETE_FOREVER => Verb::DeleteForever,
         "archive" => Verb::Archive,
         "trash" => Verb::Trash,
         "spam" | "not-spam" => Verb::Spam,
@@ -256,6 +267,7 @@ async fn on_rows(inner: &Inner, command: Command) -> Ran {
         return Ran { outcome: Outcome::Done { changed }, pending: Vec::new() };
     }
     let threads = rows.iter().all(|(_, _, conversation, _, _)| *conversation);
+    let account = Arc::clone(&groups[0].account);
     let (done, failed) = match meaning {
         Meaning::Mark(act) => {
             let done = crate::triage::mark(&groups, act).await;
@@ -280,12 +292,22 @@ async fn on_rows(inner: &Inner, command: Command) -> Ran {
             }
             (done, crate::triage::Failed::Move)
         }
-        Meaning::Delete => return refused("Delete Forever is not served to the apps yet."),
+        // Asked first by the app, in the core's words (`MenuItem::confirm`, `triage::delete_question`); never undone.
+        // Only what the store still has: a row deleted already (a second click, a menu not yet redrawn) asks nothing.
+        Meaning::Delete => {
+            let mut left = Vec::new();
+            for mut group in groups {
+                group.ids = group.account.existing(group.threads, &group.ids).await.unwrap_or(group.ids);
+                if !group.ids.is_empty() {
+                    left.push(group);
+                }
+            }
+            (crate::triage::delete(&left).await, crate::triage::Failed::Delete)
+        }
     };
     if let Some(problem) = done.failed {
         return refused(crate::triage::failed_words(failed, &problem));
     }
-    let account = Arc::clone(&groups[0].account);
     Ran { outcome: Outcome::Done { changed }, pending: done.pending.into_iter().map(|pending| (Arc::clone(&account), pending)).collect() }
 }
 

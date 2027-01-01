@@ -497,6 +497,10 @@ pub struct MenuItem {
     pub served: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub separator: bool,
+    /// What the app asks before it sends the command, where it cannot be taken back (Delete Forever…): the core's
+    /// words for the rows it is on, drawn as the system's alert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<crate::messages::Question>,
 }
 
 /// One row of the Settings window, in the order drawn: a page's head (`head`), then its settings and, on the Accounts
