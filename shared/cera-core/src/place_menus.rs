@@ -11,7 +11,7 @@ use crate::places::{Kind, Place, Places};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     /// Its words, and the command it does (`mark-all-read`, `new-folder`, `new-label`, `new-subfolder`, `rename`,
-    /// `move-folder`, `delete`, `empty`, `favorite`, `unfavorite`, `favorite-up`, `favorite-down`).
+    /// `move-folder`, `delete`, `empty`, `favorite` (Pin), `unfavorite` (Unpin), `favorite-up`, `favorite-down`, `hide`, `show`).
     Act(&'static str, &'static str),
     /// The submenu of Proton's colours.
     Colour,
@@ -25,19 +25,23 @@ pub struct Target {
     /// The row stands for at least one place (a heading does not).
     pub has_places: bool,
     pub kind: Option<Kind>,
-    /// Whether the row is a Favorite, where Favorites are drawn: none where they are not, so its menu has no Add to
-    /// Favorites.
+    /// Whether the row is pinned, where it can be (a folder, a label, an account's own place): none where it cannot, so
+    /// its menu has no Pin.
     pub favourite: Option<bool>,
-    /// Where the row is among the Favorites listed, as (its place from 0, how many are listed), when it is a Favorite's
-    /// own row: its menu then has Move Up and Move Down, the way to reorder without dragging.
+    /// Where the row is among the pinned rows listed, as (its place from 0, how many are listed), when it is a pinned
+    /// row's own: its menu then has Move Up and Move Down, the way to reorder without dragging.
     pub among: Option<(usize, usize)>,
+    /// Whether the row is a merged place hidden under More, where it can be hidden (any but the Inbox): none where it
+    /// cannot, so its menu has no Hide from Sidebar.
+    pub hidden: Option<bool>,
 }
 
 /// A row's context menu as sections (DESIGN.md, "The sidebar", "Context menus"): a folder's Mark All as Read, New
 /// Subfolder…, Rename…, Move to Folder…, Colour and Delete…; a label's the same without the subfolder; Spam's and
-/// Trash's emptying; every other place's Mark All as Read; and a section heading's New Folder… and New Label…. Where
-/// Favorites are drawn, a place's has Add to Favorites or Remove from Favorites last, and a Favorite's own row
-/// Move Up and Move Down before Remove ([`move_enabled`] says which of the two can go).
+/// Trash's emptying; every other place's Mark All as Read; and a section heading's New Folder… and New Label…. A merged
+/// place but the Inbox has Hide from Sidebar, and Show in Sidebar once it is under More; a folder, a label or an
+/// account's own place has Pin or Unpin last, and a pinned row's own Move Up and Move Down before Unpin
+/// ([`move_enabled`] says which of the two can go).
 pub fn sections(target: &Target) -> Vec<Vec<Item>> {
     if !target.has_places {
         return if target.heading {
@@ -65,12 +69,17 @@ pub fn sections(target: &Target) -> Vec<Vec<Item>> {
         Some(Kind::Trash) => sections.push(vec![Item::Act("Empty Trash…", "empty")]),
         _ => {}
     }
+    match target.hidden {
+        Some(true) => sections.push(vec![Item::Act("Show in Sidebar", "show")]),
+        Some(false) => sections.push(vec![Item::Act("Hide from Sidebar", "hide")]),
+        None => {}
+    }
     if target.among.is_some() {
         sections.push(vec![Item::Act("Move Up", "favorite-up"), Item::Act("Move Down", "favorite-down")]);
     }
     match target.favourite {
-        Some(true) => sections.push(vec![Item::Act("Remove from Favourites", "unfavorite")]),
-        Some(false) => sections.push(vec![Item::Act("Add to Favourites", "favorite")]),
+        Some(true) => sections.push(vec![Item::Act("Unpin", "unfavorite")]),
+        Some(false) => sections.push(vec![Item::Act("Pin", "favorite")]),
         None => {}
     }
     sections
@@ -82,8 +91,8 @@ pub fn move_enabled(among: (usize, usize), later: bool) -> bool {
     crate::favorites::step_to(among.0, among.1, later).is_some()
 }
 
-/// A title as `platform` spells it: GNOME's family writes British English ("Colour", "Favourites"), the Mac Apple's US
-/// English ("Color", "Favorites"), DESIGN.md, "Words".
+/// A title as `platform` spells it: GNOME's family writes British English ("Colour"), the Mac Apple's US English
+/// ("Color"), DESIGN.md, "Words".
 pub fn spelled(platform: Platform, words: &str) -> String {
     match platform {
         Platform::Linux => words.to_owned(),
@@ -269,10 +278,10 @@ mod tests {
         Target { has_places: true, kind: Some(kind), ..Target::default() }
     }
 
-    /// DESIGN.md, "The sidebar", "Context menus": each kind of row has its own, a heading's making places, and Favorites
-    /// come last where they are drawn.
+    /// DESIGN.md, "The sidebar", "Context menus": each kind of row has its own, a heading's making places, Hide from
+    /// Sidebar follows a merged place's, and Pin comes last where a row can be pinned.
     #[test]
-    fn each_kind_of_row_has_its_menu_and_favorites_come_last_where_drawn() {
+    fn each_kind_of_row_has_its_menu_and_pin_comes_last_where_drawn() {
         assert_eq!(labelled(Target { heading: true, ..Target::default() }), [["New Folder…", "New Label…"]]);
         assert!(sections(&Target::default()).is_empty(), "no row, no menu");
         assert_eq!(labelled(row(Kind::Inbox)), [["Mark All as Read"]]);
@@ -285,11 +294,15 @@ mod tests {
         );
         assert_eq!(labelled(row(Kind::Label)), [vec!["Mark All as Read"], vec!["Rename…", "Colour"], vec!["Delete…"]]);
         let pinned = |favourite| Target { favourite: Some(favourite), ..row(Kind::Label) };
-        assert_eq!(labelled(pinned(false)).last(), Some(&vec!["Add to Favourites"]));
-        assert_eq!(labelled(pinned(true)).last(), Some(&vec!["Remove from Favourites"]));
-        // A Favorite's own row also has Move Up and Move Down, before Remove; the first cannot go up, the last down.
+        assert_eq!(labelled(pinned(false)).last(), Some(&vec!["Pin"]));
+        assert_eq!(labelled(pinned(true)).last(), Some(&vec!["Unpin"]));
+        // A merged place but the Inbox can be hidden under More and shown from it again.
+        let merged = |hidden| Target { hidden: Some(hidden), ..row(Kind::Sent) };
+        assert_eq!(labelled(merged(false)), [vec!["Mark All as Read"], vec!["Hide from Sidebar"]]);
+        assert_eq!(labelled(merged(true)), [vec!["Mark All as Read"], vec!["Show in Sidebar"]]);
+        // A pinned row's own also has Move Up and Move Down, before Unpin; the first cannot go up, the last down.
         let own = |among| Target { favourite: Some(true), among: Some(among), ..row(Kind::Inbox) };
-        assert_eq!(labelled(own((1, 3))), [vec!["Mark All as Read"], vec!["Move Up", "Move Down"], vec!["Remove from Favourites"]]);
+        assert_eq!(labelled(own((1, 3))), [vec!["Mark All as Read"], vec!["Move Up", "Move Down"], vec!["Unpin"]]);
         assert!(!move_enabled((0, 3), false) && move_enabled((0, 3), true));
         assert!(move_enabled((2, 3), false) && !move_enabled((2, 3), true));
         assert!(!move_enabled((0, 1), false) && !move_enabled((0, 1), true), "alone, it stays");
@@ -297,7 +310,7 @@ mod tests {
 
     #[test]
     fn the_mac_spells_as_apple_does() {
-        assert_eq!(spelled(Platform::Mac, "Add to Favourites"), "Add to Favorites");
+        assert_eq!(spelled(Platform::Mac, "Colour"), "Color");
         assert_eq!(spelled(Platform::Mac, COLOURS_OFF), "Folder colors are off in this account. Choosing one turns Use Folder Colors on.");
         assert_eq!(spelled(Platform::Linux, "Colour"), "Colour");
     }

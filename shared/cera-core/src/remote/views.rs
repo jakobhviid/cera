@@ -413,20 +413,41 @@ pub(super) fn place_rows(accounts: &[AccountPlaces]) -> Vec<PlaceRow> {
     rows
 }
 
-/// The rows Mail's sidebar draws (`View::Places`): the places' rows (`place_rows`, which Go To reads too), under a
-/// Favorites section of the places pinned to the top where any is pinned and listed (the first nine numbered, the keys
-/// that go to them, `favorites`), and the Next event row at the foot where there is an event to name (DESIGN.md, "The
-/// sidebar"). The Mac's words: Apple's US English.
+/// The rows Mail's sidebar draws (`View::Places`), in the order DESIGN.md, "The sidebar" gives: the merged places (no
+/// heading), those the person hid folded under a More row at their end (it reads Less while open, and the hidden places
+/// follow it), then the Pinned heading over the places pinned (the first nine numbered, the keys that go to them,
+/// `favorites`), then each account's section (`place_rows`, which Go To reads too, lists every place whether shown or
+/// not); and the Next event row at the foot where there is an event to name. The heading of Pinned is always in the list,
+/// with a tooltip while nothing is pinned: a window draws it only then as the target of a drag, so a place can be
+/// dragged into it. The Mac's words: Apple's US English.
 pub(super) fn sidebar_rows(rows: Vec<PlaceRow>, favorites: &crate::favorites::Favorites, next: Option<&crate::tray::NextRow>) -> Vec<PlaceRow> {
     use crate::commands::Platform;
     let present: Vec<String> = rows.iter().filter(|row| crate::favorites::can_pin(&row.key)).map(|row| row.key.clone()).collect();
     let listed = favorites.listed(&present);
     let several = rows.iter().filter(|row| row.kind == "account").count() > 1;
-    let mut out = Vec::new();
-    // The heading is always there, so a place can be dragged onto it to pin the first one; its tooltip says so while
-    // none is pinned.
+    // The merged places, each with the account rows under it, apart from the accounts' own sections.
+    let merged_at = rows.iter().position(|row| row.kind == "account" || !row.key.starts_with("all:")).unwrap_or(rows.len());
+    let mut merged = rows;
+    let accounts = merged.split_off(merged_at);
+    let hidden_group = |row: &PlaceRow| favorites.is_hidden(&crate::favorites::merged_of(&row.key).unwrap_or_default());
+    let (hidden, shown): (Vec<PlaceRow>, Vec<PlaceRow>) = merged.into_iter().partition(hidden_group);
+    let mut out = shown;
+    // The rows of the places' lists below (a pinned row repeats one of these or of the accounts').
+    let lookup: Vec<PlaceRow> = out.iter().chain(&hidden).chain(&accounts).cloned().collect();
+    if !hidden.is_empty() {
+        let open = favorites.more_open();
+        out.push(PlaceRow {
+            key: crate::favorites::MORE.to_owned(),
+            kind: crate::favorites::MORE.to_owned(),
+            name: crate::favorites::more_title(open).to_owned(),
+            ..PlaceRow::default()
+        });
+        if open {
+            out.extend(hidden);
+        }
+    }
     // (With no places at all, as in a held start, there is nothing to pin to, and no heading.)
-    if !rows.is_empty() {
+    if !lookup.is_empty() {
         out.push(PlaceRow {
             key: crate::favorites::SECTION.to_owned(),
             kind: crate::favorites::SECTION.to_owned(),
@@ -435,39 +456,32 @@ pub(super) fn sidebar_rows(rows: Vec<PlaceRow>, favorites: &crate::favorites::Fa
             ..PlaceRow::default()
         });
     }
-    {
-        for (at, key) in listed.iter().enumerate() {
-            let Some(row) = rows.iter().find(|row| row.key == *key) else { continue };
-            // Which account's, where the name alone would not say: a folder "Receipts" of one of several accounts, or
-            // an account's Inbox under the merged one.
-            let whose = |account: &Option<String>| {
-                let section = format!("account:{}", account.as_deref().unwrap_or_default());
-                rows.iter().find(|row| row.key == section).map(|row| row.name.clone())
-            };
-            let name = match (&row.parent, row.key.starts_with("all:")) {
-                (Some(parent), true) => {
-                    let title = rows.iter().find(|row| row.key == *parent).map_or_else(|| row.name.clone(), |parent| parent.name.clone());
-                    crate::finding::scope_name(&title, Some(&row.name))
-                }
-                (_, false) if several => crate::finding::scope_name(&row.name, whose(&row.account).as_deref()),
-                _ => row.name.clone(),
-            };
-            out.push(PlaceRow {
-                key: format!("{}{key}", crate::favorites::ROW),
-                parent: Some(crate::favorites::SECTION.to_owned()),
-                name,
-                opens: Some(key.clone()),
-                favorite: u8::try_from(at + 1).ok().filter(|number| usize::from(*number) <= crate::favorites::KEYED),
-                ..row.clone()
-            });
-        }
+    for (at, key) in listed.iter().enumerate() {
+        let Some(row) = lookup.iter().find(|row| row.key == *key) else { continue };
+        // Which account's, where the name alone would not say: a folder "Receipts" of one of several accounts, or
+        // an account's Inbox under the merged one.
+        let whose = |account: &Option<String>| {
+            let section = format!("account:{}", account.as_deref().unwrap_or_default());
+            lookup.iter().find(|row| row.key == section).map(|row| row.name.clone())
+        };
+        let name = match (&row.parent, row.key.starts_with("all:")) {
+            (Some(parent), true) => {
+                let title = lookup.iter().find(|row| row.key == *parent).map_or_else(|| row.name.clone(), |parent| parent.name.clone());
+                crate::finding::scope_name(&title, Some(&row.name))
+            }
+            (_, false) if several => crate::finding::scope_name(&row.name, whose(&row.account).as_deref()),
+            _ => row.name.clone(),
+        };
+        out.push(PlaceRow {
+            key: format!("{}{key}", crate::favorites::ROW),
+            parent: Some(crate::favorites::SECTION.to_owned()),
+            name,
+            opens: Some(key.clone()),
+            favorite: u8::try_from(at + 1).ok().filter(|number| usize::from(*number) <= crate::favorites::KEYED),
+            ..row.clone()
+        });
     }
-    // The merged places under a heading of their own, as Mail's sidebar sections are, so they never read as
-    // Favorites' (docs/design/mac-revamp.md, "Cera Mail").
-    if rows.iter().any(|row| row.parent.is_none() && row.kind != "account") {
-        out.push(PlaceRow { key: MAILBOXES.to_owned(), kind: MAILBOXES.to_owned(), name: MAILBOXES_TITLE.to_owned(), ..PlaceRow::default() });
-    }
-    out.extend(rows);
+    out.extend(accounts);
     if let Some(next) = next {
         out.push(PlaceRow {
             key: NEXT_EVENT.to_owned(),
@@ -485,10 +499,6 @@ pub(super) fn sidebar_rows(rows: Vec<PlaceRow>, favorites: &crate::favorites::Fa
 
 /// The Next event row's key and kind.
 pub(super) const NEXT_EVENT: &str = "next-event";
-
-/// The merged places' heading on the Mac's sidebar: its key and kind, and its words (Mail's section of the mailboxes).
-pub(super) const MAILBOXES: &str = "mailboxes";
-pub(super) const MAILBOXES_TITLE: &str = "Mailboxes";
 
 /// A folder's unread mail with its subfolders': a message is in one folder, so they add up.
 fn unread_within(folder: &Place) -> u64 {
@@ -775,12 +785,45 @@ mod tests {
         assert_eq!((two[0].account.clone(), two[0].id), (None, None), "merged over two: no one account's place");
     }
 
+    /// DESIGN.md, "The sidebar": the merged places first with no heading, those hidden folded under More (Less while
+    /// open) at their end, then Pinned (its heading always in the list, with a tooltip while none is pinned), then each
+    /// account's section.
     #[test]
-    fn the_macs_sidebar_heads_the_merged_places_apart_from_favorites() {
-        let rows = sidebar_rows(place_rows(&[account("u1", "Work", 3)]), &crate::favorites::Favorites::default(), None);
-        let heads: Vec<(&str, &str)> = rows.iter().take(3).map(|row| (row.kind.as_str(), row.name.as_str())).collect();
-        assert_eq!(heads, [("favorites", "Favorites"), (MAILBOXES, MAILBOXES_TITLE), ("inbox", "Inbox")], "Favorites, then Mailboxes over the places");
-        assert!(rows.iter().all(|row| row.parent.as_deref() != Some(MAILBOXES)), "a heading, not a parent: the places stay at the top level");
-        assert!(sidebar_rows(Vec::new(), &crate::favorites::Favorites::default(), None).is_empty(), "no places, no headings");
+    fn the_macs_sidebar_is_the_places_then_more_then_pinned_then_the_accounts() {
+        use crate::favorites::Favorites;
+        let kinds = |rows: &[PlaceRow]| rows.iter().map(|row| row.kind.clone()).collect::<Vec<_>>();
+        let rows = sidebar_rows(place_rows(&[account("u1", "Work", 3)]), &Favorites::default(), None);
+        assert_eq!(kinds(&rows)[..3], ["inbox", "sent", "favorites"], "the places first, with no heading of their own");
+        let heading = &rows[2];
+        assert_eq!((heading.name.as_str(), heading.tip.as_deref()), ("Pinned", Some(crate::favorites::EMPTY_TIP)), "a tooltip while none is pinned");
+        assert_eq!(rows[3].key, "account:u1", "then the account's section");
+        assert!(sidebar_rows(Vec::new(), &Favorites::default(), None).is_empty(), "no places, no headings");
+
+        // Sent hidden: More folds it; open, More reads Less and Sent follows it.
+        let mut kept = Favorites::default();
+        assert!(kept.hide("all:sent"));
+        let closed = sidebar_rows(place_rows(&[account("u1", "Work", 3)]), &kept, None);
+        assert_eq!(kinds(&closed)[..3], ["inbox", "more", "favorites"]);
+        assert_eq!(closed[1].name, "More");
+        kept.set_more(true);
+        let open = sidebar_rows(place_rows(&[account("u1", "Work", 3)]), &kept, None);
+        assert_eq!(kinds(&open)[..4], ["inbox", "more", "sent", "favorites"]);
+        assert_eq!((open[1].name.as_str(), open[2].parent.as_deref()), ("Less", None), "flat, in place, at the top level");
+
+        // Two accounts: a hidden place takes its account rows with it; an account's own Inbox pins under its name.
+        let two = [account("u1", "Work", 3), account("u2", "Private", 4)];
+        let mut kept = Favorites::default();
+        kept.hide("all:sent");
+        kept.pin("all:inbox:u2");
+        kept.pin("place:u1:10");
+        let rows = sidebar_rows(place_rows(&two), &kept, None);
+        let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(
+            keys[..8],
+            ["all:inbox", "all:inbox:u1", "all:inbox:u2", "more", "favorites", "favorite:all:inbox:u2", "favorite:place:u1:10", "account:u1"]
+        );
+        assert_eq!((rows[5].name.as_str(), rows[5].favorite, rows[5].opens.as_deref()), ("Inbox · Private", Some(1), Some("all:inbox:u2")));
+        assert_eq!((rows[6].name.as_str(), rows[6].favorite), ("Work · Work", Some(2)));
+        assert!(rows[4].tip.is_none(), "the heading has no hint once something is pinned");
     }
 }

@@ -4948,7 +4948,7 @@ async fn pinning_and_reordering_favorites_ask_nothing_and_move_to_a_favorite_ask
     use cera_wire::places::{PlaceAct, PlaceAnswer, PlaceRequest};
     use cera_wire::views::{Rows, View};
     use mail_core_api::services::proton::LabelType;
-    let fake = crate::pickers::threads_with(vec![crate::pickers::label("f-receipts", "Receipts", LabelType::Folder)]).await;
+    let fake = crate::pickers::threads_with(vec![crate::pickers::label("f-receipts", "Receipts", LabelType::Folder), crate::pickers::label("f-projects", "Projects", LabelType::Folder)]).await;
     crate::pickers::proton_labels(&fake).await;
     {
         let (core, account) = fake.sign_in().await;
@@ -4963,7 +4963,8 @@ async fn pinning_and_reordering_favorites_ask_nothing_and_move_to_a_favorite_ask
     let rows = remote::until(&mut places, |rows| matches!(rows, Rows::Places(rows) if rows.iter().any(|row| row.name == "Receipts"))).await;
     let Rows::Places(rows) = rows else { panic!("the places") };
     let receipts = rows.iter().find(|row| row.name == "Receipts").expect("Receipts").key.clone();
-    let inbox = rows.iter().find(|row| row.key.starts_with("all:inbox")).expect("the inbox").key.clone();
+    let projects = rows.iter().find(|row| row.name == "Projects").expect("Projects").key.clone();
+    let inbox_row = rows.iter().find(|row| row.key == "all:inbox").expect("the inbox").key.clone();
     let mut list = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
     let listed = remote::until(&mut list, |rows| remote::messages(rows).len() == 2).await;
     let second = remote::messages(&listed)[0].key.clone();
@@ -4978,26 +4979,26 @@ async fn pinning_and_reordering_favorites_ask_nothing_and_move_to_a_favorite_ask
         _ => None,
     };
     let before = settled_count(&fake).await;
-    // Receipts dragged into Favorites (the end), then Inbox dragged in above it, then Receipts above Inbox again.
+    // Receipts dragged into Pinned (the end), then Projects dragged in above it, then Receipts above Projects again.
+    // The Inbox is a merged place, always shown and never pinned: the drop is refused, and nothing changes.
+    let (refused_pin, _) = mail.place(PlaceRequest::Do { key: inbox_row.clone(), act: PlaceAct::FavoriteAt { at: 0 } }).await.expect("answered");
+    assert!(matches!(refused_pin, PlaceAnswer::Refused { .. }), "{refused_pin:?}");
     act(&receipts, PlaceAct::FavoriteAt { at: 0 }).await;
-    act(&inbox, PlaceAct::FavoriteAt { at: 0 }).await;
-    let rows = remote::until(&mut places, |rows| numbered(rows, &receipts) == Some(2) && numbered(rows, &inbox) == Some(1)).await;
-    assert_eq!((numbered(&rows, &inbox), numbered(&rows, &receipts)), (Some(1), Some(2)), "a drop puts it before the one there");
+    act(&projects, PlaceAct::FavoriteAt { at: 0 }).await;
+    let rows = remote::until(&mut places, |rows| numbered(rows, &receipts) == Some(2) && numbered(rows, &projects) == Some(1)).await;
+    assert_eq!((numbered(&rows, &projects), numbered(&rows, &receipts)), (Some(1), Some(2)), "a drop puts it before the one there");
     act(&format!("favorite:{receipts}"), PlaceAct::FavoriteAt { at: 0 }).await;
     let rows = remote::until(&mut places, |rows| numbered(rows, &receipts) == Some(1)).await;
-    assert_eq!((numbered(&rows, &receipts), numbered(&rows, &inbox)), (Some(1), Some(2)), "a favorite dragged within them reorders");
+    assert_eq!((numbered(&rows, &receipts), numbered(&rows, &projects)), (Some(1), Some(2)), "a favorite dragged within them reorders");
     act(&format!("favorite:{receipts}"), PlaceAct::FavoriteAt { at: 0 }).await;
-    act(&inbox, PlaceAct::FavoriteAt { at: 1 }).await;
+    act(&projects, PlaceAct::FavoriteAt { at: 1 }).await;
     assert_eq!(settled_count(&fake).await - before, FAVORITES_DRAGGED_ASK_NOTHING.first, "pinning and reordering ask Proton nothing");
 
     let run = async |name: &str| mail.command(Command { name: name.into(), rows: vec![second.clone()], view: Some(list.view()), ..Command::default() }).await.expect("answered").1;
-    // Favorite 2 is the Inbox, where the row is: refused with the drop's reason, and nothing asked.
-    let refused = run("move-to-favorite-2").await;
-    assert!(matches!(&refused, Outcome::Refused { words } if words == "Already in Inbox"), "{refused:?}");
     let none = run("move-to-favorite-5").await;
-    assert!(matches!(&none, Outcome::Refused { words } if words == "There is no such Favorite."), "{none:?}");
+    assert!(matches!(&none, Outcome::Refused { words } if words == "There is no such pinned row."), "{none:?}");
     assert_eq!(settled_count(&fake).await - before, 0, "a refusal asks nothing");
-    // Favorite 1 is Receipts: the one request of any move.
+    // Pinned 1 is Receipts: the one request of any move.
     let moved = run("move-to-favorite-1").await;
     assert!(matches!(moved, Outcome::Done { .. }), "{moved:?}");
     remote::until(&mut list, |rows| remote::messages(rows).len() == 1).await;
@@ -10927,7 +10928,9 @@ async fn the_mac_sidebars_rows_and_menus_ask_nothing_and_each_act_asks_once() {
     let rows = remote::until(&mut view, |rows| matches!(rows, Rows::Places(rows) if rows.iter().any(|row| row.name == "Work"))).await;
     let Rows::Places(rows) = rows else { panic!("the places") };
     let work = rows.iter().find(|row| row.name == "Work").expect("Work").key.clone();
-    let inbox = rows.iter().find(|row| row.key.starts_with("all:inbox")).expect("the inbox").key.clone();
+    let inbox = rows.iter().find(|row| row.key == "all:inbox").expect("the inbox").key.clone();
+    let later = rows.iter().find(|row| row.name == "Later").expect("Later").key.clone();
+    let sent = rows.iter().find(|row| row.key == "all:sent").expect("Sent").key.clone();
     let heading = rows.iter().find(|row| row.kind == "account").map(|row| row.key.clone());
 
     let ask = |request: PlaceRequest| {
@@ -10950,27 +10953,45 @@ async fn the_mac_sidebars_rows_and_menus_ask_nothing_and_each_act_asks_once() {
             let asked = ask(PlaceRequest::Ask { key: work.clone(), act }).await;
             assert!(matches!(asked, PlaceAnswer::Ask { .. } | PlaceAnswer::Refused { .. }), "{asked:?}");
         }
-        // Favorites: pinned and taken off, a file of the person's and no request.
+        // Pinned: pinned and taken off, a file of the person's and no request.
         let pinned = ask(PlaceRequest::Do { key: work.clone(), act: PlaceAct::Favorite }).await;
         assert!(matches!(pinned, PlaceAnswer::Done { .. }), "{pinned:?}");
-        let pinned = ask(PlaceRequest::Do { key: inbox.clone(), act: PlaceAct::Favorite }).await;
+        let pinned = ask(PlaceRequest::Do { key: later.clone(), act: PlaceAct::Favorite }).await;
         assert!(matches!(pinned, PlaceAnswer::Done { .. }), "{pinned:?}");
+        // A merged place is never pinned (the drag is refused with its words), and the Inbox never hides.
+        let refused = ask(PlaceRequest::Do { key: inbox.clone(), act: PlaceAct::FavoriteAt { at: 0 } }).await;
+        assert!(matches!(refused, PlaceAnswer::Refused { .. }), "{refused:?}");
+        let refused = ask(PlaceRequest::Do { key: inbox.clone(), act: PlaceAct::Hide }).await;
+        assert!(matches!(refused, PlaceAnswer::Refused { .. }), "{refused:?}");
+        // Sent hides under More and comes back; More opens and folds: a view kept on this computer, no request.
+        for act in [PlaceAct::Hide, PlaceAct::More { open: true }, PlaceAct::More { open: false }, PlaceAct::Show] {
+            let said = ask(PlaceRequest::Do { key: sent.clone(), act: act.clone() }).await;
+            assert!(matches!(said, PlaceAnswer::Done { .. }), "{act:?}: {said:?}");
+        }
+        // The menus: a merged place but the Inbox offers Hide from Sidebar, a folder or label Pin, the Inbox neither.
+        let titles = async |key: &str| {
+            let PlaceAnswer::Menu { sections } = ask(PlaceRequest::Menu { key: key.to_owned() }).await else { panic!("a menu") };
+            sections.into_iter().flatten().map(|item| item.title).collect::<Vec<_>>()
+        };
+        assert!(titles(&sent).await.contains(&"Hide from Sidebar".to_owned()));
+        assert!(!titles(&inbox).await.iter().any(|title| title.contains("Hide") || title.contains("Pin")));
+        assert!(titles(&later).await.contains(&"Unpin".to_owned()));
         // A Favorite's own row has Move Up and Move Down, the first dimmed on the first and the second on the last: the
         // one act a drag one line over is (`FavoriteAt`), so the Mac needs no act of its own.
-        for (key, up, down) in [(work.clone(), false, true), (inbox.clone(), true, false)] {
+        for (key, up, down) in [(work.clone(), false, true), (later.clone(), true, false)] {
             let PlaceAnswer::Menu { sections } = ask(PlaceRequest::Menu { key: format!("favorite:{key}") }).await else { panic!("a menu") };
             let item = |title: &str| sections.iter().flatten().find(|item| item.title == title).unwrap_or_else(|| panic!("{title}: {sections:?}")).clone();
             assert_eq!((item("Move Up").enabled, item("Move Down").enabled), (up, down), "{key}");
             let then = item(if up { "Move Up" } else { "Move Down" }).then;
             assert!(matches!(then, PlaceThen::Do { act: PlaceAct::FavoriteAt { .. } }), "{then:?}");
-            assert!(sections.iter().flatten().any(|item| item.title == "Remove from Favorites"), "{sections:?}");
+            assert!(sections.iter().flatten().any(|item| item.title == "Unpin"), "{sections:?}");
         }
         // A place's own row has neither.
         let PlaceAnswer::Menu { sections } = ask(PlaceRequest::Menu { key: work.clone() }).await else { panic!("a menu") };
         assert!(!sections.iter().flatten().any(|item| item.title.starts_with("Move Up")), "{sections:?}");
         let off = ask(PlaceRequest::Do { key: work.clone(), act: PlaceAct::Unfavorite }).await;
         assert!(matches!(off, PlaceAnswer::Done { .. }), "{off:?}");
-        let off = ask(PlaceRequest::Do { key: inbox.clone(), act: PlaceAct::Unfavorite }).await;
+        let off = ask(PlaceRequest::Do { key: later.clone(), act: PlaceAct::Unfavorite }).await;
         assert!(matches!(off, PlaceAnswer::Done { .. }), "{off:?}");
     };
     round().await;

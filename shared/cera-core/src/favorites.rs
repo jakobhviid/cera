@@ -1,14 +1,18 @@
-//! Favorites (DESIGN.md, "The sidebar"): any place, folder or label pinned to the top of Mail's sidebar, the first nine on
-//! keys (Ctrl+1 to Ctrl+9 on GNOME, ⌘1 to ⌘9 on the Mac, `docs/shortcuts.md`, "Favorite 1 to 9"). **A view kept on this
-//! computer, never state**: the list is a file in Cera's own folder, and no request to Proton comes of pinning, moving or
-//! unpinning one (ARCHITECTURE.md, "What Cera may keep itself"). The rule is the core's, which window draws them (the Mac
-//! first, GNOME the same later): which rows may be pinned, their order, which are on keys, and the one place a key
-//! names.
+//! The sidebar's own arrangement (DESIGN.md, "The sidebar"): what is **pinned** (folders, labels and an account's own
+//! places, below the merged places), the first nine on keys (Ctrl+1 to Ctrl+9 on GNOME, ⌘1 to ⌘9 on the Mac,
+//! `docs/shortcuts.md`, "Pinned 1 to 9"), and which merged places are **hidden** under the More row at their end (any
+//! but the Inbox). **A view kept on this computer, never state**: the lists are a file in Cera's own folder, and no
+//! request to Proton comes of pinning, moving, hiding or showing one (ARCHITECTURE.md, "What Cera may keep itself"). The
+//! rule is the core's and both windows draw it (the Mac through the Places view, GNOME in its own process from the same
+//! file): which rows may be pinned or hidden, their order, which are on keys, and the one place a key names. (The module
+//! and the commands keep the name "favorite", which settings files and keymaps already hold; the words the person reads
+//! are Pinned, More and Less.)
 //!
-//! A favorite is named by the sidebar row's key as the core makes it (`all:inbox` for a place merged across accounts,
-//! `all:inbox:<account>` for one account's row under it, `place:<account>:<id>` for a folder or label), so it follows
-//! the place and not its name. One whose place is not listed now (an account signed out, a folder gone) is kept but not
-//! shown and takes no key, and comes back with its place; deleting a folder or label in Cera forgets it.
+//! A pinned place is named by the sidebar row's key as the core makes it (`all:inbox:<account>` for one account's row
+//! under a merged place, `place:<account>:<id>` for a folder or label; a place merged across accounts, `all:inbox`, is
+//! always shown and is never pinned), so it follows the place and not its name. One whose place is not listed now (an
+//! account signed out, a folder gone) is kept but not shown and takes no key, and comes back with its place; deleting a
+//! folder or label in Cera forgets it.
 
 use std::io;
 use std::path::Path;
@@ -23,10 +27,21 @@ pub const KEYED: usize = 9;
 
 /// The sidebar section's key and its words.
 pub const SECTION: &str = "favorites";
-pub const TITLE: &str = "Favourites";
+/// The heading's words; it is drawn only while something is pinned, and as the drop target of a drag while none is.
+pub const TITLE: &str = "Pinned";
 
-/// What the heading says while no place is pinned (its tooltip).
-pub const EMPTY_TIP: &str = "Drag a place here to pin it";
+/// What the heading says while no place is pinned (its tooltip, and the mark that it is drawn only during a drag).
+pub const EMPTY_TIP: &str = "Drag a folder or a label here to pin it";
+
+/// The More row that folds the hidden merged places: its key and kind, and its words closed and open.
+pub const MORE: &str = "more";
+pub const MORE_TITLE: &str = "More";
+pub const LESS_TITLE: &str = "Less";
+
+/// What the More row says: More while the hidden places are folded, Less while they show.
+pub fn more_title(open: bool) -> &'static str {
+    if open { LESS_TITLE } else { MORE_TITLE }
+}
 
 /// The key a favorite's row has in the sidebar: its place's, under this prefix.
 pub const ROW: &str = "favorite:";
@@ -36,12 +51,33 @@ pub const ROW: &str = "favorite:";
 pub struct Favorites {
     #[serde(default)]
     places: Vec<String>,
+    /// The merged places hidden under More (`all:<kind>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hidden: Vec<String>,
+    /// Whether More shows them now: the window's view for as long as the app runs, kept with the rest so every window
+    /// draws the same, never in the file.
+    #[serde(skip)]
+    more_open: bool,
 }
 
-/// Whether the sidebar row `key` can be a favorite: a place (merged, one account's row under it, or a folder or label),
-/// never an account's section or a favorite itself.
+/// Whether the sidebar row `key` can be pinned: a folder or a label (`place:<account>:<id>`) or one account's own place
+/// under a merged one (`all:<kind>:<account>`); never a merged place (always shown), an account's section or a pinned
+/// row itself.
 pub fn can_pin(key: &str) -> bool {
-    key.starts_with("all:") || key.starts_with("place:")
+    key.starts_with("place:") || key.strip_prefix("all:").is_some_and(|rest| rest.contains(':'))
+}
+
+/// Whether the sidebar row `key` can be hidden under More: a place merged across accounts (`all:<kind>`), any but the
+/// Inbox.
+pub fn can_hide(key: &str) -> bool {
+    key.strip_prefix("all:").is_some_and(|rest| !rest.contains(':') && rest != crate::places::Kind::Inbox.slug())
+}
+
+/// The merged place a row of the merged places belongs to: its own key for the place, the place's for one account's row
+/// under it (`all:inbox:<account>` is of `all:inbox`); none for any other row.
+pub fn merged_of(key: &str) -> Option<String> {
+    let rest = key.strip_prefix("all:")?;
+    Some(format!("all:{}", rest.split(':').next().unwrap_or(rest)))
 }
 
 /// The key of a place merged across accounts (`all:inbox`), as the sidebar's rows of every window name it.
@@ -77,6 +113,43 @@ impl Favorites {
         let beside = folder.join(format!("{FILE}.new"));
         std::fs::write(&beside, json)?;
         std::fs::rename(&beside, folder.join(FILE))
+    }
+
+    /// Whether the merged place `key` is hidden under More now (never the Inbox).
+    pub fn is_hidden(&self, key: &str) -> bool {
+        can_hide(key) && self.hidden.iter().any(|place| place == key)
+    }
+
+    /// Hides the merged place `key` under More; false where it is hidden already or cannot be.
+    pub fn hide(&mut self, key: &str) -> bool {
+        if !can_hide(key) || self.is_hidden(key) {
+            return false;
+        }
+        self.hidden.push(key.to_owned());
+        true
+    }
+
+    /// Brings the merged place `key` back (Show in Sidebar); false where it was not hidden.
+    pub fn show(&mut self, key: &str) -> bool {
+        let before = self.hidden.len();
+        self.hidden.retain(|place| place != key);
+        self.hidden.len() != before
+    }
+
+    /// Whether More shows the hidden places now.
+    pub fn more_open(&self) -> bool {
+        self.more_open
+    }
+
+    /// Opens More, or folds it (a click on the row, a drag hovering over it); false where it is so already.
+    pub fn set_more(&mut self, open: bool) -> bool {
+        std::mem::replace(&mut self.more_open, open) != open
+    }
+
+    /// The merged places `merged` (`all:<kind>` keys, in the sidebar's order) split into those shown and those hidden
+    /// under More, each in that order.
+    pub fn split_hidden(&self, merged: &[String]) -> (Vec<String>, Vec<String>) {
+        merged.iter().cloned().partition(|key| !self.is_hidden(key))
     }
 
     pub fn is_pinned(&self, key: &str) -> bool {
@@ -150,7 +223,7 @@ impl Favorites {
 
     /// The favorites that are listed now, in their order: `present` is every row key the sidebar has.
     pub fn listed(&self, present: &[String]) -> Vec<String> {
-        self.places.iter().filter(|place| present.contains(place)).cloned().collect()
+        self.places.iter().filter(|place| can_pin(place) && present.contains(place)).cloned().collect()
     }
 
     /// The place the key numbered `number` (1 to 9) names, among the favorites `listed`.
@@ -196,89 +269,117 @@ mod tests {
         list.iter().map(|key| (*key).to_owned()).collect()
     }
 
-    /// DESIGN.md, "The sidebar", "Favorites": places, folders and labels pin, in the order pinned; an account's section
-    /// and a favorite's own row do not; the first nine are on keys.
+    /// DESIGN.md, "The sidebar", "Pinned": folders, labels and an account's own places pin, in the order pinned; a
+    /// merged place, an account's section and a pinned row's own key do not; the first nine are on keys.
     #[test]
-    fn places_folders_and_labels_pin_in_order_and_nine_are_on_keys() {
+    fn folders_labels_and_an_accounts_own_places_pin_in_order_and_nine_are_on_keys() {
         let mut favorites = Favorites::default();
-        assert!(favorites.pin("all:inbox") && favorites.pin("place:u1:7") && favorites.pin("all:inbox:u2"));
-        assert!(!favorites.pin("all:inbox"), "once");
+        assert!(favorites.pin("all:sent:u1") && favorites.pin("place:u1:7") && favorites.pin("all:inbox:u2"));
+        assert!(!favorites.pin("all:sent:u1"), "once");
+        assert!(!favorites.pin("all:inbox"), "a merged place is always shown, never pinned");
         assert!(!favorites.pin("account:u1"), "a section is no place");
         assert!(!favorites.pin("next-event"), "nor is the Next event row");
-        let present = keys(&["all:inbox", "all:inbox:u2", "place:u1:7", "all:sent"]);
+        let present = keys(&["all:sent:u1", "all:inbox:u2", "place:u1:7", "all:sent"]);
         let listed = favorites.listed(&present);
-        assert_eq!(listed, ["all:inbox", "place:u1:7", "all:inbox:u2"], "in the order pinned");
+        assert_eq!(listed, ["all:sent:u1", "place:u1:7", "all:inbox:u2"], "in the order pinned");
         assert_eq!(Favorites::keyed(&listed, 2), Some("place:u1:7"));
         assert_eq!(Favorites::keyed(&listed, 4), None);
         assert_eq!(Favorites::keyed(&listed, 0), None);
         assert_eq!(Favorites::keyed(&listed, 10), None, "only nine have keys");
-        assert!(favorites.is_pinned("favorite:all:inbox"), "a favorite's row is its place's");
-        assert!(favorites.unpin("favorite:all:inbox") && !favorites.is_pinned("all:inbox"));
-        assert!(!favorites.unpin("all:inbox"));
+        assert!(favorites.is_pinned("favorite:all:sent:u1"), "a pinned row's key is its place's");
+        assert!(favorites.unpin("favorite:all:sent:u1") && !favorites.is_pinned("all:sent:u1"));
+        assert!(!favorites.unpin("all:sent:u1"));
+    }
+
+    /// Any merged place but the Inbox can be hidden under More and shown again; the order of the rest is kept, and the
+    /// More row's words follow whether it is open (which is the view's, never kept in the file).
+    #[test]
+    fn a_merged_place_but_the_inbox_hides_under_more_and_comes_back() {
+        let mut favorites = Favorites::default();
+        assert!(!can_hide("all:inbox"), "the Inbox stays");
+        assert!(!can_hide("all:sent:u1") && !can_hide("place:u1:7") && !can_hide("account:u1"), "only a merged place");
+        assert!(favorites.hide("all:spam") && favorites.hide("all:starred"));
+        assert!(!favorites.hide("all:spam"), "once");
+        assert!(!favorites.hide("all:inbox"));
+        assert!(favorites.is_hidden("all:spam") && !favorites.is_hidden("all:inbox"));
+        let merged = keys(&["all:inbox", "all:drafts", "all:starred", "all:spam", "all:trash"]);
+        let (shown, hidden) = favorites.split_hidden(&merged);
+        assert_eq!((shown, hidden), (keys(&["all:inbox", "all:drafts", "all:trash"]), keys(&["all:starred", "all:spam"])), "each in the sidebar's order");
+        assert!(favorites.show("all:spam") && !favorites.show("all:spam"));
+        assert_eq!(favorites.split_hidden(&merged).1, ["all:starred"]);
+        assert_eq!(merged_of("all:inbox:u2").as_deref(), Some("all:inbox"));
+        assert_eq!(merged_of("all:inbox").as_deref(), Some("all:inbox"));
+        assert_eq!(merged_of("place:u1:7"), None);
+        assert_eq!((more_title(false), more_title(true)), ("More", "Less"));
+        assert!(!favorites.more_open() && favorites.set_more(true) && favorites.more_open());
+        assert!(!favorites.set_more(true), "open already");
+        assert!(favorites.set_more(false));
     }
 
     /// A place not listed now keeps its pin and takes no key; the numbers count what is shown.
     #[test]
     fn a_place_not_listed_is_kept_and_takes_no_key() {
         let mut favorites = Favorites::default();
-        for key in ["place:u1:7", "all:inbox", "place:u1:8"] {
+        for key in ["place:u1:7", "all:inbox:u1", "place:u1:8"] {
             favorites.pin(key);
         }
-        let listed = favorites.listed(&keys(&["all:inbox", "place:u1:8"]));
-        assert_eq!(Favorites::keyed(&listed, 1), Some("all:inbox"), "the folder not listed does not take the first key");
+        let listed = favorites.listed(&keys(&["all:inbox:u1", "place:u1:8"]));
+        assert_eq!(Favorites::keyed(&listed, 1), Some("all:inbox:u1"), "the folder not listed does not take the first key");
         assert!(favorites.is_pinned("place:u1:7"), "it comes back with its place");
     }
 
-    /// Dragging a place into the favorites pins it before the one it is dropped on, a favorite dragged within them
-    /// reorders, and dropping a favorite on itself changes nothing (docs/design/drag-and-drop.md, section 1).
+    /// Dragging a place into Pinned pins it before the one it is dropped on, a pinned row dragged within them
+    /// reorders, and dropping a row on itself changes nothing (docs/design/drag-and-drop.md, section 1).
     #[test]
-    fn a_place_dragged_in_pins_at_the_line_and_a_favorite_dragged_reorders() {
+    fn a_place_dragged_in_pins_at_the_line_and_a_pinned_row_dragged_reorders() {
         let mut favorites = Favorites::default();
-        assert!(favorites.pin("all:inbox") && favorites.pin("place:u1:7"));
-        let listed = keys(&["all:inbox", "place:u1:7"]);
-        assert!(favorites.place_at("all:sent", 1, &listed), "pinned between the two");
-        let listed = keys(&["all:inbox", "all:sent", "place:u1:7"]);
+        assert!(favorites.pin("all:inbox:u1") && favorites.pin("place:u1:7"));
+        let listed = keys(&["all:inbox:u1", "place:u1:7"]);
+        assert!(favorites.place_at("all:sent:u1", 1, &listed), "pinned between the two");
+        let listed = keys(&["all:inbox:u1", "all:sent:u1", "place:u1:7"]);
         assert_eq!(favorites.listed(&listed), listed);
-        assert!(!favorites.place_at("all:sent", 1, &listed), "on its own place");
-        assert!(!favorites.place_at("all:sent", 2, &listed), "just after itself is where it is");
+        assert!(!favorites.place_at("all:sent:u1", 1, &listed), "on its own place");
+        assert!(!favorites.place_at("all:sent:u1", 2, &listed), "just after itself is where it is");
         let mut favorites = Favorites::default();
-        favorites.pin("all:inbox");
-        favorites.pin("all:sent");
+        favorites.pin("all:inbox:u1");
+        favorites.pin("all:sent:u1");
         favorites.pin("place:u1:7");
-        let listed = keys(&["all:inbox", "all:sent", "place:u1:7"]);
-        assert!(favorites.place_at("favorite:place:u1:7", 0, &listed), "a favorite dragged to the top");
-        assert_eq!(favorites.listed(&listed), ["place:u1:7", "all:inbox", "all:sent"]);
-        assert!(favorites.place_at("all:inbox", 3, &listed), "past the last: after it");
-        assert_eq!(favorites.listed(&listed), ["place:u1:7", "all:sent", "all:inbox"]);
+        let listed = keys(&["all:inbox:u1", "all:sent:u1", "place:u1:7"]);
+        assert!(favorites.place_at("favorite:place:u1:7", 0, &listed), "a pinned row dragged to the top");
+        assert_eq!(favorites.listed(&listed), ["place:u1:7", "all:inbox:u1", "all:sent:u1"]);
+        assert!(favorites.place_at("all:inbox:u1", 3, &listed), "past the last: after it");
+        assert_eq!(favorites.listed(&listed), ["place:u1:7", "all:sent:u1", "all:inbox:u1"]);
         assert!(!favorites.place_at("account:u1", 0, &listed), "a section is no place");
-        assert!(!favorites.place_at("all:inbox", 3, &listed), "last already");
+        assert!(!favorites.place_at("all:inbox", 0, &listed), "nor is a merged place");
+        assert!(!favorites.place_at("all:inbox:u1", 3, &listed), "last already");
     }
 
-    /// Move Up and Move Down in a favorite's menu are one place by the drag's own act, and the first and the last have
+    /// Move Up and Move Down in a pinned row's menu are one place by the drag's own act, and the first and the last have
     /// nowhere to go that way.
     #[test]
-    fn a_favorite_steps_one_place_up_or_down() {
+    fn a_pinned_row_steps_one_place_up_or_down() {
         let mut favorites = Favorites::default();
-        for key in ["all:inbox", "all:sent", "place:u1:7", "all:trash"] {
+        let all = ["all:inbox:u1", "all:sent:u1", "place:u1:7", "all:trash:u1"];
+        for key in all {
             favorites.pin(key);
         }
-        let listed = favorites.listed(&keys(&["all:inbox", "all:sent", "place:u1:7", "all:trash"]));
+        let listed = favorites.listed(&keys(&all));
         assert_eq!((step_to(0, 4, false), step_to(0, 4, true)), (None, Some(2)));
         assert_eq!((step_to(3, 4, false), step_to(3, 4, true)), (Some(2), None));
-        assert!(favorites.step("all:sent", true, &listed), "Move Down");
-        assert_eq!(favorites.listed(&listed), ["all:inbox", "place:u1:7", "all:sent", "all:trash"]);
+        assert!(favorites.step("all:sent:u1", true, &listed), "Move Down");
+        assert_eq!(favorites.listed(&listed), ["all:inbox:u1", "place:u1:7", "all:sent:u1", "all:trash:u1"]);
         let listed = favorites.listed(&listed);
-        assert!(favorites.step("favorite:all:trash", false, &listed), "Move Up, by the favorite's own row");
-        assert_eq!(favorites.listed(&listed), ["all:inbox", "place:u1:7", "all:trash", "all:sent"]);
+        assert!(favorites.step("favorite:all:trash:u1", false, &listed), "Move Up, by the pinned row's own key");
+        assert_eq!(favorites.listed(&listed), ["all:inbox:u1", "place:u1:7", "all:trash:u1", "all:sent:u1"]);
         let listed = favorites.listed(&listed);
-        assert!(!favorites.step("all:inbox", false, &listed), "the first stays first");
-        assert!(!favorites.step("all:sent", true, &listed), "the last stays last");
-        assert!(!favorites.step("all:spam", true, &listed), "not listed");
-        // Only the listed count: a favorite whose place is not shown is stepped over as the drag steps over it.
+        assert!(!favorites.step("all:inbox:u1", false, &listed), "the first stays first");
+        assert!(!favorites.step("all:sent:u1", true, &listed), "the last stays last");
+        assert!(!favorites.step("all:spam:u1", true, &listed), "not listed");
+        // Only the listed count: a pinned row whose place is not shown is stepped over as the drag steps over it.
         favorites.pin("place:u9:1");
-        let listed = favorites.listed(&keys(&["all:inbox", "place:u1:7", "all:trash", "all:sent"]));
-        assert!(favorites.step("all:sent", false, &listed));
-        assert_eq!(favorites.listed(&listed), ["all:inbox", "place:u1:7", "all:sent", "all:trash"]);
+        let listed = favorites.listed(&keys(&["all:inbox:u1", "place:u1:7", "all:trash:u1", "all:sent:u1"]));
+        assert!(favorites.step("all:sent:u1", false, &listed));
+        assert_eq!(favorites.listed(&listed), ["all:inbox:u1", "place:u1:7", "all:sent:u1", "all:trash:u1"]);
     }
 
     /// The keys of a place as every window names it.
@@ -288,22 +389,24 @@ mod tests {
         assert_eq!(merged_key(Kind::AllMail), "all:all-mail");
         assert_eq!(account_key(Kind::Inbox, "uA=="), "all:inbox:uA==");
         assert_eq!(place_key("uA==", 7), "place:uA==:7");
-        assert!(can_pin(&merged_key(Kind::Sent)) && can_pin(&account_key(Kind::Sent, "u")) && can_pin(&place_key("u", 1)));
+        assert!(can_pin(&account_key(Kind::Sent, "u")) && can_pin(&place_key("u", 1)));
+        assert!(!can_pin(&merged_key(Kind::Sent)), "a merged place is always shown");
+        assert!(can_hide(&merged_key(Kind::Sent)) && !can_hide(&merged_key(Kind::Inbox)));
     }
 
     #[test]
-    fn a_favorite_moves_before_another_or_last() {
+    fn a_pinned_row_moves_before_another_or_last() {
         let mut favorites = Favorites::default();
-        for key in ["all:inbox", "all:sent", "place:u1:7"] {
+        for key in ["all:inbox:u1", "all:sent:u1", "place:u1:7"] {
             favorites.pin(key);
         }
-        let listed = favorites.listed(&keys(&["all:inbox", "all:sent", "place:u1:7"]));
+        let listed = favorites.listed(&keys(&["all:inbox:u1", "all:sent:u1", "place:u1:7"]));
         assert!(favorites.move_to("place:u1:7", 0, &listed));
-        assert_eq!(favorites.listed(&listed), ["place:u1:7", "all:inbox", "all:sent"]);
+        assert_eq!(favorites.listed(&listed), ["place:u1:7", "all:inbox:u1", "all:sent:u1"]);
         let listed = favorites.listed(&listed);
         assert!(favorites.move_to("place:u1:7", 3, &listed), "past the end: last");
-        assert_eq!(favorites.listed(&listed), ["all:inbox", "all:sent", "place:u1:7"]);
-        assert!(!favorites.move_to("all:spam", 0, &listed), "not pinned");
+        assert_eq!(favorites.listed(&listed), ["all:inbox:u1", "all:sent:u1", "place:u1:7"]);
+        assert!(!favorites.move_to("all:spam:u1", 0, &listed), "not pinned");
     }
 
     #[test]
@@ -311,12 +414,20 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("cera-favorites-{}", std::process::id()));
         assert_eq!(Favorites::load(&folder), Favorites::default());
         let mut favorites = Favorites::default();
-        favorites.pin("all:inbox");
+        favorites.pin("all:inbox:u1");
         favorites.pin("place:u1:7");
+        favorites.hide("all:spam");
+        favorites.set_more(true);
         favorites.save(&folder).expect("saved");
-        assert_eq!(Favorites::load(&folder), favorites);
+        let loaded = Favorites::load(&folder);
+        assert!(loaded.is_hidden("all:spam") && loaded.is_pinned("place:u1:7"), "pinned and hidden are kept");
+        assert!(!loaded.more_open(), "whether More is open is the view's, never the file's");
         std::fs::write(folder.join(FILE), b"not json").expect("written");
         assert_eq!(Favorites::load(&folder), Favorites::default(), "a broken file is no favorites, never a failure");
+        std::fs::write(folder.join(FILE), br#"{"places":["all:inbox","place:u1:7"]}"#).expect("written");
+        let old = Favorites::load(&folder);
+        assert!(old.is_pinned("place:u1:7") && !old.is_hidden("all:spam"), "a file from before hiding still loads");
+        assert_eq!(old.listed(&keys(&["all:inbox", "place:u1:7"])), ["place:u1:7"], "a merged place pinned before is kept and not shown");
         std::fs::remove_dir_all(&folder).expect("removed");
     }
 

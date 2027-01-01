@@ -749,6 +749,9 @@ pub enum PlaceAct {
     Favorite,
     Unfavorite,
     FavoriteAt { at: u32 },
+    Hide,
+    Show,
+    More { open: bool },
     FolderColoursOff { account: String },
     Undo,
 }

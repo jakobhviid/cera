@@ -5,7 +5,7 @@
 //!
 //! A row is named by its sidebar key (`crate::views::PlaceRow::key`): `all:inbox` (a place merged across accounts, acting
 //! in each), `all:inbox:<account>`, `place:<account>:<id>` (a folder or label), `account:<account>` (a section's heading),
-//! `favorite:<key>` (a favorite, which is its place's).
+//! `favorite:<key>` (a pinned row, which is its place's), `more` (the row that folds the hidden places).
 
 use serde::{Deserialize, Serialize};
 
@@ -41,13 +41,20 @@ pub enum PlaceAct {
     Empty,
     /// The folder put inside the folder `parent`, or at the top.
     Move { parent: Option<u64> },
-    /// Pin the place to Favorites, or take it off.
+    /// Pin the place (Pin in its menu), or take it off (Unpin).
     Favorite,
     Unfavorite,
-    /// A place dragged into Favorites, or a favorite dragged within them: pinned if it is not, and put at position `at`
-    /// (from 0) among the favorites listed now, before the one there; a position past the last puts it after it. Local:
-    /// it asks Proton nothing (`cera_core::favorites::Favorites::place_at`).
+    /// A place dragged into Pinned, or a pinned row dragged within them: pinned if it is not, and put at position `at`
+    /// (from 0) among the pinned rows listed now, before the one there; a position past the last puts it after it.
+    /// Local: it asks Proton nothing (`cera_core::favorites::Favorites::place_at`).
     FavoriteAt { at: u32 },
+    /// Hide the merged place from the sidebar, under More (Hide from Sidebar), or bring it back (Show in Sidebar).
+    /// Local: it asks Proton nothing (`cera_core::favorites::Favorites::hide`).
+    Hide,
+    Show,
+    /// Open More (`open`), which then reads Less, or fold it: a click on the row, or a drag hovering over it. A view
+    /// kept while the app runs; the row named is the More row's (`cera_core::favorites::MORE`).
+    More { open: bool },
     /// Folder colours turned off again for `account` (the Undo of a colour that turned them on).
     FolderColoursOff { account: String },
     /// The last change that can be taken back, as ⌘Z does.

@@ -395,7 +395,7 @@ pub struct PlaceRow {
     pub id: Option<u64>,
     /// The colour it is drawn in, as `#rrggbb`: a label's dot, a folder's icon where Proton's folder colours show.
     pub colour: Option<String>,
-    /// The row whose list this row opens, where it is not its own: a favorite's (`favorite:<key>`) is its place's.
+    /// The row whose list this row opens, where it is not its own: a pinned row's (`favorite:<key>`) is its place's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<String>,
     /// What is said after the name, drawn apart so a narrow row cuts the name and never this (the Next event row's
@@ -408,7 +408,7 @@ pub struct PlaceRow {
     /// The row's tooltip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tip: Option<String>,
-    /// The number of the key that goes to the row, 1 to 9 (a favorite on ⌘1 to ⌘9, `cera_core::favorites`).
+    /// The number of the key that goes to the row, 1 to 9 (a pinned row on ⌘1 to ⌘9, `cera_core::favorites`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favorite: Option<u8>,
     /// Where the row goes where it opens another app's window instead of a list (the Next event row: the event in Cera

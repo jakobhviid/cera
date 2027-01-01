@@ -197,7 +197,10 @@ async fn menu(inner: &Inner, key: &str) -> PlaceAnswer {
     } else {
         None
     };
-    let target = Target { heading: row.heading.is_some(), has_places: row.heading.is_none(), kind: row.kind, favourite: Some(pinned), among };
+    // Pin is offered where a row can be pinned (or is, from before); Hide from Sidebar on a merged place but the Inbox.
+    let favourite = (crate::favorites::can_pin(&row.key) || pinned).then_some(pinned);
+    let hidden = crate::favorites::can_hide(&row.key).then(|| inner.favorites.borrow().is_hidden(&row.key));
+    let target = Target { heading: row.heading.is_some(), has_places: row.heading.is_none(), kind: row.kind, favourite, among, hidden };
     let mac = |words: &str| menus::spelled(Platform::Mac, words);
     let sections = menus::sections(&target)
         .into_iter()
@@ -222,6 +225,8 @@ async fn menu(inner: &Inner, key: &str) -> PlaceAnswer {
                                 "empty" => PlaceThen::Ask { act: PlaceAct::Empty },
                                 "favorite" => PlaceThen::Do { act: PlaceAct::Favorite },
                                 "unfavorite" => PlaceThen::Do { act: PlaceAct::Unfavorite },
+                                "hide" => PlaceThen::Do { act: PlaceAct::Hide },
+                                "show" => PlaceThen::Do { act: PlaceAct::Show },
                                 // The same act as a drag one line over (`Favorites::place_at`); dimmed where there is no such line.
                                 "favorite-up" | "favorite-down" => {
                                     let later = command == "favorite-down";
@@ -406,13 +411,31 @@ async fn run(inner: &Arc<Inner>, key: &str, act: PlaceAct) -> (PlaceAnswer, Wait
             }
             return (done(), Vec::new());
         }
+        PlaceAct::Hide | PlaceAct::Show => {
+            let mut next = (**inner.favorites.borrow()).clone();
+            let changed = if act == PlaceAct::Hide { next.hide(key) } else { next.show(key) };
+            if changed {
+                // Where the place hidden is the one shown, the list stays: the row only moves under More.
+                keep_favorites(inner, next);
+            } else if act == PlaceAct::Hide {
+                return (refused("The Inbox always stays in the sidebar."), Vec::new());
+            }
+            return (done(), Vec::new());
+        }
+        PlaceAct::More { open } => {
+            let mut next = (**inner.favorites.borrow()).clone();
+            if next.set_more(open) {
+                inner.favorites.send_replace(Arc::new(next));
+            }
+            return (done(), Vec::new());
+        }
         PlaceAct::FavoriteAt { at } => {
             let served = Arc::clone(&inner.accounts.borrow());
             let present: Vec<String> = super::views::places_now(&served).await.into_iter().map(|row| row.key).filter(|key| crate::favorites::can_pin(key)).collect();
             let mut next = (**inner.favorites.borrow()).clone();
             let listed = next.listed(&present);
             if !crate::favorites::can_pin(crate::favorites::place_of(key)) {
-                return (refused("Only a place, a folder or a label can be a Favorite."), Vec::new());
+                return (refused("Only a folder, a label or an account's own place can be pinned."), Vec::new());
             }
             if next.place_at(key, at as usize, &listed) {
                 keep_favorites(inner, next);
@@ -475,7 +498,14 @@ async fn run(inner: &Arc<Inner>, key: &str, act: PlaceAct) -> (PlaceAnswer, Wait
                 Err(error) => (refused(format!("Could not move the folder: {error}")), Vec::new()),
             }
         }
-        PlaceAct::Undo | PlaceAct::FolderColoursOff { .. } | PlaceAct::Favorite | PlaceAct::Unfavorite | PlaceAct::FavoriteAt { .. } => (done(), Vec::new()),
+        PlaceAct::Undo
+        | PlaceAct::FolderColoursOff { .. }
+        | PlaceAct::Favorite
+        | PlaceAct::Unfavorite
+        | PlaceAct::FavoriteAt { .. }
+        | PlaceAct::Hide
+        | PlaceAct::Show
+        | PlaceAct::More { .. } => (done(), Vec::new()),
     }
 }
 

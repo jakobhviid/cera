@@ -1555,7 +1555,7 @@ pub(super) fn over_row(inner: &Inner, picking: &Picking, key: &str, modifier: cr
 ///
 /// The words a toast says, or why not; what waits for Proton's answer is the second part.
 pub(super) async fn move_to_favorite(inner: &Inner, picking: &Picking, number: usize) -> (Result<String, String>, Vec<(Arc<crate::core::OpenAccount>, crate::actions::Pending)>) {
-    let Some(key) = favorite_key(inner, number).await else { return (Err("There is no such Favorite.".to_owned()), Vec::new()) };
+    let Some(key) = favorite_key(inner, number).await else { return (Err("There is no such pinned row.".to_owned()), Vec::new()) };
     drop_on_row(inner, picking, &key, crate::drag::Modifier::Plain).await
 }
 

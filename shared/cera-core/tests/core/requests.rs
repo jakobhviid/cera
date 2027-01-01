@@ -611,10 +611,10 @@ async fn the_mac_settings_and_the_mail_rules_forms_again_ask_nothing() {
     again.checked();
 }
 
-/// GNOME's Mail sidebar with Favorites (`cera_core::favorites`, `pickers::favorites_first`): the places read from the
-/// store, a place pinned by a drop, Move Up and Move Down, the favorites kept in the data folder and read again, and
-/// Move to… listing the Favorites first. Favorites are a view kept on this computer: nothing of it asks Proton, the first
-/// time or again (ARCHITECTURE.md, "What Cera may keep itself").
+/// GNOME's Mail sidebar with Pinned and More (`cera_core::favorites`, `pickers::favorites_first`): the places read from
+/// the store, a place pinned by a drop, Move Up and Move Down, a merged place hidden under More, what is pinned and
+/// hidden kept in the data folder and read again, and Move to… listing the pinned places first. They are a view kept on
+/// this computer: nothing of it asks Proton, the first time or again (ARCHITECTURE.md, "What Cera may keep itself").
 #[tokio::test(flavor = "multi_thread")]
 async fn gnomes_sidebar_favorites_again_ask_nothing() {
     use cera_core::favorites::{self, Favorites};
@@ -626,12 +626,12 @@ async fn gnomes_sidebar_favorites_again_ask_nothing() {
     let user = fake.user_id.clone();
     let mut again = Again::new(&fake);
     again
-        .flow("the places read, Favorites pinned, moved up and down, kept and read again, and Move to… with them first", 0, 0, || async {
+        .flow("the places read, pinned, moved up and down, hidden, kept and read again, and Move to… with the pinned first", 0, 0, || async {
             let places = account.places().await.expect("places");
             let work = places.folders.iter().find(|place| place.name == "Work").expect("Work").id;
             let trash = places.system.iter().find(|place| place.kind == Kind::Trash).expect("Trash").id;
-            let (inbox_key, work_key, trash_key) = (favorites::merged_key(Kind::Inbox), favorites::place_key(&user, work), favorites::merged_key(Kind::Trash));
-            // Work dropped into the empty section, the Inbox above it, Trash on the heading (first).
+            let (inbox_key, work_key, trash_key) = (favorites::account_key(Kind::Inbox, &user), favorites::place_key(&user, work), favorites::account_key(Kind::Trash, &user));
+            // Work dropped into the empty section, the account's Inbox above it, its Trash on the heading (first).
             let mut pinned = Favorites::default();
             assert!(pinned.place_at(&work_key, 0, &[]) && pinned.place_at(&inbox_key, 0, &favorites_listed(&pinned)));
             assert!(pinned.place_at(&trash_key, 0, &favorites_listed(&pinned)));
@@ -643,9 +643,12 @@ async fn gnomes_sidebar_favorites_again_ask_nothing() {
             assert!(pinned.step(&work_key, false, &listed));
             let listed = pinned.listed(&listed);
             assert_eq!(listed, [work_key.clone(), trash_key.clone(), inbox_key.clone()]);
+            // Sent hidden under More; the Inbox never, and a merged place is never pinned.
+            assert!(pinned.hide(&favorites::merged_key(Kind::Sent)) && !pinned.hide(&favorites::merged_key(Kind::Inbox)));
+            assert!(!pinned.place_at(&favorites::merged_key(Kind::Sent), 0, &listed));
             pinned.save(kept.path()).expect("kept");
             assert_eq!(Favorites::load(kept.path()), pinned, "read again from the data folder");
-            // Move to…: Work, Trash and the Inbox are Favorites, so they come first, in the Favorites' order.
+            // Move to…: Work, Trash and the Inbox are pinned, so they come first, in their order.
             let inbox = places.system.iter().find(|place| place.kind == Kind::Inbox).expect("Inbox").id;
             let targets = move_targets(&[&places], &[Touched { account: 0, shown_in: 0, threads: true }]);
             let first = favorites_first(targets, &[vec![(0, work)], vec![(0, trash)], vec![(0, inbox)]]);

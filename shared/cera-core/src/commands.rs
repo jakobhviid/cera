@@ -615,117 +615,117 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>1"],
         mac: Some("⌘1"),
         places: &[Menu, Key],
-        ..command("go-to-favorite-1", "Go to Favorite 1", |context| context.favorites >= 1)
+        ..command("go-to-favorite-1", "Go to Pinned 1", |context| context.favorites >= 1)
     },
     Definition {
         aliases: "favorite 2, favourite 2, pinned 2",
         linux: &["<Control>2"],
         mac: Some("⌘2"),
         places: &[Menu, Key],
-        ..command("go-to-favorite-2", "Go to Favorite 2", |context| context.favorites >= 2)
+        ..command("go-to-favorite-2", "Go to Pinned 2", |context| context.favorites >= 2)
     },
     Definition {
         aliases: "favorite 3, favourite 3, pinned 3",
         linux: &["<Control>3"],
         mac: Some("⌘3"),
         places: &[Menu, Key],
-        ..command("go-to-favorite-3", "Go to Favorite 3", |context| context.favorites >= 3)
+        ..command("go-to-favorite-3", "Go to Pinned 3", |context| context.favorites >= 3)
     },
     Definition {
         aliases: "favorite 4, favourite 4, pinned 4",
         linux: &["<Control>4"],
         mac: Some("⌘4"),
         places: &[Menu, Key],
-        ..command("go-to-favorite-4", "Go to Favorite 4", |context| context.favorites >= 4)
+        ..command("go-to-favorite-4", "Go to Pinned 4", |context| context.favorites >= 4)
     },
     Definition {
         aliases: "favorite 5, favourite 5, pinned 5",
         linux: &["<Control>5"],
         mac: Some("⌘5"),
         places: &[Menu, Key],
-        ..command("go-to-favorite-5", "Go to Favorite 5", |context| context.favorites >= 5)
+        ..command("go-to-favorite-5", "Go to Pinned 5", |context| context.favorites >= 5)
     },
     Definition {
         aliases: "favorite 6, favourite 6, pinned 6",
         linux: &["<Control>6"],
         mac: Some("⌘6"),
         places: &[Menu, Key],
-        ..command("go-to-favorite-6", "Go to Favorite 6", |context| context.favorites >= 6)
+        ..command("go-to-favorite-6", "Go to Pinned 6", |context| context.favorites >= 6)
     },
     Definition {
         aliases: "favorite 7, favourite 7, pinned 7",
         linux: &["<Control>7"],
         mac: Some("⌘7"),
         places: &[Menu, Key],
-        ..command("go-to-favorite-7", "Go to Favorite 7", |context| context.favorites >= 7)
+        ..command("go-to-favorite-7", "Go to Pinned 7", |context| context.favorites >= 7)
     },
     Definition {
         aliases: "favorite 8, favourite 8, pinned 8",
         linux: &["<Control>8"],
         mac: Some("⌘8"),
         places: &[Menu, Key],
-        ..command("go-to-favorite-8", "Go to Favorite 8", |context| context.favorites >= 8)
+        ..command("go-to-favorite-8", "Go to Pinned 8", |context| context.favorites >= 8)
     },
     Definition {
         aliases: "favorite 9, favourite 9, pinned 9",
         linux: &["<Control>9"],
         mac: Some("⌘9"),
         places: &[Menu, Key],
-        ..command("go-to-favorite-9", "Go to Favorite 9", |context| context.favorites >= 9)
+        ..command("go-to-favorite-9", "Go to Pinned 9", |context| context.favorites >= 9)
     },
     Definition {
         aliases: "move to favourite 1, move to pinned 1, file in favorite 1",
         mac: Some("⌃⌘1"),
         places: &[Menu, Key],
-        ..command("move-to-favorite-1", "Move to Favorite 1", |context| some(context) && context.favorites >= 1)
+        ..command("move-to-favorite-1", "Move to Pinned 1", |context| some(context) && context.favorites >= 1)
     },
     Definition {
         aliases: "move to favourite 2, move to pinned 2, file in favorite 2",
         mac: Some("⌃⌘2"),
         places: &[Menu, Key],
-        ..command("move-to-favorite-2", "Move to Favorite 2", |context| some(context) && context.favorites >= 2)
+        ..command("move-to-favorite-2", "Move to Pinned 2", |context| some(context) && context.favorites >= 2)
     },
     Definition {
         aliases: "move to favourite 3, move to pinned 3, file in favorite 3",
         mac: Some("⌃⌘3"),
         places: &[Menu, Key],
-        ..command("move-to-favorite-3", "Move to Favorite 3", |context| some(context) && context.favorites >= 3)
+        ..command("move-to-favorite-3", "Move to Pinned 3", |context| some(context) && context.favorites >= 3)
     },
     Definition {
         aliases: "move to favourite 4, move to pinned 4, file in favorite 4",
         mac: Some("⌃⌘4"),
         places: &[Menu, Key],
-        ..command("move-to-favorite-4", "Move to Favorite 4", |context| some(context) && context.favorites >= 4)
+        ..command("move-to-favorite-4", "Move to Pinned 4", |context| some(context) && context.favorites >= 4)
     },
     Definition {
         aliases: "move to favourite 5, move to pinned 5, file in favorite 5",
         mac: Some("⌃⌘5"),
         places: &[Menu, Key],
-        ..command("move-to-favorite-5", "Move to Favorite 5", |context| some(context) && context.favorites >= 5)
+        ..command("move-to-favorite-5", "Move to Pinned 5", |context| some(context) && context.favorites >= 5)
     },
     Definition {
         aliases: "move to favourite 6, move to pinned 6, file in favorite 6",
         mac: Some("⌃⌘6"),
         places: &[Menu, Key],
-        ..command("move-to-favorite-6", "Move to Favorite 6", |context| some(context) && context.favorites >= 6)
+        ..command("move-to-favorite-6", "Move to Pinned 6", |context| some(context) && context.favorites >= 6)
     },
     Definition {
         aliases: "move to favourite 7, move to pinned 7, file in favorite 7",
         mac: Some("⌃⌘7"),
         places: &[Menu, Key],
-        ..command("move-to-favorite-7", "Move to Favorite 7", |context| some(context) && context.favorites >= 7)
+        ..command("move-to-favorite-7", "Move to Pinned 7", |context| some(context) && context.favorites >= 7)
     },
     Definition {
         aliases: "move to favourite 8, move to pinned 8, file in favorite 8",
         mac: Some("⌃⌘8"),
         places: &[Menu, Key],
-        ..command("move-to-favorite-8", "Move to Favorite 8", |context| some(context) && context.favorites >= 8)
+        ..command("move-to-favorite-8", "Move to Pinned 8", |context| some(context) && context.favorites >= 8)
     },
     Definition {
         aliases: "move to favourite 9, move to pinned 9, file in favorite 9",
         mac: Some("⌃⌘9"),
         places: &[Menu, Key],
-        ..command("move-to-favorite-9", "Move to Favorite 9", |context| some(context) && context.favorites >= 9)
+        ..command("move-to-favorite-9", "Move to Pinned 9", |context| some(context) && context.favorites >= 9)
     },
     Definition {
         aliases: "read all, seen all, clear unread",
