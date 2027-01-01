@@ -349,6 +349,11 @@ private struct GroupLine: View {
             .accessibilityLabel(group.spoken)
         case ("meeting", _):
             HStack {
+                // The service's small mark beside its name (`cera_calendar::links::MARKS`): GNOME's own drawings, in
+                // mac/Calendar/Meetings.xcassets as template images, so they take the text's colour.
+                if !group.mark.isEmpty {
+                    Image(group.mark).renderingMode(.template).foregroundStyle(.secondary).accessibilityHidden(true)
+                }
                 Text(group.text).font(.callout)
                 Spacer()
                 if !group.join.isEmpty {

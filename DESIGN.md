@@ -2454,7 +2454,8 @@ dragging mail in.
   reminders it has in words, or "Add Reminder, Repeat or Time Zone" where none of them is set and the event can
   change; a click opens it into labelled rows, Starts and Ends (date pickers), Time Zone (Go To's zone picker), Repeat
   (the core's named choices; Custom… opens in the popover in the event's place, with Cancel and Done) and Reminders
-  (each its time and kind and a remove button, Add Reminder, Use the Calendar's); the meeting's Join and the place;
+  (each its time and kind and a remove button, Add Reminder, Use the Calendar's); the meeting (its service's mark and
+  name, GNOME's drawings as template images) with Join, and the place;
   the calendar as a pop-up with each calendar's dot; the invitees ("Invitees" as Calendar.app names them) with their
   answers' marks, each name opening the person popover, a remove button where the person organises, Add Invitees
   (contacts dropped there are invited); the notes. A change made offline or refused shows at the top, a held change
@@ -2462,7 +2463,8 @@ dragging mail in.
   another app is in front** (so Contacts can be dropped on Add Invitees) and closes on a click elsewhere in the window,
   Escape or another event opened; closing it sends what it held, the event staying selected. The series question
   ("Only This Event", "All Future Events", "All Events") is an alert. The toolbar's Invitations (the tray symbol with
-  the count) opens a popover of the core's rows, each answered there, Open showing the event with its popover. "Up
+  the count) opens a popover of the core's rows, each with what it overlaps and answered there, Open showing the event
+  with its popover. "Up
   next today" and the new event's card's More… went with the inspector (decided by the agent, 2027-01-01: the
   popover shows one event, and Return on the card makes the event, whose popover then holds the rest). The move keys
   draw a dashed ghost until they rest. Flatpak impact: none.

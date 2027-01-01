@@ -1,7 +1,8 @@
 // The toolbar's Invitations in Cera Calendar (DESIGN.md, "Invitations"): a button with the count waiting, as the
 // sidebar's reading counts them (the sidebar's "invitations" row), and a popover listing each invitation as the core
-// reads it from the store (CalendarRequest::Invitations): its title, when, who sent it and what an update changed, the
-// three answers, Show Invitation in Mail, and the row itself showing the event in the calendar (its tooltip says so).
+// reads it from the store (CalendarRequest::Invitations): its title, when, who sent it, what an update changed and what
+// it overlaps, the three answers, Show Invitation in Mail, and the row itself showing the event in the calendar (its
+// tooltip says so).
 // Every word and every rule is the core's (cera_core::calendar_invitations), as GNOME's popover draws them.
 #if !CERA_CORE
 import AppKit
@@ -79,6 +80,10 @@ private struct InvitationLine: View {
                     Text(row.when).font(.callout)
                     Text(row.from).font(.caption).foregroundStyle(.secondary)
                     if let changed = row.changed { Text(changed).font(.caption).foregroundStyle(.orange) }
+                    // What it overlaps among the person's own events, in the core's words.
+                    if let overlaps = row.overlaps {
+                        Label(overlaps, systemImage: "calendar.badge.exclamationmark").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
