@@ -701,6 +701,7 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    (`docs/shortcuts.md`, 7), and every Mac key reachable on a Danish keyboard (11C, `keymap::danish_mac_reaches`).
    Left: the Mac, where AppKit is said to localise the menus' key equivalents for the input source itself; check that
    on the macOS VM with a Danish input source, and give the Mac the same map from the core where it does not.
+5. **A person's history on the contact card (D-0041 and D-0062, approved 2027-01-01):** Recent Events, Often Interacting With, Files From Them, Also at Their Organisation and My Card found automatically, all derived from Proton's data, as DESIGN.md, the contact card, "A person's history, planned", says; one package on both platforms, starting with a modern interface designer's pass over the card written in docs/design/ before it is built. After the first release's basics. Flatpak impact: none.
 
 ## M3: the Mac
 
