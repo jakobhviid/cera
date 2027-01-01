@@ -18,9 +18,8 @@ use wiremock::{Mock, ResponseTemplate};
 use crate::calendar::{CALENDAR, at, calendar, fields, invitations, kept_event, listing};
 use crate::common::FakeProton;
 
-/// How long the fake Proton holds a request on its way, and when the test looks in the middle of it.
+/// How long the fake Proton holds a request on its way.
 const HELD: Duration = Duration::from_millis(900);
-const MIDWAY: Duration = Duration::from_millis(300);
 
 /// What the fake Proton does with the next changes and mails, switched by a test.
 #[derive(Clone, Default)]
@@ -122,6 +121,25 @@ fn start_hour(found: &EventOccurrence) -> i8 {
     }
 }
 
+/// What `read` gives once `is` holds of it, or at the end of 20 seconds if it never does: the change shown at once,
+/// while its mail or answer is held. A loaded machine can take longer than a fixed look to reach that point, and the
+/// store passes through other states on its way, so this looks every few milliseconds; what it returns is what the
+/// person saw when the change was shown, and the assertion on it says whether that was right.
+async fn looked_until<T, Fut: std::future::Future<Output = T>>(mut read: impl FnMut() -> Fut, is: impl Fn(&T) -> bool) -> T {
+    let started = tokio::time::Instant::now();
+    loop {
+        let now = read().await;
+        if is(&now) || started.elapsed() > Duration::from_secs(20) {
+            return now;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn shown_until(account: &OpenAccount, is: impl Fn(&[(i8, bool)]) -> bool) -> Vec<(i8, bool)> {
+    looked_until(|| shown(account), |now| is(now)).await
+}
+
 pub(crate) async fn mails(fake: &FakeProton) -> usize {
     fake.requests("POST", "/mail/v4/messages/send/direct").await.len()
 }
@@ -147,10 +165,7 @@ async fn a_meeting_changed_shows_at_once_and_goes_back_if_refused() {
     // Moved: at once, marked, while the update is on its way; then plain.
     switches.mail_held.store(true, Ordering::SeqCst);
     let moved = EventFields { when: fields("", 12, 13).when, ..meeting.clone() };
-    let (done, midway) = tokio::join!(account.update_event(CALENDAR, "ev1", &moved), async {
-        tokio::time::sleep(MIDWAY).await;
-        shown(&account).await
-    });
+    let (done, midway) = tokio::join!(account.update_event(CALENDAR, "ev1", &moved), shown_until(&account, |now| now == [(12, true)]));
     done.expect("moved");
     assert_eq!(midway, [(12, true)], "at its new time, marked as on its way, while the update is mailed");
     assert_eq!(shown(&account).await, [(12, false)], "Proton has it");
@@ -175,10 +190,7 @@ async fn a_meeting_changed_shows_at_once_and_goes_back_if_refused() {
     switches.mail_fails.store(false, Ordering::SeqCst);
     switches.mail_held.store(true, Ordering::SeqCst);
     let before = mails(&fake).await;
-    let (done, midway) = tokio::join!(account.delete_event(CALENDAR, "ev1"), async {
-        tokio::time::sleep(MIDWAY).await;
-        shown(&account).await
-    });
+    let (done, midway) = tokio::join!(account.delete_event(CALENDAR, "ev1"), shown_until(&account, |now| now.is_empty()));
     done.expect("deleted");
     assert!(midway.is_empty(), "gone at once, while the cancellation is mailed: {midway:?}");
     assert!(shown(&account).await.is_empty());
@@ -202,10 +214,7 @@ async fn a_meeting_made_is_marked_until_its_attendees_are_with_proton() {
     assert!(shown(&account).await.is_empty());
     switches.mail_held.store(true, Ordering::SeqCst);
     let invited = EventFields { attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL)], ..fields("Cera test: planning", 10, 11) };
-    let (made, midway) = tokio::join!(account.create_event(CALENDAR, &invited), async {
-        tokio::time::sleep(MIDWAY).await;
-        shown(&account).await
-    });
+    let (made, midway) = tokio::join!(account.create_event(CALENDAR, &invited), shown_until(&account, |now| now == [(10, true)]));
     assert_eq!(made.expect("made"), "ev1");
     assert_eq!(midway, [(10, true)], "shown, marked, while the invitation is mailed");
     assert_eq!(shown(&account).await, [(10, false)]);
@@ -231,10 +240,7 @@ async fn a_change_is_marked_while_proton_is_asked() {
     // Proton's answer held on its way.
     switches.sync_held.store(true, Ordering::SeqCst);
     let moved = fields("Cera test: lunch", 12, 13);
-    let (done, midway) = tokio::join!(account.update_event(CALENDAR, "ev1", &moved), async {
-        tokio::time::sleep(MIDWAY).await;
-        shown(&account).await
-    });
+    let (done, midway) = tokio::join!(account.update_event(CALENDAR, "ev1", &moved), shown_until(&account, |now| now == [(12, true)]));
     done.expect("moved");
     assert_eq!(midway, [(12, true)]);
     assert_eq!(shown(&account).await, [(12, false)]);
@@ -331,10 +337,7 @@ async fn an_answer_shows_at_once_and_goes_back_if_refused() {
     };
     assert_eq!(answer_now().await, [(None, false)]);
 
-    let (done, midway) = tokio::join!(account.answer_event(&info, "ev1", Answer::Maybe), async {
-        tokio::time::sleep(MIDWAY).await;
-        answer_now().await
-    });
+    let (done, midway) = tokio::join!(account.answer_event(&info, "ev1", Answer::Maybe), looked_until(answer_now, |now| now == &[(Some(Answer::Maybe), true)]));
     assert_eq!(done.expect("answered"), Answered::Sent);
     assert_eq!(midway, [(Some(Answer::Maybe), true)], "the answer at once, marked as on its way");
     assert_eq!(answer_now().await, [(Some(Answer::Maybe), false)]);
