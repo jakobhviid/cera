@@ -365,10 +365,15 @@ item provider trips an assertion in `NSFilePromiseReceiver` (line 300) when the 
 the provider holds, so the token is dragged by AppKit itself: `DragSourceView` (`mac/Shared/Drag/DragSource.swift`,
 `.dragSource`) is an `NSDraggingSource` overlay that takes no clicks (`hitTest` is nil, so the token's menu and Delete
 work), starts `beginDraggingSession` after 4 points of travel with an `NSPasteboardItem` carrying Cera's own item, draws
-a capsule of the token's text, and offers move inside Cera and copy outside. A list row's file is the table's own:
-`pasteboardWriterForRow` returns the `NSFilePromiseProvider` for the row's first message (a promise written onto the
-pasteboard after the drag began is one Finder never asks for, so the rewrite in `willBegin` wrote no file); a
-conversation's other messages are not promised, since AppKit takes one writer a row.
+a capsule of the token's text, and offers move inside Cera and copy outside. A list row's files are promised by a drag of the list's own (W21P5, seen on test VM 2, 2027-01-02): AppKit takes one
+writer a row, calls no public method that could add more (an override of `beginDraggingSession` on the table was
+never called), and a promise written onto the pasteboard after the drag began is one Finder never asks for. So
+`ListTable.mouseDown` takes a plain press on a message row (no modifier, one click): it chooses the row as the table
+does, and after 4 points of travel begins the session itself with `CeraDrag.out` and `CeraDrag.writers` for each row
+dragged (the chosen rows, when the row is one of several), the row's picture on its first file and a further item with
+no picture at the same place for each other file, so a conversation of three messages gives three `.eml` in Finder,
+named by the core (a repeated name gets Finder's " 2"). A press without the travel is the click it was; a press with a
+modifier is the table's own drag, the row's first file alone (`pasteboardWriterForRow`).
 
 ## 12. Facts checked, 2026-12-26
 

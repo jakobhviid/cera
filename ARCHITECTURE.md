@@ -2817,6 +2817,19 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   posted when it comes rather than dropped (seen missing on the lab VM, 2026-12-29; tested:
   `a_reminder_brought_after_its_time_while_cera_looks_is_posted_when_it_comes`); one whose event has begun by then is
   not, as asking the log sooner would be more requests than the person's own use.
+- **A Relaxed row's preview line is read from the store, never fetched** (`cera_core::previews`, D-0021, W21P5). The
+  list's `Feed` hands each row a `preview`: one line of its message's text, read from `raw_message_body` as the content
+  search's index is (the SDK's `StashMessageDataProvider::get_body`, which asks for nothing), a conversation's from its
+  newest message in one store read for all the rows lacking a line. A message whose body the store does not hold has no
+  line, and its row holds the place for one (the row's height is the same, `Density::preview`). The lines come when
+  the SDK's own prefetch (a list's first page, each new message) or the content search's fill stores a body: a watch on
+  the `raw_message_body` table (`previews::watch_bodies`, a `TableObserver` as the calendar's) rings once for a burst
+  (600 ms), and the rows that had no line are read again; the watch rings once as it begins too, since a body stored
+  between the first read and the subscription rang nothing. `tests/core/views.rs`,
+  `a_feed_gives_each_row_the_line_of_its_stored_body`, and `tests/core/requests.rs`,
+  `a_relaxed_list_shows_its_preview_lines_from_the_store_and_asks_no_more_than_any_list` (the fake expects the one
+  request for the body, the SDK's prefetch's, and the list is counted to the same total at Relaxed as at any density).
+  On the Mac the line is `MessageLine.preview`, carried only at Relaxed.
 - **An invitation's mail is named from the store, never from Proton** (`cera_core::invite_names`, the events flow
   review's R12). Proton's invitation mails carry one generic English subject per kind ("Invitation for an event
   starting on {day}, {date} at {time} (GMT+hh:mm)", "Update for…", "Cancellation of…", "Re: Invitation for…"), and the

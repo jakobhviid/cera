@@ -159,48 +159,55 @@ struct MailList: NSViewRepresentable {
 
         /// A row's start of a drag, as the core says it gives (`cera_core::remote::drag`): Cera's item for the row and an
         /// `.eml` promised for each of its messages (a conversation: every message, in the core's order), written only
-        /// when an app asks; an expiring message or a draft carries Cera's items alone. AppKit takes one writer a row, so
-        /// the row's first writer is the table's own and the rest are put in the drag's own items as it begins
-        /// ([`withEveryMessage`]): a promise put on the pasteboard after the drag began is one Finder never asks for. A
-        /// note does not drag.
+        /// when an app asks; an expiring message or a draft carries Cera's items alone. A plain press on a row begins the
+        /// drag in `ListTable` with every promise as an item of its own (AppKit takes one writer a row, and a promise put
+        /// on the pasteboard after the drag began is one Finder never asks for); this is the table's own for a press with
+        /// a modifier, the row's first message alone. A note does not drag.
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
             guard row < shown.count, case .message = shown[row] else { return nil }
             // A new drag's rows come one after another; the writers of the drag before are let go.
             let now = Date.timeIntervalSinceReferenceDate
-            if now - lastWriter > 1 {
-                CeraDrag.shared.writing = []
-                rowWriters = [:]
-            }
+            if now - lastWriter > 1 { CeraDrag.shared.writing = [] }
             lastWriter = now
             guard let out = CeraDrag.out(.messages, keys: [shown[row].key]) else { return nil }
             let writers = CeraDrag.writers(out)
-            guard let first = writers.first else { return nil }
             // Kept until the next drag or the quit: an app the files were dropped on may ask for them after the drag ends.
             CeraDrag.shared.writing += writers
-            rowWriters[ObjectIdentifier(first as AnyObject)] = writers
-            return first
+            return writers.first
         }
 
         private var lastWriter: TimeInterval = 0
-        /// Every writer of each row's drag, by the row's first (the one the table was given).
-        private var rowWriters: [ObjectIdentifier: [NSPasteboardWriting]] = [:]
 
-        /// The drag's items as the table made them (one a row) with a promise for each further message of a conversation
-        /// beside its row's own, at the row's place and with no picture of their own: the drag session begins with all
-        /// of them, so Finder asks for every file (`.eml`, named by the core).
-        func withEveryMessage(_ items: [NSDraggingItem]) -> [NSDraggingItem] {
-            var all: [NSDraggingItem] = []
-            for item in items {
-                all.append(item)
-                guard let first = item.item as AnyObject?, let writers = rowWriters[ObjectIdentifier(first)] else { continue }
-                for writer in writers.dropFirst() {
-                    let more = NSDraggingItem(pasteboardWriter: writer)
-                    more.setDraggingFrame(item.draggingFrame, contents: nil)
-                    more.imageComponentsProvider = { [] }
-                    all.append(more)
+        /// Whether `row` is a message, which a press may drag.
+        func draggable(_ row: Int) -> Bool {
+            guard shown.indices.contains(row), case .message = shown[row] else { return false }
+            return true
+        }
+
+        /// The items of a drag of `rows`: for each a picture of the row with its first file, and a further item with no
+        /// picture, at the row's place, for each other file (a conversation: one `.eml` a message, named by the core).
+        func dragItems(rows: IndexSet, in table: NSTableView) -> [NSDraggingItem] {
+            CeraDrag.shared.writing = []
+            var items: [NSDraggingItem] = []
+            for row in rows where draggable(row) {
+                guard let out = CeraDrag.out(.messages, keys: [shown[row].key]) else { continue }
+                let writers = CeraDrag.writers(out)
+                CeraDrag.shared.writing += writers
+                let rect = table.rect(ofRow: row)
+                let picture = table.bitmapImageRepForCachingDisplay(in: rect).map { rep -> NSImage in
+                    table.cacheDisplay(in: rect, to: rep)
+                    let image = NSImage(size: rect.size)
+                    image.addRepresentation(rep)
+                    return image
+                }
+                for (index, writer) in writers.enumerated() {
+                    let item = NSDraggingItem(pasteboardWriter: writer)
+                    item.setDraggingFrame(rect, contents: index == 0 ? picture : nil)
+                    if index > 0 { item.imageComponentsProvider = { [] } }
+                    items.append(item)
                 }
             }
-            return all
+            return items
         }
 
         func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -335,11 +342,32 @@ private extension MailRow {
 private final class ListTable: NSTableView, NSMenuItemValidation {
     weak var coordinator: MailList.Coordinator?
 
-    /// The drag the table begins for its rows, with every message of a conversation row promised as a file beside the row's
-    /// own (AppKit gives one writer a row; `MailList.Coordinator.withEveryMessage`).
-    override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource)
-        -> NSDraggingSession {
-        super.beginDraggingSession(with: coordinator?.withEveryMessage(items) ?? items, event: event, source: source)
+    /// A plain press on a message row: the row is chosen as the table does, and a move of 4 points drags it out (or
+    /// every chosen row, when it is one of several) as a session of our own, each file of each row an item of its own,
+    /// which the table's own drag cannot give (AppKit takes one writer a row). A press without a move is the click it
+    /// was, and any other press is the table's.
+    override func mouseDown(with event: NSEvent) {
+        let start = convert(event.locationInWindow, from: nil)
+        let row = self.row(at: start)
+        let plain = event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty
+        guard plain, event.clickCount == 1, let coordinator, coordinator.draggable(row), let window else {
+            super.mouseDown(with: event)
+            return
+        }
+        window.makeFirstResponder(self)
+        let rows = selectedRowIndexes.contains(row) ? selectedRowIndexes : IndexSet(integer: row)
+        if !selectedRowIndexes.contains(row) { selectRowIndexes(rows, byExtendingSelection: false) }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp {
+                if selectedRowIndexes.count > 1 { selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+                return
+            }
+            let now = convert(next.locationInWindow, from: nil)
+            guard hypot(now.x - start.x, now.y - start.y) > 4 else { continue }
+            let items = coordinator.dragItems(rows: rows, in: self)
+            if !items.isEmpty { beginDraggingSession(with: items, event: next, source: self) }
+            return
+        }
     }
 
     /// Edit ▸ Undo (⌘Z) with the list in front: the core takes back what was last done (a mark, a move).

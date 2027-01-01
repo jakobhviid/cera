@@ -629,15 +629,20 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   with a **40 picture**, 12 at the start, 12 to the text and 12 at the end, 2 between rows; with label chips a third
   line of 20 after a gap of 4 makes it **96**. Compact is **56 high** (6, 20, 4, 20, 6) with a **32 picture**, and
   its chips are one inline at the subject's end, then "+N", so Compact rows keep one height. **Relaxed (2026-12-29,
-  maintainer) is 88 high** with a **48 picture**: 20 above, the sender's line 20, 6, the subject's line 20, 20 below,
-  the two lines centred beside the picture, 16 at the start, 16 to the text and 12 at the end; with label chips (as in
-  Comfortable, a line under the subject) a line of 20 after a gap of 6 makes it **112**. The numbers are the same on
-  the Mac in points. **A preview line in Relaxed, planned** (the maintainer, 2027-01-01, D-0021: "i agree, and as far
-  as i remember, inbox items are prioritized for fetching, so it should go fast anywy."): one line of the message's
-  text under the subject where the store holds its body, filled in the moment the body arrives, the row's height the
-  same with or without it, so nothing moves; never a body fetched for it (the SDK's prefetch of a list's first page and
-  of new mail, and content search newest first, fill it). Proton's list carries no snippet, bodies being end-to-end
-  encrypted, so this is Cera's own. The verified mark grows with the picture (14 at 48, 12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
+  maintainer) is 112 high** with a **48 picture**: 20 above, the sender's line 20, 6, the subject's line 20, 6, the
+  **preview line** 20, 20 below, the three lines centred beside the picture, 16 at the start, 16 to the text and 12 at
+  the end; with label chips (as in Comfortable, a line under the subject and the preview) a line of 20 after a gap of 6
+  makes it **138**. The numbers are the same on the Mac in points. **The preview line in Relaxed** (built 2027-01-01,
+  W21P5; the maintainer, 2027-01-01, D-0021: "i agree, and as far as i remember, inbox items are prioritized for
+  fetching, so it should go fast anywy."): one line of the message's text (a conversation's newest message's) under
+  the subject, in the dim colour, where the store holds its body, ellipsized at the row's width; its place is held
+  whether the message has a line or not, so the row is the same height and nothing moves when the body arrives; never
+  a body fetched for it (`cera_core::previews` reads the store's `raw_message_body` as the content search's index
+  does, and the SDK's prefetch of a list's first page and of new mail, and content search newest first, fill it; a
+  watch on that table reads the lines a row lacks again, once for a burst of bodies). The line is the body's text with
+  the markup, the quoted lines of an earlier message and invisible padding taken out, at most 200 characters (the
+  core's `previews::line`, so GNOME and the Mac show the same). Only Relaxed draws it; a row in Comfortable or Compact
+  carries none. Proton's list carries no snippet, bodies being end-to-end encrypted, so this is Cera's own. The verified mark grows with the picture (14 at 48, 12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
   bold, at full colour when unread and at 75 % when read, so the eye has a step between the two lines. On the first
   line **the sender has priority for the width**: the time keeps what it needs, the sender takes what it wants of the
   rest, and the account's label gets what is left, at most 14 characters, ellipsized at its end, in the dim text (the
@@ -656,9 +661,8 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   pills, the sender and the time semibold while unread and the subject in full colour when unread, three-quarters
   when read; the filter and sort menu is a button in the list's header (accent-tinted while a filter or an order is
   on, the subtitle "Sorted by Sender") and ⌘L, the same words as GNOME's.
-- **No preview** of the body: Proton's list carries none, since bodies are end-to-end encrypted, and fetching and
-  decrypting every body would go against PRINCIPLES.md, 13 (checked 2026-12-26). Rows have none, on both, as in
-  Proton's apps.
+- **No preview in Comfortable and Compact**, as in Proton's apps: the preview line is Relaxed's alone (above), and a
+  list never fetches a body to draw one (PRINCIPLES.md, 13).
 - **Categories** (Proton's: Primary, Social, Promotions, Newsletters, Transactions, Updates), when an account uses
   them: the Inbox shows them as a switcher above the list, as Apple Mail places its own; hidden when no account uses
   them. Proton's setting decides which show. Only the Inbox has them. Free accounts have them too, on by default
