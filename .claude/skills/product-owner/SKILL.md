@@ -128,7 +128,9 @@ question's rule.
 
 Set your workspace's title to `Cera [PO] asks D-0042`, and back to `Cera [PO]` when nothing is asked. When the
 maintainer asks where things stand, give the register's standard table (AGENTS.md, "Progress is reported in standard
-tables", D-0078), the script's, not one written by hand. List the whole
+tables", D-0078), the script's, not one written by hand; a table of the wave's work (`tools/agents/progress.sh wave`)
+is checked against the agents Paseo shows running before it is given, and a difference goes to the orchestrator
+(the maintainer, 2027-01-01, D-0089). List the whole
 queue only when the maintainer asks for it. No links to Proton's website as a stand-in for an answer.
 
 ## Reading an answer
