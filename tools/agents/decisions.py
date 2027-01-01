@@ -8,6 +8,8 @@ on the first write.
 
   decisions.sh open                      what is open, what each blocks, what is settled and not applied
   decisions.sh show D-0042
+  decisions.sh receipt D-0042            the recorded block for a settled record
+  decisions.sh ask D-0042                the question block for an open record
   decisions.sh new --by WHO --kind decision|grant|confirm|find|heard --title "..." --blocks TOKENS|none
                    [--releases TOKENS] [--file DRAFT] [--from "where it came from"] [--state queued]
                    [--words-file FILE --said "TIME, WHERE"]
@@ -432,6 +434,99 @@ def cmd_open(a):
 
 def cmd_show(a):
     sys.stdout.write(open(find(a.id).path).read())
+    return 0
+
+
+def one_line(text):
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def option_rows(text):
+    rows = []
+    for line in text.splitlines():
+        match = re.match(r"^([A-Z])\. (.*)$", line)
+        if not match:
+            continue
+        label, body = match.groups()
+        if ": " in body:
+            option, cost = body.split(": ", 1)
+        else:
+            option, cost = body, "-"
+        if option.endswith("."):
+            option = option[:-1]
+        if cost.endswith("."):
+            cost = cost[:-1]
+        rows.append((label, option.replace("|", r"\|"), cost.replace("|", r"\|")))
+    return rows
+
+
+def recommendation_text(text):
+    text = one_line(text)
+    match = re.match(r"^([A-Z]):(.*)$", text, re.S)
+    if not match:
+        match = re.match(r"^([A-Za-z]) \([^)]*\):(.*)$", text, re.S)
+    if match:
+        return "**I recommend %s:**%s" % (match.group(1), match.group(2))
+    return "**I recommend:**" + ((" " + text) if text else "")
+
+
+def wait_text(r):
+    names = []
+    for token in r.tokens("blocks"):
+        kind, sep, value = token.partition(":")
+        if not sep:
+            names.append(token)
+        elif kind == "package":
+            names.append("package " + value)
+        elif kind == "path":
+            names.append(value.rstrip("/").rsplit("/", 1)[-1])
+        else:
+            names.append(value)
+    if not names:
+        waiting = "Nothing waits on it."
+    elif len(names) == 1:
+        waiting = names[0] + " waits."
+    else:
+        waiting = ", ".join(names[:-1]) + " and " + names[-1] + " wait."
+    text = waiting + " Everything else goes on."
+    queued = len([x for x in records() if x.id != r.id and x.state == "queued"])
+    if queued == 1:
+        text += " 1 more question queued."
+    elif queued:
+        text += " %d more questions queued." % queued
+    return text
+
+
+def cmd_receipt(a):
+    r = find(a.id)
+    if r.state in BLOCKING:
+        print("receipt: %s is %s, not settled" % (r.id, r.state), file=sys.stderr)
+        return 1
+    state = (r.meta.get("settled") or r.state) if r.state == "applied" else r.state
+    words = {"approved": "approved", "changed": "approved with your change", "refused": "refused"}.get(state, state)
+    lines = ["---", "", "#### Recorded", "",
+             "**%s** %s: %s" % (r.id, words, one_line(r.sections.get("Outcome", "")))]
+    effects = [line[2:] for line in r.sections.get("Effects", "").splitlines() if line.startswith("- ")]
+    if effects:
+        lines += ["", "*Next: %s*" % "; ".join(effects)]
+    sys.stdout.write("\n".join(lines) + "\n")
+    return 0
+
+
+def cmd_ask(a):
+    r = find(a.id)
+    if r.state not in BLOCKING:
+        print("ask: %s is %s, not open" % (r.id, r.state), file=sys.stderr)
+        return 1
+    lines = ["---", "", "### %s · one question" % r.id, "",
+             "> **%s**" % one_line(r.sections.get("Question", ""))]
+    rows = option_rows(r.sections.get("Options", ""))
+    if rows:
+        lines += ["", "| | Option | Cost |", "|---|---|---|"]
+        lines += ["| **%s** | %s | %s |" % row for row in rows]
+    lines += ["", recommendation_text(r.sections.get("Recommendation", "")),
+              "", "*While this is open: %s*" % wait_text(r), "", "---"]
+    sys.stdout.write("\n".join(lines) + "\n")
     return 0
 
 
@@ -1268,6 +1363,8 @@ def main():
 
     add("open", "--brief!")
     add("show", "id")
+    add("receipt", "id")
+    add("ask", "id")
     s = add("new", "--by", "--kind", "--title", "--blocks", "--releases", "--file", "--state", "--words-file",
             "--words", "--said")
     s.add_argument("--from", dest="origin")
@@ -1316,7 +1413,8 @@ def main():
         raise Refused("a record has a title: --title \"...\"")
     if a.cmd == "new" and not a.kind:
         raise Refused("a record has a kind: --kind " + "|".join(KINDS))
-    table = {"open": cmd_open, "show": cmd_show, "new": cmd_new, "note": cmd_note, "recommend": cmd_recommend,
+    table = {"open": cmd_open, "show": cmd_show, "receipt": cmd_receipt, "ask": cmd_ask,
+             "new": cmd_new, "note": cmd_note, "recommend": cmd_recommend,
              "widen": cmd_widen, "move": cmd_move, "answer": cmd_answer, "from-the-record": cmd_from_the_record,
              "effect": cmd_effect, "applied": cmd_applied, "withdraw": lambda a: cmd_close(a, "withdrawn"),
              "supersede": lambda a: cmd_close(a, "superseded"), "blocked": cmd_blocked, "granted": cmd_granted,

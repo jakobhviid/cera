@@ -428,6 +428,25 @@ has "progress all tables have register" "## The register:"
 has "unknown progress command usage" "usage:"
 ok "unknown progress command exits 2" test "$progress_status" -eq 2
 
+# 19. Receipts and questions are printed from records in the PO's layout.
+ok "ask prints a question" "$D" ask D-0002
+has "ask names the record" "### D-"
+has "ask quotes the question" "> **"
+has "ask prints the options table" "| | Option | Cost |"
+has "ask prints the recommendation" "**I recommend"
+has "ask says nothing waits" "Nothing waits on it"
+ok "ask names a block" "$D" ask D-0006
+has "ask uses the last path part" "tray.md"
+has "ask says the block waits" "tray.md waits"
+ok "ask omits an absent options table" "$D" ask D-0011
+hasnt "ask has no table without options" "| | Option | Cost |"
+ok "receipt prints a settlement" "$D" receipt D-0001
+has "receipt has the recorded heading" "#### Recorded"
+has "receipt names the record" "**D-"
+hasnt "receipt has no next without effects" "*Next:"
+no "ask refuses a settled record" "$D" ask D-0001
+no "receipt refuses an open record" "$D" receipt D-0002
+
 if [ ${#FAILED[@]} -gt 0 ]; then
     printf 'agents-test FAILED: %s\n' "${FAILED[@]}"
     echo "agents-test: ${#FAILED[@]} failed, $PASS passed"
