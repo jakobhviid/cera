@@ -177,6 +177,7 @@ way to read it; `cera-core` took `#![recursion_limit = "256"]` for the Mac's rus
   The leading guess is WebKitGTK repainting on a GPU path the VM lacks: to look at on real hardware.
 
 **Left of Package V, the message viewer** (reviewed 2026-12-29; V1 to V5 merged):
+- Send Read Receipt (D-0058, approved 2027-01-01): a notice on a message that asks for a read receipt, with Send Read Receipt, on GNOME and the Mac, sent only when pressed, one request per receipt counted in tests/core/requests.rs (DESIGN.md, the message view's notices). Flatpak impact: none.
 - Finding 22, left on purpose unless it shows: each body is parsed four times as it opens (`paints_background`,
   `without_page_backgrounds`, `linkify`, the SDK).
 
