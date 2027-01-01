@@ -1721,7 +1721,11 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   the days the calendar shows. They are asked only when the person goes to the event's people in Day or Week and the
   plan has busy slots, never on a store change or in the background; one person at a time, stopping at ten whose
   times are shown (the web draws ten); each answer is kept for fifteen minutes for its person and range, so going
-  back to a week asks nothing. An address that cannot go in a path is not asked about (the table above). **Flatpak
+  back to a week asks nothing. An address that cannot go in a path is not asked about (the table above). The Mac asks
+  through `CalendarRequest::Busy` (an event's invitees) and `BusyNew` (the new event card's people, once
+  `NewCard::people_settled`), answered by `calendar_busy::people`: each person's lines, their row's words and their colour
+  (`cera_calendar::busy::colours` over the account's calendars' colours, the first ten whose times Proton can give), the
+  same requests as GNOME's and only when the person opens the Busy Times line or a person's page. **Flatpak
   impact:** none.
 - **Calendar settings in Preferences:** the calendar's `user-settings` (`CalendarSetting`: Show Week Numbers, Default
   Calendar, the secondary zone (which an account that never chose one has as `null`) and its toggle, Add Invitations Automatically, Add Proton Meet Links Automatically) are

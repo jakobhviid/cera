@@ -2429,8 +2429,8 @@ dragging mail in.
   "Wed all day", at most eight lines, "Free in the days shown", "Asking Proton…" while asked, or "Availability
   unknown". The new event's card's rows say nothing of them: the grid behind it shows them. No switch turns them off
   and no "Find a Time" is offered (Proton has no such query; decided by the agent, 2027-01-01, to confirm: they show
-  only while inviting, so a switch would only hide what was asked for). **Planned** (the maintainer, 2027-01-01,
-  D-0077): the new event's card's rows get the dot and "Availability unknown" as the pane's have; **Show Busy Times**
+  only while inviting, so a switch would only hide what was asked for). **Planned on GNOME** (the maintainer, 2027-01-01,
+  D-0077; built on the Mac, FE): the new event's card's rows get the dot and "Availability unknown" as the pane's have; **Show Busy Times**
   and **Hide Busy Times** for one person in their row's menu and their sub-page, as Proton's web calendar offers, with
   no switch for all; **Find a Time** (the earliest time everyone is free, from the slots already fetched, no request
   more) after the first release's basics; on the Mac the person's sub-page is a page inside the event's popover.
@@ -2440,8 +2440,20 @@ dragging mail in.
   8; the same week again, or the event opened again within a quarter of an hour, 0; the next week 8, back 0; a person
   added 4, for them alone; an address that could not be asked about, 0. Unlike the web calendar, which asks for
   every person, Cera stops once ten it can draw are known. **Screen reader:** the blocks are drawing only; the
-  sub-page says each person's times in words. **Mac:** the same core (the Mac's half follows with its popover, FM2
-  or later). Flatpak impact: none (in-process requests to Proton, no file, port or permission). The lab accounts are
+  sub-page says each person's times in words. **Mac** (FE, 2027-01-01; the same core, `cera_core::calendar_busy`, `CalendarRequest::Busy` and `BusyNew`): in the
+  event's popover the people box carries **Busy Times**, a line that opens to each invitee's busy times in words (the
+  sub-page's words above), asking Proton only once the person opens it (and for the people and days the core does not
+  keep: the counts below); a person's row has the dot in their colour and "Availability unknown" after their answer
+  once read. **Pressing a person's row opens their page inside the popover** (D-0077: never a popover over the popover),
+  in the event's place as Repeat's Custom… is, with a back button named as the box: the person's card (the person
+  popover's, Go To's person level), **In This Event** (their answer, Optional, their busy times), the person popover's
+  actions, and for the organiser **Remove from Event**, last. The new event's card's rows get the dot and "Availability
+  unknown" once the people its sentence names are settled (`NewCard::people_settled`, `CalendarRequest::BusyNew`).
+  The days are those the grid shows in Day and Week, and in Month, Year and Agenda the event's own day (decided by the
+  agent, 2027-01-01, to confirm: the Mac does not draw the busy blocks on its grid yet, so the words carry them). The
+  Mac's Calendar Settings sheet has the **Show others when I'm busy** switch where the plan has busy slots (the core's
+  sheet field `busy`). Not built on the Mac: the blocks on the grid, and the Optional switch of the organiser's person
+  page (the wire has no edit for it yet). Flatpak impact: none (in-process requests to Proton, no file, port or permission). The lab accounts are
   free plans, so Busy Times are checked live on a paid plan with the beta (ROADMAP.md, "For the maintainer to check
   live").
 - **Time zones: one picker wherever a zone is chosen** (built on GNOME 2026-12-30; the second events review's D5, D6
@@ -2727,8 +2739,11 @@ invitation card in Mail and the notification. Answering one from outside Proton 
 - **Overlaps and names in the Invitations list (built on GNOME, 2027-01-01):** a row says what its invitation overlaps
   among the person's own events under its time, in red ("Overlaps “Standup” and “Lunch”"), read from the store of the
   row's own account and nothing asked (`OpenAccount::clashes_of`, the row's `overlaps` on the wire for the Mac).
-  Planned (the maintainer, 2027-01-01, D-0063): read across every open account's calendars, the same meeting in two
-  accounts (one UID) not counted, so a work invitation over a personal appointment says so. **An
+  **Across accounts** (built 2027-01-01, D-0063, FE; GNOME and the Mac): read from every open account's calendars, each
+  from its own store and nothing asked (`OpenAccount::clashes_across`, `invitation_card::others_across`), so a work
+  invitation over a personal appointment says so; the same meeting kept in two accounts (one UID, at the same time) is
+  named once, and the invitation's own copy in another account, or one of its UID, not at all. An event with no UID yet
+  (only just made) is never taken for another's. **An
   answer's notice and its row in Mail's list name the answer** ("Jane Doe accepted “Lunch”", "answered Maybe to",
   "declined"; a row's subject "Accepted: Lunch"), from the attendee's answer in the calendar store, and a row shown is
   named again, a second after the store changes, where the store now names what Proton's subject only hinted at.
@@ -2898,10 +2913,12 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 **Layout:** groups sidebar, list, card. **The list's edge is dragged as Mail's is** (the same handle, `divider.rs`): the
 list is 320 wide until the person drags it, 260 to 480, and never so wide that the card keeps under 380; in a window too
 small for both the list holds 260. **The groups hide and show with F9**, the toggle after the search button (the pair of the window's top-left corner) and Go To's
-Hide Sidebar and Show Sidebar (only while there is a sidebar); **planned** (the maintainer, 2027-01-01, D-0076): with one
+Hide Sidebar and Show Sidebar (only while there is a sidebar); **built** (the maintainer, 2027-01-01, D-0076; FE): with one
 account, or with the accounts bound (one main, the others copies), the sidebar starts collapsed, on GNOME and the Mac,
-and opens as ever; with several unbound accounts it starts open. A hidden sidebar stays hidden when the groups come again
-(a second account, a first group) and across runs. Both are kept in `windows.json` with the window's size
+and opens as ever; with several unbound accounts it starts open (`cera_core::contacts::sidebar::starts_open`; the Mac
+has it as the All Contacts row's `open_at_first`). Only until the person shows or hides it: what they chose is kept
+(`Layout::sidebar` is none until then) and a hidden sidebar stays hidden when the groups come again (a second account, a
+first group) and across runs (on GNOME; the Mac's windows keep nothing of their layout between runs yet). Both are kept in `windows.json` with the window's size
 (`cera_core::windows::Layout`), one for the window, not per place; a window made narrow, where the groups overlay and
 the list and card are pages, keeps what the person chose for the wide one. Flatpak impact: none (the data folder).
 - **Sidebar:** All Contacts (merged), then per account (headings with two or more accounts) its **Groups**, each with

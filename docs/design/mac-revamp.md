@@ -438,6 +438,16 @@ strip; Search Events' "No Results" its own drawing; a context menu dimmed what d
 - **Colours:** the Mac draws Vivid where Settings, Appearance, Colours says so (the core's `colours::Fill`, light and
   dark), Soft otherwise, the same rule as GNOME's.
 
+- **Busy Times and a person's page (FE, D-0077, 2027-01-01).** Calendar.app has no invitee availability in its popover
+  (it shows "Availability" only from its own, Exchange-style Scheduling pane), so this is Cera's own, drawn with the
+  popover's parts: the invitees box gets a **Busy Times** disclosure row under the people, opened by the person (so the
+  core asks Proton only then), each invitee's lines in caption text; a person's row is a button with a chevron (Popovers:
+  one at a time, never one out of another, so the person popover is not opened from it) that opens **their page in the
+  popover's place**, as Custom Repeat does, with a back button named as the box; the page is the person's card, the
+  "In This Event" box (answer, Optional, busy times), the person popover's actions as rows, and a destructive bordered
+  **Remove from Event** last. A dot in the person's colour ends a row where their times are drawn, and the new event's card's
+  people rows carry it and "Availability unknown" too. The grid does not yet draw the blocks.
+
 **Left as they are:** the grid, Month, Year, the mini month and the sidebar's rows (built to Calendar.app's look in
 MH and 10D); the foot line with Undo; the new event's card (a sentence with its parsed lines, Return to make it).
 
@@ -479,6 +489,8 @@ Merge All and Done, and the dialogs' OK were Swift's words.
   banner and the only-in notice as `NoticeRow`s.
 - **Moving between areas:** the sidebar, the list and the card, in that order; the window opens in the list.
 - **Drops:** cards onto a group join it, onto another account's All copy them there, as the core words it (MM).
+- **The groups' sidebar starts collapsed** with one account or bound ones (FE, D-0076), open with several accounts of
+  their own, the core's rule (`open_at_first` on the All Contacts row); the person shows it with the sidebar toggle or ⌃⌘S as before.
 
 **Left as they are:** the sheets for import, duplicates, a card's QR code and choosing a group (each a modal task);
 the Encryption section's rows.
