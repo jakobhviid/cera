@@ -324,9 +324,23 @@ pub(crate) async fn written(draft: &Draft, body: &Document) -> Result<String, Ma
     Ok(if writes_plain(draft).await? { body.to_text() } else { body.to_html() })
 }
 
-async fn read_body(draft: &Draft) -> Result<Document, MailError> {
+async fn read_body(context: &MailUserContext, draft: &Draft) -> Result<Document, MailError> {
     let body = draft.body().await.map_err(sdk)?;
-    Ok(if writes_plain(draft).await? { plain_document(&body) } else { Document::from_html(&body) })
+    Ok(if writes_plain(draft).await? { plain_document(&body) } else { Document::from_html_footed(&body, &footer(context).await) })
+}
+
+/// Proton's footer as the person's settings make it ([`crate::composer::proton_footer`]), read from the store with no
+/// request: `PMSignatureReferralLink` from the mail settings and the referral link from the user's settings. The SDK
+/// keeps no `PMSignatureContent`, so Proton's own footer text is not known here; nothing more is asked for it.
+pub(crate) async fn footer(context: &MailUserContext) -> String {
+    let tether = context.user_stash().connection();
+    let referral_on = mail_common::models::MailSettings::get_or_default(&tether).await.pm_signature_referral_link;
+    let link = if referral_on {
+        context.user_context().user_settings().await.ok().and_then(|settings| settings.referral).map(|referral| referral.link)
+    } else {
+        None
+    };
+    crate::composer::proton_footer(link.as_deref(), None)
 }
 
 /// A plain-text body as a document, the quoted original of a reply or a forward kept as a block that is never
@@ -574,7 +588,7 @@ impl OpenDraft {
             cc: addresses(draft, RecipientGroupId::Cc).await?,
             bcc: addresses(draft, RecipientGroupId::Bcc).await?,
             subject: if subject == NO_SUBJECT { String::new() } else { subject },
-            body: read_body(draft).await?,
+            body: read_body(&self.context, draft).await?,
         })
     }
 
@@ -665,12 +679,12 @@ impl OpenDraft {
     pub async fn set_plain(&self, plain: bool, fields: &DraftFields) -> Result<Document, MailError> {
         if writes_plain(&self.draft).await? == plain {
             write(&self.draft, &self.memory, fields).await?;
-            return read_body(&self.draft).await;
+            return read_body(&self.context, &self.draft).await;
         }
         let mime = if plain { MessageMimeType::TextPlain } else { MessageMimeType::TextHtml };
         self.draft.set_mime_type(mime).await.map_err(sdk)?;
         write(&self.draft, &self.memory, fields).await?;
-        let body = read_body(&self.draft).await?;
+        let body = read_body(&self.context, &self.draft).await?;
         if plain {
             self.detach_pictures_not_in(&body).await?;
         }
@@ -713,7 +727,7 @@ impl OpenDraft {
             // The sender is not among the fields: the next save must go even if they read the same.
             self.forget_saved();
         }
-        read_body(&self.draft).await
+        read_body(&self.context, &self.draft).await
     }
 
     /// Whether the files at `paths` may be attached beside what the draft has, as Proton's limits allow: refused at

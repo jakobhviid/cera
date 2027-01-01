@@ -2,7 +2,8 @@
 //! bar, one per file attached (a picture in the body shows there, not here). Each chip shows the file's icon, or a
 //! picture's thumbnail, its name and size, where its upload stands (a spinner while it goes, a warning with Retry
 //! when it failed, saying why, the network's mark while offline) and a button that removes it; Delete or BackSpace on
-//! a focused chip removes it too.
+//! a focused chip removes it too. The sender's own public key is drawn plainly as the key (D-0032): a key and "Your
+//! public key", the file's name in its tooltip, no size.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,6 +25,8 @@ struct Chip {
     icon: gtk::Image,
     state: gtk::Box,
     shown: RefCell<Option<FileState>>,
+    /// It is drawn as the sender's own public key.
+    own_key: bool,
 }
 
 struct Inner {
@@ -89,8 +92,9 @@ impl Files {
         self.0.thumbnails.borrow_mut().insert(id, texture);
     }
 
-    /// Shows `files` (pictures in the body left out), keeping each chip that stays so a focused one keeps the focus.
-    pub fn show(&self, files: &[DraftFile]) {
+    /// Shows `files` (pictures in the body left out), keeping each chip that stays so a focused one keeps the focus;
+    /// `sender` the draft's address, whose public key is drawn as the key.
+    pub fn show(&self, files: &[DraftFile], sender: &str) {
         let files: Vec<&DraftFile> = files.iter().filter(|file| !file.inline).collect();
         let mut chips = self.0.chips.borrow_mut();
         chips.retain(|(id, chip)| {
@@ -106,38 +110,51 @@ impl Files {
             stays
         });
         for file in &files {
+            // A chip shows its file as the sender's key or not; a sender changed makes it afresh.
+            let own_key = file.is_public_key_of(sender);
+            if let Some(at) = chips.iter().position(|(id, chip)| *id == file.id && chip.own_key != own_key) {
+                let (_, chip) = chips.remove(at);
+                self.0.strip.remove(&chip.widget);
+            }
             if !chips.iter().any(|(id, _)| *id == file.id) {
-                let chip = self.chip(file);
+                let chip = self.chip(file, sender);
                 self.0.strip.append(&chip.widget);
                 chips.push((file.id, chip));
             }
             if let Some((_, chip)) = chips.iter().find(|(id, _)| *id == file.id) {
-                self.show_state(chip, file);
+                self.show_state(chip, file, sender);
             }
         }
         self.0.revealer.set_reveal_child(!files.is_empty());
     }
 
-    fn chip(&self, file: &DraftFile) -> Chip {
+    fn chip(&self, file: &DraftFile, sender: &str) -> Chip {
         let widget = gtk::Box::builder().spacing(6).focusable(true).build();
         widget.add_css_class("cera-file");
+        let own_key = file.is_public_key_of(sender);
         let icon = match self.0.thumbnails.borrow().get(&file.id) {
             Some(texture) => gtk::Image::from_paintable(Some(texture)),
+            // Adwaita's key.
+            None if own_key => gtk::Image::from_icon_name("dialog-password-symbolic"),
             None => gtk::Image::from_gicon(&gio::content_type_get_symbolic_icon(&mime_content_type(&file.mime))),
         };
         icon.set_pixel_size(20);
         widget.append(&icon);
-        let name = gtk::Label::builder().label(&file.name).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(24).build();
+        let title = cera_core::composer::window::file_title(file, sender);
+        let name = gtk::Label::builder().label(&title).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(24).build();
         widget.append(&name);
-        let size = gtk::Label::new(Some(&size_words(file.size)));
-        size.add_css_class("dimmed");
-        widget.append(&size);
+        // A key is a few kilobytes: its size says nothing, and stays in the tooltip.
+        if !own_key {
+            let size = gtk::Label::new(Some(&size_words(file.size)));
+            size.add_css_class("dimmed");
+            widget.append(&size);
+        }
         let state = gtk::Box::builder().spacing(4).build();
         widget.append(&state);
         let id = file.id;
         let remove = gtk::Button::builder()
             .icon_name("window-close-symbolic")
-            .tooltip_text(format!("Remove {} (Delete)", file.name))
+            .tooltip_text(format!("Remove {title} (Delete)"))
             .valign(gtk::Align::Center)
             .focus_on_click(false)
             .build();
@@ -182,12 +199,12 @@ impl Files {
             source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&shown))), 0, 0);
         });
         widget.add_controller(source);
-        Chip { widget, icon, state, shown: RefCell::default() }
+        Chip { widget, icon, state, shown: RefCell::default(), own_key }
     }
 
     /// The chip's state part: a spinner while the file goes, a warning and Retry when it failed, the network's mark
     /// while offline; its tooltip and spoken name saying the same in words.
-    fn show_state(&self, chip: &Chip, file: &DraftFile) {
+    fn show_state(&self, chip: &Chip, file: &DraftFile, sender: &str) {
         if chip.shown.borrow().as_ref() == Some(&file.state) {
             return;
         }
@@ -196,7 +213,7 @@ impl Files {
             chip.state.remove(&child);
         }
         chip.widget.remove_css_class("failed");
-        let (said, look) = cera_core::composer::window::file_said(file);
+        let (_, look) = cera_core::composer::window::file_said(file);
         match &file.state {
             FileState::Waiting if file.until_saved => {}
             FileState::Waiting | FileState::Uploading => {
@@ -223,9 +240,8 @@ impl Files {
                 chip.state.append(&retry);
             }
         }
-        let size = size_words(file.size);
         chip.widget.set_tooltip_text(Some(&cera_core::composer::window::file_tip(file)));
-        chip.widget.update_property(&[gtk::accessible::Property::Label(&format!("{}, {size}, {said}", file.name))]);
+        chip.widget.update_property(&[gtk::accessible::Property::Label(&cera_core::composer::window::file_spoken(file, sender))]);
     }
 }
 

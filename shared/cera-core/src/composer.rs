@@ -120,6 +120,27 @@ pub enum KeptKind {
 /// Proton's footer as Proton's web app writes it (WebClients: `packages/shared/lib/mail/signature.ts`,
 /// `getProtonMailSignature`, in `messageSignature.ts`'s `protonmail_signature_block-proton`).
 pub const PROTON_FOOTER: &str = "<div class=\"protonmail_signature_block-proton\">Sent with <a href=\"https://proton.me/mail/home\" target=\"_blank\">Proton Mail</a> secure email.</div>";
+
+/// Proton Mail's home page, where the footer links unless the person's referral link is on.
+pub const PROTON_MAIL_HOME: &str = "https://proton.me/mail/home";
+
+/// Proton's footer as the person's Proton settings make it, as Proton's web app does (WebClients:
+/// `packages/shared/lib/mail/signature.ts`, `getProtonMailSignature`): Proton's own text (`PMSignatureContent`) when
+/// Proton gives one; else "Sent with Proton Mail secure email.", Proton Mail linked to the person's referral link
+/// while their `PMSignatureReferralLink` is on and they have one, else to Proton Mail's home page. In the web app's
+/// block, so it reads back as the footer ([`KeptKind::Footer`]). The SDK's mail settings carry no `PMSignatureContent`
+/// yet, so Cera gives `None` there and asks Proton nothing more for it (ARCHITECTURE.md, "Using the SDK").
+pub fn proton_footer(referral_link: Option<&str>, content: Option<&str>) -> String {
+    let inner = match content.map(str::trim).filter(|content| !content.is_empty()) {
+        Some(content) => content.to_owned(),
+        None => {
+            let link = referral_link.map(str::trim).filter(|link| link.starts_with("https://")).unwrap_or(PROTON_MAIL_HOME);
+            let link = link.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
+            format!("Sent with <a href=\"{link}\" target=\"_blank\">Proton Mail</a> secure email.")
+        }
+    };
+    format!("<div class=\"protonmail_signature_block-proton\">{inner}</div>")
+}
 const FOOTER_CLASSES: [&str; 1] = ["protonmail_signature_block-proton"];
 
 const LINK_SCHEMES: [&str; 3] = ["http:", "https:", "mailto:"];
@@ -130,6 +151,13 @@ const SIGNATURE_CLASSES: [&str; 2] = ["protonmail_signature_block", "protonmail_
 impl Document {
     /// Reads a draft's HTML, a fragment as Proton keeps it or a whole document.
     pub fn from_html(html: &str) -> Self {
+        Self::from_html_footed(html, PROTON_FOOTER)
+    }
+
+    /// Reads a draft's HTML as [`Document::from_html`] does, the SDK's line under the signature becoming `footer`
+    /// (Proton's footer as the person's settings make it, [`proton_footer`]). A footer already in the web app's block
+    /// (a draft saved before) is kept as it was written.
+    pub fn from_html_footed(html: &str, footer: &str) -> Self {
         let document = kuchikiki::parse_html().one(html);
         let mut blocks = Vec::new();
         let (Some(head), Some(body)) = (first_element(&document, "head"), first_element(&document, "body")) else {
@@ -148,7 +176,7 @@ impl Document {
             }
         }
         read_blocks(&body, &mut blocks);
-        footer_of_the_sdk(&mut blocks);
+        footer_of_the_sdk(&mut blocks, footer);
         Self { blocks }
     }
 
@@ -517,7 +545,7 @@ fn attribute(node: &NodeRef, name: &str) -> Option<String> {
 /// link to Proton's site, after the signature's block and its blank lines), read as Proton's footer in the web app's
 /// words and block ([`PROTON_FOOTER`]): with the blank line the web app puts between it and a signature with text,
 /// none under an empty one. The SDK wrote it as loose text, which showed as the person's own, below the signature.
-fn footer_of_the_sdk(blocks: &mut Vec<Block>) {
+fn footer_of_the_sdk(blocks: &mut Vec<Block>, footer: &str) {
     let is_footer = |block: &Block| {
         let Block::Paragraph(paragraph) = block else { return false };
         let mut words = String::new();
@@ -540,7 +568,7 @@ fn footer_of_the_sdk(blocks: &mut Vec<Block>) {
         return;
     }
     let space = if kept.text().trim().is_empty() { Vec::new() } else { vec![Block::Paragraph(Paragraph::default())] };
-    let footer = Block::Kept(Kept { kind: KeptKind::Footer, html: PROTON_FOOTER.to_owned() });
+    let footer = Block::Kept(Kept { kind: KeptKind::Footer, html: footer.to_owned() });
     blocks.splice(signature..=at, space.into_iter().chain(std::iter::once(footer)));
 }
 
@@ -1106,6 +1134,28 @@ mod tests {
         // The person's own words are never taken: the same line with no signature above it stays theirs.
         let own = Document::from_html("Sent from <a href=\"https://proton.me/mail/home\">Proton Mail</a>.");
         assert!(matches!(&own.blocks[0], Block::Paragraph(_)));
+    }
+
+    #[test]
+    fn the_footer_links_as_the_persons_proton_setting_says() {
+        // As the web app's `getProtonMailSignature`: the home page unless the referral link is on, Proton's own text
+        // when given.
+        assert_eq!(proton_footer(None, None), PROTON_FOOTER);
+        let referral = proton_footer(Some("https://pr.tn/ref/ABC123"), None);
+        assert_eq!(referral, "<div class=\"protonmail_signature_block-proton\">Sent with <a href=\"https://pr.tn/ref/ABC123\" target=\"_blank\">Proton Mail</a> secure email.</div>");
+        assert_eq!(proton_footer(Some(" "), None), PROTON_FOOTER, "an empty referral link is none");
+        assert_eq!(proton_footer(Some("javascript:alert(1)"), None), PROTON_FOOTER, "only a web address is a link");
+        assert_eq!(proton_footer(Some("https://pr.tn/ref/A\"B"), None).matches('"').count(), 6, "a quote in the link is escaped");
+        let content = proton_footer(Some("https://pr.tn/ref/ABC123"), Some("Sent with <a href=\"https://proton.me\">Proton</a>."));
+        assert_eq!(content, "<div class=\"protonmail_signature_block-proton\">Sent with <a href=\"https://proton.me\">Proton</a>.</div>");
+        // The SDK's line becomes the person's footer, and is read back as it was written.
+        let html = "<br><div class=\"protonmail_signature_block-user\"></div><br><br>\
+                    Sent from <a target=\"_blank\" href=\"https://proton.me/mail/home\">Proton Mail</a>.";
+        let document = Document::from_html_footed(html, &referral);
+        assert_eq!(document.blocks.last(), Some(&Block::Kept(Kept { kind: KeptKind::Footer, html: referral.clone() })));
+        assert!(document.is_blank(), "the footer is not something written");
+        assert_eq!(Document::from_html(&document.to_html()), document, "a saved footer is kept as written, whatever the setting now");
+        assert_eq!(Kept { kind: KeptKind::Footer, html: referral }.text(), "Sent with Proton Mail secure email.");
     }
 
     #[test]

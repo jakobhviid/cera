@@ -23,6 +23,7 @@
 mod attachments;
 mod body;
 mod free_times;
+mod mention;
 pub(crate) mod recipients;
 mod said;
 mod spelling;
@@ -143,6 +144,13 @@ pub struct Composer {
     summary_label: gtk::Label,
     /// What the recipient fields complete from, for the summary's names too.
     suggestions: RefCell<Rc<Vec<Suggestion>>>,
+    /// The same, folded for the @mentions' list (`cera_core::mentions`).
+    mention_completion: RefCell<Rc<cera_core::recipients::typing::Completion>>,
+    /// The people the text mentioned at the last change, and those a mention put in To.
+    mentioned: RefCell<Vec<cera_core::recipients::Address>>,
+    mention_added: RefCell<cera_core::mentions::Added>,
+    /// Whether the mentions are to be followed once the edit under way has landed.
+    mention_queued: Cell<bool>,
     mail: MailWindow,
     /// The open accounts, as when the window opened.
     accounts: Vec<(Account, Arc<OpenAccount>)>,
@@ -749,6 +757,10 @@ impl Composer {
             summary,
             summary_label,
             suggestions: RefCell::default(),
+            mention_completion: RefCell::default(),
+            mentioned: RefCell::default(),
+            mention_added: RefCell::default(),
+            mention_queued: Cell::new(false),
             mail: mail.clone(),
             accounts,
             senders: RefCell::default(),
@@ -1111,6 +1123,7 @@ impl Composer {
                         }
                         drop(textures);
                         this.senders.replace(senders);
+                        this.mention_completion.replace(Rc::new(cera_core::recipients::typing::Completion::new(suggestions.clone())));
                         let suggestions = Rc::new(suggestions);
                         this.suggestions.replace(Rc::clone(&suggestions));
                         for (field, tokens) in this.recipient_fields().into_iter().zip(&tokens) {
@@ -1121,6 +1134,7 @@ impl Composer {
                             this.initial_files.replace(files.iter().map(|file| file.id).collect());
                         }
                         this.show(&fields, &sender, plain, new);
+                        this.mentioned.replace(this.body.mentions());
                         this.show_extras(&extras);
                         this.show_expiry(expiry, reach);
                         this.show_read_receipt(receipt);
@@ -1247,13 +1261,64 @@ impl Composer {
         }
         let subject = changed.clone();
         self.subject.connect_changed(move |_| subject());
-        self.body.connect_changed(changed);
+        let weak = Rc::downgrade(self);
+        self.body.connect_changed(move || {
+            if let Some(this) = weak.upgrade() {
+                this.queue_mentions();
+            }
+            changed();
+        });
+        // An @mention's rows: the people of every open account, each marked with the field holding them already.
+        let weak = Rc::downgrade(self);
+        self.body.connect_mentions(move |query| {
+            let Some(this) = weak.upgrade() else { return Vec::new() };
+            let completion = Rc::clone(&this.mention_completion.borrow());
+            let fields: Vec<(Field, Vec<String>)> = this.recipient_fields().iter().map(|field| (field.field(), field.addresses())).collect();
+            cera_core::mentions::choices(&completion, query, &fields)
+        });
         let weak = Rc::downgrade(self);
         self.body.connect_formats(move |formats| {
             if let Some(this) = weak.upgrade() {
                 this.show_formats(formats);
             }
         });
+    }
+
+    /// The text is changing: its mentions are followed once the edit has landed, since a deletion is told before
+    /// the text is gone (GtkTextBuffer's `delete-range`).
+    fn queue_mentions(self: &Rc<Self>) {
+        if self.mention_queued.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade() {
+                this.mention_queued.set(false);
+                this.follow_mentions();
+            }
+        });
+    }
+
+    /// The text changed: To follows its @mentions (`cera_core::mentions::Added`), a person newly mentioned put in To
+    /// and one no longer mentioned, whom a mention put there, taken out.
+    fn follow_mentions(self: &Rc<Self>) {
+        if self.loading.get() || self.closing.get() {
+            return;
+        }
+        let now = self.body.mentions();
+        if *self.mentioned.borrow() == now {
+            return;
+        }
+        let before = self.mentioned.replace(now.clone());
+        let to = self.to.addresses();
+        let recipients: Vec<String> = self.recipient_fields().iter().flat_map(|field| field.addresses()).collect();
+        let change = self.mention_added.borrow_mut().follow(&before, &now, &to, &recipients);
+        for person in change.add {
+            self.to.add_person(person);
+        }
+        for email in change.remove {
+            self.to.remove_address(&email);
+        }
     }
 
     /// Something changed: the title follows, and the draft is saved once typing stops.
@@ -1940,9 +2005,9 @@ impl Composer {
                 }
             }
         }
-        self.files.show(&files);
-        let busy = files.iter().any(DraftFile::on_its_way);
         let sender = self.sender.borrow().clone();
+        self.files.show(&files, &sender);
+        let busy = files.iter().any(DraftFile::on_its_way);
         self.show_public_key(files.iter().any(|file| file.is_public_key_of(&sender)));
         self.attached.replace(files);
         self.show_send();
@@ -2810,16 +2875,30 @@ impl Composer {
         enable("outdent", rich && formats.list.is_some());
     }
 
-    /// Escape: the format bar closes first, and only then the window (a popover, the spelling menu or a dialog takes
-    /// its own Escape before this). Hiding the bar this way is not remembered: the next composer shows it as "Aa" left it.
+    /// Escape: the format bar closes first, and only then the composer (a popover, the spelling menu, a mention's list
+    /// or a dialog takes its own Escape before this), as the core's rule says (`window::escape`, D-0066): a window
+    /// closes, a new message with nothing written thrown away with it; an inline reply with nothing written closes and
+    /// leaves no draft; one with something written is left, saved. Hiding the bar this way is not remembered: the next
+    /// composer shows it as "Aa" left it.
     fn escape(self: &Rc<Self>) {
         if self.format_toggle.is_visible() && self.format_toggle.is_active() {
             self.format_toggle.set_active(false);
             self.body.view().grab_focus();
-        } else if self.window.borrow().is_some() {
-            self.close();
-        } else {
-            self.leave();
+            return;
+        }
+        let began_here = self.held.borrow().as_ref().is_some_and(|held| held.began_here);
+        let empty = !self.loading.get() && self.nothing_written(&self.fields());
+        match window::escape(self.window.borrow().is_some(), began_here, empty) {
+            window::Escape::Close => self.close(),
+            window::Escape::CloseReply => {
+                // The focus goes where leaving gives it: the conversation below, else the list.
+                let next = self.root.next_sibling();
+                self.close();
+                if !next.is_some_and(|next| next.child_focus(gtk::DirectionType::TabForward)) {
+                    self.mail.with_list(crate::message_list::MessageList::focus);
+                }
+            }
+            window::Escape::Leave => self.leave(),
         }
     }
 

@@ -1488,7 +1488,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   line per page, by name, with several); **Insert ▸ Free Times…**, always there ("Moving between the windows", 6;
   built on GNOME, 2027-01-01: the seven days from today, 08:00 to 20:00 in half hours, the times the person's own and
   shared calendars hold shaded from what this computer keeps, asking Proton nothing; a declined or cancelled event
-  and an all-day one leave the time free, unless the event itself says busy (its `TRANSP`), and a timed one marked free leaves it free too (planned, the maintainer, 2027-01-01, D-0056); the past is not markable; a click, Space or a drag marks a cell and a drag
+  and an all-day one leave the time free, unless the event itself says busy (its `TRANSP`, which then shades its whole days), and a timed one marked free leaves it free too (the maintainer, 2027-01-01, D-0056; built in the core, 2027-01-01, `free_times::own_free`, read from the event as the store keeps it); the past is not markable; a click, Space or a drag marks a cell and a drag
   clears when it starts on a marked one; Insert puts "Tuesday 14:00 to 15:00, Wednesday 10:00 to 11:30 (Copenhagen)"
   at the caret, a space first after a word, in the desktop's clock, the city from the zone; the rule is the core's
   `free_times`); and **Request
@@ -1521,10 +1521,13 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   turned off (built on GNOME, 2026-12-30; the Mac follows, the rule is the core's `reply_draft_with`). On a free
   plan, Proton's footer stays either way: the line the SDK writes under the signature is shown as Proton's web app
   shows it, a block of its own under the signature, "Sent with Proton Mail secure email." with Proton Mail linked,
-  not as words of the signature (built on GNOME, 2027-01-01; `KeptKind::Footer`). Planned (the maintainer, 2027-01-01,
-  D-0056): its link follows the person's Proton setting as the web app's does, their referral link while
-  `PMSignatureReferralLink` is on, else Proton Mail's home page, and Proton's own footer text (`PMSignatureContent`)
-  when Proton gives one; a plain-text draft keeps it as a plain line.
+  not as words of the signature (built on GNOME, 2027-01-01; `KeptKind::Footer`). Its link follows the person's
+  Proton setting as the web app's does (the maintainer, 2027-01-01, D-0056; built in the core, 2027-01-01, so both
+  platforms have it): their referral link while `PMSignatureReferralLink` is on, else Proton Mail's home page, read
+  from what the store keeps of their mail and user settings, asking Proton nothing (`composer::proton_footer`). Proton's
+  own footer text (`PMSignatureContent`) would come first, but Proton's SDK keeps no such setting, so Cera cannot know
+  it and asks nothing more for it; it follows when the SDK carries it. A footer already saved with a draft is kept as
+  written. A plain-text draft keeps it as a plain line.
 - **Sending:** the window closes; during Proton's undo-send delay (Proton's setting, Undo Send in Composing) Undo takes it back to the
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
@@ -1532,15 +1535,61 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
 - **Escape on an empty composer** (the maintainer, 2027-01-01, D-0066: "when opening a new compose window, if i dont
   add anything to it and press escape, it should delete the draft as its empty and close the window. if its an in
   conversation reply, it sohuld do the same."): Escape in a new message window with nothing added closes it and leaves
-  no draft; Escape in a reply inside the conversation with nothing added closes the reply and leaves no draft. To be
-  checked as built on both platforms and fixed where it differs.
-- **An @mention adds the person to To, planned** (the maintainer, 2027-01-01, D-0065): writing @ and a contact's name
-  in the text suggests the person's contacts as it is typed; choosing one puts them in To, when they are not already a
-  recipient, and writes their name in the text, linked to the person. With the whole name in, Backspace takes one word
-  of it at a time (the last name, then the middle name, by simple matching), the rest still linked to the person. It
-  "should feel a bit like outlook in this case. i am sure others might do it even better, we should learn from that":
-  designed first on both platforms from the apps that do it best, its suggestions a list on Go To's engine and so
-  under "What Go To is for, and its rules". Flatpak impact: none.
+  no draft; Escape in a reply inside the conversation with nothing added closes the reply and leaves no draft, at Proton
+  too when it had been saved (something written and taken out again); a reply with something written is left as
+  before, saved, the focus on the conversation. "Nothing added" is the core's `nothing_written` (nothing, or only
+  what the message began with: the quote, the signature, Proton's footer, a forward's files, the sender's key), and
+  what Escape does is the core's `window::escape`, so both platforms do the same. Built on GNOME (2027-01-01: the new
+  message window already closed and threw its draft away; the inline reply was left and kept, now closed); the Mac
+  follows from the core's rule with the Mac's composer work.
+- **An @mention adds the person to To** (the maintainer, 2027-01-01, D-0065: "i would like to be able to write
+  @contactname and it then sets them in to, and autocompletes them. this is a fairly common feature. if the entire
+  name is filled, backspace will remove an entire part of the name, so what is a word. (the lastname, then the middle
+  name, etc. this can be simple matching) but keep it linked to the person. it should feel a bit like outlook in this
+  case. i am sure others might do it even better, we should learn from that."). Designed from Outlook's @mentions
+  (Windows, Mac and the web: the full name written and the person put in To, the name shortened by deleting part of
+  it, a space after "@" to write "@" alone), Teams' (Backspace on a mention takes its last name, then its middle name,
+  still a mention), and Gmail's (a mention is a `mailto:` link to the person; removing it takes the
+  person out of To again, where Outlook leaves them and its own help warns to check To). The rules are the core's
+  (`cera_core::mentions`), the same on both platforms:
+  - **When the list opens:** "@" at a word's start (the line's start, after a space, an opening bracket or quote)
+    followed by a letter, in the person's own text of a rich draft, never in a link or a kept block. So
+    "anna@example.com" opens nothing, "@ " opens nothing (the sign alone, as in Outlook), and the name may run on over
+    spaces as a name does, four words at most; a comma, a line's end or two spaces end it. A plain-text draft has no
+    links, so no mentions, as in Outlook.
+  - **The list** is a list on Go To's engine under the "@" and keeps Go To's rules: the people of every open account
+    (the recipients' suggestions, read from the store, asking Proton nothing), ranked by what follows the "@" as the
+    recipient fields rank them, one row per address, eight at most, groups left out (a mention is one person); the
+    first row highlighted from the start, Up and Down (Page Up, Page Down) move, Enter or a click takes the highlighted
+    row, Escape closes the list and the "@" stays text (that "@" opens nothing more; a new one does), no modifier on
+    Enter, no checkbox; the rows follow the text typed before Return acts (rule 7). Each row is a person's row as in
+    every list ("One list, everywhere"): the picture, the name, their work and the address under it, "Person" dim at
+    its end; someone already a recipient has "In To", "In Cc" or "In Bcc" beside it, since Enter then puts no one in
+    To. A row that matches nothing is not shown; with no row the list closes and the text stays as typed. The text
+    keeps the focus throughout.
+  - **What Enter writes:** "@" and the contact's name ("@Anna Berg", the address where the contact has no name) over
+    what was typed, linked to the person (`mailto:` their address, drawn as a link), and a space after it unless a
+    space or a mark that ends a phrase follows; the caret after it. One step of Undo takes it back.
+  - **To:** a person mentioned who is not a recipient goes in To as a token, checked as any token is; someone already
+    in To, Cc or Bcc stays where they are. When the last mention of someone a mention put in To leaves the text
+    (deleted, cut, taken back by Backspace), they leave To too, and Undo bringing the mention back puts them back; a
+    token taken out of To by hand is the person's choice, and the mention left in the text puts no one back. What a
+    mention put in To is known while the composer is open; a draft opened again keeps its recipients as they are.
+  - **Backspace** at a mention's end takes its last word and the space before it while it has two words or more
+    ("@Anna Maria Berg", "@Anna Maria", "@Anna"), the rest still linked to the person; with one word left it takes the
+    whole mention. A word is what spaces part ("Anne-Marie" is one). Anywhere else, and with a selection, Backspace is
+    the text's own, and text typed within a mention stays part of it.
+  - **The link to the person is the draft's own HTML:** a mention is a run of text linked to `mailto:` an address whose
+    words begin with "@" (`<a href="mailto:anna@example.com">@Anna Berg</a>`), kept at Proton as any link, read back as
+    a mention when the draft opens, and sent as it is: every mail app shows it as a link that writes to the person.
+    Outlook's and Gmail's mentions are the same kind of link, so a mention in a reply's own text reads as one.
+  - **On GNOME** (built 2027-01-01): a popover under the "@" that takes no focus, the rows drawn as Go To's person rows
+    (the picture, the name over their work and the address, the note and the kind), the link in the accent colour as
+    every link of the text. **On the Mac** (to draw with the Mac's composer work, from the core's rules): the list a
+    completion panel under the "@" as `NSTextView` shows its own, the same rows (the picture, the name, the work and
+    the address, the note, "Person"), Return or a click taking the highlighted row, Escape closing it; the mention a
+    link in the accent colour; Backspace as above, asked of the core's `shortened`.
+  Flatpak impact: none.
 - **Sending, built on GNOME (2026-12-27):** Send (Ctrl+Return, taken before the text view's own new line) closes the
   window at once; the message goes through the action queue (`linux/cera/src/sending.rs`). The Mail window shows
   "Sending…" with Undo for as long as Proton holds the message (its undo-send delay, which Proton's answer to the send
@@ -1642,11 +1691,14 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   the item unchecked. Turning it on in a new message asks Proton nothing until the draft is saved, and the key alone is
   not something written: a new message with only the key still goes on closing. Checked with the lab accounts: the
   key sent from Jane arrived on John's side as `application/pgp-keys`, the same key.
-  **The key's chip, planned** (decided by the PO on the maintainer's word, 2027-01-01, D-0032: "I want a moden and
+  **The key's chip** (decided by the PO on the maintainer's word, 2027-01-01, D-0032: "I want a moden and
   sleek feel. Reason on what is and make the decision."): a key icon and **Your public key**, the file's name in its
   tooltip, instead of the file's name; a spinner while it uploads, a warning with Retry when it fails and × as every
-  chip has; no tick when uploaded, since a file is done when its spinner goes, as in the common mail apps. GNOME and
-  the Mac alike. Flatpak impact: none.
+  chip has; no tick when uploaded, since a file is done when its spinner goes, as in the common mail apps. No size
+  either: a key is a few kilobytes, and its size stays in the tooltip (decided by the agent building it, for the
+  maintainer to confirm). Only the sender's own key is drawn so; a key forwarded with a message is a file like any
+  other. Built on GNOME (2027-01-01; the words are the core's `window::file_title` and `file_spoken`, Adwaita's key);
+  the Mac follows with its composer work. Flatpak impact: none.
 - **Plain Text and Rich Text, built on GNOME (2026-12-27):** a radio pair in the "…" menu, Rich Text and Plain Text
   (GNOME's radio items: the mark is the draft's format; a menu, not a list on Go To's engine), and Ctrl+Shift+T
   switches to the other. A new message begins as the account's Proton setting says (Format for New Messages, in
@@ -1699,8 +1751,9 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   540 pixels Password and Expiration fold into the "…" menu, which then shows the accent colour while either is on.
   The draft's state ellipsizes rather than widen the window, its whole text in a tooltip. Undo Send in a toast;
   "Draft saved" on close with Open (closing was not destructive: there is nothing to undo, and the button reopens the
-  draft). Escape closes an open popover, the spelling menu or a dialog first, then the format bar, and only then the
-  window; hiding the bar with Escape is not remembered. Folded to one pane, a pushed page. libspelling for spelling; the language chosen in its menu (Languages) is kept in `composer.json` with the
+  draft). Escape closes an open popover, the spelling menu, a mention's list or a dialog first, then the format bar,
+  and only then the window (an inline reply: closed when nothing is written, else left, D-0066 above); hiding the bar
+  with Escape is not remembered. Folded to one pane, a pushed page. libspelling for spelling; the language chosen in its menu (Languages) is kept in `composer.json` with the
   format bar's state, for every composer and run (checked on the VM, 2026-12-28), and the system's is used if its
   dictionary is gone.
 - **The layout on GNOME follows the independent review** (`docs/design/review-composer.md`; "we follow the

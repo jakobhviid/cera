@@ -74,11 +74,33 @@ fn cell_span(day: Date, cell: usize, zone: &TimeZone) -> Option<(Zoned, Zoned)> 
     Some((from, to))
 }
 
-/// The week from `now`, its busy cells from `occurrences` (as the store holds them for [`span`]): a timed event
-/// shades every cell it touches, unless it was cancelled or the person declined it. An all-day event shades nothing
-/// (a birthday, a trip marked for the day), as the web calendar's free/busy leaves it out. Cells before `now` today
-/// are past.
-pub fn week(now: &Zoned, occurrences: &[EventOccurrence]) -> Week {
+/// An event's own busy or free, where its text says one (`TRANSP`, RFC 5545, 3.8.2.7, in any of its parts): `true` for
+/// free (`TRANSPARENT`), `false` for busy (`OPAQUE`); none where it says neither. Proton keeps it in the calendar's
+/// signed part where an import or an invitation carries it, though its web calendar never sets it.
+pub fn own_free(texts: &[String]) -> Option<bool> {
+    texts.iter().find_map(|ics| {
+        // Lines folded at 75 octets are joined first (RFC 5545, 3.1).
+        let unfolded = ics.replace("\r\n ", "").replace("\r\n\t", "").replace("\n ", "").replace("\n\t", "");
+        unfolded.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            if !name.split(';').next()?.trim().eq_ignore_ascii_case("TRANSP") {
+                return None;
+            }
+            match value.trim().to_ascii_uppercase().as_str() {
+                "TRANSPARENT" => Some(true),
+                "OPAQUE" => Some(false),
+                _ => None,
+            }
+        })
+    })
+}
+
+/// The week from `now`, its busy cells from `occurrences` (as the store holds them for [`span`]), each event's own
+/// busy or free from `own_free` ([`own_free`], by the event) (the maintainer, 2027-01-01, D-0056): a timed event
+/// shades every cell it touches unless it says free, an all-day event (a birthday, a trip marked for the day) the
+/// cells of its days only where it says busy, as Google Calendar, Apple Calendar and Outlook count them; a cancelled
+/// event, or one the person declined, never. Cells before `now` today are past.
+pub fn week(now: &Zoned, occurrences: &[EventOccurrence], own_free: &dyn Fn(&EventOccurrence) -> Option<bool>) -> Week {
     use cera_calendar::recurrence::When;
     let zone = now.time_zone().clone();
     let days: Vec<Date> = (0..DAYS as i64).map(|day| now.date().saturating_add(day.days())).collect();
@@ -88,8 +110,15 @@ pub fn week(now: &Zoned, occurrences: &[EventOccurrence]) -> Week {
         if occurrence.cancelled || declined {
             continue;
         }
-        let When::Timed { start, end } = &occurrence.occurrence.when else { continue };
-        let (start, end) = (start.with_time_zone(zone.clone()), end.with_time_zone(zone.clone()));
+        let (start, end) = match &occurrence.occurrence.when {
+            When::Timed { start, end } if own_free(occurrence) != Some(true) => (start.with_time_zone(zone.clone()), end.with_time_zone(zone.clone())),
+            When::AllDay { first, last } if own_free(occurrence) == Some(false) => {
+                let Ok(start) = first.to_zoned(zone.clone()) else { continue };
+                let Ok(end) = last.saturating_add(1.days()).to_zoned(zone.clone()) else { continue };
+                (start, end)
+            }
+            _ => continue,
+        };
         for (index, day) in days.iter().enumerate() {
             for (cell, state) in cells[index].iter_mut().enumerate() {
                 let Some((from, to)) = cell_span(*day, cell, &zone) else { continue };
@@ -212,7 +241,7 @@ mod tests {
         declined.invited = Some(crate::calendar::Invited { answer: Some(Answer::No) });
         let mut cancelled = event(at(5, 15, 0), at(5, 16, 0));
         cancelled.cancelled = true;
-        let shown = week(&now, &[event(at(5, 10, 15), at(5, 11, 0)), declined, cancelled]);
+        let shown = week(&now, &[event(at(5, 10, 15), at(5, 11, 0)), declined, cancelled], &|_| None);
         assert_eq!(shown.days.len(), DAYS);
         assert_eq!(shown.days[0], jiff::civil::date(2027, 1, 4));
         // 08:00 to 09:00 today is past; 09:00 to 09:30 has not ended.
@@ -223,9 +252,48 @@ mod tests {
     }
 
     #[test]
+    fn an_events_own_busy_or_free_is_honoured() {
+        // Monday 4 January 2027, 07:00.
+        let now = at(4, 7, 0);
+        let all_day = |id: &str, day: i8| {
+            let mut event = event(at(day, 0, 0), at(day, 0, 0));
+            event.event_id = id.into();
+            let first = jiff::civil::date(2027, 1, day);
+            event.occurrence = Occurrence { moment: Moment::Day(first), when: When::AllDay { first, last: first } };
+            event
+        };
+        let timed = |id: &str, day: i8| {
+            let mut event = event(at(day, 10, 0), at(day, 11, 0));
+            event.event_id = id.into();
+            event
+        };
+        let said = |occurrence: &EventOccurrence| match occurrence.event_id.as_str() {
+            "busy-day" => Some(false),
+            "free-meeting" => Some(true),
+            _ => None,
+        };
+        let shown = week(&now, &[all_day("birthday", 5), all_day("busy-day", 6), timed("meeting", 7), timed("free-meeting", 8)], &said);
+        assert!(shown.cells[1].iter().all(|cell| *cell == Cell::Free), "an all-day event that says nothing leaves the day free");
+        assert!(shown.cells[2].iter().all(|cell| *cell == Cell::Busy), "an all-day event marked busy shades its whole day");
+        assert_eq!(&shown.cells[3][4..6], &[Cell::Busy, Cell::Busy], "a timed event that says nothing is busy");
+        assert!(shown.cells[4].iter().all(|cell| *cell == Cell::Free), "a timed event marked free leaves the time free");
+    }
+
+    #[test]
+    fn an_events_transp_is_read_from_its_text() {
+        let ics = |line: &str| vec![format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\n{line}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")];
+        assert_eq!(own_free(&ics("TRANSP:TRANSPARENT")), Some(true));
+        assert_eq!(own_free(&ics("TRANSP:OPAQUE")), Some(false));
+        assert_eq!(own_free(&ics("transp:transparent")), Some(true), "names and values without case");
+        assert_eq!(own_free(&ics("SUMMARY:TRANSP:OPAQUE")), None, "only the property itself");
+        assert_eq!(own_free(&ics("DESCRIPTION:x")), None, "an event that says neither");
+        assert_eq!(own_free(&["BEGIN:VEVENT\r\nTRANSP:TRANS\r\n PARENT\r\nEND:VEVENT".to_owned()]), Some(true), "a folded line");
+    }
+
+    #[test]
     fn marked_cells_make_slots_and_words() {
         let now = at(4, 7, 0);
-        let shown = week(&now, &[]);
+        let shown = week(&now, &[], &|_| None);
         let mut marked = vec![vec![false; CELLS]; DAYS];
         // Tuesday 14:00 to 15:00, Wednesday 10:00 to 11:30.
         marked[1][12] = true;
@@ -244,7 +312,7 @@ mod tests {
     #[test]
     fn a_past_cell_is_never_offered() {
         let now = at(4, 12, 0);
-        let shown = week(&now, &[]);
+        let shown = week(&now, &[], &|_| None);
         let mut marked = vec![vec![false; CELLS]; DAYS];
         marked[0].iter_mut().for_each(|cell| *cell = true);
         assert_eq!(slots(&shown, &marked)[0].from, Time::constant(12, 0, 0, 0));

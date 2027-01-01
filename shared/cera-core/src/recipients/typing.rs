@@ -163,6 +163,25 @@ impl Completion {
     }
 }
 
+impl Completion {
+    /// The people (one row per address, no groups) `text` matches, ranked by the engine as [`Completion::choices`]
+    /// ranks them, at most `most`, recipients or not: the suggestions of an @mention in the text
+    /// (`crate::mentions`).
+    pub fn people(&self, text: &str, most: usize) -> Vec<&Suggestion> {
+        let query = Query::parse(text);
+        if text.trim().is_empty() || query.commands_only {
+            return Vec::new();
+        }
+        let store = quickpick::Store::new();
+        let hits = Ranker::new(&store, SystemTime::now()).rank(&query, &self.candidates);
+        hits.iter()
+            .filter_map(|hit| hit.entry.id.parse::<usize>().ok().and_then(|at| self.suggestions.get(at)))
+            .filter(|suggestion| matches!(suggestion.kind, SuggestionKind::Person { .. }))
+            .take(most)
+            .collect()
+    }
+}
+
 /// Whether a token for `wanted` adds anything to a field holding `held`: an address once, a group while one of its
 /// members is not there yet.
 pub fn adds(wanted: &Wanted, held: &[String]) -> bool {

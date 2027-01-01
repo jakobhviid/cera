@@ -1906,6 +1906,98 @@ async fn a_draft_discarded_asks_proton_once() {
     assert!(asked.is_empty(), "a draft never saved, discarded: {asked:#?}");
 }
 
+/// The composer's Escape with nothing added (D-0066), the footer a new message begins with (D-0056) and an @mention
+/// (D-0065), each the first time and again:
+/// - a new message and a reply with nothing added, closed by Escape (`window::escape`): the footer read from the store
+///   as the draft opens, nothing asked; the reply's recipient looked up as any recipient is ([`A_RECIPIENT_LOOKED_UP`])
+///   the first time, and the draft thrown away with nothing sent, since Proton never had it;
+/// - a new message written, saved (`POST mail/v4/messages`), emptied again and closed by Escape: Proton's delete, one
+///   request (`PUT mail/v4/messages/delete`), as a draft discarded (once: a draft is deleted once);
+/// - an @mention's list: the people read from the store, nothing asked; the person it puts in To looked up once, and
+///   taken out and put back on the same draft (Backspace, then Undo), nothing more.
+#[tokio::test(flavor = "multi_thread")]
+async fn escape_on_an_empty_composer_the_footer_and_a_mention_ask_what_closing_and_a_token_ask() {
+    use cera_core::composer::window::{self, Escape};
+    use cera_core::recipients::typing::Completion;
+    use cera_core::recipients::{Address, Field, Wanted};
+    use cera_core::sending::Reply;
+    use mail_api::services::proton::response_data::MessageFlags;
+    let mut message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    // Another ID than the draft Proton saves below, which is the same test message.
+    message.metadata.id = "received-1".into();
+    message.metadata.flags = MessageFlags::RECEIVED;
+    message.metadata.sender.address = crate::mail::OUTSIDE.into();
+    message.body.reply_to.address = crate::mail::OUTSIDE.into();
+    let fake = crate::mail::one_in_the_inbox(&message).await;
+    fake.proton.core_test_context().mock_get_keys_all(crate::mail::OUTSIDE, crate::mail::no_keys()).await;
+    const MENTIONED: &str = "mentioned@example.com";
+    fake.proton.core_test_context().mock_get_keys_all(MENTIONED, crate::mail::no_keys()).await;
+    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
+    let id = draft.metadata.id.to_string();
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/messages/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "Responses": [{"ID": id, "Response": {"Code": 1000}}]})))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let received = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+
+    for time in ["the first time", "again"] {
+        // A new message, nothing added: Escape closes it and throws it away.
+        let before = fake.settled_count().await;
+        let new = account.new_draft().await.expect("a new message");
+        let fields = new.fields().await.expect("its fields, the footer among them");
+        let empty = window::nothing_written(&fields, Some(&fields), &[], &[], 0);
+        assert_eq!(window::escape(true, true, empty), Escape::Close, "{time}");
+        new.discard().await.expect("queued").done(WAIT).await.expect("gone");
+        let (_, asked) = asked_since(&fake, before).await;
+        assert!(asked.is_empty(), "a new message closed empty, {time}: {asked:#?}");
+
+        // A reply in the conversation, nothing added: Escape closes it, no draft left.
+        let before = fake.settled_count().await;
+        let reply = account.reply_draft(received, Reply::Sender).await.unwrap_or_else(|error| panic!("a reply, {time}: {error:?}"));
+        let fields = reply.fields().await.expect("its fields");
+        for field in Field::ALL {
+            let _ = reply.tokens(field).await.expect("tokens");
+        }
+        assert_eq!(window::escape(false, true, window::nothing_written(&fields, Some(&fields), &[], &[], 0)), Escape::CloseReply);
+        // The recipient's check, which the reply began as it opened, ends before the reply closes.
+        fake.settled_exactly().await;
+        reply.discard().await.expect("queued").done(WAIT).await.expect("gone");
+        let (_, asked) = asked_since(&fake, before).await;
+        let wanted: &[&str] = if time == "again" { &[] } else { &[A_RECIPIENT_LOOKED_UP] };
+        assert_eq!(asked, wanted, "a reply closed empty, {time}");
+    }
+
+    // Written, saved, emptied: Escape deletes it at Proton, once. (After the replies: the draft Proton saves here is the
+    // test's message, in the received one's conversation. Once: Proton's fake saves one draft.)
+    let written = account.new_draft().await.expect("a new message");
+    let initial = written.fields().await.expect("its fields");
+    written.save(&crate::drafts::written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
+    written.write_fields_unsaved(&initial).await.expect("emptied");
+    let before = fake.settled_count().await;
+    assert!(window::nothing_written(&initial, Some(&initial), &[], &[], 0));
+    written.discard().await.expect("queued").done(WAIT).await.expect("Proton dropped it");
+    let (_, asked) = asked_since(&fake, before).await;
+    assert_eq!(asked, ["PUT /api/mail/v4/messages/delete"], "a saved draft emptied and closed");
+
+    // An @mention: its list from the store; the person it puts in To, looked up once.
+    let mention = account.new_draft().await.expect("a new message");
+    for time in ["the first time", "again"] {
+        let before = fake.settled_count().await;
+        let completion = Completion::new(account.recipient_suggestions().await.expect("the people"));
+        let _ = cera_core::mentions::choices(&completion, "men", &[(Field::To, Vec::new())]);
+        let person = Wanted::Person(Address { name: "Someone".into(), email: MENTIONED.into() });
+        mention.set_recipients(Field::To, &[person]).await.expect("in To");
+        let _ = mention.tokens(Field::To).await.expect("tokens");
+        let (_, asked) = asked_since(&fake, before).await;
+        let wanted: &[&str] = if time == "again" { &[] } else { &[A_RECIPIENT_LOOKED_UP] };
+        assert_eq!(asked, wanted, "a mention's list and its token, {time}");
+        mention.set_recipients(Field::To, &[]).await.expect("out of To");
+    }
+    mention.discard().await.expect("queued").done(WAIT).await.expect("gone");
+}
+
 /// A draft moved to Trash from Drafts (the Delete key, Move to Trash): one request, Proton's move to Trash
 /// (`PUT mail/v4/messages/label`). Undo is the SDK's take back of any move: Trash's label taken off
 /// (`PUT mail/v4/messages/unlabel`) and Drafts' put back (`PUT mail/v4/messages/label`), two.

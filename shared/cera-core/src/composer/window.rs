@@ -41,6 +41,30 @@ pub fn nothing_written(fields: &DraftFields, initial: Option<&DraftFields>, file
         && (fields.is_blank() || initial.is_some_and(|initial| initial.says_the_same(fields)))
 }
 
+/// What Escape does in a composer once nothing of its own is open (a popover, a menu, the format bar): the maintainer,
+/// 2027-01-01, D-0066.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Escape {
+    /// A composer in a window closes, as its close button does: its draft saved and kept, or thrown away when nothing
+    /// is written ([`nothing_written`]).
+    Close,
+    /// An inline reply with nothing written closes, its draft thrown away, here and at Proton if it was saved.
+    CloseReply,
+    /// An inline reply with something written stays, its draft saved, and the focus goes to the conversation.
+    Leave,
+}
+
+/// What Escape does: a window closes (and a new message with nothing written goes with it, as closing throws such a
+/// draft away); an inline reply with nothing written closes and leaves no draft; one with something written is left,
+/// its draft saved. "Nothing written" is [`nothing_written`]'s, so GNOME and the Mac draw the same.
+pub fn escape(in_window: bool, began_here: bool, nothing_written: bool) -> Escape {
+    match (in_window, began_here && nothing_written) {
+        (true, _) => Escape::Close,
+        (false, true) => Escape::CloseReply,
+        (false, false) => Escape::Leave,
+    }
+}
+
 /// How the draft stands, beside Send on GNOME and in the window's subtitle on the Mac.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveState {
@@ -127,6 +151,27 @@ pub fn file_said(file: &DraftFile) -> (String, &'static str) {
         FileState::Uploaded => ("attached".to_owned(), "done"),
         FileState::Offline => ("waiting to be online".to_owned(), "offline"),
         FileState::Failed(why) => (format!("not uploaded: {why}"), "failed"),
+    }
+}
+
+/// The words on the chip of the sender's own public key (the maintainer's word to the PO, 2027-01-01, D-0032: "I want
+/// a moden and sleek feel"), in place of the file's name, which its tooltip keeps.
+pub const OWN_KEY: &str = "Your public key";
+
+/// What a file's chip is called, with the sender `sender`: [`OWN_KEY`] for the sender's own public key, drawn with a
+/// key and no size; the file's name for every other file, a key forwarded with a message too.
+pub fn file_title(file: &DraftFile, sender: &str) -> String {
+    if file.is_public_key_of(sender) { OWN_KEY.to_owned() } else { file.name.clone() }
+}
+
+/// What a screen reader says of a file's chip: its title, its size for a file that is not the sender's key, and where
+/// it is ("Your public key, uploading"; "report.pdf, 2 MB, attached").
+pub fn file_spoken(file: &DraftFile, sender: &str) -> String {
+    let (said, _) = file_said(file);
+    if file.is_public_key_of(sender) {
+        format!("{OWN_KEY}, {said}")
+    } else {
+        format!("{}, {}, {said}", file.name, crate::drafts::size_words(file.size))
     }
 }
 
@@ -483,6 +528,29 @@ mod tests {
 
     fn file(id: u64, name: &str, state: FileState, public_key: bool) -> DraftFile {
         DraftFile { id, name: name.to_owned(), size: 10, mime: String::new(), state, inline: false, cid: None, public_key, until_saved: false }
+    }
+
+    #[test]
+    fn escape_closes_a_window_and_an_empty_reply_and_leaves_a_written_one() {
+        assert_eq!(escape(true, true, true), Escape::Close, "a new message with nothing written: closed, and closing throws it away");
+        assert_eq!(escape(true, true, false), Escape::Close);
+        assert_eq!(escape(true, false, true), Escape::Close, "a draft opened from Drafts closes as the button does");
+        assert_eq!(escape(false, true, true), Escape::CloseReply, "a reply with nothing written: closed, no draft left");
+        assert_eq!(escape(false, true, false), Escape::Leave, "a reply with something written stays, saved");
+        assert_eq!(escape(false, false, true), Escape::Leave, "a draft from Drafts in the pane is never thrown away by a key");
+    }
+
+    #[test]
+    fn the_senders_key_is_called_your_public_key() {
+        let key = file(1, "publickey - jane@example.com - 0x1A2B3C4D.asc", FileState::Uploading, true);
+        assert_eq!(file_title(&key, "jane@example.com"), OWN_KEY);
+        assert_eq!(file_spoken(&key, "jane@example.com"), "Your public key, uploading");
+        assert!(file_tip(&key).starts_with("publickey - jane@example.com - 0x1A2B3C4D.asc, "), "the file's name in its tooltip");
+        // A key forwarded with a message is another's file, called by its name.
+        assert_eq!(file_title(&key, "bo@example.com"), key.name);
+        let report = file(2, "report.pdf", FileState::Uploaded, false);
+        assert_eq!(file_title(&report, "jane@example.com"), "report.pdf");
+        assert_eq!(file_spoken(&report, "jane@example.com"), "report.pdf, 10 bytes, attached");
     }
 
     #[test]

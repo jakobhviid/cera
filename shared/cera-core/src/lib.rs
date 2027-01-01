@@ -88,6 +88,7 @@ pub mod mail;
 pub mod mcp;
 pub mod meet;
 pub mod meeting;
+pub mod mentions;
 pub mod notify;
 pub mod one_list;
 pub mod outside;

@@ -572,13 +572,14 @@ impl OpenAccount {
         }
         let (from, to) = crate::free_times::span(now);
         let mut found = Vec::new();
+        let mut own_free = HashMap::new();
         for calendar in crate::free_times::counted(&calendars) {
-            match self.occurrences_as(&calendar.id, Some(&calendar.email), &from, &to, false).await {
+            match self.occurrences_read(&calendar.id, Some(&calendar.email), &from, &to, false, &mut own_free).await {
                 Ok(occurrences) => found.extend(occurrences),
                 Err(error) => tracing::warn!(calendar = %calendar.id, %error, "a calendar's busy times could not be read"),
             }
         }
-        crate::free_times::week(now, &found)
+        crate::free_times::week(now, &found, &|occurrence| own_free.get(&occurrence.event_id).copied())
     }
 
     /// The calendars as last fetched, however long ago, and **no request**: empty until a window has listed them. For
@@ -831,6 +832,21 @@ impl OpenAccount {
         to: &Zoned,
         fetch: bool,
     ) -> Result<Vec<EventOccurrence>, MailError> {
+        self.occurrences_read(calendar_id, email, from, to, fetch, &mut HashMap::new()).await
+    }
+
+    /// [`Self::occurrences_as`], and into `own_free` each event's own busy or free where it says one (its `TRANSP`:
+    /// `true` for free, `false` for busy), by event ID; an event that says neither is not in it. Insert ▸ Free Times…
+    /// honours it (`crate::free_times::week`).
+    async fn occurrences_read(
+        &self,
+        calendar_id: &str,
+        email: Option<&str>,
+        from: &Zoned,
+        to: &Zoned,
+        fetch: bool,
+        own_free: &mut HashMap<String, bool>,
+    ) -> Result<Vec<EventOccurrence>, MailError> {
         let events = self.kept_events(calendar_id, from, to, fetch).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let (bootstrap, keys) = self.unlocked(&pgp, calendar_id).await?;
@@ -911,6 +927,9 @@ impl OpenAccount {
             let refusal = refused.get(&id).cloned();
             let booked = crate::booking::booked_uid(&texts);
             let uid = uid_of(&vevent);
+            if let Some(free) = crate::free_times::own_free(&texts) {
+                own_free.insert(id.clone(), free);
+            }
             for occurrence in recurrence.between(from, to).map_err(sdk)? {
                 found.push(EventOccurrence {
                     calendar_id: calendar_id.to_owned(),

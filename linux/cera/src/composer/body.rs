@@ -15,8 +15,11 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use cera_core::composer::lines::{Line, LineKind};
 use cera_core::composer::{Document, Inline, Kept, KeptKind, Marks, Picture, Text};
+use cera_core::mentions::Choice;
+use cera_core::recipients::Address;
 use gtk::{gdk, glib, graphene};
 
+use super::mention::MentionList;
 use super::spelling;
 use super::table::{Kind, Shape, Table};
 
@@ -120,7 +123,24 @@ struct Inner {
     made_link: Cell<Option<(i32, i32, i32)>>,
     changed: RefCell<Option<Rc<dyn Fn()>>>,
     formats: RefCell<Option<Told>>,
+    /// The @mentions offered, once the composer gives their rows ([`Body::connect_mentions`]).
+    mention: RefCell<Option<Mentioning>>,
+    mention_queued: Cell<bool>,
     _spelling: Option<spelling::Spelling>,
+}
+
+/// What gives an @mention's rows for the text after the "@".
+type MentionChoices = Rc<dyn Fn(&str) -> Vec<Choice>>;
+
+/// An @mention's list and where it stands (`cera_core::mentions`).
+struct Mentioning {
+    list: MentionList,
+    /// The rows for what follows the "@".
+    choices: MentionChoices,
+    /// The "@" the list shows for, and the text after it it shows.
+    shown: RefCell<Option<(i32, String)>>,
+    /// The "@" whose list Escape closed: it stays text until the person begins another.
+    dismissed: Cell<Option<i32>>,
 }
 
 /// The body; cloning it shares it.
@@ -179,6 +199,8 @@ impl Body {
             made_link: Cell::new(None),
             changed: RefCell::default(),
             formats: RefCell::default(),
+            mention: RefCell::default(),
+            mention_queued: Cell::new(false),
             _spelling: spelling,
         });
         let body = Body(inner);
@@ -542,6 +564,7 @@ impl Body {
                     body.0.typing.set(None);
                 }
                 body.tell_formats();
+                body.queue_mention();
             }
         });
         // The markers and bars follow the text as it scrolls and lays out again.
@@ -749,6 +772,7 @@ impl Body {
         if changed && let Some(tell) = self.0.changed.borrow().clone() {
             tell();
         }
+        self.queue_mention();
         if self.0.refresh_queued.replace(true) {
             return;
         }
@@ -1130,6 +1154,9 @@ impl Body {
             let Some(body) = Body::from(&weak) else { return glib::Propagation::Proceed };
             let modifiers = modifiers & gtk::accelerator_get_default_mod_mask();
             let list = modifiers == gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK && !body.0.plain.get();
+            if body.mention_key(key, modifiers) {
+                return glib::Propagation::Stop;
+            }
             let stop = match key {
                 // Numbered List and Bulleted List on Ctrl+Shift+7 and Ctrl+Shift+8 (`docs/shortcuts.md`): known by the
                 // key that types the digit, since with Shift held it types another character on every layout.
@@ -1155,6 +1182,273 @@ impl Body {
             if stop { glib::Propagation::Stop } else { glib::Propagation::Proceed }
         });
         self.0.view.add_controller(keys);
+    }
+
+    // --- @mentions (`cera_core::mentions`, DESIGN.md, "The composer", An @mention).
+
+    /// Offers @mentions in a rich draft: `choices` gives the rows for what follows the "@".
+    pub fn connect_mentions(&self, choices: impl Fn(&str) -> Vec<Choice> + 'static) {
+        let list = MentionList::new(&self.0.widget);
+        let weak = self.weak();
+        list.connect_take(move |choice| {
+            if let Some(body) = Body::from(&weak) {
+                body.take_mention(&choice);
+            }
+        });
+        // The list goes with the focus: a click elsewhere, another field.
+        let focus = gtk::EventControllerFocus::new();
+        let weak = self.weak();
+        focus.connect_leave(move |_| {
+            if let Some(body) = Body::from(&weak) {
+                body.hide_mention();
+            }
+        });
+        self.0.view.add_controller(focus);
+        self.0.mention.replace(Some(Mentioning { list, choices: Rc::new(choices), shown: RefCell::default(), dismissed: Cell::new(None) }));
+    }
+
+    /// The people the text mentions, in its order, each address once, named as the mention says.
+    pub fn mentions(&self) -> Vec<Address> {
+        let buffer = &self.0.buffer;
+        let links = self.0.links.borrow().clone();
+        let mut found: Vec<(i32, Address)> = Vec::new();
+        for (index, address) in links.iter().enumerate() {
+            if !address.starts_with("mailto:") {
+                continue;
+            }
+            let Some(tag) = buffer.tag_table().lookup(&format!("link-{index}")) else { continue };
+            let mut iter = buffer.start_iter();
+            loop {
+                if !iter.has_tag(&tag) && !iter.forward_to_tag_toggle(Some(&tag)) {
+                    break;
+                }
+                if !iter.has_tag(&tag) {
+                    break;
+                }
+                let start = iter;
+                iter.forward_to_tag_toggle(Some(&tag));
+                let text = buffer.slice(&start, &iter, true).to_string();
+                if let Some(email) = cera_core::mentions::mentioned(&text, Some(address)) {
+                    let name = text.trim().trim_start_matches(cera_core::mentions::SIGN).to_owned();
+                    found.push((start.offset(), Address { name, email: email.to_owned() }));
+                }
+                if iter.is_end() {
+                    break;
+                }
+            }
+        }
+        found.sort_by_key(|(at, _)| *at);
+        let mut people: Vec<Address> = Vec::new();
+        for (_, person) in found {
+            if !people.iter().any(|known| known.email.eq_ignore_ascii_case(&person.email)) {
+                people.push(person);
+            }
+        }
+        people
+    }
+
+    fn queue_mention(&self) {
+        if self.0.mention.borrow().is_none() || self.0.mention_queued.replace(true) {
+            return;
+        }
+        let weak = self.weak();
+        glib::idle_add_local_once(move || {
+            if let Some(body) = Body::from(&weak) {
+                body.0.mention_queued.set(false);
+                body.follow_mention();
+            }
+        });
+    }
+
+    /// The mention being typed at the caret, if one is: where its "@" is and what follows it. Only in a rich draft,
+    /// with nothing selected, and never in a link (a mention made) or a kept block.
+    fn mention_typed(&self) -> Option<(i32, String)> {
+        let inner = &self.0;
+        let buffer = &inner.buffer;
+        if inner.plain.get() || inner.loading.get() || buffer.has_selection() {
+            return None;
+        }
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        let mut start = caret;
+        start.set_line_offset(0);
+        let text = buffer.slice(&start, &caret, true).to_string();
+        let typing = cera_core::mentions::typing(&text)?;
+        let at = start.offset() + text[..typing.at].chars().count() as i32;
+        let sign = buffer.iter_at_offset(at);
+        let kept = buffer.tag_table().lookup("kept");
+        let mut tags = self.link_tags();
+        tags.extend(kept);
+        let mut iter = sign;
+        while iter < caret {
+            if tags.iter().any(|tag| iter.has_tag(tag)) {
+                return None;
+            }
+            iter.forward_char();
+        }
+        Some((at, typing.query))
+    }
+
+    /// Shows the list for the mention being typed, or hides it: rows only while some match, and never again for an
+    /// "@" whose list Escape closed.
+    fn follow_mention(&self) {
+        let typed = self.mention_typed();
+        let rows = {
+            let mention = self.0.mention.borrow();
+            let Some(mention) = mention.as_ref() else { return };
+            match &typed {
+                None => {
+                    mention.dismissed.set(None);
+                    None
+                }
+                Some((at, _)) if mention.dismissed.get() == Some(*at) => None,
+                Some((at, query)) => {
+                    if mention.list.is_open() && mention.shown.borrow().as_ref() == Some(&(*at, query.clone())) {
+                        return;
+                    }
+                    Some((*at, query.clone(), (mention.choices)(query)))
+                }
+            }
+        };
+        let mention = self.0.mention.borrow();
+        let Some(mention) = mention.as_ref() else { return };
+        match rows {
+            Some((at, query, choices)) if !choices.is_empty() => {
+                let iter = self.0.buffer.iter_at_offset(at);
+                let rect = self.0.view.iter_location(&iter);
+                let (x, y) = self.0.view.buffer_to_window_coords(gtk::TextWindowType::Widget, rect.x(), rect.y());
+                let point = graphene::Point::new(x as f32, y as f32);
+                let point = self.0.view.compute_point(&self.0.widget, &point).unwrap_or(point);
+                mention.shown.replace(Some((at, query)));
+                mention.list.show(choices, gdk::Rectangle::new(point.x() as i32, point.y() as i32, 1, rect.height().max(1)));
+            }
+            _ => {
+                mention.shown.replace(None);
+                mention.list.hide();
+            }
+        }
+    }
+
+    fn hide_mention(&self) {
+        if let Some(mention) = self.0.mention.borrow().as_ref() {
+            mention.shown.replace(None);
+            mention.list.hide();
+        }
+    }
+
+    /// The mention's keys while its list shows (Up, Down, Page Up, Page Down, Return, Escape), and Backspace at a
+    /// mention's end; whether the key was taken.
+    fn mention_key(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
+        if !modifiers.is_empty() {
+            return false;
+        }
+        let open = self.0.mention.borrow().as_ref().is_some_and(|mention| mention.list.is_open());
+        match key {
+            gdk::Key::BackSpace => self.backspace_mention(),
+            _ if !open => false,
+            gdk::Key::Down | gdk::Key::Up | gdk::Key::Page_Down | gdk::Key::Page_Up => {
+                let step = match key {
+                    gdk::Key::Down => 1,
+                    gdk::Key::Up => -1,
+                    gdk::Key::Page_Down => 5,
+                    _ => -5,
+                };
+                if let Some(mention) = self.0.mention.borrow().as_ref() {
+                    mention.list.step(step);
+                }
+                true
+            }
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
+                // The rows are brought up to the text first (Go To's rule 7).
+                self.follow_mention();
+                let chosen = self.0.mention.borrow().as_ref().filter(|mention| mention.list.is_open()).and_then(|mention| mention.list.highlighted());
+                match chosen {
+                    Some(choice) => {
+                        self.take_mention(&choice);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            gdk::Key::Escape => {
+                if let Some(mention) = self.0.mention.borrow().as_ref() {
+                    mention.dismissed.set(mention.shown.borrow().as_ref().map(|(at, _)| *at));
+                }
+                self.hide_mention();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Writes the mention of `choice` over the "@" and what follows it, linked to the person, and a space after it
+    /// unless one follows; the caret after it. One step of Undo.
+    fn take_mention(&self, choice: &Choice) {
+        let Some((at, _)) = self.0.mention.borrow().as_ref().and_then(|mention| mention.shown.borrow().clone()) else { return };
+        let buffer = &self.0.buffer;
+        let caret = buffer.iter_at_mark(&buffer.get_insert()).offset();
+        if caret < at {
+            return;
+        }
+        let (text, link) = cera_core::mentions::written(choice);
+        let length = text.chars().count() as i32;
+        buffer.begin_user_action();
+        let (mut start, mut end) = (buffer.iter_at_offset(at), buffer.iter_at_offset(caret));
+        buffer.delete(&mut start, &mut end);
+        let mut iter = buffer.iter_at_offset(at);
+        buffer.insert(&mut iter, &text);
+        let (start, end) = (buffer.iter_at_offset(at), buffer.iter_at_offset(at + length));
+        for tag in self.link_tags() {
+            buffer.remove_tag(&tag, &start, &end);
+        }
+        buffer.apply_tag(&self.link_tag(&link), &start, &end);
+        // A space after it (none before a space or a mark that ends a phrase), the caret after that space.
+        let next = buffer.iter_at_offset(at + length).char();
+        let punctuation = ",.;:!?)]}".contains(next) && next != '\0';
+        if next != ' ' && !punctuation {
+            let mut iter = buffer.iter_at_offset(at + length);
+            buffer.insert(&mut iter, " ");
+        }
+        let after = if punctuation { at + length } else { at + length + 1 };
+        buffer.place_cursor(&buffer.iter_at_offset(after));
+        buffer.end_user_action();
+        self.0.made_link.set(None);
+        self.hide_mention();
+        // The link went on after the text: the composer hears of the mention now.
+        self.queue_refresh(true);
+    }
+
+    /// Backspace at the end of a mention takes its last word, the rest still linked to the person, or the whole mention
+    /// when one word is left (`cera_core::mentions::shortened`); whether it did.
+    fn backspace_mention(&self) -> bool {
+        let buffer = &self.0.buffer;
+        if self.0.plain.get() || buffer.has_selection() {
+            return false;
+        }
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        if caret.offset() == 0 {
+            return false;
+        }
+        let before = buffer.iter_at_offset(caret.offset() - 1);
+        let links = self.0.links.borrow().clone();
+        let found = links.iter().enumerate().find_map(|(index, address)| {
+            let tag = buffer.tag_table().lookup(&format!("link-{index}"))?;
+            (before.has_tag(&tag) && !caret.has_tag(&tag)).then(|| (tag, address.clone()))
+        });
+        let Some((tag, address)) = found else { return false };
+        let mut start = before;
+        if !start.starts_tag(Some(&tag)) {
+            start.backward_to_tag_toggle(Some(&tag));
+        }
+        let text = buffer.slice(&start, &caret, true).to_string();
+        if cera_core::mentions::mentioned(&text, Some(&address)).is_none() {
+            return false;
+        }
+        let keep = cera_core::mentions::shortened(&text).map_or(0, |kept| kept.chars().count() as i32);
+        buffer.begin_user_action();
+        let (mut from, mut to) = (buffer.iter_at_offset(start.offset() + keep), caret);
+        buffer.delete(&mut from, &mut to);
+        buffer.end_user_action();
+        true
     }
 
     /// Return on an empty item ends the list there, as every editor does.
@@ -1328,6 +1622,66 @@ mod tests {
             plain.set_plain(true);
             typed(&plain, "See https://proton.me/mail ");
             assert!(links(&plain).is_empty(), "a plain-text draft stays plain text");
+        });
+    }
+
+    /// An @mention (D-0065): "@" and a letter open the list under the "@", Return takes its first row, writing
+    /// "@Anna Maria Berg" linked to her and a space after it; Backspace then takes the name back a word at a time, still
+    /// linked, and the last word with the whole mention. Escape closes the list and the "@" stays text; an address being
+    /// typed opens nothing, nor does a plain-text draft.
+    #[test]
+    fn an_at_mention_is_chosen_and_taken_back_word_by_word() {
+        crate::gtk_test::run("an_at_mention_is_chosen_and_taken_back_word_by_word", || {
+            let body = Body::new();
+            let window = gtk::Window::builder().child(body.widget()).default_width(500).default_height(300).build();
+            window.present();
+            let completion = Rc::new(cera_core::recipients::typing::Completion::new(vec![cera_core::recipients::Suggestion {
+                key: "a".into(),
+                name: "Anna Maria Berg".into(),
+                kind: cera_core::recipients::SuggestionKind::Person { email: "anna@example.com".into(), proton: true },
+            }]));
+            body.connect_mentions(move |query| cera_core::mentions::choices(&completion, query, &[]));
+            let open = |body: &Body| body.0.mention.borrow().as_ref().is_some_and(|mention| mention.list.is_open());
+            let all = |body: &Body| body.0.buffer.text(&body.0.buffer.start_iter(), &body.0.buffer.end_iter(), true).to_string();
+            let none = gdk::ModifierType::empty();
+            typed(&body, "write to anna@exa");
+            body.follow_mention();
+            assert!(!open(&body), "an address being typed");
+            body.0.buffer.set_text("");
+            typed(&body, "Thanks @an");
+            body.follow_mention();
+            assert!(open(&body), "the list under the @");
+            assert!(body.mention_key(gdk::Key::Return, none), "Return takes the first row");
+            assert!(!open(&body));
+            assert_eq!(all(&body), "Thanks @Anna Maria Berg ");
+            assert_eq!(links(&body), [("@Anna Maria Berg".to_owned(), "mailto:anna@example.com".to_owned())]);
+            assert_eq!(body.mentions(), [Address { name: "Anna Maria Berg".into(), email: "anna@example.com".into() }]);
+            // The space after it deleted, the caret at the mention's end.
+            let mut end = body.0.buffer.end_iter();
+            end.backward_char();
+            body.0.buffer.delete(&mut end, &mut body.0.buffer.end_iter());
+            assert!(body.mention_key(gdk::Key::BackSpace, none));
+            assert_eq!(links(&body), [("@Anna Maria".to_owned(), "mailto:anna@example.com".to_owned())], "the last name taken, still linked");
+            assert!(body.mention_key(gdk::Key::BackSpace, none));
+            assert_eq!(body.mentions()[0].name, "Anna");
+            assert!(body.mention_key(gdk::Key::BackSpace, none));
+            assert_eq!(all(&body), "Thanks ", "one word left: the whole mention goes");
+            assert!(body.mentions().is_empty());
+            assert!(!body.mention_key(gdk::Key::BackSpace, none), "plain text: Backspace is the text's own");
+            // Escape closes the list; the same @ opens nothing more until another is begun.
+            typed(&body, "@An");
+            body.follow_mention();
+            assert!(open(&body));
+            assert!(body.mention_key(gdk::Key::Escape, none));
+            typed(&body, "n");
+            body.follow_mention();
+            assert!(!open(&body), "the @ stays text");
+            assert_eq!(all(&body), "Thanks @Ann");
+            let plain = Body::new();
+            plain.set_plain(true);
+            plain.connect_mentions(|_| Vec::new());
+            typed(&plain, "@an");
+            assert!(plain.mention_typed().is_none(), "a plain-text draft has no mentions");
         });
     }
 

@@ -377,6 +377,28 @@ impl Recipients {
         &self.inner.entry
     }
 
+    /// Puts `person` in the field as a token, unless it goes to them already, as the composer's @mention does
+    /// (`cera_core::mentions`); the field tells of its change.
+    pub fn add_person(&self, person: Address) {
+        let wanted = Wanted::Person(person);
+        if recipients::typing::adds(&wanted, &self.addresses()) {
+            self.add(wanted);
+            self.emit();
+        }
+    }
+
+    /// Takes the person's token of `email` out of the field, if it has one (a group's member stays); the field tells of
+    /// its change.
+    pub fn remove_address(&self, email: &str) {
+        let widget = self.inner.tokens.borrow().iter().find_map(|shown| match &shown.wanted {
+            Wanted::Person(address) if address.email.eq_ignore_ascii_case(email) => Some(shown.widget.clone()),
+            _ => None,
+        });
+        if let Some(widget) = widget {
+            self.remove(&widget);
+        }
+    }
+
     /// Makes a token of an address typed and not yet one: before the draft is saved for the last time.
     pub fn finish(&self) {
         self.tokenize_text();
