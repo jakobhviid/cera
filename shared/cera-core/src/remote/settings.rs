@@ -87,6 +87,8 @@ struct Held {
     plan: Option<crate::plan::Plan>,
     /// The calendars it may write to, for Default Calendar.
     calendars: Vec<(String, String)>,
+    /// Its content search, from its store.
+    content: Option<crate::content_search::ContentState>,
 }
 
 /// What each account's Proton settings were when last read, for a read that is not due again.
@@ -163,7 +165,7 @@ impl Held {
             .flatten()
             .map(|calendars| calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name)).collect())
             .unwrap_or_default();
-        Held { new_mail, addresses, plan: open.plan().await.ok(), calendars }
+        Held { new_mail, addresses, plan: open.plan().await.ok(), calendars, content: open.content_search().await.ok() }
     }
 }
 
@@ -188,6 +190,7 @@ pub(super) fn rows(inner: &Inner, proton: bool, read: &Read) -> Vec<SettingsRow>
             addresses: read.held.get(&served.account.user_id).map(|held| held.addresses.clone()).unwrap_or_default(),
             plan: read.held.get(&served.account.user_id).and_then(|held| held.plan),
             calendars: read.held.get(&served.account.user_id).map(|held| held.calendars.clone()).unwrap_or_default(),
+            content: read.held.get(&served.account.user_id).and_then(|held| held.content.clone()),
         })
         .collect();
     let login = inner.serving.login.as_ref().map(|login| login.state());
@@ -283,6 +286,7 @@ pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
         names::REMOVE_ACCOUNT => return sign_out(inner, account.as_deref(), true).await,
         names::AGENT_SEES => return agent_sees(inner, account.as_deref(), &value),
         names::LOGIN_OFFER => return login_offer(inner, &value),
+        names::SEARCH_PAUSE => return search_pause(inner, account.as_deref()).await,
         other if other.starts_with(names::NEW_MAIL_PLACE) => return new_mail(inner, account.as_deref(), NewMailChange::Place(other), &value).await,
         _ => {}
     }
@@ -303,6 +307,9 @@ pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
     }
     if id == SettingId::NewMailNotifies {
         return new_mail(inner, account.as_deref(), NewMailChange::Choice, &value).await;
+    }
+    if id == SettingId::SearchContent {
+        return search_content(inner, account.as_deref(), &value).await;
     }
     if settings_page::is_proton(id) {
         return proton(inner, id, account.as_deref(), &value).await;
@@ -381,6 +388,52 @@ enum NewMailChange<'a> {
 }
 
 /// An account's New Mail, kept in its store (never at Proton) and followed at once by its notifications.
+/// Search Message Content for one account: a switch turns it on (the fill starts at its pace), a press or the switch
+/// off turns it off and deletes the index (the window asked first, by the button's question).
+async fn search_content(inner: &Inner, account: Option<&str>, value: &Value) -> Ran {
+    let Some(key) = account else { return refused("Search Message Content is for one account.") };
+    let on = match value {
+        Value::Switch(on) => *on,
+        Value::Press => false,
+        _ => return refused("That is not a value Search Message Content takes."),
+    };
+    let open = match open(inner, key) {
+        Ok(open) => open,
+        Err(words) => return refused(words),
+    };
+    let now = match open.content_search().await {
+        Ok(state) => state.on(),
+        Err(error) => return refused(format!("Cera could not read Search Message Content: {error}")),
+    };
+    if now == on {
+        return done();
+    }
+    if let Err(error) = open.set_content_search(on).await {
+        return refused(format!("Search Message Content could not be changed: {error}"));
+    }
+    touched(inner, true);
+    done()
+}
+
+/// Pause, or Resume where it is paused, the account's fill.
+async fn search_pause(inner: &Inner, account: Option<&str>) -> Ran {
+    let Some(key) = account else { return refused("Search Message Content is for one account.") };
+    let open = match open(inner, key) {
+        Ok(open) => open,
+        Err(words) => return refused(words),
+    };
+    let state = match open.content_search().await {
+        Ok(state) => state,
+        Err(error) => return refused(format!("Cera could not read Search Message Content: {error}")),
+    };
+    let went = if state.phase == crate::content_search::Phase::Paused { open.resume_content_search().await } else { open.pause_content_search().await };
+    if let Err(error) = went {
+        return refused(format!("Search Message Content could not be changed: {error}"));
+    }
+    touched(inner, true);
+    done()
+}
+
 async fn new_mail(inner: &Inner, account: Option<&str>, what: NewMailChange<'_>, value: &Value) -> Ran {
     let Some(key) = account else { return refused("New Mail is for one account.") };
     let open = match open(inner, key) {

@@ -178,3 +178,16 @@ async fn default_calendar_chooses_among_the_calendars_the_store_has_and_asks_pro
     }
     assert_eq!(lists().await, before, "the list is read from the store, not asked of Proton");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_message_content_is_on_the_privacy_page_for_each_account_and_a_press_of_pause_is_refused_for_no_account() {
+    let (_fake, _process, mail) = started().await;
+    let mut window = mail.open(View::Settings).await.expect("open");
+    let rows = remote::until(&mut window, |_| true).await;
+    let content = row(&rows, "set:search-content");
+    assert_eq!(content.page, "privacy");
+    assert_eq!(content.slots.len(), 1);
+    assert_eq!(content.slots[0].account.as_deref(), Some(TEST_USER_ID));
+    let (_, outcome) = mail.change(change("search-content-pause", None, Value::Press)).await.expect("answered");
+    assert!(matches!(outcome, Outcome::Refused { .. }), "{outcome:?}");
+}

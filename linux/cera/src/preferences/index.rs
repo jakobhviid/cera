@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use cera_core::content_search::{ContentState, FILL_GAP, Phase, left_words, size_words};
+use cera_core::content_search::{ContentState, Phase, status_words};
 use cera_core::core::OpenAccount;
 use cera_core::settings_rows::{MESSAGE_CONTENT, SettingId, SettingRow, per_account};
 use gtk::glib;
@@ -167,29 +167,9 @@ fn draw(rows: &Rows, state: &ContentState) {
     pause.set_label(if state.phase == Phase::Paused { "Resume" } else { "Pause" });
 }
 
-/// The status row's two lines.
+/// The status row's two lines, the core's words.
 fn words(state: &ContentState) -> (String, String) {
-    let size = size_words(state.size);
-    match state.phase {
-        Phase::Off => (String::new(), String::new()),
-        Phase::Done => ("Every message is searchable".to_owned(), format!("New mail is added as it comes · {size}")),
-        Phase::Paused => (
-            state.progress().unwrap_or_else(|| "Paused".to_owned()),
-            format!("Paused · {size}"),
-        ),
-        Phase::Downloading | Phase::Waiting => {
-            let progress = state.progress().unwrap_or_else(|| "Downloading messages…".to_owned());
-            let left = state.left(FILL_GAP).map(left_words);
-            let mut second: Vec<String> = Vec::new();
-            match (state.phase, state.stopped) {
-                (Phase::Waiting, Some(why)) => second.push(why.to_owned()),
-                (Phase::Waiting, None) => second.push("Waiting: it goes on while a Cera window is open, on a connection that is not metered".to_owned()),
-                _ => second.extend(left),
-            }
-            second.push(size);
-            (progress, second.join(" · "))
-        }
-    }
+    status_words(state)
 }
 
 /// Turns the account's content search on or off, then draws what its store says.
@@ -200,7 +180,7 @@ fn change(rows: &Rc<Rows>, account: &Arc<OpenAccount>, host: &Host, on: bool) {
         if let Err(error) = done {
             toast(&host, &format!("Search Message Content could not be changed: {error}"));
         } else if !on {
-            toast(&host, "The index of your messages was deleted");
+            toast(&host, cera_core::content_search::OFF_DONE);
         }
         read(&rows, &account);
     });
@@ -209,8 +189,8 @@ fn change(rows: &Rc<Rows>, account: &Arc<OpenAccount>, host: &Host, on: bool) {
 /// Off deletes the index: asked first, with no default button; Cancel puts the switch back.
 fn confirm_off(switch: &adw::SwitchRow, rows: &Rc<Rows>, account: &Arc<OpenAccount>, host: &Host) {
     let dialog = adw::AlertDialog::new(
-        Some("Delete the Index?"),
-        Some("Searching message content stops, and the index of your messages is deleted from this computer. Turned on again, the messages are downloaded again."),
+        Some(cera_core::content_search::OFF_TITLE),
+        Some(cera_core::content_search::OFF_WORDS),
     );
     dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete Index")]);
     dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
@@ -224,25 +204,4 @@ fn confirm_off(switch: &adw::SwitchRow, rows: &Rc<Rows>, account: &Arc<OpenAccou
         }
     });
     dialog.present(Some(switch));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn state(phase: Phase, fetched: u64, stopped: Option<&'static str>) -> ContentState {
-        ContentState { phase, fetched, total: Some(10_000), indexed: fetched, size: 12_400_000, stopped }
-    }
-
-    #[test]
-    fn the_status_says_how_far_and_how_long_in_the_web_apps_words() {
-        assert_eq!(
-            words(&state(Phase::Downloading, 4_210, None)),
-            ("Downloading messages: 4,210 of 10,000".to_owned(), "About 13 minutes left · 12.4 MB".to_owned())
-        );
-        assert_eq!(words(&state(Phase::Paused, 4_210, None)).1, "Paused · 12.4 MB");
-        assert_eq!(words(&state(Phase::Done, 10_000, None)).0, "Every message is searchable");
-        let stopped = words(&state(Phase::Waiting, 4_210, Some("Not connected: it goes on when Cera is online")));
-        assert_eq!(stopped.1, "Not connected: it goes on when Cera is online · 12.4 MB");
-    }
 }

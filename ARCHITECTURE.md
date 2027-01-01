@@ -3443,6 +3443,10 @@ and drag and drop between the apps and out to others.
   form (`rules::reply`: the weekday and repeat words, the HTML-to-text, the checks). Requests are GNOME's and no more: a
   form reads the store, the auto-reply and the filters each ask Proton once and keep it (`the_mac_settings_window_and_the_mail_rules_forms_keep_to_gnomes_budgets`),
   and a change is the one request GNOME's makes.
+  Search Message Content (MG2, after MD) is each account's own row on Privacy and Security: a switch while off and, while on, the
+  status lines the core words (`content_search::status_words`, read from the store, no request, again at the window's
+  next look), Pause or Resume (`search-content-pause`) and Turn Off… with the question GNOME's dialog asks
+  (`content_search::OFF_*`), since off deletes the index.
 - **A change** (`ToCore::Change`: a setting's name, an account where it is an account's, and a value: switch, choice,
   number, text or press) is answered `done` or `refused` in the core's words, with the setting as it was. Cera's own
   settings are saved at once and followed (`settings_page::follow`: Sender Avatars, Website Icons, Allow AI Agents,

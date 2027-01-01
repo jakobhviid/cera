@@ -49,6 +49,8 @@ pub mod names {
     pub const LOGIN_OFFER: &str = "open-at-login-offer";
     /// A folder or label's switch under an account's New Mail: the setting is this followed by the place's local ID.
     pub const NEW_MAIL_PLACE: &str = "new-mail-place:";
+    /// Pause or Resume of an account's content search fill, whichever it is now.
+    pub const SEARCH_PAUSE: &str = "search-content-pause";
 }
 
 /// An account as the page needs it, read by the caller from what the core serves and the store.
@@ -78,6 +80,8 @@ pub struct AccountInput {
     /// The calendars it may write to, by ID and name, where Default Calendar chooses among them (`OpenAccount::calendars`,
     /// kept a few minutes: one request in that time for the Settings window and the Calendar window alike).
     pub calendars: Vec<(String, String)>,
+    /// Its content search as its store says it (no request); none while signed out or not read.
+    pub content: Option<crate::content_search::ContentState>,
 }
 
 /// An account's New Mail notifications as its store keeps them, and the folders and labels they may follow
@@ -477,6 +481,71 @@ fn plain_row(key: &str, group: &str, title: &str, slots: Vec<Slot>) -> SettingsR
     }
 }
 
+/// Search Message Content, an account's own: a switch for each account while it is off, and while it is on what it is
+/// doing (the core's words, GNOME's), a Pause or Resume while the fill can be paused, and Turn Off… asking first, since
+/// turning it off deletes the index.
+fn content_rows(accounts: &[&AccountInput]) -> Vec<SettingsRow> {
+    use crate::content_search::{OFF_CONFIRM, OFF_TITLE, OFF_WORDS, Phase, status_words};
+    let several = accounts.len() > 1;
+    let mut slots = Vec::new();
+    for account in accounts {
+        let control = match &account.content {
+            Some(state) if state.on() => Control::Button {
+                title: "Turn Off…".to_owned(),
+                act: None,
+                url: None,
+                words: Some("On".to_owned()),
+                destructive: true,
+                asks: Some(Question { title: OFF_TITLE.to_owned(), words: OFF_WORDS.to_owned(), confirm: OFF_CONFIRM.to_owned(), cancel: "Cancel".to_owned() }),
+            },
+            Some(_) => Control::Switch { on: false, words: None },
+            None => Control::Note { words: NOT_READ.to_owned() },
+        };
+        slots.push(Slot { account: Some(account.key.clone()), label: several.then(|| account.label.clone()), control });
+    }
+    if slots.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![row_of(SettingId::SearchContent, slots)];
+    let (page, group) = (rows[0].page.clone(), rows[0].group.clone());
+    for account in accounts {
+        let Some(state) = account.content.as_ref().filter(|state| state.on()) else { continue };
+        let (title, subtitle) = status_words(state);
+        let label = |words: &str| if several { format!("{}: {words}", account.label) } else { words.to_owned() };
+        rows.push(SettingsRow {
+            key: format!("account:{}:search-content-status", account.key),
+            page: page.clone(),
+            head: false,
+            group: group.clone(),
+            title: label(&title),
+            setting: String::new(),
+            meaning: subtitle,
+            proton: None,
+            mark: None,
+            slots: alone(Control::Note { words: String::new() }),
+        });
+        if state.pausable() {
+            rows.push(SettingsRow {
+                key: format!("account:{}:{}", account.key, names::SEARCH_PAUSE),
+                page: page.clone(),
+                head: false,
+                group: group.clone(),
+                title: String::new(),
+                setting: names::SEARCH_PAUSE.to_owned(),
+                meaning: String::new(),
+                proton: None,
+                mark: None,
+                slots: vec![Slot {
+                    account: Some(account.key.clone()),
+                    label: None,
+                    control: button(if state.phase == Phase::Paused { "Resume" } else { "Pause" }, None, None, false, None),
+                }],
+            });
+        }
+    }
+    rows
+}
+
 /// New Mail, an account's own: a choice for each account (labelled where there are several), and for each account that
 /// chose Inbox and Chosen Folders a switch for each of its folders and labels, under "Chosen Folders".
 fn new_mail_rows(accounts: &[&AccountInput]) -> Vec<SettingsRow> {
@@ -815,6 +884,10 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
                 rows.extend(new_mail_rows(&proton_accounts));
                 continue;
             }
+            if id == SettingId::SearchContent {
+                rows.extend(content_rows(&proton_accounts));
+                continue;
+            }
             if id == SettingId::SaveContactsIn {
                 if let Some(control) = save_contacts_in_control(inputs) {
                     rows.push(row_of(id, alone(control)));
@@ -1051,6 +1124,7 @@ mod tests {
             addresses: Vec::new(),
             plan: None,
             calendars: Vec::new(),
+            content: None,
         }
     }
 
@@ -1473,4 +1547,43 @@ mod tests {
         let after = set(&Preferences::default(), SettingId::ContactsAddedOutside, &Value::Choice("move-to-main".into())).expect("kept");
         assert_eq!(after.contacts_added_outside, crate::contacts::bond::Outside::MoveToMain);
     }
+    #[test]
+    fn search_message_content_is_a_switch_while_off_and_while_on_says_how_far_with_pause_and_asks_before_turning_off() {
+        use crate::content_search::{ContentState, Phase};
+        let state = |phase, fetched| ContentState { phase, fetched, total: Some(10_000), indexed: fetched, size: 12_400_000, stopped: None };
+        let mut work = account("a", "Work", false);
+        let preferences = Preferences::default();
+        work.content = Some(state(Phase::Off, 0));
+        let off = made(&preferences, std::slice::from_ref(&work));
+        let row = off.iter().find(|row| row.key == "set:search-content").expect("Search Message Content");
+        assert!(matches!(row.slots[0].control, Control::Switch { on: false, .. }));
+        assert!(!off.iter().any(|row| row.key.ends_with("search-content-status")), "nothing to say while off");
+
+        work.content = Some(state(Phase::Downloading, 4_210));
+        let on = made(&preferences, std::slice::from_ref(&work));
+        let row = on.iter().find(|row| row.key == "set:search-content").expect("row");
+        match &row.slots[0].control {
+            Control::Button { title, destructive, asks, .. } => {
+                assert_eq!(title, "Turn Off…");
+                assert!(*destructive);
+                assert_eq!(asks.as_ref().map(|asks| asks.title.as_str()), Some("Delete the Index?"));
+            }
+            other => panic!("not a button: {other:?}"),
+        }
+        let status = on.iter().find(|row| row.key == "account:a:search-content-status").expect("status");
+        assert_eq!(status.title, "Downloading messages: 4,210 of 10,000");
+        assert!(status.meaning.ends_with("12.4 MB"), "{}", status.meaning);
+        let pause = on.iter().find(|row| row.key == "account:a:search-content-pause").expect("pause");
+        assert!(matches!(&pause.slots[0].control, Control::Button { title, .. } if title == "Pause"));
+
+        work.content = Some(state(Phase::Paused, 4_210));
+        let paused = made(&preferences, std::slice::from_ref(&work));
+        let pause = paused.iter().find(|row| row.key == "account:a:search-content-pause").expect("pause");
+        assert!(matches!(&pause.slots[0].control, Control::Button { title, .. } if title == "Resume"));
+
+        work.content = Some(state(Phase::Done, 10_000));
+        let done = made(&preferences, std::slice::from_ref(&work));
+        assert!(!done.iter().any(|row| row.key.ends_with("search-content-pause")), "nothing to pause when done");
+    }
+
 }

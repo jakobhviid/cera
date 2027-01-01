@@ -193,6 +193,63 @@ impl ContentState {
     }
 }
 
+/// The question asked before turning the index off, which deletes it: GNOME's dialog and the Mac's alert read it.
+pub const OFF_TITLE: &str = "Delete the Index?";
+pub const OFF_WORDS: &str = "Searching message content stops, and the index of your messages is deleted from this computer. Turned on again, the messages are downloaded again.";
+pub const OFF_CONFIRM: &str = "Delete Index";
+pub const OFF_DONE: &str = "The index of your messages was deleted";
+
+/// The two lines under Search Message Content's switch while it is on: how far the download is and how long it has
+/// still to go, with the index's size. Both empty while off.
+pub fn status_words(state: &ContentState) -> (String, String) {
+    let size = size_words(state.size);
+    match state.phase {
+        Phase::Off => (String::new(), String::new()),
+        Phase::Done => ("Every message is searchable".to_owned(), format!("New mail is added as it comes · {size}")),
+        Phase::Paused => (state.progress().unwrap_or_else(|| "Paused".to_owned()), format!("Paused · {size}")),
+        Phase::Downloading | Phase::Waiting => {
+            let progress = state.progress().unwrap_or_else(|| "Downloading messages…".to_owned());
+            let left = state.left(FILL_GAP).map(left_words);
+            let mut second: Vec<String> = Vec::new();
+            match (state.phase, state.stopped) {
+                (Phase::Waiting, Some(why)) => second.push(why.to_owned()),
+                (Phase::Waiting, None) => second.push("Waiting: it goes on while a Cera window is open, on a connection that is not metered".to_owned()),
+                _ => second.extend(left),
+            }
+            second.push(size);
+            (progress, second.join(" · "))
+        }
+    }
+}
+
+impl ContentState {
+    /// Whether the fill can be paused or resumed now: it has begun and is not done.
+    pub fn pausable(&self) -> bool {
+        matches!(self.phase, Phase::Downloading | Phase::Paused | Phase::Waiting) && self.total.is_some()
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    fn state(phase: Phase, fetched: u64, stopped: Option<&'static str>) -> ContentState {
+        ContentState { phase, fetched, total: Some(10_000), indexed: fetched, size: 12_400_000, stopped }
+    }
+
+    #[test]
+    fn the_status_says_how_far_and_how_long_in_the_web_apps_words() {
+        assert_eq!(
+            status_words(&state(Phase::Downloading, 4_210, None)),
+            ("Downloading messages: 4,210 of 10,000".to_owned(), "About 13 minutes left · 12.4 MB".to_owned())
+        );
+        assert_eq!(status_words(&state(Phase::Paused, 4_210, None)).1, "Paused · 12.4 MB");
+        assert_eq!(status_words(&state(Phase::Done, 10_000, None)).0, "Every message is searchable");
+        let stopped = status_words(&state(Phase::Waiting, 4_210, Some("Not connected: it goes on when Cera is online")));
+        assert_eq!(stopped.1, "Not connected: it goes on when Cera is online · 12.4 MB");
+    }
+}
+
 /// "About 20 minutes left", "About an hour left", "Less than a minute left".
 pub fn left_words(left: Duration) -> String {
     let minutes = left.as_secs().div_ceil(60);
