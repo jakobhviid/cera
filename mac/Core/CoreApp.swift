@@ -121,7 +121,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             let core = try CoreProcess(
                 folders: folders, tree: tree.root.path, keychain: CoreKeychain(tree: tree), platform: platform,
                 notifications: notifications, spotlight: SpotlightIndex(tree: tree),
-                agentCommand: agentCommand)
+                systemContacts: SystemContacts(tree: tree), agentCommand: agentCommand)
             self.core = core
             listenForMenuBar(core)
             tree.log.notice("took core.lock in \(folders.data, privacy: .public); the core opens, its log in \(folders.cache, privacy: .public)/logs")

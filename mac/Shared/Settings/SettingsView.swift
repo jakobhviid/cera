@@ -246,7 +246,7 @@ private struct SlotControl: View {
             HStack {
                 // The row's own title where it says more than the button does (an address, Filters).
                 if !title.isEmpty, title != label, title + "…" != label { Text(title) }
-                if let words, act != "copy-command" { Text(words).foregroundStyle(.secondary) }
+                if let words, act != "copy-command", act != "copy-secret" { Text(words).foregroundStyle(.secondary) }
                 Spacer()
                 Button(label, role: destructive ? .destructive : nil) { pressed(act) }
             }

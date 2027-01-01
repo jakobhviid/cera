@@ -115,6 +115,7 @@ pub mod save_pace;
 pub mod sending;
 pub mod settle;
 pub mod site_icons;
+pub mod system_contacts;
 pub mod preferences;
 pub mod save_in;
 pub mod privacy;

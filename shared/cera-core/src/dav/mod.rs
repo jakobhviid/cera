@@ -11,6 +11,8 @@
 //! - [`server`] listens on the loopback interface only, checks the Host and Origin, the sizes, and each request's
 //!   credentials, and hands it to the account they belong to;
 //! - [`credentials`] makes each account's username and password and keeps them in the keyring;
+//! - [`local`] keeps the server listening while an account is served, on the port first used, with each account's
+//!   credentials (GNOME's Preferences and the Mac's core process run it alike);
 //! - [`account`] is the [`Backend`] over an open account: reads from Cera's store alone (a client polling costs
 //!   Proton nothing), writes through the window's own paced and guarded paths (`calendar::dav`, `contacts::dav`).
 //!
@@ -19,6 +21,7 @@
 pub mod account;
 pub mod credentials;
 pub mod handler;
+pub mod local;
 pub mod server;
 pub(crate) mod state;
 pub mod write;
@@ -26,6 +29,7 @@ pub mod xml;
 
 pub use account::AccountDav;
 pub use credentials::{Credentials, KEYRING_PREFIX};
+pub use local::LocalServer;
 pub use server::{DEFAULT_PORT, DavServer, Registry};
 
 /// What kind of collection a collection is.

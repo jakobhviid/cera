@@ -11,12 +11,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use cera_core::contacts::{Conflict, SYNC_GAP, Synced, Take};
+use cera_core::contacts::{Conflict, SYNC_GAP, Take};
 use cera_core::core::OpenAccount;
 use cera_linux::eds_contacts::EdsContacts;
 use adw::prelude::*;
@@ -31,32 +30,8 @@ pub const FIRST_AFTER: Duration = Duration::from_secs(40);
 /// The time between two runs.
 pub const EVERY: Duration = Duration::from_secs(15 * 60);
 
-/// What Preferences shows of one account's book.
-#[derive(Clone, Debug, Default)]
-pub struct State {
-    /// Requests done of those the run means to make, while it runs.
-    pub running: Option<(usize, usize)>,
-    /// The last run's line, and what it holds back.
-    pub line: Option<String>,
-    pub conflicts: Vec<Conflict>,
-    /// Deletions waiting for the person: the system's IDs and names.
-    pub held: Vec<(String, String)>,
-    pub skipped: Vec<(String, String)>,
-    pub backup: Option<PathBuf>,
-}
-
-impl State {
-    fn from(synced: &Synced) -> Self {
-        Self {
-            running: None,
-            line: Some(synced.line()),
-            conflicts: synced.conflicts.clone(),
-            held: synced.held.clone(),
-            skipped: synced.skipped.clone(),
-            backup: synced.backup.clone(),
-        }
-    }
-}
+/// What Preferences shows of one account's book: the core's, with its words (`cera_core::system_contacts`).
+pub use cera_core::system_contacts::State;
 
 /// An account's book: its user ID and the book's ID. Every account is a key.
 type Key = (String, String);
@@ -210,7 +185,7 @@ async fn sync_one(open: &Arc<OpenAccount>, book: &str) {
             {
                 allowed.remove(&key);
             }
-            set_state(&user_id, book, |state| *state = State::from(&synced));
+            set_state(&user_id, book, |state| *state = State::of(&synced));
         }
         Err(error) => {
             tracing::warn!(%error, "an address book could not be synced into Proton");

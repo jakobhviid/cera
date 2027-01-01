@@ -48,6 +48,7 @@ mod rules;
 mod settings;
 pub mod spotlight;
 mod sign_in;
+pub mod system;
 pub mod starts;
 mod views;
 
@@ -178,6 +179,9 @@ pub struct Serving {
     /// The Proton Meet meetings of this process (`crate::meeting`), and what opens them where the build links Meet's
     /// core; without one every meeting asked for is refused in words.
     pub meetings: crate::meeting::Meetings,
+    /// The computer's own stores this process keeps (the local DAV server, contacts from the system), for the Sync
+    /// page's rows and their changes; none where the process keeps none.
+    pub system: Option<Arc<system::System>>,
 }
 
 impl Serving {
@@ -196,6 +200,7 @@ impl Serving {
             next_event: None,
             names: Arc::default(),
             meetings: crate::meeting::Meetings::default(),
+            system: None,
         }
     }
 }
@@ -630,6 +635,9 @@ pub struct Opening {
     /// The Proton Meet meetings the apps may open ([`Serving::meetings`]): `Meetings::default()` where the build has
     /// no Meet core.
     pub meetings: crate::meeting::Meetings,
+    /// The computer's own stores the process keeps once the accounts are open ([`system::System`]: the local DAV server,
+    /// contacts from the system); none keeps none.
+    pub system: Option<Arc<system::System>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -664,6 +672,8 @@ pub struct Process {
     signed_out: Option<tokio::task::AbortHandle>,
     /// Listens for the request guard's stops, to say each once to the apps.
     stopped: Option<tokio::task::AbortHandle>,
+    /// The computer's own stores following the accounts ([`system::System::follow`]).
+    system: Vec<tokio::task::AbortHandle>,
     standing: Standing,
     /// The keyring's troubles in a row, for the way out.
     tries: u32,
@@ -707,6 +717,7 @@ impl Process {
             start,
             signed_out: None,
             stopped: None,
+            system: Vec::new(),
             standing: if held { Standing::Held } else { Standing::Open },
             tries: 0,
             asking,
@@ -740,6 +751,7 @@ impl Process {
             next_event: Some(next_event),
             names: Arc::new(opening.names.clone()),
             meetings: opening.meetings.clone(),
+            system: opening.system.clone(),
         };
         Service::start(&opening.socket, opening.own_folder, serving, &tokio::runtime::Handle::current())
     }
@@ -823,6 +835,10 @@ impl Process {
                 self.service.inner.front.subscribe(),
             ));
         }
+        if let Some(system) = &opening.system {
+            let conditions = opening.background.as_ref().map(|(conditions, _)| Arc::clone(conditions));
+            self.system = system.follow(self.service.inner.accounts.subscribe(), Arc::clone(core.guard()), conditions);
+        }
         self.menu_bar.feed(self.service.inner.accounts.subscribe());
         self.core = Some(core);
         self.standing = Standing::Open;
@@ -877,6 +893,9 @@ impl Process {
             task.abort();
         }
         if let Some(task) = self.stopped.take() {
+            task.abort();
+        }
+        for task in self.system.drain(..) {
             task.abort();
         }
         // The old one first: it takes its socket away, and the new binds in its place.
@@ -1001,11 +1020,11 @@ impl Process {
 
     /// Quit Cera: stops serving and closes the core, noting a clean end.
     pub fn quit(self) {
-        let Self { service, core, background, start, signed_out, stopped, agents, .. } = self;
+        let Self { service, core, background, start, signed_out, stopped, agents, system, .. } = self;
         *service.inner.restarting.lock().unwrap_or_else(PoisonError::into_inner) = None;
         drop(agents);
         drop(background);
-        for task in [signed_out, stopped].into_iter().flatten() {
+        for task in [signed_out, stopped].into_iter().flatten().chain(system) {
             task.abort();
         }
         drop(service);

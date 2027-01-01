@@ -535,7 +535,7 @@ pub const ROWS: &[SettingRow] = &[
     SettingRow {
         meaning: "Copies the contacts of an address book on this computer into a Proton account and keeps them in step",
         keywords: "gnome contacts, carddav, icloud",
-        platforms: LINUX,
+        platforms: BOTH,
         ..row(SettingId::SystemContacts, Page::Sync, CONTACTS_FROM_THE_SYSTEM, "Sync Contacts from the System", Owner::Cera)
     },
     SettingRow {
@@ -547,7 +547,7 @@ pub const ROWS: &[SettingRow] = &[
     SettingRow {
         meaning: "Thunderbird, Evolution and other apps on this computer read and change this account's calendars and contacts through Cera",
         keywords: "thunderbird, local server, other apps",
-        platforms: LINUX,
+        platforms: BOTH,
         ..row(SettingId::ServeToOtherApps, Page::Sync, SERVE_TO_OTHER_APPS, "Serve to Other Apps", Owner::Cera)
     },
     SettingRow {

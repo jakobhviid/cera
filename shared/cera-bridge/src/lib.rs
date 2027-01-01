@@ -353,6 +353,98 @@ impl cera_core::remote::spotlight::Index for Indexer {
     }
 }
 
+/// An address book of the Mac's, as the Contacts framework has it (a container: "On My Mac", iCloud's).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AddressBook {
+    pub id: String,
+    pub name: String,
+    /// Where it lives, in the system's words ("On My Mac", "iCloud"), or empty.
+    pub place: String,
+}
+
+/// One contact of an address book: the Contacts framework's identifier of it, and its card as the framework writes it
+/// (vCard 3.0, with no UID of its own).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AddressCard {
+    pub id: String,
+    pub vcard: String,
+}
+
+/// Why the system's contacts could not be read, in its words (access refused, the book gone).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum SystemError {
+    #[error("{said}")]
+    Refused { said: String },
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for SystemError {
+    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Refused { said: error.reason }
+    }
+}
+
+/// The Mac's address books, read only, through the Contacts framework (Swift's `SystemContacts`): the core decides
+/// what is synced and asks Proton (`cera_core::system_contacts`, `contacts::sync`), never Swift. Called on the
+/// bridge's threads, which may wait; the first call asks the person's leave, in Cera Mail's name
+/// (docs/design/system-calendars.md, "On the Mac").
+#[uniffi::export(with_foreign)]
+pub trait SystemContacts: Send + Sync {
+    /// Whether the person lets Cera read them, without asking.
+    fn access(&self) -> ContactsAccess;
+    /// Asks the person (the system's question, the first time only) and says what they let.
+    fn ask(&self) -> ContactsAccess;
+    /// The address books there are.
+    fn books(&self) -> Result<Vec<AddressBook>, SystemError>;
+    /// Every card of the book `id`.
+    fn cards(&self, id: String) -> Result<Vec<AddressCard>, SystemError>;
+}
+
+/// Whether the person lets Cera read the Mac's contacts (`CNAuthorizationStatus`, limited counted as allowed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ContactsAccess {
+    NotAsked,
+    Allowed,
+    Denied,
+}
+
+impl From<ContactsAccess> for cera_core::system_contacts::Access {
+    fn from(access: ContactsAccess) -> Self {
+        match access {
+            ContactsAccess::NotAsked => Self::NotAsked,
+            ContactsAccess::Allowed => Self::Allowed,
+            ContactsAccess::Denied => Self::Denied,
+        }
+    }
+}
+
+/// The platform's books for the core.
+struct Books(Arc<dyn SystemContacts>);
+
+#[async_trait::async_trait]
+impl cera_core::system_contacts::Books for Books {
+    async fn access(&self) -> cera_core::system_contacts::Access {
+        let platform = Arc::clone(&self.0);
+        tokio::task::spawn_blocking(move || platform.access()).await.map_or(cera_core::system_contacts::Access::Denied, Into::into)
+    }
+
+    async fn ask(&self) -> cera_core::system_contacts::Access {
+        let platform = Arc::clone(&self.0);
+        tokio::task::spawn_blocking(move || platform.ask()).await.map_or(cera_core::system_contacts::Access::Denied, Into::into)
+    }
+
+    async fn books(&self) -> Result<Vec<cera_core::system_contacts::SystemBook>, String> {
+        let platform = Arc::clone(&self.0);
+        let books = tokio::task::spawn_blocking(move || platform.books()).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
+        Ok(books.into_iter().map(|book| cera_core::system_contacts::SystemBook { id: book.id, name: book.name, place: book.place }).collect())
+    }
+
+    async fn cards(&self, book: &str) -> Result<Vec<cera_core::contacts::SystemCard>, String> {
+        let (platform, book) = (Arc::clone(&self.0), book.to_owned());
+        let cards = tokio::task::spawn_blocking(move || platform.cards(book)).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
+        Ok(cards.into_iter().map(|card| cera_core::contacts::SystemCard { uid: card.id, vcard: card.vcard }).collect())
+    }
+}
+
 /// A peer's check, as the platform answers it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum PeerAnswer {
@@ -594,6 +686,7 @@ impl CoreProcess {
         platform: Arc<dyn Platform>,
         notifications: Arc<dyn Notifications>,
         spotlight: Arc<dyn Spotlight>,
+        system_contacts: Arc<dyn SystemContacts>,
         agent_command: Option<String>,
     ) -> Result<Arc<Self>, BridgeError> {
         let paths = Paths { data: PathBuf::from(&folders.data), cache: PathBuf::from(&folders.cache) };
@@ -614,6 +707,8 @@ impl CoreProcess {
         };
         let keyring: Arc<dyn Keyring> =
             Arc::new(Timed::new(Arc::new(KeychainKeyring(keychain)), cera_core::keyring::LIMITS));
+        // The local DAV server and contacts from the system (cera_core::remote::system), once the accounts are open.
+        let system = cera_core::remote::system::System::new(&paths.data, Arc::clone(&keyring), Some(Arc::new(Books(system_contacts))));
         let settings = paths.data.join(cera_core::preferences::FILE);
         let (present, presenting) = mpsc::unbounded_channel();
         let (switches, switching) = mpsc::unbounded_channel();
@@ -649,6 +744,7 @@ impl CoreProcess {
             agent_command,
             names: platform.date_words().names(),
             meetings: cera_core::meeting::Meetings::default(),
+            system: Some(system),
         };
         Ok(Arc::new(Self {
             runtime,
@@ -1060,6 +1156,23 @@ mod tests {
 
     struct Unindexed;
 
+    struct NoBooks;
+
+    impl SystemContacts for NoBooks {
+        fn access(&self) -> ContactsAccess {
+            ContactsAccess::NotAsked
+        }
+        fn ask(&self) -> ContactsAccess {
+            ContactsAccess::Denied
+        }
+        fn books(&self) -> Result<Vec<AddressBook>, SystemError> {
+            Ok(Vec::new())
+        }
+        fn cards(&self, _id: String) -> Result<Vec<AddressCard>, SystemError> {
+            Ok(Vec::new())
+        }
+    }
+
     impl Spotlight for Unindexed {
         fn replace(&self, _kind: IndexKind, _items: Vec<Indexed>) {}
         fn remove(&self, _kind: IndexKind) {}
@@ -1086,7 +1199,7 @@ mod tests {
         assert!(message.buttons.iter().find(|button| button.key == "reply").is_some_and(|reply| reply.opens), "Reply opens");
         assert_eq!(message.hidden_words, "New Mail");
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None).expect("a core");
         let answers = r#"{"click":{"do":"event","account":"u1","calendar":"c","event":"e","start":5,"all_day":false},"join":{"do":"join","link":"https://meet.proton.me/x"}}"#;
         assert_eq!(core.answer(answers.into(), click_key()), Answering { open: Some(AppKind::Calendar), link: None });
         assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some("https://meet.proton.me/x".into()) });
@@ -1111,7 +1224,7 @@ mod tests {
     #[test]
     fn get_beta_versions_is_decided_once_by_the_feeds_first_reading() {
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None).expect("a core");
         assert_eq!(core.get_beta_versions(), None, "undecided");
         assert!(core.update_channels().is_empty(), "the releases alone until then");
         let feed = vec![
@@ -1127,11 +1240,11 @@ mod tests {
     #[test]
     fn one_core_at_a_time() {
         let folder = tempfile::tempdir().expect("a folder");
-        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None).expect("the first");
-        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None);
+        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None).expect("the first");
+        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None);
         assert_eq!(second.err(), Some(BridgeError::AnotherCore));
         drop(first);
-        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None).is_ok(), "taken again");
+        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), None).is_ok(), "taken again");
     }
 
     #[test]

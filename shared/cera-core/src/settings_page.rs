@@ -20,7 +20,7 @@ use crate::account_pages::AccountPage;
 use crate::commands::Platform;
 use crate::preferences::{self as pref, Preferences, ZOOM_STEPS};
 use crate::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
-use crate::settings_rows::{Owner, Page, ROWS, SettingId, SettingRow};
+use crate::settings_rows::{Owner, Page, ROWS, SERVE_TO_OTHER_APPS, SettingId, SettingRow};
 
 /// What a Proton setting's line says, where the setting is Proton's and not Cera's.
 pub const PROTON_NOTE: &str = "Your setting in Proton, the same on every device";
@@ -119,6 +119,64 @@ pub struct Inputs<'a> {
     pub agent_command: Option<&'a str>,
     /// The Sync page's Copy Contacts To, read from the stores; none before it is read, or with fewer than two accounts.
     pub sync: Option<&'a crate::contacts::bond::page::SyncPage>,
+    /// The Sync page's Serve to Other Apps and Contacts from the System, where the process runs them (the Mac's core
+    /// process; GNOME's Preferences draws its own).
+    pub system: Option<&'a SystemPage>,
+}
+
+/// Serve to Other Apps and Contacts from the System as the process that runs them reads them
+/// (`remote::system::System::page`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SystemPage {
+    /// Each open account's Serve to Other Apps.
+    pub serve: Vec<ServeAccount>,
+    /// What the Server row says: the URL while the server listens, else why not.
+    pub server_line: String,
+    pub url: Option<String>,
+    /// The system's address books with each one's account and state, or why none can be read; none where the
+    /// platform reads no books.
+    pub books: Option<BooksShown>,
+    /// The open accounts a book may go into: user ID and label.
+    pub accounts: Vec<(String, String)>,
+}
+
+/// An account's Serve to Other Apps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServeAccount {
+    pub user_id: String,
+    pub label: String,
+    pub on: bool,
+    /// Its username and password, while it is on.
+    pub credentials: Option<(String, String)>,
+}
+
+/// The system's address books as Settings can show them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BooksShown {
+    /// The person has not been asked: Show Address Books… asks.
+    Ask,
+    /// None can be read, and why.
+    Refused(String),
+    Read(Vec<BookRow>),
+}
+
+/// An address book of the system's: the account it goes into (user ID and label), and its state there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BookRow {
+    pub book: crate::system_contacts::SystemBook,
+    pub into: Option<(String, String)>,
+    pub state: crate::system_contacts::State,
+}
+
+/// The settings a Sync page's row of these parts is changed by: each with its book's ID after it where it is a book's
+/// (`system-book:choose:<book>`), a conflict's system ID after a `|`.
+pub mod system_settings {
+    pub const NEW_PASSWORD: &str = "serve-new-password";
+    pub const BOOKS_ASK: &str = "system-book:ask";
+    pub const BOOK_CHOOSE: &str = "system-book:choose:";
+    pub const BOOK_STOP: &str = "system-book:stop:";
+    pub const BOOK_DELETE: &str = "system-book:delete:";
+    pub const BOOK_RESOLVE: &str = "system-book:resolve:";
 }
 
 /// The pages shown on `platform`, in GNOME's order: those with a setting that is built there.
@@ -463,6 +521,185 @@ fn copy_contacts_rows(id: SettingId, inputs: &Inputs<'_>) -> Vec<SettingsRow> {
         SettingId::CopyEncryptionKeys if between.any_on() => vec![row_of(id, alone(switch(inputs.preferences.copy_encryption_keys)))],
         _ => Vec::new(),
     }
+}
+
+/// A row of the Sync page that is changed by `setting`, under `group`, keyed by `key`.
+fn sync_row(key: &str, group: &str, title: &str, setting: &str, meaning: String, slots: Vec<Slot>) -> SettingsRow {
+    SettingsRow {
+        key: format!("set:{key}"),
+        page: Page::Sync.key().to_owned(),
+        head: false,
+        group: group.to_owned(),
+        title: title.to_owned(),
+        setting: setting.to_owned(),
+        meaning,
+        proton: None,
+        mark: None,
+        slots,
+    }
+}
+
+fn copy(words: &str, act: &str) -> Control {
+    Control::Button { title: "Copy".to_owned(), act: Some(act.to_owned()), url: None, words: Some(words.to_owned()), destructive: false, asks: None }
+}
+
+/// Serve to Other Apps: a switch for each account, and for each account turned on the server's URL, the username and
+/// password to copy (the password never shown), and New Password…, which asks first.
+fn serve_rows(page: &SystemPage) -> Vec<SettingsRow> {
+    use crate::dav::local;
+    if page.serve.is_empty() {
+        return Vec::new();
+    }
+    let several = page.serve.len() > 1;
+    let slots = page
+        .serve
+        .iter()
+        .map(|account| Slot { account: Some(account.user_id.clone()), label: several.then(|| account.label.clone()), control: switch(account.on) })
+        .collect();
+    let mut first = row_of(SettingId::ServeToOtherApps, slots);
+    first.meaning = local::ABOUT.to_owned();
+    let mut rows = vec![first];
+    for account in page.serve.iter().filter(|account| account.on) {
+        let group = if several { format!("{} · {}", SERVE_TO_OTHER_APPS, account.label) } else { SERVE_TO_OTHER_APPS.to_owned() };
+        let one = |control: Control| vec![Slot { account: Some(account.user_id.clone()), label: None, control }];
+        let key = |what: &str| format!("serve-{what}:{}", account.user_id);
+        let server = match &page.url {
+            Some(url) => copy(url, "copy-command"),
+            None => Control::Note { words: page.server_line.clone() },
+        };
+        rows.push(sync_row(&key("server"), &group, "Server", "", String::new(), one(server)));
+        if let Some((username, password)) = &account.credentials {
+            rows.push(sync_row(&key("username"), &group, "Username", "", String::new(), one(copy(username, "copy-command"))));
+            rows.push(sync_row(&key("password"), &group, "Password", "", String::new(), one(copy(password, "copy-secret"))));
+        }
+        let renew = Control::Button {
+            title: "New Password…".to_owned(),
+            act: None,
+            url: None,
+            words: None,
+            destructive: false,
+            asks: Some(Question {
+                title: local::NEW_PASSWORD_TITLE.to_owned(),
+                words: local::NEW_PASSWORD_WORDS.to_owned(),
+                confirm: local::NEW_PASSWORD.to_owned(),
+                cancel: "Cancel".to_owned(),
+            }),
+        };
+        rows.push(sync_row(&key("new-password"), &group, "", system_settings::NEW_PASSWORD, String::new(), one(renew)));
+    }
+    rows
+}
+
+/// Contacts from the System: what it does, then each address book with where it lives and its state, offered to each
+/// account with what it does said first, and what waits for the person (deletions, conflicts, contacts not copied, the
+/// backup of the last deletions).
+fn book_rows(page: &SystemPage) -> Vec<SettingsRow> {
+    use crate::system_contacts as words;
+    let Some(books) = &page.books else { return Vec::new() };
+    if page.accounts.is_empty() {
+        return Vec::new();
+    }
+    let mut head = row_of(SettingId::SystemContacts, Vec::new());
+    head.meaning = words::about(Platform::Mac).to_owned();
+    head.setting = String::new();
+    let books = match books {
+        BooksShown::Ask => {
+            head.setting = system_settings::BOOKS_ASK.to_owned();
+            head.slots = alone(button(words::SHOW_BOOKS, None, None, false, None));
+            return vec![head];
+        }
+        BooksShown::Refused(why) => {
+            head.slots = alone(Control::Note { words: why.clone() });
+            return vec![head];
+        }
+        BooksShown::Read(books) if books.is_empty() => {
+            head.slots = alone(Control::Note { words: "There are no address books on this computer".to_owned() });
+            return vec![head];
+        }
+        BooksShown::Read(books) => books,
+    };
+    let mut rows = vec![head];
+    let several = page.accounts.len() > 1;
+    for (at, row) in books.iter().enumerate() {
+        let book = &row.book;
+        let with_place = |line: &str| if book.place.is_empty() { line.to_owned() } else { format!("{} · {line}", book.place) };
+        let Some((user_id, _)) = &row.into else {
+            let slots = page
+                .accounts
+                .iter()
+                .map(|(user_id, label)| {
+                    let into = words::into_words(several.then_some(label.as_str()));
+                    Slot {
+                        account: Some(user_id.clone()),
+                        label: None,
+                        control: Control::Button {
+                            title: if several { format!("Sync into {label}…") } else { "Sync…".to_owned() },
+                            act: None,
+                            url: None,
+                            words: None,
+                            destructive: false,
+                            asks: Some(Question {
+                                title: words::ask_title(&book.name),
+                                words: words::ask_words(&into),
+                                confirm: words::SYNC_CONTACTS.to_owned(),
+                                cancel: "Cancel".to_owned(),
+                            }),
+                        },
+                    }
+                })
+                .collect();
+            let setting = format!("{}{}", system_settings::BOOK_CHOOSE, book.id);
+            rows.push(sync_row(&format!("system-book:{at}"), words::TITLE, &book.name, &setting, with_place("Off"), slots));
+            continue;
+        };
+        let state = &row.state;
+        let one = |control: Control| vec![Slot { account: Some(user_id.clone()), label: None, control }];
+        let stop = Control::Button { title: "Stop Syncing".to_owned(), act: None, url: None, words: None, destructive: false, asks: None };
+        let setting = format!("{}{}", system_settings::BOOK_STOP, book.id);
+        let meaning = match &row.into {
+            Some((_, label)) if several => with_place(&format!("Into {label} · {}", state.line())),
+            _ => with_place(&state.line()),
+        };
+        rows.push(sync_row(&format!("system-book:{at}"), words::TITLE, &book.name, &setting, meaning, one(stop)));
+        if !state.held.is_empty() {
+            let count = state.held.len();
+            let delete = Control::Button {
+                title: "Delete…".to_owned(),
+                act: None,
+                url: None,
+                words: None,
+                destructive: true,
+                asks: Some(Question {
+                    title: words::delete_title(count),
+                    words: words::delete_words(&book.name),
+                    confirm: "Delete".to_owned(),
+                    cancel: "Cancel".to_owned(),
+                }),
+            };
+            let setting = format!("{}{}", system_settings::BOOK_DELETE, book.id);
+            rows.push(sync_row(&format!("system-book:{at}:held"), words::TITLE, &words::held_title(count), &setting, state.held_line(), one(delete)));
+        }
+        for (n, conflict) in state.conflicts.iter().enumerate() {
+            let choose = Control::Choice {
+                options: [("", "Choose…"), ("system", words::USE_THIS_COMPUTERS), ("proton", words::KEEP_PROTONS)]
+                    .into_iter()
+                    .map(|(key, title)| Choice { key: key.to_owned(), title: title.to_owned() })
+                    .collect(),
+                selected: String::new(),
+            };
+            let setting = format!("{}{}|{}", system_settings::BOOK_RESOLVE, book.id, conflict.system_uid);
+            rows.push(sync_row(&format!("system-book:{at}:conflict:{n}"), words::TITLE, &conflict.name, &setting, conflict.kind.words().to_owned(), one(choose)));
+        }
+        if !state.skipped.is_empty() {
+            let note = Control::Note { words: String::new() };
+            rows.push(sync_row(&format!("system-book:{at}:skipped"), words::TITLE, &words::skipped_title(state.skipped.len()), "", state.skipped_line(), one(note)));
+        }
+        if let Some(backup) = &state.backup {
+            let note = Control::Note { words: String::new() };
+            rows.push(sync_row(&format!("system-book:{at}:backup"), words::TITLE, words::BACKED_UP, "", backup.display().to_string(), one(note)));
+        }
+    }
+    rows
 }
 
 /// A row of a page that is no setting of the catalog's (a read-out): its own key and title.
@@ -888,6 +1125,14 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
                 rows.extend(content_rows(&proton_accounts));
                 continue;
             }
+            if id == SettingId::ServeToOtherApps {
+                rows.extend(inputs.system.map(serve_rows).unwrap_or_default());
+                continue;
+            }
+            if id == SettingId::SystemContacts {
+                rows.extend(inputs.system.map(book_rows).unwrap_or_default());
+                continue;
+            }
             if id == SettingId::SaveContactsIn {
                 if let Some(control) = save_contacts_in_control(inputs) {
                     rows.push(row_of(id, alone(control)));
@@ -1139,6 +1384,7 @@ mod tests {
             hour: &hour,
             agent_command: Some("/Applications/Cera Mail.app/Contents/MacOS/Cera --mcp"),
             sync: None,
+            system: None,
         })
     }
 
@@ -1262,7 +1508,7 @@ mod tests {
     }
 
     fn made_on_linux(preferences: &Preferences, accounts: &[AccountInput]) -> Vec<SettingsRow> {
-        rows(&Inputs { platform: Platform::Linux, preferences, login: None, accounts, agents_connected: 0, proton: true, hour: &hour, agent_command: None, sync: None })
+        rows(&Inputs { platform: Platform::Linux, preferences, login: None, accounts, agents_connected: 0, proton: true, hour: &hour, agent_command: None, sync: None, system: None })
     }
 
     /// Main Contacts Account (Preferences, Sync) shows with two accounts or more only, offers "The Account in Use" and
@@ -1335,6 +1581,7 @@ mod tests {
             hour: &hour,
             agent_command: None,
             sync: None,
+            system: None,
         };
         let row = rows(&inputs).into_iter().find(|row| row.key == "set:open-at-login").expect("the row");
         let Control::Button { act, words, .. } = &row.slots[0].control else { panic!("a button") };
@@ -1342,6 +1589,99 @@ mod tests {
         assert_eq!(words.as_deref(), Some("Open at Login is off in System Settings"));
         inputs.login = None;
         assert!(rows(&inputs).iter().all(|row| row.key != "set:open-at-login"), "no platform switch: no row");
+    }
+
+    fn with_system(system: &SystemPage) -> Vec<SettingsRow> {
+        let accounts = [account("u1", "Work", false)];
+        rows(&Inputs {
+            platform: Platform::Mac,
+            preferences: &Preferences::default(),
+            login: None,
+            accounts: &accounts,
+            agents_connected: 0,
+            proton: true,
+            hour: &hour,
+            agent_command: None,
+            sync: None,
+            system: Some(system),
+        })
+    }
+
+    /// Serve to Other Apps on the Mac: a switch, then for an account turned on the URL and username to copy, the
+    /// password copied and never drawn, and New Password…, which asks first. The Sync page shows with one account.
+    #[test]
+    fn serve_to_other_apps_shows_what_to_give_an_app_and_never_draws_the_password() {
+        let mut page = SystemPage {
+            serve: vec![ServeAccount { user_id: "u1".into(), label: "Work".into(), on: false, credentials: None }],
+            server_line: "Not running".into(),
+            url: None,
+            books: None,
+            accounts: vec![("u1".into(), "Work".into())],
+        };
+        let off = with_system(&page);
+        assert!(off.iter().any(|row| row.key == "page:sync"), "the page shows with one account");
+        let switch = off.iter().find(|row| row.key == "set:serve-to-other-apps").expect("the switch");
+        assert_eq!(switch.slots[0].control, Control::Switch { on: false, words: None });
+        assert_eq!(switch.meaning, crate::dav::local::ABOUT);
+        assert!(off.iter().all(|row| !row.key.starts_with("set:serve-server")), "nothing more while off");
+
+        page.serve[0].on = true;
+        page.serve[0].credentials = Some(("cera-abc".into(), "abcd-efgh".into()));
+        page.url = Some("http://localhost:8232/dav/".into());
+        let on = with_system(&page);
+        let find = |key: &str| on.iter().find(|row| row.key == key).unwrap_or_else(|| panic!("{key}"));
+        let Control::Button { act, words, .. } = &find("set:serve-server:u1").slots[0].control else { panic!("a copy") };
+        assert_eq!((act.as_deref(), words.as_deref()), (Some("copy-command"), Some("http://localhost:8232/dav/")));
+        let Control::Button { act, words, .. } = &find("set:serve-password:u1").slots[0].control else { panic!("a copy") };
+        assert_eq!((act.as_deref(), words.as_deref()), (Some("copy-secret"), Some("abcd-efgh")), "copied, never drawn");
+        let renew = find("set:serve-new-password:u1");
+        assert_eq!(renew.setting, system_settings::NEW_PASSWORD);
+        let Control::Button { asks: Some(question), .. } = &renew.slots[0].control else { panic!("asks first") };
+        assert_eq!(question.title, crate::dav::local::NEW_PASSWORD_TITLE);
+
+        page.url = None;
+        page.server_line = "Another program holds port 8232".into();
+        let held = with_system(&page);
+        let server = held.iter().find(|row| row.key == "set:serve-server:u1").expect("the server row");
+        assert_eq!(server.slots[0].control, Control::Note { words: "Another program holds port 8232".into() });
+    }
+
+    /// Contacts from the System on the Mac: the person is asked only by Show Address Books…; a book off is offered with
+    /// what it does said first; a book synced says its line and holds what waits for the person.
+    #[test]
+    fn contacts_from_the_system_ask_first_and_show_what_waits() {
+        use crate::system_contacts::{State, SystemBook};
+        let mut page = SystemPage { books: Some(BooksShown::Ask), accounts: vec![("u1".into(), "Work".into())], ..SystemPage::default() };
+        let asking = with_system(&page);
+        let head = asking.iter().find(|row| row.key == "set:system-contacts").expect("the group's row");
+        assert_eq!(head.setting, system_settings::BOOKS_ASK);
+        assert!(matches!(&head.slots[0].control, Control::Button { title, .. } if title == crate::system_contacts::SHOW_BOOKS));
+
+        let book = |id: &str, name: &str| SystemBook { id: id.into(), name: name.into(), place: String::new() };
+        let conflict_state = State {
+            held: (1..=6).map(|n| (format!("c{n}"), format!("Person {n}"))).collect(),
+            line: Some("In step: 3 contacts".into()),
+            ..State::default()
+        };
+        page.books = Some(BooksShown::Read(vec![
+            BookRow { book: book("_local", "On My Mac"), into: None, state: State::default() },
+            BookRow { book: book("icloud", "iCloud"), into: Some(("u1".into(), "Work".into())), state: conflict_state },
+        ]));
+        let read = with_system(&page);
+        let off = read.iter().find(|row| row.key == "set:system-book:0").expect("the first book");
+        assert_eq!(off.setting, "system-book:choose:_local");
+        assert_eq!(off.meaning, "Off");
+        let Control::Button { title, asks: Some(question), .. } = &off.slots[0].control else { panic!("asks first") };
+        assert_eq!(title, "Sync…");
+        assert_eq!(question.title, "Sync “On My Mac” into Proton?");
+        assert_eq!(question.confirm, crate::system_contacts::SYNC_CONTACTS);
+
+        let on = read.iter().find(|row| row.key == "set:system-book:1").expect("the second book");
+        assert_eq!((on.setting.as_str(), on.meaning.as_str()), ("system-book:stop:icloud", "In step: 3 contacts"));
+        let held = read.iter().find(|row| row.key == "set:system-book:1:held").expect("the deletions waiting");
+        assert_eq!(held.title, "6 contacts were deleted from this address book");
+        let Control::Button { destructive: true, asks: Some(question), .. } = &held.slots[0].control else { panic!("Delete… asks") };
+        assert_eq!(question.title, "Delete 6 Contacts from Proton?");
     }
 
     #[test]
@@ -1368,6 +1708,7 @@ mod tests {
             hour: &hour,
             agent_command: Some("tool --mcp"),
             sync: None,
+            system: None,
         };
         let all = rows(&inputs);
         let note = |key: &str| match &all.iter().find(|row| row.key == key).expect(key).slots[0].control {
@@ -1520,6 +1861,7 @@ mod tests {
                 hour: &hour,
                 agent_command: None,
                 sync: Some(sync),
+                system: None,
             })
         };
         let off = rows_of(&page(State::Off { copies_found: 0 }));

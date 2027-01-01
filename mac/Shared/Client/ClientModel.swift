@@ -264,7 +264,8 @@ final class ClientModel {
         switch act {
         case "open-url":
             if let url, let address = URL(string: url) { NSWorkspace.shared.open(address) }
-        case "copy-command":
+        // A password (Serve to Other Apps) is copied the same way and never drawn (SettingsView).
+        case "copy-command", "copy-secret":
             if let words {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(words, forType: .string)

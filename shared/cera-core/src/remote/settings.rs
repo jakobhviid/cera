@@ -98,6 +98,8 @@ pub(super) struct Read {
     held: HashMap<String, Held>,
     /// Copy Contacts To as the stores say it, with two accounts or more.
     sync: Option<crate::contacts::bond::page::SyncPage>,
+    /// Serve to Other Apps and Contacts from the System, where the process keeps them; read on its own, as they ring.
+    system: Option<settings_page::SystemPage>,
 }
 
 impl Read {
@@ -205,6 +207,7 @@ pub(super) fn rows(inner: &Inner, proton: bool, read: &Read) -> Vec<SettingsRow>
         hour: &|at| hour_words(inner, at),
         agent_command: inner.serving.agent_command.as_deref(),
         sync: read.sync.as_ref(),
+        system: read.system.as_ref(),
     });
     if offer {
         rows.push(settings_page::login_offer_row());
@@ -219,21 +222,36 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
     let mut accounts = first.accounts.subscribe();
     let mut revs = first.revs.subscribe();
     let mut agents = first.agents_connected.subscribe();
+    // The computer's own stores ring as they change (a run's progress, the server started): read again on their own,
+    // never with the accounts' Proton settings.
+    let system = first.serving.system.clone();
+    let mut system_told = system.as_ref().map(|system| system.told()).unwrap_or_default();
     drop(first);
     let mut look = tokio::time::interval(LOOK_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut read = Read::default();
     let mut due = true;
+    let mut system_due = true;
     loop {
         let Some(inner) = inner.upgrade() else { return };
         // Seen before the rows are read, never after: a change kept while they are read rings again below, where one
         // marked seen after the reading would wait for the next look (two changes in a row lost the second).
         let before = *revs.borrow_and_update();
+        for told in &mut system_told {
+            told.borrow_and_update();
+        }
         if proton && due {
             let served = Arc::clone(&accounts.borrow_and_update());
             read.again(&served, &inner).await;
         }
+        if proton && (due || system_due)
+            && let Some(system) = &system
+        {
+            let served = Arc::clone(&accounts.borrow());
+            read.system = Some(system.page(&served).await);
+        }
         due = false;
+        system_due = false;
         let now = rows(&inner, proton, &read);
         sender.send_if_modified(|kept| {
             let moved = *kept != now;
@@ -243,13 +261,22 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
             moved
         });
         drop(inner);
+        let rang = async {
+            if system_told.is_empty() {
+                std::future::pending::<()>().await;
+            }
+            let changes: Vec<_> = system_told.iter_mut().map(|told| Box::pin(told.changed())).collect();
+            let _ = futures::future::select_all(changes).await;
+        };
         tokio::select! {
             changed = accounts.changed() => { if changed.is_err() { return } due = true }
             changed = revs.changed() => {
                 if changed.is_err() { return }
                 due = revs.borrow().proton != before.proton;
+                system_due = true;
             }
             changed = agents.changed() => if changed.is_err() { return },
+            () = rang => system_due = true,
             _ = look.tick() => due = true,
         }
     }
@@ -287,6 +314,9 @@ pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
         names::AGENT_SEES => return agent_sees(inner, account.as_deref(), &value),
         names::LOGIN_OFFER => return login_offer(inner, &value),
         names::SEARCH_PAUSE => return search_pause(inner, account.as_deref()).await,
+        other if other == settings_page::system_settings::NEW_PASSWORD || other.starts_with("system-book:") => {
+            return system(inner, other, account.as_deref(), &value).await;
+        }
         other if other.starts_with(names::NEW_MAIL_PLACE) => return new_mail(inner, account.as_deref(), NewMailChange::Place(other), &value).await,
         _ => {}
     }
@@ -304,6 +334,9 @@ pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
                 refused("Cera could not forget what Go To learned.")
             }
         };
+    }
+    if id == SettingId::ServeToOtherApps {
+        return system(inner, setting.as_str(), account.as_deref(), &value).await;
     }
     if id == SettingId::NewMailNotifies {
         return new_mail(inner, account.as_deref(), NewMailChange::Choice, &value).await;
@@ -359,6 +392,78 @@ fn follow(inner: &Inner, before: &Preferences, after: &Preferences) {
     {
         let _ = owner.send(super::Asked::MenuBar);
     }
+}
+
+/// A change of the computer's own stores (`remote::system`): Serve to Other Apps and New Password…, an address book
+/// synced into an account or no longer, its deletions allowed, a conflict's choice. Kept, then done in the
+/// background; a run the person asked for goes whatever holds the background back.
+async fn system(inner: &Inner, setting: &str, account: Option<&str>, value: &Value) -> Ran {
+    use settings_page::system_settings as names;
+    let Some(system) = inner.serving.system.clone() else { return refused("Cera keeps none of these here.") };
+    if setting == names::BOOKS_ASK {
+        let Some(contacts) = &system.contacts else { return refused("Cera reads no address books here.") };
+        contacts.ask().await;
+        touched(inner, false);
+        return done();
+    }
+    let Some(key) = account else { return refused("That is for one account.") };
+    let open = match open(inner, key) {
+        Ok(open) => open,
+        Err(words) => return refused(words),
+    };
+    let Some(served) = inner.accounts.borrow().iter().find(|served| served.account.user_id == key).cloned() else {
+        return refused("Cera has no such account.");
+    };
+    let done_or = |result: Result<(), String>| match result {
+        Ok(()) => {
+            touched(inner, false);
+            done()
+        }
+        Err(problem) => refused(format!("Could not change it: {problem}")),
+    };
+    if setting == SettingId::ServeToOtherApps.key() {
+        let Value::Switch(on) = value else { return refused("That is not a value this setting takes.") };
+        return done_or(system.dav.set_on(open, &served.account, *on).await);
+    }
+    if setting == names::NEW_PASSWORD {
+        return done_or(system.dav.new_password(open, &served.account).await.map(|_| ()));
+    }
+    let Some(contacts) = system.contacts.clone() else { return refused("Cera reads no address books here.") };
+    if let Some(book) = setting.strip_prefix(names::BOOK_CHOOSE) {
+        let name = match contacts.books().await {
+            Ok(books) => books.into_iter().find(|each| each.id == book).map(|each| each.name),
+            Err(why) => return refused(why),
+        };
+        let Some(name) = name else { return refused("That address book is no longer on this computer.") };
+        // One account at a time: the account it went into before lets go of it first.
+        let others: Vec<Arc<OpenAccount>> =
+            inner.accounts.borrow().iter().filter(|each| each.account.user_id != key).filter_map(|each| each.open.clone()).collect();
+        for other in others {
+            if other.system_books().await.is_ok_and(|books| books.iter().any(|each| each.id == book))
+                && let Err(problem) = contacts.choose(&other, book, &name, false).await
+            {
+                return refused(format!("Could not change it: {problem}"));
+            }
+        }
+        return done_or(contacts.choose(&open, book, &name, true).await);
+    }
+    if let Some(book) = setting.strip_prefix(names::BOOK_STOP) {
+        return done_or(contacts.choose(&open, book, "", false).await);
+    }
+    if let Some(book) = setting.strip_prefix(names::BOOK_DELETE) {
+        contacts.allow_deletions(&open, book);
+        return done();
+    }
+    if let Some(rest) = setting.strip_prefix(names::BOOK_RESOLVE) {
+        let Some((book, uid)) = rest.split_once('|') else { return refused("Cera has no such choice.") };
+        let take = match value {
+            Value::Choice(key) if key == "system" => crate::contacts::Take::System,
+            Value::Choice(key) if key == "proton" => crate::contacts::Take::Proton,
+            _ => return done(),
+        };
+        return done_or(contacts.resolve(&open, book, uid, take).await);
+    }
+    refused(format!("Cera has no setting {setting}."))
 }
 
 /// One of Proton's settings, written to the account at Proton.

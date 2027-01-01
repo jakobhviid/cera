@@ -266,15 +266,10 @@ fn questions_shown(group: &adw::PreferencesGroup, asked: &gtk::ListBox, held: &R
     asked.set_visible(any);
 }
 
-/// What the group says under its title.
-const CONTACTS_ABOUT: &str = "Copies the contacts of an address book on this computer (GNOME Contacts, Evolution, your \
-     online accounts) into Proton, and keeps them in step: a contact changed or deleted there is changed or deleted in \
-     Proton. Contacts that are only in Proton are never touched.";
-
 /// The group of Contacts from the System, for the Contacts page: filled once the books and each account's choices
 /// are read (the system's registry and the stores, no request to Proton).
 pub fn contacts_group(accounts: &Accounts) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title(CONTACTS_FROM_THE_SYSTEM).description(CONTACTS_ABOUT).build();
+    let group = adw::PreferencesGroup::builder().title(CONTACTS_FROM_THE_SYSTEM).description(cera_core::system_contacts::about(cera_core::commands::Platform::Linux)).build();
     if accounts.is_empty() {
         group.set_visible(false);
         return group;
@@ -411,15 +406,8 @@ fn chooser(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>) {
 
 /// Says what syncing the book into the account `at` does, and does it if the person says so; `then(chosen)` after.
 fn asked_first(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>, at: usize, then: impl Fn(bool) + 'static) {
-    let into = if held.len() > 1 { format!("your Proton account {}", held[at].0) } else { "your Proton account".to_owned() };
-    let dialog = adw::AlertDialog::new(
-        Some(&format!("Sync “{}” into Proton?", rows.book.name)),
-        Some(&format!(
-            "Its contacts are copied into {into} and kept in step: a contact changed or deleted in this address book is changed \
-             or deleted in Proton, and Cera asks first when more than a few would be deleted at once. Contacts that are only in \
-             Proton are never touched. Turn it off to stop; the copies then stay in Proton."
-        )),
-    );
+    let into = cera_core::system_contacts::into_words((held.len() > 1).then(|| held[at].0.as_str()));
+    let dialog = adw::AlertDialog::new(Some(&cera_core::system_contacts::ask_title(&rows.book.name)), Some(&cera_core::system_contacts::ask_words(&into)));
     dialog.add_responses(&[("cancel", "_Cancel"), ("sync", "_Sync Contacts")]);
     dialog.set_response_appearance("sync", adw::ResponseAppearance::Suggested);
     dialog.set_close_response("cancel");
@@ -464,14 +452,14 @@ fn shown(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>) {
     };
     let open = &held[at].1;
     let state = system_contacts::state(&open.user_id, &rows.book.id);
-    rows.row.set_subtitle(&with_place(&line_of(&state)));
+    rows.row.set_subtitle(&with_place(&state.line()));
     let mut added: Vec<gtk::Widget> = Vec::new();
     if !state.held.is_empty() {
         added.push(deletions_row(rows, open, &state).upcast());
     }
     for conflict in &state.conflicts {
         let row = adw::ActionRow::builder().use_markup(false).title(&conflict.name).subtitle(conflict.kind.words()).build();
-        for (label, take) in [("Use This Computer’s", Take::System), ("Keep Proton’s", Take::Proton)] {
+        for (label, take) in [(cera_core::system_contacts::USE_THIS_COMPUTERS, Take::System), (cera_core::system_contacts::KEEP_PROTONS, Take::Proton)] {
             let button = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
             let (open, book, conflict) = (Arc::clone(open), rows.book.id.clone(), conflict.clone());
             button.connect_clicked(move |_| system_contacts::resolve(&open, &book, conflict.clone(), take));
@@ -480,21 +468,13 @@ fn shown(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>) {
         added.push(row.upcast());
     }
     if !state.skipped.is_empty() {
-        let names: Vec<String> = state
-            .skipped
-            .iter()
-            .take(3)
-            .map(|(name, why)| if name.is_empty() { why.clone() } else { format!("{name}: {why}") })
-            .collect();
-        let more = state.skipped.len().saturating_sub(3);
-        let subtitle = if more > 0 { format!("{}; and {more} more", names.join("; ")) } else { names.join("; ") };
-        let title = if state.skipped.len() == 1 { "1 contact not copied".to_owned() } else { format!("{} contacts not copied", state.skipped.len()) };
+        let (title, subtitle) = (cera_core::system_contacts::skipped_title(state.skipped.len()), state.skipped_line());
         added.push(adw::ActionRow::builder().use_markup(false).title(title).subtitle(subtitle).subtitle_lines(3).build().upcast());
     }
     if let Some(backup) = &state.backup {
         added.push(
             adw::ActionRow::builder().use_markup(false)
-                .title("The deleted contacts were saved first")
+                .title(cera_core::system_contacts::BACKED_UP)
                 .subtitle(backup.display().to_string())
                 .subtitle_selectable(true)
                 .build()
@@ -509,34 +489,20 @@ fn shown(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>) {
     rows.added.replace(added);
 }
 
-/// The book's line: its run's progress, or what its last run said.
-fn line_of(state: &State) -> String {
-    match (state.running, &state.line) {
-        (Some((_, 0)), _) => "Syncing…".to_owned(),
-        (Some((done, total)), _) => format!("Syncing: {done} of {total} steps"),
-        (None, Some(line)) => line.clone(),
-        (None, None) => "Waiting for the first sync".to_owned(),
-    }
-}
-
 /// The deletions waiting for the person, with Delete….
 fn deletions_row(rows: &Rc<BookRows>, open: &Arc<OpenAccount>, state: &State) -> adw::ActionRow {
     let count = state.held.len();
-    let names: Vec<&str> = state.held.iter().take(3).map(|(_, name)| name.as_str()).collect();
     let row = adw::ActionRow::builder().use_markup(false)
-        .title(format!("{count} contacts were deleted from this address book"))
-        .subtitle(format!("{}{}: still in Proton until you choose", names.join(", "), if count > 3 { ", …" } else { "" }))
+        .title(cera_core::system_contacts::held_title(count))
+        .subtitle(state.held_line())
         .build();
     let delete = gtk::Button::builder().label("Delete…").valign(gtk::Align::Center).css_classes(["destructive-action"]).build();
     let uids: BTreeSet<String> = state.held.iter().map(|(uid, _)| uid.clone()).collect();
     let (open, book, name, weak) = (Arc::clone(open), rows.book.id.clone(), rows.book.name.clone(), rows.row.downgrade());
     delete.connect_clicked(move |_| {
         let dialog = adw::AlertDialog::new(
-            Some(&format!("Delete {count} Contacts from Proton?")),
-            Some(&format!(
-                "They were deleted from “{name}”. Cera first saves them in a vCard file, in its own folder’s \
-                 system-contacts/backups, then deletes them from Proton."
-            )),
+            Some(&cera_core::system_contacts::delete_title(count)),
+            Some(&cera_core::system_contacts::delete_words(&name)),
         );
         dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
@@ -899,13 +865,5 @@ mod tests {
         assert_eq!(calendar_line(&system_calendars::State::default(), false), "Waiting for the first sync");
         assert_eq!(calendar_line(&system_calendars::State::default(), true), "Waiting for the next sync");
         assert_eq!(calendar_line(&system_calendars::State { running: Some((12, 211)), ..Default::default() }, true), "Syncing: 12 of 211 steps");
-    }
-
-    #[test]
-    fn a_books_line_says_its_progress_or_its_last_run() {
-        assert_eq!(line_of(&State::default()), "Waiting for the first sync");
-        assert_eq!(line_of(&State { running: Some((0, 0)), ..State::default() }), "Syncing…");
-        assert_eq!(line_of(&State { running: Some((2, 13)), ..State::default() }), "Syncing: 2 of 13 steps");
-        assert_eq!(line_of(&State { line: Some("In step: 3 contacts".to_owned()), ..State::default() }), "In step: 3 contacts");
     }
 }
