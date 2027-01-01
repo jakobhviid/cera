@@ -1906,6 +1906,7 @@ pub enum ComposerRequest {
     Close { composer: u64, written: Written, quiet: bool },
     Format { composer: u64, plain: bool, written: Written, anyway: bool },
     PublicKey { composer: u64, on: bool },
+    ReadReceipt { composer: u64, on: bool },
     Attach { composer: u64, names: Vec<String>, sizes: Vec<u64>, inline: bool },
     Detach { composer: u64, file: u64 },
     Retry { composer: u64, file: u64 },

@@ -1644,6 +1644,43 @@ async fn the_person_inspectors_lists_ask_nothing() {
     process.quit();
 }
 
+/// Request Read Receipt on the Mac's composer (FM1, `ComposerRequest::ReadReceipt`): the menu's check item follows the
+/// draft's flag, and choosing it asks Proton nothing (the draft's next save carries it, as
+/// [`a_read_receipt_asked_for_goes_with_the_drafts_next_save_and_is_read_back`] counts).
+#[tokio::test(flavor = "multi_thread")]
+async fn request_read_receipt_on_the_mac_asks_nothing_of_its_own() {
+    use cera_client::ComposerHeard;
+    use cera_wire::composer::{ComposerAnswer, ComposerOpening, ComposerRequest};
+    use cera_wire::hello::App;
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    drop((account, core));
+    let process = crate::remote::process(&fake).await;
+    let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+    let (opened, heard) = mail.composer(ComposerRequest::Open { how: ComposerOpening::New { account: None, to: Vec::new(), subject: String::new() } }, Vec::new()).await.expect("answered");
+    let ComposerAnswer::Opened { composer, state, .. } = opened else { panic!("not opened: {opened:?}") };
+    let mut heard = heard.expect("its events");
+    let receipt = |menu: &[cera_wire::composer::ComposerOffer]| menu.iter().find(|offer| offer.act == "read-receipt").map(|offer| offer.checked);
+    assert_eq!(receipt(&state.menu), Some(false), "offered, off as a draft begins: {:?}", state.menu);
+    let before = fake.settled_count().await;
+    let (chosen, _) = mail.composer(ComposerRequest::ReadReceipt { composer, on: true }, Vec::new()).await.expect("answered");
+    assert_eq!(chosen, ComposerAnswer::Done);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(ComposerHeard::State(state)) = heard.next().await
+                && receipt(&state.menu) == Some(true)
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the check shown");
+    let (_, asked) = asked_since(&fake, before).await;
+    assert!(asked.is_empty(), "choosing it asks nothing: {asked:#?}");
+    process.quit();
+}
+
 /// A message sent, shown in its conversation at once (DESIGN.md, "The composer", Sending): the store has it as a
 /// message, no longer a draft, as soon as the send is queued, and its body opens from what the composer wrote. As
 /// Proton's web app keeps the send's own answer, nothing is asked beyond the send itself, the first time or again.

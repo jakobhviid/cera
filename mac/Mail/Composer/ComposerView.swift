@@ -466,7 +466,7 @@ private struct MoreMenu: View {
             ForEach(Array(groups(state.menu).enumerated()), id: \.offset) { at, offers in
                 if at > 0 { Divider() }
                 ForEach(offers, id: \.words) { offer in
-                    if offer.act == "format" || offer.act == "public-key" {
+                    if ["format", "public-key", "read-receipt"].contains(offer.act) {
                         Toggle(offer.words, isOn: Binding(get: { offer.checked }, set: { _ in model.choose(offer) }))
                     } else {
                         Button(offer.words, role: offer.act == "delete-draft" ? .destructive : nil) {

@@ -331,6 +331,8 @@ pub enum ComposerRequest {
     Format { composer: ComposerId, plain: bool, written: Written, anyway: bool },
     /// Attach Public Key on or off.
     PublicKey { composer: ComposerId, on: bool },
+    /// Request Read Receipt on or off: the draft's flag, carried by its next save, asking Proton nothing of its own.
+    ReadReceipt { composer: ComposerId, on: bool },
     /// Files the app read (the open panel's, a drop, a paste), by name, their bytes one after another in the frame's
     /// tail in this order, `sizes` each one's length; `inline` puts a single picture in the text.
     Attach { composer: ComposerId, names: Vec<String>, sizes: Vec<u64>, inline: bool },

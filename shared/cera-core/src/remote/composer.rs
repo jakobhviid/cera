@@ -231,6 +231,8 @@ struct Held {
     password: Option<Option<String>>,
     plain: bool,
     public_key: bool,
+    /// Request Read Receipt: the draft's flag, as Proton keeps it.
+    read_receipt: bool,
     schedule: Option<ScheduleTimes>,
     sender: String,
     /// From's addresses, every open account's, under its label where there are two or more; none where From is not
@@ -313,13 +315,13 @@ impl Held {
                     .flat_map(|offer| if offer.act == "insert" { offer.submenu.into_iter().flatten().collect() } else { vec![offer] })
                     .map(move |offer| (section, offer))
             })
-            // Request Read Receipt and Free Times… wait for the Mac's composer to carry them (a request of its own on
-            // the wire, a week to mark).
-            .filter(|(_, offer)| !matches!(offer.act, "show-shortcuts" | "read-receipt" | "free-times"))
+            // Free Times… waits for the Mac's composer to carry it (a week to mark).
+            .filter(|(_, offer)| !matches!(offer.act, "show-shortcuts" | "free-times"))
             .map(|(section, offer)| ComposerOffer {
                 checked: match offer.act {
                     "format" => offer.target.as_deref() == Some(if self.plain { "plain" } else { "rich" }),
                     "public-key" => self.public_key,
+                    "read-receipt" => self.read_receipt,
                     _ => false,
                 },
                 words: offer.words,
@@ -657,6 +659,7 @@ pub(super) async fn run(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc
         | R::Close { composer, .. }
         | R::Format { composer, .. }
         | R::PublicKey { composer, .. }
+        | R::ReadReceipt { composer, .. }
         | R::Attach { composer, .. }
         | R::Detach { composer, .. }
         | R::Retry { composer, .. }
@@ -799,6 +802,7 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
     let files = draft.files().await.unwrap_or_default();
     let reach = draft.expiry_reach().await.unwrap_or_default();
     let public_key = files.iter().any(|file| file.is_public_key_of(&sender));
+    let read_receipt = draft.requests_read_receipt().await.unwrap_or_default();
     let wanted = [0, 1, 2].map(|at| tokens[at].iter().map(typing::wanted_of).collect());
     let mut held = Held {
         user_id,
@@ -822,6 +826,7 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
         password: password.map(|password| password.hint),
         plain,
         public_key,
+        read_receipt,
         schedule: times,
         sender,
         senders,
@@ -1198,6 +1203,14 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
             }
             held.public_key = on;
             held.files = held.draft.files().await.unwrap_or_default();
+            ComposerAnswer::Done
+        }
+        R::ReadReceipt { on, .. } => {
+            let mut held = session.held.lock().await;
+            if let Err(error) = held.draft.request_read_receipt(on).await {
+                return refused(error.to_string());
+            }
+            held.read_receipt = on;
             ComposerAnswer::Done
         }
         R::ShowContact { field, at, .. } => {

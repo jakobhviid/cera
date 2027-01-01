@@ -427,6 +427,12 @@ final class ComposerModel {
         ask(.publicKey(composer: composer, on: on))
     }
 
+    /// Request Read Receipt, on or off: the draft's flag, which its next save carries.
+    func readReceipt(_ on: Bool) {
+        guard let composer else { return }
+        ask(.readReceipt(composer: composer, on: on))
+    }
+
     /// One of the core's offers (the composer's menu, Schedule Send's, Expiration's), by its act.
     func choose(_ offer: ComposerOffer) {
         switch offer.act {
@@ -435,6 +441,7 @@ final class ComposerModel {
         case "remove-expiry": removeExpiry()
         case "format": format(plain: offer.target == "plain")
         case "public-key": publicKey(!offer.checked)
+        case "read-receipt": readReceipt(!offer.checked)
         case "password": openPassword()
         case "booking-link": if let target = offer.target { insertBooking(target) }
         case "delete-draft": discard()
