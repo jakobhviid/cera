@@ -191,6 +191,7 @@ maintainer says; each with where it is and how it shows):
   "One list, everywhere"), so with a message selected in the Inbox, "unread" meaning Mark as Unread or Show Unread
   Only is learned as one of them for both. Nothing to build unless it is met in use.
 - the Mac's Calendar Settings reads the plan's entitlements once when it opens, as GNOME's does (DESIGN.md already says so: 'The plan's entitlements are read with the calendar's settings as the dialog opens, once'), so 'Show others when I'm busy' shows at once on a plan with busy slots; the guard SETTINGS_FROM_THE_APP from 2 to 3 (the maintainer, 2027-01-01, D-0083), counted in tests/core/requests.rs. Flatpak impact: none. (With W21P7.)
+- Free Times counts a calendar's events as busy by its 'Show others when I'm busy' (MakesUserBusy) for every kind, a subscription switched on included, instead of by kind (cera_core::free_times::counted; both platforms draw from it); no request added (the maintainer, 2027-01-01, D-0086). Flatpak impact: none. (With FG.)
 
 ### The found work's next waves (planned 2027-01-01)
 
