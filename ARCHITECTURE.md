@@ -3170,6 +3170,35 @@ under Open Meet Links In:
   pattern for the microphone and camera, for a check on the lab's VMs, which have neither. The person's own tile shows
   the devices as they chose them (`State::microphone`, `State::camera`), not LiveKit's word for their own participant,
   which comes once as they join, before Cera has published anything.
+- **The Mac's media path** (MN5): **the call and all its media run in the core process; the window is Cera Mail's,
+  and only the tiles' pictures cross the wire.** The core process runs the meeting (`MeetHost`, as on GNOME), the
+  room, the microphone and speakers (one `AVAudioEngine` that records and plays, Vox Nubis's `CallAudio`, so macOS's
+  echo canceller hears what the call plays) and the camera (`AVCaptureSession`), through the bridge's `CallDevices`, a
+  foreign trait whose Swift lives in the core's bundle; what the media do between the devices and the room (10 ms
+  frames through RNNoise and Opus, the voices mixed, the camera through VP8, each remote track decoded) is
+  `cera_meet::media`, platform-neutral Rust. Cera Mail draws the meeting's rows (`View::Meeting`, as any view) and its
+  pictures: `ToCore::Pictures` asks for a meeting's, and `FromCore::Picture` carries each tile's latest, decoded, as
+  NV12 of at most 640 by 360 in the frame's tail (an empty tail: the tile has none now). A tile's picture waiting while
+  the app is slow is replaced by the next, never queued (the wire's rule 3). Why:
+  - *The call must be the core's.* Meet's session, its MLS group and the frames' key are the core's, and no code of
+    Cera's in an app opens a connection (docs/design/mac-process-model.md, 6): the room's WebSocket and UDP go under
+    the core's `network.client`, and the key never leaves the process that holds the keys.
+  - *Audio beside the room.* Capture and playback belong in one engine for the echo canceller, and in the process that
+    sends and receives them, so no 10 ms frame crosses a socket twice with its jitter. The camera's encoder answers
+    the room's keyframe requests where they are heard.
+  - *What crosses is small and one way.* A tile's picture is 346 KB, 5 MB a second at 15 frames: nothing to a local
+    socket, against the wire's JSON head and raw tail already built. The other way crosses only the person's acts.
+  - *The permission:* TCC asks in the name of the app that holds the helper (measured for the calendars, section 6 of
+    docs/design/mac-process-model.md), so the person is asked for "Cera Mail" in every outcome; the core and Cera Mail
+    both carry the camera and microphone entitlements and usage strings, as both carry the calendars'. **To prove** on
+    the VM that the camera's and microphone's prompts behave as the calendars' did.
+  - *Not chosen:* the window in the core process (no Dock icon or ⌘Tab for a call window unless the core turned
+    itself into a regular app while in a meeting, and a window's fault would end every account's core); the media in
+    Cera Mail with encoded frames crossing (libvpx and libopus in each app's library, every 10 ms of audio across the
+    socket both ways, the echo canceller split from what plays, the keyframe requests crossing back); pictures shared
+    as IOSurfaces (a Mach port, which the socket cannot carry; XPC would be a second transport).
+  - Closing the meeting's window leaves the meeting; an app that goes away (quit, crash) leaves the meetings it
+    opened, since a meeting no one sees must not go on sending the camera and microphone.
 - **What a meeting asks** (`shared/cera-meet/tests/budget.rs`, on a fake Meet core whose requests are the live
   runs' shapes; `tests/core/requests.rs`, `a_meeting_forks_the_session_once_and_its_view_asks_nothing`): the fork, 1,
   from Cera's core; joining alone and leaving, 13 of Meet's core (taking the fork, the user and its addresses, the
