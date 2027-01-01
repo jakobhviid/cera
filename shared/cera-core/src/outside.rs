@@ -11,6 +11,10 @@ use crate::recipients;
 /// body of this size is already more than a link is for.
 pub const LONGEST: usize = 32 * 1024;
 
+/// The title of Cera Mail's Services item, "New Message with Selection" (the Mac's `NSServices`, whose Info.plist
+/// mac/check.py compares with this).
+pub const SERVICE_TITLE: &str = "New Message with Selection";
+
 /// The longest subject taken from a link, in characters.
 const SUBJECT_LONGEST: usize = 255;
 

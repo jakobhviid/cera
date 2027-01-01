@@ -15,10 +15,23 @@ import SwiftUI
 final class GoToModel {
     static let shared = GoToModel()
 
+    /// This app was opened by the key of Go To from anywhere (MacPlatform.openForGoTo): it opens with no window, the card
+    /// alone, and the windows come when Return leads into one. The core leaves a marker in the App Group's container, a
+    /// few seconds old at most, because Launch Services passes this app no argument to read.
+    static let startedForGoTo: Bool = {
+        guard let folder = Tree.current.groupContainer else { return false }
+        let marker = folder.appendingPathComponent("go-to-only-\(Tree.current.kind.rawValue)")
+        defer { try? FileManager.default.removeItem(at: marker) }
+        guard let made = (try? marker.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
+        return Date().timeIntervalSince(made) < 15
+    }()
+
     /// Whether the card shows.
     private(set) var shown = false
     /// The card was opened by a Settings row, so the Settings window shows it (`goToCard(forSettings:)`).
     private(set) var overSettings = false
+    /// The card shows in its own panel (Go To from anywhere: nothing of Cera's in front), not over a window.
+    private(set) var outside = false
     /// The level the card shows, as the core last listed it; none until its first rows.
     private(set) var head: GoToHead?
     /// Its rows, for `shownFor`.
@@ -85,6 +98,24 @@ final class GoToModel {
         }
     }
 
+    /// The key set in Settings was pressed with no window of Cera's in front: the same Go To, alone in a panel over
+    /// whatever is there, its list of nothing in view (cera_core::one_list, `Here::Outside`).
+    func openOutside() {
+        guard prepare(text: "", presenting: false) else {
+            ClientModel.shared.note("Go To from anywhere: no connection yet")
+            return
+        }
+        outside = true
+        ClientModel.shared.note("Go To from anywhere: the card opens alone")
+        card?.open(here: "outside", text: "")
+        GoToPanel.shared.show(model: self)
+    }
+
+    /// The panel lost the key: closed as a click outside the card closes it.
+    func closeOutside() {
+        if outside { close() }
+    }
+
     /// A Settings row's time zone (Secondary Time Zone): the zone picker over the Settings window, the zone chosen
     /// written to the setting (`SettingsZone`). The Settings window is the one in front, so no app window is brought up.
     func openZones(setting: String, account: String?, current: String?) {
@@ -130,6 +161,7 @@ final class GoToModel {
         window = NSApp.keyWindow
         responder = NSApp.keyWindow?.firstResponder
         overSettings = false
+        outside = false
         head = nil
         rows = []
         self.text = text
@@ -190,7 +222,10 @@ final class GoToModel {
     // MARK: What the core says
 
     func listed(_ level: GoToHead, text listedFor: String, rows: [GoToRow]) {
-        guard shown, closing == 0 else { return }
+        guard shown, closing == 0 else {
+            ClientModel.shared.note("Go To: rows for a card not shown (shown \(shown), closing \(closing))")
+            return
+        }
         // A level opened, or the one below shown again, comes with its own text; rows for an older text keep the
         // field as the person has it.
         if moving {
@@ -205,14 +240,26 @@ final class GoToModel {
 
     func done(_ then: GoToDone?) {
         guard closing == 0 else { return }
+        let wasOutside = outside
         hide()
         guard let then else { return }
+        // Go To from anywhere leads into an app: that app comes forward for it (the panel never held the activation),
+        // unless the row only copies, opens a link or says something.
+        if wasOutside, Self.opensWindow(then) { NSApp.activate() }
         switch then {
         case .show(let app, let route):
             ClientModel.shared.show(Self.kind(app), route: route)
         case .act(let act, let value, let said):
             perform(act, value)
             if let said { AccessibilityNotification.Announcement(said).post() }
+        }
+    }
+
+    /// What Enter did leads into one of this app's windows (a place, Settings, a composer, a date): so the app comes forward.
+    private static func opensWindow(_ then: GoToDone) -> Bool {
+        switch then {
+        case .show: true
+        case .act(let act, _, _): !["copy", "open-link", "said"].contains(act)
         }
     }
 
@@ -299,6 +346,10 @@ final class GoToModel {
     private func hide() {
         guard shown else { return }
         shown = false
+        if outside {
+            outside = false
+            GoToPanel.shared.hide()
+        }
         head = nil
         rows = []
         selected = nil

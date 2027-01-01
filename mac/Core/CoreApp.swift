@@ -50,6 +50,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     private var terminating = false
     private let started = Date()
     private var posted = 0
+    private var startedAtLogin = false
 
     override init() {
         super.init()
@@ -63,6 +64,13 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         tree.log.notice(
             "the core starts: process \(getpid()), \(self.tree.version, privacy: .public) (build \(self.tree.build, privacy: .public)), from \(self.tree.root.path, privacy: .public)\(atLogin ? ", opened at login" : "", privacy: .public)"
         )
+        if atLogin { startedAtLogin = true }
+        // A restart or a shutdown ends the apps too: what was open then is kept, not what the system closes after it.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { CoreDelegate.shared?.core?.poweringOff() }
+        }
         // Before launching ends, so a click on a notification that started the core reaches it.
         UNUserNotificationCenter.current().delegate = self
     }
@@ -75,6 +83,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             exit(0)
         }
         guard startCore() else { exit(0) }
+        if startedAtLogin { core?.startedAtLogin() }
+        if let core { setGoToKey(core.goToKey()) }
         if let core { Updates.start(core: core, tree: tree) }
         if UserDefaults.standard.bool(forKey: "probeLongPaths") { probeLongPaths() }
         setUpNotifications()
@@ -207,6 +217,39 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         // Presented unless the core has carried a place to it already (the menu bar item's rows).
         if presenting, let app = AppKind(kind) { core?.present(app: app) }
         tree.log.notice("opening \(identifier, privacy: .public) for \(why, privacy: .public)")
+    }
+
+    // MARK: Go To from anywhere
+
+    /// The key the person set in Settings (empty: none), registered with the system; what it does is the core's.
+    func setGoToKey(_ key: String) {
+        GoToHotkey.shared.set(key) { [weak self] in self?.goToPressed() }
+        tree.log.notice("Go To from anywhere: \(key.isEmpty ? "no key" : "a key", privacy: .public)")
+    }
+
+    /// The key was pressed: the core is told which of Cera's apps is in front (none where another is), and shows Go To.
+    private func goToPressed() {
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let app = Kind.apps.first { tree.identifier(of: $0) == front }.flatMap { AppKind($0) }
+        core?.goToPressed(front: app)
+    }
+
+    /// An app opened for the card alone, with no window, and not brought forward: the card is its panel's.
+    func openForGoTo(_ kind: Kind) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        // Launch Services passes this app no argument (seen on test VM 2), so a marker in the App Group's container says
+        // it is opened for the card alone (`GoToModel.startedForGoTo`).
+        if let folder = tree.groupContainer {
+            FileManager.default.createFile(atPath: folder.appendingPathComponent("go-to-only-\(kind.rawValue)").path, contents: Data())
+        }
+        let identifier = tree.identifier(of: kind)
+        let tree = self.tree
+        NSWorkspace.shared.openApplication(at: tree.bundleURL(of: kind), configuration: configuration) { _, error in
+            if let error { tree.log.error("\(identifier, privacy: .public) did not open for Go To: \(error.localizedDescription, privacy: .public)") }
+        }
+        tree.log.notice("opening \(identifier, privacy: .public) for Go To from anywhere")
     }
 
     /// After a restart for an update (section 7): the apps that had a window shown, opened again as the bundle on

@@ -15,6 +15,9 @@ struct ComposerKey: Codable, Hashable {
         case link(String)
         case reply(account: String, id: UInt64, how: String)
         case draft(account: String, id: UInt64)
+        /// What another app shared (the Share menu, Services): the core makes the message of it
+        /// (`cera_core::outside::share`); nothing is sent.
+        case share(title: String, text: String, link: String)
     }
 
     var token = UUID()
@@ -31,6 +34,7 @@ struct ComposerKey: Codable, Hashable {
         case .link(let link): .link(link: link)
         case .reply(let account, let id, let how): .reply(account: account, id: id, how: how)
         case .draft(let account, let id): .draft(account: account, id: id)
+        case .share(let title, let text, let link): .share(title: title, text: text, link: link)
         }
     }
 }
@@ -76,6 +80,23 @@ final class Composers {
     func open(_ how: ComposerKey.How) {
         ClientModel.shared.note("a composer opens")
         openWindow?(ComposerKey(how: how))
+        // What another app handed over (a link, the Share menu, Services) opens with this app behind that app: the new
+        // composer is put in front of it, since macOS lets no app bring itself forward there.
+        switch how {
+        case .link, .share: comeForward()
+        default: break
+        }
+    }
+
+    /// The newest composer window in front of the windows of other apps, once it exists.
+    private func comeForward() {
+        for delay in [0.3, 0.8] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                let composer = NSApp.windows.last { $0.isVisible && ($0.identifier?.rawValue.hasPrefix("composer") ?? false) }
+                composer?.orderFrontRegardless()
+                composer?.makeKey()
+            }
+        }
     }
 
     /// A route the core carried that opens a composer; false for any other.
@@ -341,6 +362,11 @@ struct ComposerOpener: ViewModifier {
             // A `mailto:` link opened with this app: a composer filled in by the core's reading of it, for the person
             // to send or throw away. One a launch, as GNOME's: the first.
             Outside.shared.handler = { urls in
+                if let shared = urls.lazy.compactMap(ShareLink.read).first {
+                    ClientModel.shared.note("a share: title \(shared.title.count), text \(shared.text.count), link \(shared.link.count) characters")
+                    Composers.shared.open(.share(title: shared.title, text: shared.text, link: shared.link))
+                    return
+                }
                 guard let link = urls.first(where: { $0.scheme?.lowercased() == "mailto" }) else { return }
                 Composers.shared.open(.link(link.absoluteString))
             }

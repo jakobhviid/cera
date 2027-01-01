@@ -28,6 +28,8 @@ struct CalendarApp: App {
 
     var body: some Scene {
         SwiftUI.Window(Tree.current.name(of: .calendar), id: "main") { CalendarWindow(model: model).goToCard() }
+            .defaultLaunchBehavior(GoToModel.startedForGoTo ? .suppressed : .automatic)
+            .restorationBehavior(GoToModel.startedForGoTo ? .disabled : .automatic)
             .commands {
                 CoreMenus(model: model)
                 CoreMenu(model: model, key: "file")

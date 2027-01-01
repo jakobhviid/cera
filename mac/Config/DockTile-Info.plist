@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Cera Calendar's Dock tile plug-in (mac/DockTile/): the class the Dock makes, which draws today's date. -->
+	<key>CFBundleName</key>
+	<string>CeraCalendarDockTile</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>NSPrincipalClass</key>
+	<string>CeraCalendarDockTile</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</string>
+</dict>
+</plist>

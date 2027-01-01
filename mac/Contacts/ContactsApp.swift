@@ -27,6 +27,8 @@ struct ContactsApp: App {
 
     var body: some Scene {
         SwiftUI.Window(Tree.current.name(of: .contacts), id: "main") { ContactsWindow(model: model).goToCard() }
+            .defaultLaunchBehavior(GoToModel.startedForGoTo ? .suppressed : .automatic)
+            .restorationBehavior(GoToModel.startedForGoTo ? .disabled : .automatic)
             .commands {
                 CoreMenus(model: model)
                 CoreMenu(model: model, key: "file")

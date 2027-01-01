@@ -42,6 +42,10 @@
 			<string>Viewer</string>
 		</dict>
 	</array>
+	<!-- The Dock tile plug-in in Contents/PlugIns, which the Dock loads to draw today's date over the icon while the app
+	     is not running (mac/DockTile/). -->
+	<key>NSDockTilePlugIn</key>
+	<string>CeraCalendarDockTile.docktileplugin</string>
 	<!-- Cera's own pasteboard type between its three apps (docs/design/drag-and-drop.md, section 1, rule 8;
 	     cera_wire::drag::ITEMS_TYPE): an item's kind, account and key, never content; declared by each app, any of
 	     which may begin a drag. -->

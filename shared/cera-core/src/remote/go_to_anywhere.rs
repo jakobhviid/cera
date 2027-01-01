@@ -91,16 +91,18 @@ mod tests {
         receiver
     }
 
-    #[test]
-    fn an_app_in_front_shows_its_own_go_to_and_none_in_front_shows_go_to_alone_in_a_running_app() {
+    #[tokio::test]
+    async fn an_app_in_front_shows_its_own_go_to_and_none_in_front_shows_go_to_alone_in_a_running_app() {
         let inner = inner();
         let mut mail = connect(&inner, App::Mail);
         let mut calendar = connect(&inner, App::Calendar);
         assert_eq!(inner.go_to_anywhere(Some(App::Calendar)), Pressed::Shown(App::Calendar));
-        assert!(calendar.try_recv().is_ok(), "the app in front is told");
+        let told = tokio::time::timeout(std::time::Duration::from_secs(2), calendar.recv()).await;
+        assert!(matches!(told, Ok(Some(_))), "the app in front is told");
         assert!(mail.try_recv().is_err());
         assert_eq!(inner.go_to_anywhere(None), Pressed::Shown(App::Mail), "nothing of Cera's in front: a window of its own in the first app running");
-        assert!(mail.try_recv().is_ok());
+        let told = tokio::time::timeout(std::time::Duration::from_secs(2), mail.recv()).await;
+        assert!(matches!(told, Ok(Some(_))), "the first app running is told");
         assert!(calendar.try_recv().is_err());
     }
 

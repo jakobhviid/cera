@@ -1,5 +1,6 @@
 // Cera Mail: its window (the sidebar and the list, mac/Mail/Viewer/), the sign-in window, and the menus and the Dock
 // menu the core makes (mac/Shared/Client/Menus.swift), the Message menu's items as the list's selection says.
+import AppKit
 import CeraClientBridge
 import SwiftUI
 
@@ -38,6 +39,8 @@ struct MailApp: App {
         SwiftUI.Window(Tree.current.name(of: .mail), id: "main") {
             MailWindow(model: model, primary: true).goToCard().composerOpener()
         }
+            .defaultLaunchBehavior(GoToModel.startedForGoTo ? .suppressed : .automatic)
+            .restorationBehavior(GoToModel.startedForGoTo ? .disabled : .automatic)
             .commands {
                 CoreMenus(model: model)
                 // A Window scene shows no File menu of its own: the core's, with New Message (as Contacts').
@@ -75,4 +78,18 @@ struct MailApp: App {
 @MainActor
 final class MailAppDelegate: AppDelegate {
     @objc func undo(_ sender: Any?) { ClientModel.shared.command("undo") }
+
+    func applicationWillFinishLaunching(_ notification: Notification) { NSApp.servicesProvider = self }
+
+    /// Services, New Message with Selection (Info.plist's `NSServices`): the selected text of any app, a composer on it
+    /// as the Share menu's is, the same address taken the same way (`ShareLink`, `Outside`); the core makes the message.
+    @objc func newMessageWithSelection(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        guard let text = pasteboard.string(forType: .string), !text.isEmpty, let url = ShareLink.url(title: "", text: text, link: "") else {
+            error.pointee = "There is no text selected."
+            return
+        }
+        Outside.shared.take([url])
+        // The composer comes forward as a `mailto:` link's does; the main window is not raised over it.
+        NSApp.activate()
+    }
 }

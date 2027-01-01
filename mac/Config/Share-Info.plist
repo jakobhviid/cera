@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Share, Cera Mail (Cera Mail Dev in a Dev build), in the Share menu of any app that shares text or a web address
+	     (docs/parity.md, "Share and Services"). -->
+	<key>CFBundleName</key>
+	<string>Cera Mail$(CERA_NAME_SUFFIX)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Cera Mail$(CERA_NAME_SUFFIX)</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.share-services</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<!-- Text, or one web address: no file, which Cera Mail would upload to Proton as it is attached. -->
+			<key>NSExtensionActivationRule</key>
+			<dict>
+				<key>NSExtensionActivationSupportsText</key>
+				<true/>
+				<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
+				<integer>1</integer>
+			</dict>
+		</dict>
+	</dict>
+</dict>
+</plist>

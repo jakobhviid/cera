@@ -4070,6 +4070,20 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
 
 ## The Mac
 
+- **The frame, the rest** (MR2, wire protocol 47). *Go To from anywhere:* the person's key is a preference
+  (`Preferences.go_to_key`, Mac only, empty by default), checked by one rule (`cera_core::hotkey`: needs ⌘, ⌃ or ⌥, not
+  the system's, not Cera's own) for the Settings row (`Control::Hotkey`) and for the core process that registers it
+  (`Asked::GoToKey`, `Platform::set_go_to_key`). A press is `CoreProcess::go_to_pressed(front)`: the front Cera app gets
+  `Route::GoTo { outside: false }` (its own Go To), else the first app running `Route::GoTo { outside: true }`
+  (`GoTo::Open { here: "outside" }`, `Here::Outside`), else the Window at Launch app is opened with no window
+  (`Platform::open_for_go_to`, `-goToOnly`) and the route waits for it. *The windows that were open:* the core keeps the
+  apps shown, and those expected within thirty seconds, in `windows.json` (`remote::open_again`); a plain start (not a
+  login item, not a restart, not the system powering off) asks for the others (`Asked::OpenApps`). *The restored row:*
+  `Route::ShowRow { key }` shows the conversation of the list's row and selects the row where the list shows it.
+  *Share and Services:* `ComposerOpening::Share { title, text, link }`; the words (subject, body, the address only if
+  http or https, a length limit) are `cera_core::outside::share`, the same for the extension and the Services item, which
+  hand over a `cera-mail://share` address (no file, no App Group, no request: a composer opens, nothing is sent or
+  saved). Flatpak impact: none (Mac only).
 - **Three apps and one core process** (maintainer, 2026-12-29; docs/design/mac-process-model.md, with the options
   not chosen and what is still to prove on the VM): Cera Mail (`dev.hviid.Cera`), Cera Calendar and Cera Contacts,
   each its own Dock icon, menus and Settings, and the core process "Cera" (`dev.hviid.Cera.Core`), an app with no

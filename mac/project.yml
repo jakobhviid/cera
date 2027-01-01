@@ -102,6 +102,10 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Helpers
+      # The share extension, in Contents/PlugIns, where macOS finds it (Share, Cera Mail).
+      - target: CeraMailShare
+        embed: true
+        codeSign: true
       - sdk: WebKit.framework
       - sdk: Security.framework
 
@@ -140,6 +144,12 @@ targets:
       - target: CeraClientBridge
       - framework: build/CeraClient.xcframework
         embed: false
+      # The Dock tile plug-in, in Contents/PlugIns (Info.plist's NSDockTilePlugIn): today's date with the app not running.
+      - target: CeraCalendarDockTile
+        embed: true
+        codeSign: true
+        copy:
+          destination: plugins
       - sdk: Security.framework
 
   CeraContacts:
@@ -177,6 +187,42 @@ targets:
       - framework: build/CeraClient.xcframework
         embed: false
       - sdk: Security.framework
+
+  # Share, Cera Mail, in other apps' Share menu (docs/parity.md, "Share and Services"): no window, no bridge and no App
+  # Group, the sandbox alone; it hands the words shared to Cera Mail in a `cera-mail://share` address (ShareLink.swift).
+  CeraMailShare:
+    type: app-extension
+    platform: macOS
+    sources:
+      - Share
+      - path: Shared/Outside/ShareLink.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID).Share
+        PRODUCT_NAME: CeraMailShare
+        INFOPLIST_FILE: Config/Share-Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: Config/Share.entitlements
+        SWIFT_VERSION: "5.0"
+        SKIP_INSTALL: YES
+
+  # Cera Calendar's Dock tile plug-in (docs/parity.md, "Dock icon with no window"): the Dock loads it from Calendar's
+  # bundle, and it draws today's date over the icon while the app is not running (mac/DockTile/).
+  CeraCalendarDockTile:
+    type: bundle
+    platform: macOS
+    sources:
+      - DockTile
+      - path: Shared/Frame/DockDateView.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID).Calendar.DockTile
+        PRODUCT_NAME: CeraCalendarDockTile
+        WRAPPER_EXTENSION: docktileplugin
+        INFOPLIST_FILE: Config/DockTile-Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        SKIP_INSTALL: YES
 
   # cera-client's Swift (mac/build-rust.sh makes it, and the library it calls, from shared/cera-client), with the Swift
   # beside it that conforms to it, in Swift 5's checking as CeraCoreBridge's (mac/ClientBridge/). The three apps link

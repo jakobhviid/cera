@@ -122,7 +122,7 @@ private final class UpdatingView: NSView {
 }
 
 /// Cera Calendar's Dock icon with today's date: the app's icon with the weekday and the day of the month over its lower
-/// half, drawn while the app runs (the Dock's own tile plug-in, which draws with the app not running, is a later step).
+/// half, drawn while the app runs; the Dock's own tile plug-in (mac/DockTile/) draws the same with the app not running.
 @MainActor
 enum DockDate {
     static func show(_ date: (day: String, weekday: String)?) {
@@ -132,42 +132,10 @@ enum DockDate {
             tile.display()
             return
         }
-        let view = DockDateView(day: date.day, weekday: date.weekday)
+        let view = DockDateView(day: date.day, weekday: date.weekday, icon: NSApp.applicationIconImage)
         view.frame = NSRect(x: 0, y: 0, width: 128, height: 128)
         tile.contentView = view
         tile.display()
-    }
-}
-
-private final class DockDateView: NSView {
-    let day: String
-    let weekday: String
-
-    init(day: String, weekday: String) {
-        self.day = day
-        self.weekday = weekday
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSApp.applicationIconImage.draw(in: bounds)
-        // The date sits in a white plate over the icon's lower part, as Calendar.app's tile reads: the weekday small
-        // and red over the day large and dark.
-        let plate = NSRect(x: bounds.width * 0.2, y: bounds.height * 0.14, width: bounds.width * 0.6, height: bounds.height * 0.54)
-        let path = NSBezierPath(roundedRect: plate, xRadius: 10, yRadius: 10)
-        NSColor.white.withAlphaComponent(0.94).setFill()
-        path.fill()
-        let weekdayText = NSAttributedString(
-            string: weekday.uppercased(),
-            attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.systemRed])
-        let dayText = NSAttributedString(
-            string: day, attributes: [.font: NSFont.systemFont(ofSize: 34, weight: .light), .foregroundColor: NSColor.black])
-        let weekdaySize = weekdayText.size()
-        let daySize = dayText.size()
-        weekdayText.draw(at: NSPoint(x: plate.midX - weekdaySize.width / 2, y: plate.maxY - weekdaySize.height - 3))
-        dayText.draw(at: NSPoint(x: plate.midX - daySize.width / 2, y: plate.minY + 3))
     }
 }
 #endif

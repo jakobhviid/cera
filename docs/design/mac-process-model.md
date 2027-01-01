@@ -677,7 +677,7 @@ one back (decision 2 by finding 7 of section 11).
 11. **An app with no window stays in the Dock until ⌘Q,** as Apple's three do.
 12. **No window switcher in the sidebars,** as GNOME left it out once the dock showed three icons (2026-12-28): each
     app has its own identity; ⌥⌘1 to ⌥⌘3, the Window and Dock menus and Go To stay.
-13. **Cera Calendar's Dock icon showing today's date** comes after the first cut (a Dock tile plug-in).
+13. **Cera Calendar's Dock icon showing today's date** while the app runs is drawn by the app from the core's frame; with the app not running, a Dock tile plug-in in Cera Calendar's bundle (`mac/DockTile/`, MR2) draws it from the system calendar, since the Dock's process has no connection to the core. Built; not yet seen loading on test VM 2 (the Dock there loaded only Apple's plug-ins for apps nested in another bundle's Contents/Applications, or for any third party: unknown).
 14. **Four processes' memory is accepted** (three small SwiftUI apps and the core with the SDK).
 
 ## 11. To prove, in the order it is checked

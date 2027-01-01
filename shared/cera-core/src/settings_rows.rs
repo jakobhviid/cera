@@ -339,7 +339,7 @@ pub const ROWS: &[SettingRow] = &[
     },
     SettingRow {
         meaning: "A key that opens Go To from any app, in a window of its own. Off until you press a key for it; Cera has none of its own",
-        keywords: "hotkey, shortcut, global key, anywhere, spotlight",
+        keywords: "global key, anywhere, from any app",
         platforms: MAC,
         ..row(SettingId::GoToKey, Page::General, GO_TO_ANYWHERE, "Go To from Anywhere", Owner::Cera)
     },

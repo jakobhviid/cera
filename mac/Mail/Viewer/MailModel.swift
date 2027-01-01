@@ -169,6 +169,7 @@ final class MailModel {
         }
         list?.close()
         place = key
+        restoredRow = nil
         rows = []
         selected = []
         selection = nil
@@ -188,6 +189,12 @@ final class MailModel {
             FindModel.shared.search(query)
         case .found(let key):
             openFound(key)
+        case .showRow(let key):
+            // A place restored (cera_core::windows): the conversation beside the list, and its row selected once the
+            // list shows it.
+            openFound(key)
+            restoredRow = key
+            selectRestored()
         case .message(let account, let id):
             show("all:inbox")
             follow = nil
@@ -201,6 +208,20 @@ final class MailModel {
 
     private var pendingMessage: (account: String, id: UInt64)?
 
+    /// The row of the conversation a restored place shows (`Route.showRow`), for the list's row to be selected once the
+    /// list has it. Let go of as the list first shows its messages, or when the person chooses or the place changes.
+    private var restoredRow: String?
+
+    /// The restored conversation's row, selected where the list shows it (as GNOME selects the message where its list
+    /// has it): the conversation is open already, so choosing its row changes nothing beside it but the row.
+    private func selectRestored() {
+        guard let key = restoredRow, !messages.isEmpty else { return }
+        restoredRow = nil
+        guard messages.contains(where: { $0.key == key }) else { return }
+        select([key])
+        follow = (key, true)
+    }
+
     private func takePending() {
         guard let (account, id) = pendingMessage,
               let line = messages.first(where: { $0.account == account && $0.id == id }) else { return }
@@ -211,6 +232,7 @@ final class MailModel {
     /// The rows `keys` selected in the list: said to the core, which answers with what they can have done.
     func select(_ keys: [String]) {
         guard keys != selected else { return }
+        restoredRow = nil
         selected = keys
         list?.select(rows: keys)
         read(keys)
@@ -367,6 +389,7 @@ final class MailModel {
             let before = messages.filter { chosen.contains($0.key) }
             let oldHead = head
             self.rows = rows
+            selectRestored()
             // The list's filter or order changed: what the menus may do (Show Unread Only, Sort by Sender) is said again.
             if head?.menu != oldHead?.menu, selection != nil { list?.select(rows: selected) }
             let listed = Set(messages.map(\.key))

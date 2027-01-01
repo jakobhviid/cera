@@ -153,14 +153,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { ClientModel.shared.present() }
+        // Opened for Go To from anywhere there is no `openWindow` yet: the system opens the main window itself, and
+        // `present` would ask for this very reopen again.
+        if !hasVisibleWindows, ClientModel.shared.openWindow != nil { ClientModel.shared.present() }
         return true
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { dockMenu(ClientModel.shared) }
 
     /// A link or a file opened with this app (Finder, a web page, Open With): taken to what the app does with it.
-    func application(_ application: NSApplication, open urls: [URL]) { Outside.shared.take(urls) }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        // Opened from another app's Share menu or link with this app behind it: the composer comes forward.
+        NSApp.activate()
+        Outside.shared.take(urls)
+    }
 
     /// The file promises a drag left on the drag pasteboard go before the app quits: AppKit resolves every promise
     /// still there as it terminates, and a file promise no app asked for waits for ever (seen on test VM 2, 10G2: the

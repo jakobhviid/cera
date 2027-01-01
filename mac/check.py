@@ -11,6 +11,7 @@
 from pathlib import Path
 import os
 import plistlib
+import re
 import subprocess
 import sys
 
@@ -74,6 +75,30 @@ def source_checks():
             failures.append(f'Config/{name}-Info.plist: Sparkle\'s keys are {sparkle}, not {wanted}')
 
 
+def outside_checks():
+    """Share and Services (docs/parity.md, "Share and Services"): the extension holds the sandbox alone, and takes text or
+    one web address; Services' words are the core's; Cera Calendar names its Dock tile plug-in."""
+    with open(mac / 'Config/Share.entitlements', 'rb') as stream:
+        entitlements = plistlib.load(stream)
+    if entitlements != {SANDBOX: True}:
+        failures.append(f'Config/Share.entitlements: {sorted(entitlements)}, not the sandbox alone')
+    with open(mac / 'Config/Share-Info.plist', 'rb') as stream:
+        rule = plistlib.load(stream)['NSExtension']['NSExtensionAttributes']['NSExtensionActivationRule']
+    if sorted(rule) != ['NSExtensionActivationSupportsText', 'NSExtensionActivationSupportsWebURLWithMaxCount'] \
+            or rule['NSExtensionActivationSupportsWebURLWithMaxCount'] != 1:
+        failures.append('Config/Share-Info.plist: the share takes text or one web address, and no file')
+    core = (mac.parent / 'shared/cera-core/src/outside.rs').read_text()
+    title = re.search(r'pub const SERVICE_TITLE: &str = "([^"]+)";', core)
+    with open(mac / 'Config/Mail-Info.plist', 'rb') as stream:
+        services = plistlib.load(stream).get('NSServices', [])
+    words = [service['NSMenuItem']['default'] for service in services]
+    if not title or words != [title.group(1)]:
+        failures.append(f'Config/Mail-Info.plist: Services says {words}, the core {title and title.group(1)}')
+    with open(mac / 'Config/Calendar-Info.plist', 'rb') as stream:
+        if plistlib.load(stream).get('NSDockTilePlugIn') != 'CeraCalendarDockTile.docktileplugin':
+            failures.append('Config/Calendar-Info.plist: no Dock tile plug-in named')
+
+
 def signed_checks(app):
     app = Path(app)
     pieces = {'mail': app, 'calendar': app / 'Contents/Applications/Cera Calendar.app',
@@ -108,6 +133,7 @@ if len(sys.argv) == 3 and sys.argv[1] == '--entitlements':
     signed_checks(sys.argv[2])
 elif len(sys.argv) == 1:
     source_checks()
+    outside_checks()
     swift_checks()
 else:
     sys.exit('usage: mac/check.py [--entitlements APP]')

@@ -266,6 +266,10 @@ private struct SlotControl: View {
                 Text(words).foregroundStyle(.secondary)
                 Button(change) { GoToModel.shared.openZones(setting: row.setting, account: slot.account, current: zone) }
             }
+        case .hotkey(let key, let words):
+            HotkeyField(title: title, key: key, words: words) {
+                model.change(row.setting, account: slot.account, to: .text($0))
+            }
         case .area(let value, let placeholder, let mono):
             VStack(alignment: .leading, spacing: 4) {
                 if !title.isEmpty { Text(title) }

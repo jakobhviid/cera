@@ -104,6 +104,16 @@ final class MacPlatform: Platform, @unchecked Sendable {
         DispatchQueue.main.async { MainActor.assumeIsolated { Updates.shared?.install() } }
     }
 
+    /// The key of Go To from anywhere the core kept (empty: none), registered with the system.
+    func setGoToKey(key: String) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { CoreDelegate.shared?.setGoToKey(key) } }
+    }
+
+    /// The key was pressed with none of Cera's apps running: the app opens with no window, for the card alone.
+    func openForGoTo(app: AppKind) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { CoreDelegate.shared?.openForGoTo(Kind(app)) } }
+    }
+
     /// The apps shown before the restart, opened again without coming forward.
     func reopen(apps: [AppKind]) {
         DispatchQueue.main.async { MainActor.assumeIsolated { CoreDelegate.shared?.reopen(apps.map(Kind.init)) } }

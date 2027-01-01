@@ -4443,7 +4443,17 @@ for it. Built on GNOME; tried on GNOME 50 and KDE Plasma 6.8 (2026-12-29, below)
   KDE Plasma 6.8: Set… opens "Global Shortcuts Requested", listing only the new action (Meta+K filled in for Go To)
   with See Other Shortcuts…; the key comes back as "Meta+K". On both, a key already set is bound again silently, and
   a bind that leaves an action out removes its key, hence every bind carries the whole set.
-- **On the Mac** (planned): a global hotkey in Settings, off by default, as the Mac plan says (docs/parity.md).
+- **On the Mac** (MR2, 2027-01-01): a key the person records in Settings, General, Outside Cera, "Go To from Anywhere",
+  **off until they do, and never a key of Cera's own** (the Mac has no desktop dialog to press it in, so this row has
+  a recorder: Record, then the key, Clear; the core's words refuse a key without ⌘, ⌃ or ⌥, one the system keeps and one
+  of Cera's apps', `cera_core::hotkey`). The core process registers it with the system (Carbon's hot key, which asks for
+  no permission and sees no other key) and only says that it was pressed and which of Cera's apps was in front. **Go To
+  opened from anywhere is the same Go To, under the same rules** (its test, "What Go To is for, and its rules"): one of
+  Cera's apps in front shows that app's own Go To, the thing in view first; none in front shows the card alone in a
+  panel in the upper part of the screen under the pointer (`Here::Outside`, no key on a row), closing with Escape at the
+  top, the key again or the panel losing the key; with no app of Cera's running the core opens the Window at Launch app
+  with no window and shows the card (`-goToOnly`), and the windows come only when a row leads into one. Opening it asks
+  Proton nothing.
 
 ## Keyboard shortcuts
 

@@ -322,6 +322,9 @@ final class ClientModel {
         case .settings:
             // The menu bar item's Settings…: this app comes forward and draws the one Settings window.
             showSettings()
+        case .goTo(let outside):
+            // The key set in Settings: this app's window in front has its own Go To; none in front, Go To alone.
+            if outside { GoToModel.shared.openOutside() } else { GoToModel.shared.open() }
         default:
             // A place in a window (the menu bar item's rows, a notification's click, Go To's "Go to Inbox" in another
             // app): this app comes forward, and the window that draws the place (10A to 10F) takes it from `place`.
@@ -443,7 +446,15 @@ final class ClientModel {
     /// This app's window brought forward, opened where none is.
     func present() {
         NSApp.activate()
-        openWindow?("main")
+        if let openWindow {
+            openWindow("main")
+        } else {
+            // Opened for Go To from anywhere, no window yet (`GoToModel.startedForGoTo`): no window has given this its
+            // `openWindow`, so the system's own reopen of the app opens the main window.
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            NSWorkspace.shared.openApplication(at: tree.bundleURL, configuration: configuration) { _, _ in }
+        }
     }
 
     /// Another app of Cera's (section 4): this app yields its activation and opens it, the core carrying `route`

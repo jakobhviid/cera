@@ -37,7 +37,7 @@ private struct GoToOverlay: View {
     @Environment(\.controlActiveState) private var active
 
     var body: some View {
-        if model.shown, !covered, model.overSettings == forSettings, forSettings || active == .key {
+        if model.shown, !model.outside, !covered, model.overSettings == forSettings, forSettings || active == .key {
             GoToCardView(model: model)
         }
     }

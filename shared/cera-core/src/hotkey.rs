@@ -176,7 +176,9 @@ mod tests {
         for definition in crate::commands::COMMANDS {
             if let Some(key) = definition.mac {
                 if has_modifier(&canonical(key).expect("a key")) {
-                    assert_eq!(check(key), Err(Refused::Cera(definition.title.to_owned())), "{key}");
+                    // Two commands may share a key (Mark as Read and Unread, by the message in view): the first is named.
+                    let first = crate::commands::COMMANDS.iter().find(|other| other.mac.and_then(canonical) == canonical(key)).expect("itself");
+                    assert_eq!(check(key), Err(Refused::Cera(first.title.to_owned())), "{key}");
                 }
             }
         }
