@@ -2055,6 +2055,35 @@ this list.
 
 ## To decide with the maintainer
 
+- **Faster builds and less disk, without sweeping** (a suggestion, 2027-01-01; not approved, no package; nothing in
+  `tools/agents/` changes until it is). Measured that day: a busy worktree's `target/` (nano, 41 GB: 21 GB
+  `debug/build`, 21 GB `debug/incremental`) held no stale builds; all of it was built within 40 minutes of one gate (16
+  units of `cera-core`, 5 of `openssl-sys`, all in use), because the gate's six commands each resolve a different set
+  of packages, features and profiles. A time-based sweep (`cargo sweep`) would free almost nothing and delete what the
+  next gate rebuilds. The real waste: `worktree.sh take` and `release` both delete `target/`, so every task starts
+  from a clean build (about 7 minutes and 15 GB, plus the gate's variants). Build output was about 280 GB of /var's
+  784 GB used (147 GB free). The shape: each worktree's `target/` is a warm cache, live units are never deleted, and
+  every cargo run in a worktree uses the same settings so units are reused, not duplicated. Steps, in order, each
+  measured:
+  1. Spare worktrees keep their builds: `take` and `release` stop deleting `target/`, so a new branch from develop
+     rebuilds only what changed. The disk rule in `release`: below 100 GB free, delete the oldest spare's
+     `target/debug/incremental` first (half the size, cheap to make again; dependency builds stay), and only then
+     that spare's whole `target/`.
+  2. One build environment for all: `gate.sh:52`, AGENTS.md's line for agents and `ci/release.sh:61` each set the
+     linker and CC variables differently; one variable apart, they invalidate each other's units (OpenSSL's build
+     script reruns on a CC change). First test whether it happens (a gate, then an agent's `cargo test`: does it
+     recompile?), then put the settings in one place all three read.
+  3. The gate's GTK step runs `cargo test -p cera --bin cera`, which selects one package and resolves shared
+     dependencies' features differently, building some twice; `cargo test --workspace --bin cera` runs the same tests
+     on the workspace's units. One line.
+  4. mold only if measured: time relinking the test binaries after a small change; if linking is a real share of the
+     gate, install mold in `cera`, `cera-2` and `cera-3` and add it to step 2's settings. Flatpak impact: the Flatpak
+     builds in its own container with the default linker; verify before adopting.
+  Left out on purpose: one target folder shared by the worktrees (agents would wait on each other's build locks),
+  sccache (measured and not taken: about a minute saved), cargo-hakari (unifies features but adds a generated crate to
+  keep), time-based sweeping. Steps 1 and 3 only prevent rebuilds; step 2 costs one rebuild per worktree when it
+  lands. What is measured goes into the `orchestrate` skill's "The machine".
+
 - **A change waiting to tell people is lost if Cera crashes** (EV3b, 2026-12-30): the wait is Cera's, in memory, so
   nothing reached Proton and nothing is half done, but the change is gone. Keep it so, or keep waiting changes on
   disk? And an account's Undo Send delay above 20 s, if Proton allows one, gives an equally long toast.
