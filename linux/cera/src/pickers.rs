@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 use cera_core::commands::Platform;
 use cera_core::goto::{Creates, Way, creation_note, label_pick, label_rows, move_rows};
-use cera_core::pickers::{AccountLabels, LabelTarget, Target, label_targets, move_targets, without_room};
+use cera_core::pickers::{AccountLabels, LabelTarget, Target, favorites_first, label_targets, move_targets, without_room};
 use cera_core::places::{Kind as PlaceKind, Places};
 
 use crate::goto::{Before, Create, Level};
@@ -29,11 +29,13 @@ pub fn account_names(window: &MailWindow) -> Vec<String> {
     (0..window.open_account_count()).map(|at| window.account_label(at)).collect()
 }
 
-/// Where Move to… can move the rows selected.
+/// Where Move to… can move the rows selected, the Favorites first in their order (DESIGN.md, "The sidebar").
 pub fn move_targets_for(window: &MailWindow, selection: &Selection) -> Vec<Target> {
     let places = window.account_places();
     let accounts: Vec<&Places> = places.iter().collect();
-    move_targets(&accounts, &selection.touched)
+    let favorites: Vec<Vec<(usize, u64)>> =
+        (1..=window.favorites_listed().len()).filter_map(|number| window.favorite_row(number)).map(|row| row.places).collect();
+    favorites_first(move_targets(&accounts, &selection.touched), &favorites)
 }
 
 /// The labels the rows selected can be given or have taken off, with how many of them have each once read

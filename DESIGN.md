@@ -449,8 +449,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   in Cera takes its Favorite with it. The drags use the window's own (`docs/design/drag-and-drop.md`): every place row
   drags, the card saying "Add Inbox to Favourites" or "Move Receipts here", a line above or below a Favorite by the
   pointer's half, and the same row dropped outside Favorites refused, so it slides back. Ctrl+1 to Ctrl+9 open the
-  Favorite, with the list focused as Go To's places do. **Move to…** lists the Favorites first, in their order, then the
-  rest as before (`cera_core::pickers::favorites_first`, on the Mac too).
+  Favorite, with the list focused as Go To's places do. **Move to…** puts the Favorites first, in their order, among the places not picked yet,
+  then the rest as before; a place picked lately still ranks above them, as the next line says
+  (`cera_core::pickers::favorites_first`, on the Mac too).
 - **Per account**, a section headed by its label, collapsible and remembered: **Folders** (nested; each folder's
   icon in its colour when Proton's Use Folder Colours is on, a subfolder in its top folder's colour with Inherit
   Colour from Parent Folder, as the web app draws them; 2026-12-28) and **Labels** (a dot in the label's colour). The heading is a section's
@@ -4230,7 +4231,8 @@ Ctrl+Z and the toast's Undo as any triage:
   Archive, Spam and Trash, so a first Enter never moves to Spam or Trash. The first row before anything is typed, once
   a place has been picked, is marked "Suggested": ⇧⌘M or Ctrl+Shift+M then Return is Move to Suggested Folder. The
   last row is "New Folder “…”" for the text typed, which makes the folder and moves into it. The Favorites come
-  first, in their order (`cera_core::pickers::favorites_first`).
+  first, in their order, among the places not used yet (`cera_core::pickers::favorites_first`); the places used
+  lately stay above them, the most lately first, as Go To ranks.
   **From a row's hover button (maintainer, 2026-12-28)** it opens over that one row, not the selection, and since
   that row is not selected the bar names what Enter will move, in its title and placeholder ("Move “Lunch on
   Friday” to…"); Escape leaves with nothing moved and the focus on the list.

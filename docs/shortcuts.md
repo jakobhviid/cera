@@ -126,7 +126,7 @@ means no key on purpose.
 | Empty Spam… | Ctrl+Alt+J | ⌥⌘J | Mail's Erase Junk; GNOME the Mac's; asks first (Empty Trash… has no key, its menu item only) | Mac verified; GNOME built (the menu on the VM, 2026-12-27) |
 | Move to Trash | Delete, BackSpace | ⌫, ⌘⌫ | Geary; Finder's ⌘⌫ | GNOME verified |
 | Delete Forever… | Shift+Delete | ⌥⌘⌫ | Geary; Finder's Delete Immediately; asks first | GNOME verified |
-| Favorite 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 | Mail's Go to Favorite Mailbox | Mac verified (test VM 2, 2026-12-31: ⌘1 and ⌘2 opened the first and second Favorite); GNOME built (GF), VM check: see the parity row |
+| Favorite 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 | Mail's Go to Favorite Mailbox | Mac verified (test VM 2, 2026-12-31: ⌘1 and ⌘2 opened the first and second Favorite); GNOME verified (VM, 2027-01-01: Ctrl+1, Ctrl+2 and Ctrl+3) |
 | Move to Favorite 1 to 9 | none (Move to… lists them first) | ⌃⌘1 to ⌃⌘9 | Mail; on GNOME Ctrl+Shift+digit types a symbol on most layouts | the Mac (MB2): in the Message menu and Go To, built; the key pressed on a test VM: see the parity row; GNOME has no key: Go To's rows and Move to…, which lists the Favorites first |
 | List filter on or off | Ctrl+L | ⌘L | Mail; GNOME the Mac's | GNOME verified (on the VM, 2026-12-26); the Mac (MB): Filter and Sort… in the View menu with the key, popping the header button's menu, seen on test VM 2 (2026-12-31), the key itself not pressed |
 | New Folder… (New Label… has no key) | Ctrl+Shift+N | none | the container rule; Mail's ⇧⌘N gets mail | GNOME built (Go To and the header's button on the VM, 2026-12-27); key unverified |
