@@ -76,6 +76,16 @@ packages of related fixes, never one agent per defect (maintainer, 2026-12-29). 
 no menu, the tray's menu has no About): the sign-in page shows the non-affiliation notice, but not the version, the
 build number or the licence.
 
+**From the maintainer's use of 2.5.0 (build 202612312139), approved to fix (maintainer, 2027-01-01), to plan into a
+package when it suits:**
+- **The Sync page repeats whole sections for each account on GNOME.** With two accounts, Serve to Other Apps shows
+  twice, heading, description and all, one group per account ("Private", then "Work"), so many accounts make the page
+  absurdly long. Wanted: one section, with each account a row or area inside it. The agent picks the right fix
+  (shape and where the layout's rule lives: the core's `settings_page` forms, GNOME's `preferences/sync.rs`), checks
+  the page's other per-account sections the same way, and the Mac's Sync page for the same fault. Seen in the same
+  screenshot (the orchestrator): the "both ways" tag sits inside the description's text ("Only both ways apps"),
+  squeezed between its lines.
+
 **From the Calendar review** (`docs/design/calendar-review.md`, 2026-12-30), each in its package there:
 
 **From EV3d (the calendar in Mail, merged 2026-12-31), small:** a list row is named when the list is read, so a calendar-store change renames it only at the next
