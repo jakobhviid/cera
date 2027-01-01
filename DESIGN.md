@@ -730,10 +730,11 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   words the core's), never a row in it; a search with no results in one mailbox offers Search All Mailboxes there
   (`NoteLine::offers`, the act `search-all-mailboxes`). The rows' context menu leaves out what does not apply and
   shows no keys (Apple's Context menus page), while the menu bar dims the same items; Reply, Reply All, Forward and
-  Forward as Attachment are in it for one row, as in the Message menu. Planned (the maintainer, 2027-01-01, D-0067):
-  the one row's menu also has Snooze, and orders the frequent first: Reply, Reply All, Forward, Forward as
-  Attachment; Archive, Trash, Snooze; Mark as Unread, Star; Move To, Label As; Move to Spam, Block Sender, Report
-  Phishing; New Event from Message. Delete Forever… asks first in
+  Forward as Attachment are in it for one row, as in the Message menu. Built (the maintainer, 2027-01-01, D-0067,
+  W21P1; the core's `mail_window::MAC_ROW_MENU`, the Mac's alone, GNOME's menu keeps the one order): the menu has
+  Snooze where Proton snoozes (a conversation in the Inbox or Snoozed), and orders the frequent first: Open in New
+  Window; Reply, Reply All, Forward, Forward as Attachment; Archive, Trash, Snooze; Mark as Unread, Star; Move To,
+  Label As; Move to Spam, Block Sender, Report Phishing; New Event from Message; Delete Forever… last. Delete Forever… asks first in
   the core's words (`MenuItem::confirm`, "Delete Forever?"), from the context menu, the Message menu, the pane for
   several, a message's own menu, a viewer's menu and Go To, which hands it to the window to ask.
 
@@ -928,8 +929,10 @@ address.
   a capsule of its own (Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze), then the search field
   and the person inspector's button, as Apple's Toolbars page asks (three groups at most, search and the inspector at
   the trailing edge). The steps to the previous and next message are in the View menu on their keys, not the toolbar.
-  Planned (the maintainer, 2027-01-01, D-0067): the toolbar is customizable (View ▸ Customize Toolbar…), the three
-  groups its default, with Star, Mark as Unread, Move to Spam, Print and the previous and next steps offered.
+  Built (the maintainer, 2027-01-01, D-0067, W21P1): the toolbar is customizable (View ▸ Customize Toolbar…,
+  `toolbar(id:)`), the three groups its default, with Star, Mark as Unread, Move to Spam, Print and the previous and next
+  steps offered (the core's `toolbar-offered` row, `viewer-toolbar-offered` for a viewer, which has no steps; a verb
+  with its opposite is one item showing the one that applies).
   No message selected is the system's empty view, "No Message Selected".
 - **Actions over the conversation:** Reply (with Reply All, Forward, Forward as Attachment), Archive, Trash, Move to,
   Label As, Snooze (Proton's times as the day allows: Tomorrow, Later This Week, This Weekend, Next Week; Custom… on
@@ -1194,8 +1197,8 @@ address.
   message has the focus, with its background switcher and its "…" (`ellipsis`, no circle), the lock and the shield
   always there (the revamp, 2027-01-01); under Reduce Motion they appear without fading. Reply All is dimmed with "No
   one else to reply to" in the menus, and left out of Go To, where no one else is on the message (Go To reads it from
-  the store). Forward as Attachment opens a new message in a window of its own, as on GNOME; planned on the Mac (the
-  maintainer, 2027-01-01, D-0067): it opens as Forward does, in the conversation, or in a window under Reply in a New
+  the store). Forward as Attachment opens a new message in a window of its own on GNOME; on the Mac (the maintainer,
+  2027-01-01, D-0067, W21P1) it opens as Forward does, in the conversation, or in a window under Reply in a New
   Window.
 - **A message's own tools, built on GNOME (2026-12-27):** each message's head ends with a "…" menu and, in the dark
   style, the sun or moon of its background ("Message backgrounds"), at the far end of the recipients' line, under the date with their right edge at the date's,

@@ -47,6 +47,7 @@ struct MailWindow: View {
             model.start()
         }
         .background(WindowCatcher { mail.attach($0) })
+        .background(CustomizableToolbar())
         .onDisappear { mail.close() }
     }
 

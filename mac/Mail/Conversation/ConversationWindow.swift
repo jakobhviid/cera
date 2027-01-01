@@ -104,6 +104,40 @@ private struct ToolbarCommand: View {
     }
 }
 
+/// Makes the toolbar of the window this sits in customizable (View, Customize Toolbar…, D-0067). SwiftUI builds the
+/// window's toolbar from `toolbar(id:)` with every item and its place, but leaves the toolbar's own flag off on this
+/// system (seen on test VM 2: its palette opens, with the offered items, once the flag is set), so the flag is set when the
+/// window has its toolbar and each time it comes forward, and the arrangement is kept by the system under the id.
+struct CustomizableToolbar: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Watcher() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class Watcher: NSView {
+        nonisolated(unsafe) private var observer: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            guard let window else { return }
+            enable(window)
+            observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated { if let window = note.object as? NSWindow { self?.enable(window) } }
+            }
+        }
+
+        deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+        /// SwiftUI fills the toolbar a moment after the window has it.
+        @MainActor private func enable(_ window: NSWindow) {
+            for delay in [0.0, 0.5] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    guard let toolbar = window.toolbar, !toolbar.allowsUserCustomization else { return }
+                    toolbar.allowsUserCustomization = true
+                    toolbar.autosavesConfiguration = true
+                }
+            }
+        }
+    }
+}
+
 /// A conversation in a window of its own, by its mailbox row's key: closed with the window.
 struct ConversationWindow: View {
     @State private var model: ConversationModel
@@ -119,6 +153,7 @@ struct ConversationWindow: View {
             .frame(minWidth: 480, minHeight: 360)
             .navigationTitle(model.head?.title ?? "")
             .toolbar(id: "cera.mail.viewer") { ConversationToolbar(model: ClientModel.shared, viewer: model) }
+            .background(CustomizableToolbar())
             .onAppear { model.start() }
             .onDisappear {
                 model.stop()

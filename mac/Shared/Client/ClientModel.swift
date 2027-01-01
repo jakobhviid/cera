@@ -467,7 +467,6 @@ final class ClientModel {
                 note("customize-toolbar: the window in front has no toolbar")
                 break
             }
-            note("customize-toolbar: customizable \(toolbar.allowsUserCustomization), \(toolbar.items.count) items")
             toolbar.allowsUserCustomization = true
             toolbar.runCustomizationPalette(nil)
         case "quit": NSApp.terminate(nil)
