@@ -92,6 +92,25 @@ final class MailModel {
         rows.compactMap { if case .message(let line) = $0 { line } else { nil } }
     }
 
+    /// The note that stands for the whole list while it has no rows: empty, held, or waiting for its first rows. Drawn
+    /// over the list as the shared states (MailWindow.swift's `ListState`), never as a row.
+    var emptyNote: NoteLine? {
+        rows.lazy.compactMap { if case .note(let note) = $0, MailModel.wholeList.contains(note.kind) { note } else { nil } }.first
+    }
+
+    /// The kinds of note that stand for the whole list.
+    nonisolated static let wholeList: Set<String> = ["empty", "held", "loading"]
+
+    /// An offer of the list's empty page: No Results' Search All Mailboxes (the same search over every mailbox, the
+    /// window's own), else the core's.
+    func choose(_ offer: Offer) {
+        if offer.act == "search-all-mailboxes" {
+            FindModel.shared.scope(place: nil, narrow: false)
+        } else {
+            ClientModel.shared.choose(offer)
+        }
+    }
+
     var head: NoteLine? {
         rows.lazy.compactMap { if case .note(let note) = $0, note.kind == "head" { note } else { nil } }.first
     }
@@ -116,12 +135,19 @@ final class MailModel {
             }
         window.tabbingIdentifier = "cera-mail"
         window.tabbingMode = .automatic
+        // A window opens with the focus in its list (DESIGN.md, "Moving between the areas"), once SwiftUI has laid it out,
+        // unless something in it has taken the focus already.
+        Task { @MainActor [weak window] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let window, window.firstResponder === window || window.firstResponder == nil else { return }
+            Areas.shared.focus("list", in: window)
+        }
         // A window opened while the system prefers tabs goes into the main window's tabs, once SwiftUI has set the
         // window up.
         guard !primary else { return }
-        Task { @MainActor [weak self, weak window] in
+        Task { @MainActor [weak window] in
             try? await Task.sleep(for: .milliseconds(300))
-            guard let self, let window, let main = MailWindows.primary?.window, main !== window else { return }
+            guard let window, let main = MailWindows.primary?.window, main !== window else { return }
             guard NSWindow.userTabbingPreference == .always, main.isVisible, window.tabbedWindows == nil else { return }
             main.tabbingIdentifier = "cera-mail"
             main.tabbingMode = .automatic

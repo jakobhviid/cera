@@ -462,6 +462,11 @@ pub(super) fn sidebar_rows(rows: Vec<PlaceRow>, favorites: &crate::favorites::Fa
             });
         }
     }
+    // The merged places under a heading of their own, as Mail's sidebar sections are, so they never read as
+    // Favorites' (docs/design/mac-revamp.md, "Cera Mail").
+    if rows.iter().any(|row| row.parent.is_none() && row.kind != "account") {
+        out.push(PlaceRow { key: MAILBOXES.to_owned(), kind: MAILBOXES.to_owned(), name: MAILBOXES_TITLE.to_owned(), ..PlaceRow::default() });
+    }
     out.extend(rows);
     if let Some(next) = next {
         out.push(PlaceRow {
@@ -480,6 +485,10 @@ pub(super) fn sidebar_rows(rows: Vec<PlaceRow>, favorites: &crate::favorites::Fa
 
 /// The Next event row's key and kind.
 pub(super) const NEXT_EVENT: &str = "next-event";
+
+/// The merged places' heading on the Mac's sidebar: its key and kind, and its words (Mail's section of the mailboxes).
+pub(super) const MAILBOXES: &str = "mailboxes";
+pub(super) const MAILBOXES_TITLE: &str = "Mailboxes";
 
 /// A folder's unread mail with its subfolders': a message is in one folder, so they add up.
 fn unread_within(folder: &Place) -> u64 {
@@ -764,5 +773,14 @@ mod tests {
             two.iter().filter(|row| row.kind == "inbox").map(|row| (row.key.as_str(), row.name.as_str(), row.count)).collect();
         assert_eq!(inbox, [("all:inbox", "Inbox", 7), ("all:inbox:u1", "Work", 3), ("all:inbox:u2", "Private", 4)]);
         assert_eq!((two[0].account.clone(), two[0].id), (None, None), "merged over two: no one account's place");
+    }
+
+    #[test]
+    fn the_macs_sidebar_heads_the_merged_places_apart_from_favorites() {
+        let rows = sidebar_rows(place_rows(&[account("u1", "Work", 3)]), &crate::favorites::Favorites::default(), None);
+        let heads: Vec<(&str, &str)> = rows.iter().take(3).map(|row| (row.kind.as_str(), row.name.as_str())).collect();
+        assert_eq!(heads, [("favorites", "Favorites"), (MAILBOXES, MAILBOXES_TITLE), ("inbox", "Inbox")], "Favorites, then Mailboxes over the places");
+        assert!(rows.iter().all(|row| row.parent.as_deref() != Some(MAILBOXES)), "a heading, not a parent: the places stay at the top level");
+        assert!(sidebar_rows(Vec::new(), &crate::favorites::Favorites::default(), None).is_empty(), "no places, no headings");
     }
 }

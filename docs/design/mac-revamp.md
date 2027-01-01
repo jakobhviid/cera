@@ -1,4 +1,4 @@
-# The Mac revamp: the frame and Settings
+# The Mac revamp: the frame, Settings and Cera Mail
 
 The first part of the Mac revamp (D-0049), on the Mac's direction (DESIGN.md, "The maintainer's direction", D-0047):
 the general look and feel of Apple's own apps, improved where clear newer guidelines apply, Apple's newest Human
@@ -153,3 +153,77 @@ meaning. The Mac's version: a window's areas are marked in SwiftUI (`.area(_:ord
 takes Tab and Shift+Tab in a window with areas, when the focus is in an area or on no text, and gives the focus to the
 next area in sight, in order, round again; from a toolbar's button to the area after the one last in. The order rule
 is pure and checked (`mac/Tests/AreasChecks.swift`, run by `mac/check.py`).
+
+## Cera Mail (FM1)
+
+Cera Mail's own window on the frame above, written 2027-01-01 (FM1) before the build; DESIGN.md holds what was built.
+
+**What was read** (developer.apple.com/design/human-interface-guidelines, 2027-01-01, through the pages' own data, their
+change logs giving the dates): Toolbars (2025-12-16), Search fields (2026-06-08), Sidebars (2026-06-08), Split views
+(2025-06-09), Lists and tables (2023-06-21), Context menus (2023-12-05), Token fields, Drag and drop (2023-10-24),
+Buttons (2025-12-16), Motion (2025-09-09), Focus and selection (2023-10-24), Panels. What they settle here:
+
+- **Toolbars:** the leading edge holds the sidebar's button and the title; "Mail provides the essential New Message
+  action in a toolbar button at the top of the Inbox view"; at most three groups; "system-provided symbols without
+  borders (like outlined circle symbols)"; the trailing edge holds the search field and the inspector's button, and
+  stays at every width; every item is also in the menu bar.
+- **Sidebars:** disclosure groups for a long hierarchy, at most two levels shown; icons in the accent colour unless a
+  fixed colour serves a purpose (a label's or a folder's colour is the person's data, so it stays); nothing critical at
+  the foot.
+- **Search fields:** a scope bar over the results, the broader scope first; tokens with suggestions.
+- **Context menus:** "Hide unavailable menu items, don't dim them"; the frequent first; no keys shown in them.
+- **Token fields:** Mail's recipients "drag to reorder them or move them into a different field".
+- **Motion, Focus and selection:** Reduce Motion honoured; the system's focus ring on what the keyboard reaches.
+
+Apple's Mail was not set up on a test VM: it asks for an account before it shows a window, and a demo account was not
+made; its layout on macOS 26 and 27 is the one the pages above describe (Toolbars names it) and docs/design/mac.md,
+3.1, already records.
+
+**What Cera's did** (test VM 2, MV's and MM's screenshots of 2026-12-31 and 2027-01-01):
+- **No New Message in the window.** The list's column had one circled filter symbol; New Message was only ⌘N and the
+  File menu, where Mail puts it at the top of the list.
+- **One long row of symbols over the message:** Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze;
+  the two steps up and down; then the search field and the inspector's button: four groups and eleven bordered symbols
+  before the field.
+- **The sidebar read as one list.** Favorites had a small heading, and the merged places under it had none, so Inbox,
+  Drafts and Sent read as Favorites; each account was a row with a person symbol among the places, one level of the
+  outline, so its folders were a third level.
+- **The list's states were rows:** "No Messages" a row of 120 points inside the table, a spinner row at once, the late
+  accounts' line a row like a message.
+- **Every message head carried seven controls at all times:** the background switcher, the shield, the lock, Reply,
+  Reply All, Forward and a circled menu, over every card of a conversation.
+- **The row's context menu dimmed** what did not apply (Delete Forever in Trash).
+- **"No Message Selected" and "3 Messages Selected"** were plain text, the second over a column of unequal buttons.
+
+**What changes** (built in FM1):
+- **The toolbar** in the three places the Toolbars page names. Leading: the sidebar's button, then the list's title
+  (the place) and its subtitle (the core's count and filter). Over the list: **Filter** (`line.3.horizontal.decrease`,
+  accent-tinted while a filter or an order is on) and **New Message** (`square.and.pencil`), which also takes a drop:
+  files dropped on it start a message with them attached, as a drop on the Dock icon does. Over the message, the core's
+  **three groups**: Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze. The steps to the previous and
+  next message leave the toolbar: they stay in the View menu on their keys, as Mail has them. Trailing: the search
+  field in the system's capsule shape, then the person inspector's button.
+- **The sidebar in sections,** as Mail's: **Favorites**; **Mailboxes**, the merged places under a heading of their own
+  (the core's word); then each account a section **headed by its label** (text, collapsible, the account's problem
+  beside it), its folders and labels under it, folders opening by their disclosure. A closed folder or section opens
+  after a second of a drag held over it (spring-loading, the Drag and drop page). The icons keep the accent colour; a
+  folder's or label's colour stays, being the person's.
+- **The list's states are the shared ones** (`mac/Shared/States/`): an empty list is the system's empty view with the
+  core's title, words and offers ("No Results" offers **Search All Mailboxes** where the search was narrow); a list
+  waiting for its first rows shows the spinner only after a moment; a late account's line or a partial order's is a
+  notice row in the list's first section.
+- **Message heads carry what they say, and act on hover:** the picture, the sender's name and address, the recipients,
+  the time, and the lock and the shield (what Proton knows, always there); Reply, Reply All, Forward, the background
+  switcher and the message's menu (`ellipsis`, no circle) show while the pointer is over the card or the card holds the
+  focus, hidden by opacity otherwise, so nothing moves and VoiceOver still reads them.
+- **The row's context menu leaves out** what does not apply, as the Context menus page asks; the menu bar still dims.
+- **"No Message Selected"** is the system's empty view; **several selected** is the same view with the core's title and
+  its actions as buttons of one width in a column.
+- **Keyboard, VoiceOver and motion:** the sidebar, the list, the conversation and the inspector are the window's areas
+  in Tab's round (`mac/Shared/States/Areas.swift`); a list row is one element with its hover acts and its menu's acts as
+  VoiceOver actions; rows come and go with a fade and the conversation scrolls to a message with animation only while
+  Reduce Motion is off.
+
+**Left as they are:** the core's words, orders and rules; the three columns (D-0042); the row's measures (MB); the
+conversation's cards and their order; the composer's window (its tokens, Insert and footer are FC's and MM's items,
+built beside this).

@@ -12,7 +12,7 @@ import SwiftUI
 /// The field, in the window's toolbar.
 struct SearchToolbarItem: ToolbarContent {
     var body: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) { SearchFieldView(model: FindModel.shared) }
+        ToolbarItem(placement: .automatic) { SearchFieldView(model: FindModel.shared) }
     }
 }
 
@@ -36,8 +36,9 @@ private struct SearchFieldView: View {
                 .frame(minWidth: 120)
         }
         .padding(.horizontal, 8)
-        .frame(width: 300, height: 28)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .frame(width: 260, height: 28)
+        // The system's search field's capsule in a toolbar of macOS 26 and later.
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
         .background(SearchFocus(serial: model.focusSerial))
         .onChange(of: model.focusSerial) { _, _ in focused = true }
         .onChange(of: focused) { _, now in

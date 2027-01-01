@@ -495,8 +495,11 @@ async fn keep(
     }
 }
 
+/// The act of No Results' "Search All Mailboxes": the window's own, the search asked again over every mailbox.
+pub(crate) const SEARCH_ALL_MAILBOXES: &str = "search-all-mailboxes";
+
 fn note(key: &str, kind: &str, title: Option<&str>, words: Option<String>) -> MailRow {
-    MailRow::Note(NoteLine { key: key.to_owned(), kind: kind.to_owned(), title: title.map(str::to_owned), words, menu: Vec::new(), shaped: false, metrics: None })
+    MailRow::Note(NoteLine { key: key.to_owned(), kind: kind.to_owned(), title: title.map(str::to_owned), words, menu: Vec::new(), shaped: false, metrics: None, offers: Vec::new() })
 }
 
 /// The list's filter and sort menu (`list_views::menu`) as the wire has it: a heading for each section, a separator
@@ -556,7 +559,19 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
                 None => Listing::Place { filtered: !state.saved.is_default() },
             };
             let (title, words) = mail_window::empty_page(listing);
-            rows.push(note("empty", "empty", Some(title), words.map(str::to_owned)));
+            let mut empty = note("empty", "empty", Some(title), words.map(str::to_owned));
+            // A narrow search that found nothing offers the same search over every mailbox, as GNOME's page does.
+            if let (Some(search), MailRow::Note(line)) = (state.search, &mut empty)
+                && search.narrow
+            {
+                line.offers.push(cera_wire::messages::Offer {
+                    title: crate::finding::SEARCH_ALL_MAILBOXES.to_owned(),
+                    act: Some(SEARCH_ALL_MAILBOXES.to_owned()),
+                    suggested: true,
+                    ..cera_wire::messages::Offer::default()
+                });
+            }
+            rows.push(empty);
         }
         ListState::Held(held) => {
             let (title, words) = crate::states::nothing_yet(held);
@@ -823,5 +838,27 @@ mod tests {
         assert_eq!(read_key(&row_key("u1", 3, false, 7)), Some(("u1", 3, false, 7)));
         assert_eq!(read_key("u1/3/x7"), None);
         assert_eq!(read_key("nonsense"), None);
+    }
+
+    #[test]
+    fn no_results_of_a_narrow_search_offers_every_mailbox() {
+        let clock: Clock = Arc::new(|_: &jiff::Zoned| String::new());
+        let preferences = Preferences::default();
+        let empty = |narrow: bool| {
+            let search = super::super::search::Shown { narrow, note: crate::finding::CONTENT_NOTE };
+            let state = State { answered: true, complete: true, search: Some(search), ..State::default() };
+            rows(&state, &clock, &preferences)
+                .expect("answered")
+                .into_iter()
+                .find_map(|row| match row {
+                    MailRow::Note(note) if note.kind == "empty" => Some(note),
+                    _ => None,
+                })
+                .expect("the empty page")
+        };
+        let narrow = empty(true);
+        let offers: Vec<(&str, Option<&str>)> = narrow.offers.iter().map(|offer| (offer.title.as_str(), offer.act.as_deref())).collect();
+        assert_eq!((narrow.title.as_deref(), offers), (Some("No Results"), vec![("Search All Mailboxes", Some(SEARCH_ALL_MAILBOXES))]));
+        assert!(empty(false).offers.is_empty(), "every mailbox searched already: nothing to offer");
     }
 }

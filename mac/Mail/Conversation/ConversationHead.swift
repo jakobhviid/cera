@@ -8,7 +8,8 @@ import AppKit
 import CeraClientBridge
 import SwiftUI
 
-/// The marks at the right of a head: badge, lock, shield and the background switcher, each once the core has said it.
+/// The marks at the right of a head: badge, shield and lock, what Proton knows of the message, always drawn once the
+/// core has said them.
 struct HeadMarks: View {
     let model: ConversationModel
     let card: MessageCard
@@ -23,9 +24,6 @@ struct HeadMarks: View {
                     .foregroundStyle(Color.purple)
                     .help(badge.said)
                     .accessibilityLabel(badge.said)
-            }
-            if model.open.contains(card.id), model.bodies[card.id]?.shown != nil, let choices = model.backgrounds {
-                BackgroundSwitcher(model: model, card: card, choices: choices, current: model.bodies[card.id]?.showing.background ?? "")
             }
             if let shield = model.shields[card.id] { ShieldMark(model: model, card: card, shield: shield) }
             if let lock = model.locks[card.id] { LockMark(model: model, card: card, lock: lock) }
@@ -159,6 +157,18 @@ private struct ShieldGroupView: View {
                 }
             }
             .padding(.top, 4)
+        }
+    }
+}
+
+/// The background switcher of a message whose body shows, among the head's tools (ConversationView.swift).
+struct HeadBackground: View {
+    let model: ConversationModel
+    let card: MessageCard
+
+    var body: some View {
+        if model.open.contains(card.id), model.bodies[card.id]?.shown != nil, let choices = model.backgrounds {
+            BackgroundSwitcher(model: model, card: card, choices: choices, current: model.bodies[card.id]?.showing.background ?? "")
         }
     }
 }

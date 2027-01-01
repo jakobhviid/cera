@@ -2,6 +2,7 @@
 // titled by the list's head, and the conversation of the row selected (mac/Mail/Conversation/) with its toolbar.
 // While no account is in Cera, the sign-in's page in its place. Every row and word is the core's (MailModel).
 #if CERA_MAIL
+import AppKit
 import CeraClientBridge
 import SwiftUI
 import UniformTypeIdentifiers
@@ -53,17 +54,28 @@ struct MailWindow: View {
         NavigationSplitView {
             Sidebar(mail: mail, accounts: accounts)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
+                .area("sidebar", order: 0)
         } content: {
             VStack(spacing: 0) {
                 if let said = model.said { SaidLine(model: model, words: said) }
                 if let bar = mail.searching?.bar { SearchScopeBar(bar: bar) }
                 MailList(mail: mail)
+                    // The list's states over its empty table: the system's empty view, the spinner after a moment
+                    // (mac/Shared/States/).
+                    .overlay { ListState(mail: mail) }
             }
+            .area("list", order: 1)
             .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 520)
             .navigationTitle(mail.searching?.title ?? mail.head?.title ?? "")
             .navigationSubtitle(mail.searching?.subtitle ?? mail.head?.words ?? "")
-            // A search's results keep the search's order: the filter and sort menu is the places' (`remote::search`).
-            .toolbar { if mail.searching == nil { ToolbarItem(placement: .automatic) { FilterButton(mail: mail) } } }
+            // Over the list, as Mail has them: its filter and sort menu (a search's results keep the search's order, so
+            // none over them: `remote::search`), and New Message.
+            .toolbar {
+                ToolbarItemGroup(placement: .automatic) {
+                    if mail.searching == nil { FilterButton(mail: mail) }
+                    NewMessageButton(model: model)
+                }
+            }
         } detail: {
             Group {
                 if let draft = mail.paneDraft {
@@ -73,16 +85,17 @@ struct MailWindow: View {
                 } else if let conversation = mail.conversation {
                     ConversationView(model: conversation).id(conversation.key)
                 } else if let none = model.pages["no-message"] {
-                    Text(none.title ?? "").font(.title3).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    EmptyState(title: none.title ?? "", symbol: "envelope", words: none.title == nil ? nil : none.words)
                 }
             }
+            .area("conversation", order: 2)
             // What a drag of Cera's items over an inline reply would do, or why not.
             .overlay(alignment: .bottom) { DragHintLine() }
             .toolbar {
                 ConversationToolbar(model: model)
+                ToolbarSpacer(.fixed)
                 SearchToolbarItem()
-                ToolbarItem(placement: .primaryAction) { PersonPaneButton(pane: mail.pane) }
+                ToolbarItem(placement: .automatic) { PersonPaneButton(pane: mail.pane) }
             }
         }
         // The search field's suggestions, under it at the window's trailing end: in the window in front, the field being
@@ -94,6 +107,7 @@ struct MailWindow: View {
         .inspector(isPresented: Binding(get: { mail.pane.showing }, set: { mail.pane.open = $0 })) {
             PersonPaneView(pane: mail.pane, conversation: mail.conversation)
                 .inspectorColumnWidth(CGFloat(mail.pane.place.width))
+                .area("person", order: 3)
         }
         // A place the core carries is taken by the window in front (else the main window), never by two.
         .onChange(of: model.place, initial: true) { _, place in
@@ -103,18 +117,22 @@ struct MailWindow: View {
     }
 }
 
-/// The sidebar: the places as the core lists them, each under the row it names as its parent, with its count and its
-/// context menu; an account's problem beside its name; an account Proton signed out, with Sign In…; at its foot what
-/// the last act did, the window's one notice and the Next event row.
+/// The sidebar in Mail's sections (docs/design/mac-revamp.md, "Cera Mail"): Favorites; Mailboxes, the merged places
+/// under the core's heading; then each account a section headed by its label, its folders and labels under it, a folder
+/// opening by its disclosure. Every row, its count and its context menu are the core's; an account's problem beside its
+/// name; an account Proton signed out, with Sign In…; at its foot what the last act did, the window's one notice and the
+/// Next event row. A closed folder or section opens after a moment of Mail's rows held over it (spring-loading).
 private struct Sidebar: View {
     let mail: MailModel
     let accounts: [AccountRow]
     @State private var actions = PlaceActions.shared
+    /// Which sections and folders are open, by key: a section open until closed, a folder closed until opened.
+    @State private var open: [String: Bool] = [:]
 
     var body: some View {
         // While results show, the highlight is the search's scope: none for All Mailboxes.
-        List(selection: Binding<String?>(get: { mail.searching.map(\.highlight) ?? mail.place }, set: { open($0) })) {
-            // Favorites, a section of its own that shows open; the places and the accounts' folders under them.
+        List(selection: Binding<String?>(get: { mail.searching.map(\.highlight) ?? mail.place }, set: { choose($0) })) {
+            // Favorites, a section of its own that shows open.
             if let heading = mail.places.first(where: { $0.kind == favorites }) {
                 let pinned = mail.places.filter { $0.parent == favorites }
                 Section {
@@ -138,9 +156,24 @@ private struct Sidebar: View {
                         }
                 }
             }
-            OutlineGroup(PlaceNode.tree(mail.places.filter(listed)), children: \.children) { node in
-                PlaceLine(place: node.place, problem: problem(of: node.place), actions: actions)
-                    .tag(node.place.key)
+            // The merged places, under the core's heading.
+            let tree = PlaceNode.tree(mail.places.filter(listed))
+            let merged = tree.filter { $0.place.kind != "account" }
+            if !merged.isEmpty {
+                Section {
+                    ForEach(merged) { node in PlaceTree(node: node, open: $open, actions: actions, spring: spring) }
+                } header: {
+                    if let heading = mail.places.first(where: { $0.kind == mailboxes }) { Text(heading.name) }
+                }
+            }
+            // Each account's section: its label as the heading, its folders and labels under it.
+            ForEach(tree.filter { $0.place.kind == "account" }) { section in
+                Section(isExpanded: binding(section.place.key, opened: true)) {
+                    ForEach(section.children ?? []) { node in PlaceTree(node: node, open: $open, actions: actions, spring: spring) }
+                } header: {
+                    AccountHeading(place: section.place, problem: problem(of: section.place), open: open[section.place.key] ?? true,
+                                   actions: actions) { self.spring(section.place.key) }
+                }
             }
             ForEach(accounts.filter(\.signedOut), id: \.key) { account in
                 SignedOutLine(account: account)
@@ -168,16 +201,33 @@ private struct Sidebar: View {
         }
     }
 
+    /// Whether the section or folder `key` is open, `opened` until the person says otherwise.
+    private func binding(_ key: String, opened: Bool) -> Binding<Bool> {
+        Binding(get: { open[key] ?? opened }, set: { open[key] = $0 })
+    }
+
+    /// Spring-loading: Mail's rows held over a closed folder or section open it.
+    private func spring(_ key: String) {
+        let opened = key.hasPrefix("account:")
+        guard !(open[key] ?? opened) else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            open[key] = true
+        } else {
+            withAnimation { open[key] = true }
+        }
+    }
+
     /// A place dragged into Favorites at the line `index`: the core pins it there, or refuses with its words.
     private func pin(_ providers: [NSItemProvider], at index: Int) {
         let actions = actions
         PlaceDrag.first(providers) { key in actions.perform(.favoriteAt(at: UInt32(index)), on: key) }
     }
 
-    /// The row chosen: its list, or the one a favorite opens; the Favorites heading is no place. While results show, a
-    /// place narrows the search to it, unless a token names the place (then it ends the search).
-    private func open(_ key: String?) {
-        guard let key, let row = mail.places.first(where: { $0.key == key }), row.kind != favorites else { return }
+    /// The row chosen: its list, or the one a favorite opens; the headings are no place. While results show, a place
+    /// narrows the search to it, unless a token names the place (then it ends the search).
+    private func choose(_ key: String?) {
+        guard let key, let row = mail.places.first(where: { $0.key == key }),
+              row.kind != favorites, row.kind != mailboxes, row.kind != "account" else { return }
         if mail.searching?.narrows == true {
             FindModel.shared.scope(place: row.opens ?? key, narrow: true)
             return
@@ -185,19 +235,68 @@ private struct Sidebar: View {
         mail.show(row.opens ?? key)
     }
 
-    /// The rows of the outline: all but the Next event row, which is the foot's, and Favorites, a section above it.
+    /// The rows of the outline: all but the Next event row, which is the foot's, and the headings and Favorites, which
+    /// are sections of their own.
     private func listed(_ row: PlaceRow) -> Bool {
-        row.kind != nextEvent && row.kind != favorites && row.parent != favorites
+        row.kind != nextEvent && row.kind != favorites && row.kind != mailboxes && row.parent != favorites
     }
 
     private var nextEvent: String { "next-event" }
     private var favorites: String { "favorites" }
+    private var mailboxes: String { "mailboxes" }
 
     /// The notice of the account whose section `place` is, where it is a problem.
     private func problem(of place: PlaceRow) -> NoticeRow? {
         guard place.kind == "account", let account = place.account,
               case .open(let notice)? = accounts.first(where: { $0.key == account })?.standing else { return nil }
         return notice
+    }
+}
+
+/// A place and, where it has them, the places under it behind its disclosure.
+private struct PlaceTree: View {
+    let node: PlaceNode
+    @Binding var open: [String: Bool]
+    let actions: PlaceActions
+    let spring: (String) -> Void
+
+    var body: some View {
+        if let children = node.children {
+            DisclosureGroup(isExpanded: Binding(get: { open[node.place.key] ?? false }, set: { open[node.place.key] = $0 })) {
+                ForEach(children) { child in PlaceTree(node: child, open: $open, actions: actions, spring: spring) }
+            } label: {
+                PlaceLine(place: node.place, problem: nil, actions: actions) { spring(node.place.key) }
+                    .tag(node.place.key)
+            }
+        } else {
+            PlaceLine(place: node.place, problem: nil, actions: actions).tag(node.place.key)
+        }
+    }
+}
+
+/// An account's section heading: its label, drawn as the system draws a sidebar's section titles, its problem beside
+/// it, and its folders' unread count while it is closed. Its menu is the core's (New Folder…, New Label…), and Mail's
+/// rows dropped on it go where the core says.
+private struct AccountHeading: View {
+    let place: PlaceRow
+    let problem: NoticeRow?
+    let open: Bool
+    let actions: PlaceActions
+    let spring: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(place.name)
+            if let problem { ProblemMark(notice: problem) }
+            Spacer(minLength: 4)
+            if !open, place.count > 0 { Text("\(place.count)").monospacedDigit().foregroundStyle(.secondary) }
+        }
+        .contentShape(Rectangle())
+        .overlay { PlaceMenuCatcher(key: place.key, actions: actions) }
+        .modifier(RowsDrop(key: place.key, actions: actions, spring: spring))
+        .task(id: "\(place.key)|\(place.count)|\(actions.generation)") { await actions.load(place.key) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -225,6 +324,8 @@ private struct PlaceLine: View {
     let place: PlaceRow
     let problem: NoticeRow?
     let actions: PlaceActions
+    /// What Mail's rows held over it do after a moment: a closed folder opens.
+    var spring: (() -> Void)? = nil
     /// A place may be dragged up into Favorites, and a favorite within them.
     var draggable = true
 
@@ -243,7 +344,7 @@ private struct PlaceLine: View {
         .overlay { PlaceMenuCatcher(key: place.key, actions: actions) }
         .modifier(PlaceDragSource(key: place.key, on: draggable))
         // Mail's rows dropped here move, label or star (mac/Mail/Viewer/MailDrops.swift).
-        .modifier(RowsDrop(key: place.key, actions: actions))
+        .modifier(RowsDrop(key: place.key, actions: actions, spring: spring))
         // The menu is the core's, asked as the row shows and again when the row or an act changes what it can do.
         .task(id: "\(place.key)|\(place.count)|\(place.colour ?? "")|\(place.favorite ?? 0)|\(actions.generation)") {
             await actions.load(place.key)
@@ -382,25 +483,83 @@ extension Color {
 }
 #endif
 
-/// The pane for several rows selected: how many, in the core's words, and the actions for all of them, each as the
-/// core words it for these rows (`cera_core::mail_window::several_selected`); a button runs the command on the rows
-/// selected, as the menu's item does.
+/// The pane for several rows selected: how many, in the core's words, as the system's empty view, and the actions for
+/// all of them under it, each as the core words it for these rows (`cera_core::mail_window::several_selected`), buttons
+/// of one width in a column; a button runs the command on the rows selected, as the menu's item does.
 private struct SeveralSelectedPane: View {
     let mail: MailModel
     let several: SeveralSelected
 
     var body: some View {
-        VStack(spacing: 14) {
-            Text(several.title).font(.title3).foregroundStyle(.secondary)
+        ContentUnavailableView {
+            Label(several.title, systemImage: "envelope.stack")
+        } actions: {
             VStack(spacing: 6) {
                 ForEach(Array(several.actions.enumerated()), id: \.offset) { _, action in
                     if let command = action.command {
-                        Button(action.title) { mail.run(command, on: mail.selected) }
-                            .disabled(!action.served)
+                        Button { mail.run(command, on: mail.selected) } label: {
+                            Text(action.title).frame(maxWidth: .infinity)
+                        }
+                        .disabled(!action.served)
                     }
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .controlSize(.large)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// New Message over the list, as Mail has it at the top of its list (HIG, Toolbars), its title and key the core's; files
+/// dropped on it start a message with them attached, as a drop on the Dock icon does.
+private struct NewMessageButton: View {
+    let model: ClientModel
+    @State private var targeted = false
+
+    var body: some View {
+        let item = model.menus["file"]?.items.first { $0.command == "new-message" }
+        let title = item?.title ?? ""
+        Button { _ = Composers.shared.choose("new-message") } label: {
+            Label(title, systemImage: "square.and.pencil")
+        }
+        .help([title, item?.key].compactMap { $0 }.joined(separator: " "))
+        .disabled(model.client == nil)
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return false }
+            Composers.shared.open(.new(to: [], subject: ""), files: files)
+            return true
+        } isTargeted: { targeted = $0 }
+        .background {
+            if targeted { Capsule().stroke(Color.accentColor, lineWidth: 2) }
+        }
+    }
+}
+
+/// The list's state where it has no rows to show: the system's empty view with the core's words and offers (No Results'
+/// Search All Mailboxes), or the spinner after a moment while the first rows are awaited (mac/Shared/States/).
+private struct ListState: View {
+    let mail: MailModel
+
+    var body: some View {
+        if let note = mail.emptyNote {
+            switch note.kind {
+            case "loading":
+                LoadingState()
+            case "empty", "held":
+                ContentUnavailableView {
+                    Label(note.title ?? "", systemImage: mail.searching == nil ? "tray" : "magnifyingglass")
+                } description: {
+                    if let words = note.words { Text(words) }
+                } actions: {
+                    ForEach(Array(note.offers.enumerated()), id: \.offset) { _, offer in
+                        let button = Button(offer.title) { mail.choose(offer) }
+                        if offer.suggested { button.buttonStyle(.borderedProminent) } else { button }
+                    }
+                }
+            default:
+                EmptyView()
+            }
+        }
     }
 }

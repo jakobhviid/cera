@@ -11,12 +11,19 @@ import SwiftUI
 struct RowsDrop: ViewModifier {
     let key: String
     let actions: PlaceActions
+    /// What a drag held over the row does after the system's spring-loading delay: a closed folder or section opens.
+    var spring: (() -> Void)? = nil
     @State private var targeted = false
+    @State private var springing = Spring()
 
     func body(content: Content) -> some View {
         content
             .background {
                 if targeted { RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: 2).padding(-2) }
+            }
+            .onChange(of: targeted) { _, now in
+                // Held while the core says a drop here would do something; let go as the drag leaves or drops.
+                if now, let spring { springing.hold(key) { spring() } } else { springing.release() }
             }
             .onDrop(of: [.ceraItems], delegate: CeraItemsDrop(onto: .place(key: key), targeted: $targeted) { carried, modifier in
                 Task { @MainActor in

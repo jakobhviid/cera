@@ -1153,6 +1153,7 @@ pub struct NoteLine {
     pub menu: Vec<ShapeChoice>,
     pub shaped: bool,
     pub metrics: Option<ListMetrics>,
+    pub offers: Vec<Offer>,
 }
 
 #[uniffi::remote(Record)]

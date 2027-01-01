@@ -102,11 +102,13 @@ struct MailList: NSViewRepresentable {
             let keptNew = new.filter(oldSet.contains)
             if keptOld == keptNew, !shown.isEmpty {
                 let before = Dictionary(shown.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                // Rows come and go with a fade, none while Reduce Motion is on.
+                let fade: NSTableView.AnimationOptions = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? [] : .effectFade
                 table.beginUpdates()
                 shown = shown.filter { newSet.contains($0.key) }
-                table.removeRows(at: removed, withAnimation: .effectFade)
+                table.removeRows(at: removed, withAnimation: fade)
                 shown = now
-                table.insertRows(at: inserted, withAnimation: .effectFade)
+                table.insertRows(at: inserted, withAnimation: fade)
                 table.endUpdates()
                 let changed = IndexSet(now.indices.filter { at in
                     guard let was = before[now[at].key] else { return false }
@@ -151,7 +153,7 @@ struct MailList: NSViewRepresentable {
             guard shown.indices.contains(row) else { return 24 }
             switch shown[row] {
             case .message(let line): return CGFloat(line.chips.isEmpty ? metrics.row : metrics.rowWithChips)
-            case .note(let note): return note.kind == "empty" || note.kind == "loading" ? 120 : 36
+            case .note: return 44
             }
         }
 
@@ -254,17 +256,20 @@ struct MailList: NSViewRepresentable {
                     RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
                 }
             }
+            // A context menu leaves out what does not apply, never dims it (HIG, Context menus), and shows no keys; the
+            // menu bar dims the same items.
             for item in mail.selection?.menu ?? [] {
                 if item.separator {
-                    menu.addItem(.separator())
+                    if let last = menu.items.last, !last.isSeparatorItem { menu.addItem(.separator()) }
                     continue
                 }
+                guard item.served else { continue }
                 let entry = NSMenuItem(title: item.title, action: #selector(chosen(_:)), keyEquivalent: "")
                 entry.target = self
                 entry.representedObject = item.command
-                entry.isEnabled = item.served
                 menu.addItem(entry)
             }
+            if let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
         }
 
         /// A double click: the row in a window of its own (Open in New Window).
@@ -299,9 +304,10 @@ private extension MailRow {
         }
     }
 
-    /// Whether the row is one of the list's: the head is the window's title, not a row.
+    /// Whether the row is one of the list's: the head is the window's title, and an empty, held or loading list is
+    /// drawn over the table as the shared states, not as rows.
     var listed: Bool {
-        if case .note(let note) = self { note.kind != "head" } else { true }
+        if case .note(let note) = self { note.kind != "head" && !MailModel.wholeList.contains(note.kind) } else { true }
     }
 }
 
@@ -634,33 +640,32 @@ private final class PillView: NSView {
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 }
 
-/// A note in the list: a failed list's words, the line a held or late list says, the empty page, the spinner.
+/// A note in the list's first section, as Mail shows its tips (docs/design/mac.md, "Notices are list rows"; the shared
+/// `ListNotice`): a symbol, the core's one line, and nothing to press. A list that failed, the accounts still loading,
+/// the order read from part of a place, what a search searched.
 private final class NoteCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("note")
-    private let title = NSTextField(labelWithString: "")
+    private let symbol = NSImageView()
     private let words = NSTextField(wrappingLabelWithString: "")
-    private let spinner = NSProgressIndicator()
 
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
-        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize + 2)
-        title.alignment = .center
         words.textColor = .secondaryLabelColor
-        words.alignment = .center
-        spinner.style = .spinning
-        spinner.controlSize = .small
-        let stack = NSStackView(views: [spinner, title, words])
-        stack.orientation = .vertical
-        stack.alignment = .centerX
-        stack.spacing = 4
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        words.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        words.maximumNumberOfLines = 2
+        symbol.contentTintColor = .secondaryLabelColor
+        symbol.setAccessibilityElement(false)
+        for view in [symbol, words] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
         NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            symbol.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            symbol.centerYAnchor.constraint(equalTo: centerYAnchor),
+            words.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 8),
+            words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            words.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
@@ -668,15 +673,11 @@ private final class NoteCell: NSTableCellView {
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
     func show(_ note: NoteLine) {
-        title.stringValue = note.title ?? ""
-        title.isHidden = note.title == nil
-        words.stringValue = note.words ?? ""
-        words.isHidden = note.words == nil
-        let loading = note.kind == "loading"
-        spinner.isHidden = !loading
-        if loading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        let failed = note.kind == "failed"
+        symbol.image = NSImage(systemSymbolName: failed ? "exclamationmark.circle" : "info.circle", accessibilityDescription: nil)
+        words.stringValue = [note.title, note.words].compactMap(\.self).joined(separator: ". ")
         setAccessibilityElement(true)
-        setAccessibilityLabel([note.title, note.words].compactMap(\.self).joined(separator: ". "))
+        setAccessibilityLabel(words.stringValue)
     }
 }
 

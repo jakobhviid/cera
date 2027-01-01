@@ -105,6 +105,9 @@ final class ComposerModel {
 
     // MARK: Opening and closing
 
+    /// Files to attach as soon as the composer has opened (dropped on the Mail window's New Message).
+    var waitingFiles: [URL] = []
+
     func open() {
         guard composer == nil, refusal == nil, !opening, !gone, let client else { return }
         opening = true
@@ -120,6 +123,12 @@ final class ComposerModel {
                 self.subject = state.subject
                 self.text.show(lines, plain: state.plain)
                 ClientModel.shared.note("a composer opened")
+                // Files dropped on New Message, attached once there is a message to attach them to.
+                if !waitingFiles.isEmpty {
+                    let files = waitingFiles
+                    waitingFiles = []
+                    attach(files, inline: false)
+                }
                 if let quiet = closeWhenOpen {
                     closeWhenOpen = nil
                     closed(quiet: quiet)

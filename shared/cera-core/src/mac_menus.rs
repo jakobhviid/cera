@@ -512,15 +512,13 @@ fn mail_menus() -> Vec<MenuRow> {
     ]
 }
 
-/// The toolbar over Mail's conversation (docs/design/mac.md, 3.1, "The toolbar"), not a menu: its groups in the order
-/// GNOME's header bar has them, and the steps to the previous and next message (ME), each item dimmed until its command
-/// is served, as the menus' are. A viewer's is `viewer-toolbar`, without the steps.
+/// The toolbar over Mail's conversation (docs/design/mac.md, 3.1, "The toolbar"; docs/design/mac-revamp.md, "Cera
+/// Mail"), not a menu: its three groups in the order GNOME's header bar has them, each item dimmed until its command is
+/// served, as the menus' are. Apple's Toolbars page asks for three groups at most, so the steps to the previous and next
+/// message stay in the View menu on their keys, as Mail has them. A viewer's is `viewer-toolbar`, the same row.
 fn conversation_toolbar(viewer: bool) -> MenuRow {
-    let groups: [&[&str]; 4] =
-        [&["reply", "reply-all", "forward"], &["archive", "trash"], &["move-to", "label-as", "snooze"], &["previous-message", "next-message"]];
     let mut items = Vec::new();
-    // A viewer has no list, so no steps between its messages (`mail_window::NEEDS_LIST`): its row is the first three.
-    for (at, group) in groups.iter().filter(|group| !(viewer && group.iter().any(|name| crate::mail_window::NEEDS_LIST.contains(name)))).enumerate() {
+    for (at, group) in TOOLBAR.iter().enumerate() {
         if at > 0 {
             items.push(separator());
         }
@@ -528,6 +526,9 @@ fn conversation_toolbar(viewer: bool) -> MenuRow {
     }
     menu(if viewer { "viewer-toolbar" } else { "toolbar" }, "", items)
 }
+
+/// The conversation toolbar's groups: the answers, the two ways of "done with this", and where it goes.
+const TOOLBAR: [&[&str]; 3] = [&["reply", "reply-all", "forward"], &["archive", "trash"], &["move-to", "label-as", "snooze"]];
 
 fn calendar_menus() -> Vec<MenuRow> {
     let c = |name| command(Table::Calendar, name);
@@ -812,5 +813,18 @@ mod tests {
         assert!(dock.items.iter().all(|item| item.key.is_none()), "a Dock menu draws no keys");
         let again = dock.items.iter().find(|item| item.act.as_deref() == Some(act::SIGN_IN_AGAIN)).expect("Sign In Again");
         assert_eq!(again.account.as_deref(), Some("u2"));
+    }
+
+    #[test]
+    fn the_conversation_toolbar_has_three_groups_and_the_steps_stay_in_view() {
+        for key in ["toolbar", "viewer-toolbar"] {
+            let row = menus(App::Mail, &[]).into_iter().find(|row| row.key == key).expect("the toolbar");
+            let groups = row.items.iter().filter(|item| item.separator).count() + 1;
+            assert_eq!(groups, 3, "Apple's Toolbars page: three groups at most");
+            let names: Vec<&str> = row.items.iter().filter_map(|item| item.command.as_deref()).collect();
+            assert_eq!(names, ["reply", "reply-all", "forward", "archive", "trash", "move-to", "label-as", "snooze"]);
+        }
+        let view = menus(App::Mail, &[]).into_iter().find(|row| row.key == "view").expect("View");
+        assert!(view.items.iter().any(|item| item.command.as_deref() == Some("next-message")), "the steps on their keys in View");
     }
 }

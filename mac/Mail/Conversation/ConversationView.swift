@@ -161,10 +161,12 @@ private struct MessageCardView: View {
     let model: ConversationModel
     let card: MessageCard
     @State private var height: CGFloat = 60
+    /// The pointer is over the card: its head's tools show.
+    @State private var hovering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MessageHead(model: model, card: card)
+            MessageHead(model: model, card: card, tools: hovering || model.focus == card.id)
             if model.open.contains(card.id) {
                 if let invitation = model.invitations[card.id] {
                     InvitationView(model: model, account: card.account, shown: invitation)
@@ -192,6 +194,7 @@ private struct MessageCardView: View {
             }
         }
         .padding(12)
+        .onHover { hovering = $0 }
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
         .overlay(alignment: .leading) {
             if let tint = card.tint.flatMap(Color.init(hex:)) {
@@ -206,6 +209,9 @@ private struct MessageCardView: View {
 private struct MessageHead: View {
     let model: ConversationModel
     let card: MessageCard
+    /// The pointer is over the card or it holds the focus: its answers, its background switcher and its menu show;
+    /// otherwise they are hidden by their opacity, so nothing moves and VoiceOver still reads them.
+    var tools = true
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -248,26 +254,36 @@ private struct MessageHead: View {
             // The message out to another app as an `.eml`, to a composer as an attachment (ConversationDrags.swift).
             .onDrag { model.headProvider(card) }
             HeadMarks(model: model, card: card)
-            Answers(model: model, card: card)
-            Menu {
-                ForEach(Array(card.menu.enumerated()), id: \.offset) { _, item in
-                    if item.separator {
-                        Divider()
-                    } else {
-                        Button(item.title) { model.choose(item, on: card) }.disabled(!item.served)
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
+            HStack(alignment: .top, spacing: 4) {
+                HeadBackground(model: model, card: card)
+                Answers(model: model, card: card)
+                headMenu
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel(card.subject)
+            .opacity(tools ? 1 : 0)
+            .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.12), value: tools)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(card.spoken)
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// The message's own menu, the core's: Print, Save as File, Show Original and the rest.
+    private var headMenu: some View {
+        Menu {
+            ForEach(Array(card.menu.enumerated()), id: \.offset) { _, item in
+                if item.separator {
+                    Divider()
+                } else {
+                    Button(item.title) { model.choose(item, on: card) }.disabled(!item.served)
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(card.subject)
     }
 }
 

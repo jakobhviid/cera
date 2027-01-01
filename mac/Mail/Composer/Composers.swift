@@ -76,15 +76,18 @@ final class Composers {
         client.listenFlights(listener: FlightsHeard())
     }
 
-    /// A composer window for `how`.
-    func open(_ how: ComposerKey.How) {
+    /// A composer window for `how`, with `files` attached once it has opened (files dropped on New Message).
+    func open(_ how: ComposerKey.How, files: [URL] = []) {
         ClientModel.shared.note("a composer opens")
-        openWindow?(ComposerKey(how: how))
-        // What another app handed over (a link, the Share menu, Services) opens with this app behind that app: the new
-        // composer is put in front of it, since macOS lets no app bring itself forward there.
+        let key = ComposerKey(how: how)
+        if !files.isEmpty { model(for: key).waitingFiles = files }
+        openWindow?(key)
+        // What another app handed over (a link, the Share menu, Services), and a composer asked for while the app is
+        // not the active one (Go To from anywhere, the menu bar item's New Message), opens with this app behind the one
+        // in front: the new composer is put in front of it, since macOS lets no app bring itself forward there.
         switch how {
         case .link, .share: comeForward()
-        default: break
+        default: if !NSApp.isActive { comeForward() }
         }
     }
 

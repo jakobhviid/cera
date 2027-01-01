@@ -27,9 +27,8 @@ struct FilterButton: NSViewRepresentable {
     func updateNSView(_ button: NSButton, context: Context) {
         let shaped = mail.head?.shaped ?? false
         let title = ClientModel.shared.menus["view"]?.items.first { $0.command == "filter" }?.title ?? ""
-        button.image = NSImage(
-            systemSymbolName: shaped ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
-            accessibilityDescription: title)
+        // A system symbol without a border (HIG, Toolbars), tinted with the accent while the list is filtered or sorted.
+        button.image = NSImage(systemSymbolName: "line.3.horizontal.decrease", accessibilityDescription: title)
         button.contentTintColor = shaped ? .controlAccentColor : nil
         button.toolTip = [title, mail.head?.words].compactMap { $0 }.joined(separator: ": ")
         button.setAccessibilityLabel(title)

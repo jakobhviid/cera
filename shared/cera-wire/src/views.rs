@@ -831,6 +831,10 @@ pub struct NoteLine {
     /// The head's measures of a row at the person's List Density (`cera_core::preferences::Density`), in points.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<ListMetrics>,
+    /// What the empty page offers instead: "Search All Mailboxes" where a narrow search found nothing (its act
+    /// `search-all-mailboxes`, the window's own: the same search over every mailbox).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<crate::messages::Offer>,
 }
 
 /// How big a Mail list's rows are at the density chosen: the same numbers on both platforms (DESIGN.md, "The list").

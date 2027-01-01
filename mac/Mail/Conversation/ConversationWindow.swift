@@ -15,8 +15,12 @@ struct ConversationToolbar: ToolbarContent {
     var body: some ToolbarContent {
         // A viewer has no list to step in: the core's `viewer-toolbar` row leaves the stepping arrows out.
         let items = model.menus[viewer == nil ? "toolbar" : "viewer-toolbar"]?.items ?? []
-        ForEach(Array(groups(items).enumerated()), id: \.offset) { _, group in
-            ToolbarItemGroup(placement: .primaryAction) {
+        // At the toolbar's trailing end, beside the search field, as Mail has them (the primary action's place is the
+        // leading edge on the Mac); each group a capsule of its own (HIG, Toolbars: three at most).
+        ToolbarSpacer(.flexible)
+        ForEach(Array(groups(items).enumerated()), id: \.offset) { at, group in
+            if at > 0 { ToolbarSpacer(.fixed) }
+            ToolbarItemGroup(placement: .automatic) {
                 ForEach(group, id: \.title) { item in
                     let stands = viewer.map { $0.standing(item) } ?? MenuServing.stands?(item)
                     Button { choose(item) } label: {
