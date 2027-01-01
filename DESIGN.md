@@ -1168,14 +1168,15 @@ default, remembered per window.
   header carries the window's buttons while it shows. It holds the sender of the conversation shown: the card
   (picture, name, title, organisation, address with its lock and badge), under "Encryption" the lock's words and the
   key's fingerprint where the message's lock has been read, and the actions of `cera_core::one_list::person_actions`
-  (the popover's rows, acting as they do). It reads the store only and asks Proton nothing. Recent Mail and Upcoming
-  Events wait for the contact card (MI).
+  (the popover's rows, acting as they do); between the key and the actions, **Recent Mail and Upcoming Events**,
+  the same two lists as the contact card's (`cera_core::person_lists`, below: one rule, one drawing, `person_lists.rs`),
+  for the sender and every address of their card (built 2026-12-31). It reads the store only and asks Proton nothing.
 - **On the Mac** (built 2027-01-01, ME): an `.inspector` of the same 320, on ⌥⌘I (View's Show and Hide Person Pane, one
   shown at a time) and a toolbar button, only where the window is 1400 points wide or more (`person_pane_fits`); it
   follows the message with focus in the conversation, else the newest, and holds the card, the key section (the lock's
   words and fingerprint as the head's lock read them) and the popover's rows, on a Go To session of its own so a popover
   beside it never closes it. Left open by the person, it is kept for the next launch and closed while the window is
-  narrow.
+  narrow. Its Recent Mail and Upcoming Events are not drawn yet: they should read `cera_core::person_lists`, as the card's do.
 
 ### Search
 
@@ -2670,7 +2671,21 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     Sign by default, PGP/MIME or Inline for keys outside Proton, Import Key… (also by dropping an `.asc`), Remove.
     Proton's per-contact settings in the same words.
   - **Recent Mail** and **Upcoming Events,** from what the store already holds, at no cost to Proton; **Show All
-    Mail** runs one server search on that click.
+    Mail** runs one server search on that click. One rule for the card and the person pane, the core's
+    (`cera_core::person_lists`): *Recent Mail* is the **three newest conversations** with any of the person's
+    addresses (the card's, and every other address of a contact who holds one), each once at its newest message with
+    them, mail from them or mail the person wrote to them on To or Cc, in every open account, newest first, never a
+    draft or what is in Trash or Spam; a line is the subject, then who wrote it ("You" for the person) and when, in
+    the list's own words of a day, unread in bold. *Upcoming Events* is the **next three events** they organise or
+    are invited to, in a calendar the person shows, each once at its next occurrence not over, over the **coming 84
+    days** (the weeks Go To's events read), soonest first, never one cancelled or one the person declined; a line is
+    the title, then when and which calendar (with the account's label where several are open). A line opens its
+    window at that item (Mail at the message, Calendar at the event with its card open), as a notification's click
+    does. A list the store holds nothing for is there with a dimmed line saying so ("No recent mail on this
+    computer", "No upcoming events"), so nobody wonders where it would be; both sit between Encryption and
+    "Signed". On the Mac the same lines are the card's rows; the person pane's on the Mac is the conversation's
+    inspector (ME), which reads the same lists. Built 2026-12-31 on GNOME's card and pane and the Mac's card;
+    Show All Mail waits on the Mac for Mail's search. Flatpak impact: none.
   - "Signed" at the foot for a verified card; a failed signature is a line at the top in Proton's words, nothing
     hidden.
 - **Edit** turns the card into a form in place: the name in its parts and the work fields always, Add Field for the

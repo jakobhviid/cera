@@ -1827,6 +1827,26 @@ sender whose row or head showed asks nothing more; a sender the list never drew 
 (Proton's logo once per organisation, as the list does). The budget test is
 `a_person_card_and_a_signature_ask_nothing`.
 
+**Recent Mail and Upcoming Events** under a contact's card and in the person pane are one rule in the core
+(`cera_core::person_lists`), so GNOME's card, GNOME's pane and the Mac's card cannot differ. *Whose:* the address or
+addresses given, and every other address of a contact in any open account that holds one of them (`addresses_of`), so
+the lists are the person's, not an address's. *Mail:* `OpenAccount::recent_mail_with` asks the store's `messages` for
+those addresses on the sender, To or Cc (an `instr` on the stored JSON, narrowed to the exact address in Rust), newest
+first, drops a draft, a message in Trash or Spam and a deleted one, and keeps the newest message of each of the newest
+three conversations, so a long thread is one line and mail the person wrote to them counts as much as theirs. *Events:*
+`OpenAccount::upcoming_with` reads `held_events` (the store as the calendars were last filled, **no request**; a
+calendar nothing was fetched of says none) from the start of today for 84 days (`calendar::found::AHEAD_DAYS`, the
+weeks Go To's events read), keeps an event they organise or are invited to, in a calendar the person shows at Proton
+and that is not disabled, not cancelled and not declined by the person, not over, once each at its next occurrence,
+soonest first, three of them. *Every account is a key:* each open account's store is read on its own and the lines
+merged by time (ties by the accounts' order); a line carries its account's user ID in its `Route` (`Route::Message`,
+`Route::Event`), which is where it opens, as a notification's click opens them. The words (the headings, the empty
+lists' lines, "Show All Mail", a line's who-and-when) are the core's too (`Lists::sections`). The Mac's card gets them
+as rows (`CardRow::route`, wire protocol 41; `remote::contacts::person_list_rows`), read again with the card and once
+a minute so mail that came shows. **Show All Mail** is the person's Show Mail, one server search on the click alone; a
+card's lists ask Proton nothing (`a_cards_recent_mail_and_upcoming_events_ask_nothing`, budget 0 and 0). Flatpak: none,
+it reads the store.
+
 **Add to Contacts… from a message** reads the sender's signature in it: `OpenAccount::signature_details(row,
 address)` loads the message from the store (a conversation's row: its newest message from the address), refuses one
 that is not from the address, one the person sent, and one `authenticated` turns down (a failed DMARC, SPF or DKIM
