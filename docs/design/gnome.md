@@ -500,8 +500,8 @@ time below 560sp). Ctrl+, from any window. Rows that are Proton's settings say s
 - **Notifications:** New Mail (Inbox only, Inbox and chosen folders, none), per account; Calendar Reminders;
   Invitations; Sounds. GNOME Settings' own per-app switch still wins; a line says so.
 - **Privacy and Security:** Load Remote Content (Ask, Always through Proton's proxy; Proton's setting), Block
-  Email Trackers (Proton's), Confirm Links (Proton's), Show Sender Images (Proton's), and Lock When the Screen Locks
-  (pending the maintainer's decision, ROADMAP.md). A page header line: "Mail, events and contacts are decrypted on
+  Email Trackers (Proton's), Confirm Links (Proton's), and Show Sender Images (Proton's); no Lock When the Screen Locks, the screen lock
+  being enough (the maintainer, 2027-01-01, D-0025). A page header line: "Mail, events and contacts are decrypted on
   this computer only."
 - **Appearance:** the app icon choice and Top Bar Icon rows, as Vox Nubis.
 - **AI Agents:** the family's MCP page, when Cera's MCP server lands (ROADMAP.md), with Vox Nubis's words.

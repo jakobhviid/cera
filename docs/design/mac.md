@@ -532,7 +532,7 @@ its Reading and Composing as groups of Mail, and Filters as a group of the accou
 | **Composing** | Default reply (Reply, Reply All) · Reply in a New Window · Undo Send delay (Proton's) · Signatures per address (Proton's, edited here, saved to Proton) · Sign Messages to Outside Recipients · Attach Public Key (Proton's) |
 | **Filters** | Proton's filters for the chosen account, Mail's Rules pane: a list with on switches, + and −, the edit sheet ("If any/all of the following conditions are met… Perform the following actions"), Apply to Existing Mail…. Sieve filters Cera cannot edit show read-only with Edit on Proton… |
 | **Calendar** | Default calendar per account · Week starts on · Days per week (7, 5) · Day starts and ends · Show week numbers · Secondary time zone (Proton's) · Ask for time zones per event · Add invitations from Proton users automatically (Proton's) · Add Proton Meet links automatically (Proton's) |
-| **Privacy** | Search Message Content (the local encrypted index: on or off, its size, Delete Index) · Show in Spotlight (per kind, off) · Lock Cera When the Screen Locks (ROADMAP.md, to decide) |
+| **Privacy** | Search Message Content (the local encrypted index: on or off, its size, Delete Index) · Show in Spotlight (per kind, off). No Lock Cera When the Screen Locks: the screen lock is enough (the maintainer, 2027-01-01, D-0025) |
 | **AI Agents** | Vox's tab, for Cera's MCP server (ROADMAP.md), off until switched on; which accounts an agent sees |
 
 **Settings that are Proton's** say so in their line ("Your setting in Proton, the same on every device"), as Vox
