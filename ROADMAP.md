@@ -121,9 +121,7 @@ not found).
   after a move in Mail, Chosen Folders with real folders.
 - **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** on a Mac VM, Compact and Relaxed, Back to the List and the
   label chip after Label As (MB2's VM check).
-- **From W21P6 (the Mac's Cera Mail, the rest, merged 2027-01-01, wire unchanged):** a conversation row dragged out
-  gives its first message's file only (AppKit takes one writer a row; every message needs a drag session of Cera's
-  own; D-0090 asks which); recipient tokens: the Option key's copy and a drop into another composer unseen, and a list
+- **From W21P6 (the Mac's Cera Mail, the rest, merged 2027-01-01, wire unchanged):** recipient tokens: the Option key's copy and a drop into another composer unseen, and a list
   row dropped on the Desktop (the VM shows no desktop icons); an inline picture dragged out; `one_list::needs` on the
   Mac (a wire field); VoiceOver and focus rings in Mail's windows; Safari's page title through Share; adding a toolbar
   item by drag in Customize Toolbar (unverified); the new-mail notification's buttons (D-0046); the Mail VM checks of
@@ -197,6 +195,7 @@ maintainer says; each with where it is and how it shows):
 - the Mac's Calendar Settings reads the plan's entitlements once when it opens, as GNOME's does (DESIGN.md already says so: 'The plan's entitlements are read with the calendar's settings as the dialog opens, once'), so 'Show others when I'm busy' shows at once on a plan with busy slots; the guard SETTINGS_FROM_THE_APP from 2 to 3 (the maintainer, 2027-01-01, D-0083), counted in tests/core/requests.rs. Flatpak impact: none. (With W21P7.)
 - Free Times counts a calendar's events as busy by its 'Show others when I'm busy' (MakesUserBusy) for every kind, a subscription switched on included, instead of by kind (cera_core::free_times::counted; both platforms draw from it); no request added (the maintainer, 2027-01-01, D-0086). Flatpak impact: none. (With FG.)
 - on the Mac, the Calendar window's layout kept between runs, and the Optional switch on an invitee's page once the wire carries its edit (FE's gaps, the maintainer, 2027-01-01, D-0085). Flatpak impact: none. (The layout with W21P7.)
+- on the Mac, a conversation row dragged out gives each of its messages as an .eml, not the first alone (docs/design/drag-and-drop.md, 'a conversation gives each of its messages'; W21P6 built the first only; D-0090, from the record), with the next Mac Mail package. Flatpak impact: none.
 
 ### The found work's next waves (planned 2027-01-01)
 
