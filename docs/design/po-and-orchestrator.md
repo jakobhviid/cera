@@ -686,4 +686,7 @@ Not proved, and what stands in for each:
 - **That AGENTS.md's section for the writer of a summary changes what a summary holds.** Nothing depends on it: a
   rule is due after a summary whatever the summary says.
 - **That a successor can subscribe to its predecessor's builders, and that archiving the predecessor leaves them
-  running.** Builders are made `detached` with `subscribe: true`, and the first handover shows the rest.
+  running.** Builders are made as the orchestrator's subagents, so Paseo shows them nested under it, and are detached
+  (`paseo agent detach`) only when orchestrators switch: "a necessary evil from when switching orchestrators, but not
+  acceptable for general use" (maintainer, 2027-01-01, D-0055). The handover of 2027-01-01 detached three running
+  builders, which kept running.
