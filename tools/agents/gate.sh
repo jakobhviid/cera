@@ -69,9 +69,10 @@ python3 tools/lock-sources-check.py
 [ ! -f tools/agents/test.sh ] || bash tools/agents/test.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
-# Proton Meet's core (cera-meet, feature meet) and the call engine with video (cera-call, features engine and video, VP8
-# through the system's libvpx) are built and tested in the workspace's own runs: the app cera turns them on by default
-# (its feature meet, GNOME's Meet window), and the workspace's features are one set, so no run of their own is needed.
+# The core of Proton Meet (cera-meet, feature meet) and the call engine with video (cera-call, features engine and
+# video, VP8 through the libvpx of the system) are built and tested in the runs of the workspace: the app cera turns
+# them on by default (its feature meet, the Meet window of GNOME), and a workspace has one set of features, so they
+# need no run of their own. (No apostrophes here: this script is in single quotes.)
 # Six test threads at most: the toolbox allows 2048 tasks and 8 MiB of locked memory a process, and the core tests at
 # fourteen threads with builds beside them run out of both (EAGAIN, SQLCipher mlock errno 12).
 RUST_TEST_THREADS=6 cargo test --workspace 2>&1 | tee "/tmp/cera-gate-'"$NAME"'.log" | grep -E "^test result|FAILED|panicked|error" ; test ${PIPESTATUS[0]} -eq 0
