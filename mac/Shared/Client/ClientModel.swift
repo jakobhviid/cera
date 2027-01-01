@@ -532,12 +532,21 @@ final class ClientModel {
             switch await client.link(account: account, href: href) {
             case .open(let href, let failed):
                 if let url = URL(string: href), !NSWorkspace.shared.open(url) { say(failed) }
+            case .openWith(let href, let app, _):
+                openWith(href, app: app)
             case .refused(_, let words, _):
                 say(words)
             case .ask:
                 note("a link the core asks about outside a message: not opened")
             }
         }
+    }
+
+    /// A link opened with the app the core's route names (Proton's Meet app, by its bundle's path), never the address's
+    /// default app, which may be Cera.
+    func openWith(_ href: String, app: String) {
+        guard let url = URL(string: href) else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: app), configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// The core's words where a command it was asked came to nothing.

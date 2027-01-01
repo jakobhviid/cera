@@ -11,7 +11,7 @@
 use bytes::{BufMut, Bytes, BytesMut};
 use rtc::peer_connection::configuration::media_engine::{MIME_TYPE_AV1, MIME_TYPE_H264, MIME_TYPE_VP8, MIME_TYPE_VP9};
 use rtc::rtp::packetizer::{Depacketizer, Payloader};
-use rtc::rtp_transceiver::rtp_sender::{RTCRtpCodec, RTCRtpCodecParameters};
+use rtc::rtp_transceiver::rtp_sender::{RTCPFeedback, RTCRtpCodec, RTCRtpCodecParameters};
 
 /// A video codec the engine can negotiate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -81,10 +81,17 @@ impl VideoCodec {
         }
     }
 
-    /// The codec as webrtc-rs registers it.
+    /// The codec as webrtc-rs registers it, with the feedback a video codec takes: NACK and PLI for a lost packet or
+    /// picture, FIR for a keyframe asked (Janus's way), REMB and transport-wide feedback for the bandwidth. Named on the
+    /// codec itself, since rtc 0.21.5's codec preferences carry a codec's own feedback alone and no longer the media
+    /// engine's registered feedback, and a video offer then asked for no keyframe at all (seen when Meet's window first
+    /// built `video`, MN4).
     pub fn rtp_codec(self) -> RTCRtpCodecParameters {
+        let feedback = |typ: &str, parameter: &str| RTCPFeedback { typ: typ.to_owned(), parameter: parameter.to_owned() };
+        let rtcp_feedback =
+            vec![feedback("goog-remb", ""), feedback("ccm", "fir"), feedback("nack", ""), feedback("nack", "pli"), feedback("transport-cc", "")];
         RTCRtpCodecParameters {
-            rtp_codec: RTCRtpCodec { mime_type: self.mime_type().to_owned(), clock_rate: 90_000, channels: 0, sdp_fmtp_line: self.sdp_fmtp().to_owned(), rtcp_feedback: vec![] },
+            rtp_codec: RTCRtpCodec { mime_type: self.mime_type().to_owned(), clock_rate: 90_000, channels: 0, sdp_fmtp_line: self.sdp_fmtp().to_owned(), rtcp_feedback },
             payload_type: self.payload_type(),
         }
     }

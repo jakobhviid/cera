@@ -568,6 +568,8 @@ final class ConversationModel {
             switch opening {
             case .open(let href, let failed):
                 if let url = URL(string: href), !NSWorkspace.shared.open(url) { ClientModel.shared.say(failed) }
+            case .openWith(let href, let app, _):
+                ClientModel.shared.openWith(href, app: app)
             case .ask(let href, let title, let words, let before, let host, let after, let cancel, let copy, let open):
                 LinkQuestion.ask(
                     href: href, title: title, words: words, address: (before, host, after),

@@ -781,6 +781,24 @@ fn own_choice<T: Copy + PartialEq + 'static>(
     row
 }
 
+/// Open Meet Links In (`cera_core::meet`): the choices this build and this computer offer now, the core's words, the
+/// one chosen being where a link goes now (the browser where the choice kept is not offered, the Meet app removed).
+fn meet_links_row() -> adw::ComboRow {
+    let choices = cera_core::meet::choices(&crate::meeting::offered());
+    let titles: Vec<&str> = choices.iter().map(|(_, title)| title.as_str()).collect();
+    let model = gtk::StringList::new(&titles);
+    let now = cera_core::meet::chosen(&settings::get(), &crate::meeting::offered());
+    let current = choices.iter().position(|(choice, _)| *choice == now).unwrap_or(0);
+    let row = searchable(adw::ComboRow::builder().model(&model).selected(current as u32).build(), SettingId::MeetLinks);
+    row.connect_selected_notify(move |row| {
+        if let Some((choice, _)) = choices.get(row.selected() as usize) {
+            let choice = *choice;
+            settings::change(|kept| kept.meet_links = choice);
+        }
+    });
+    row
+}
+
 /// Message Text Size, with the core's steps. An off-step value in an old hand-edited file stays visible rather than
 /// silently changing when Preferences opens.
 fn own_message_zoom() -> adw::ComboRow {
@@ -836,6 +854,9 @@ fn general_page(host: &Host) -> adw::PreferencesPage {
     top.add(&count);
     top.add(&colour);
     page.add(&top);
+    let meet = adw::PreferencesGroup::builder().title(cera_core::settings_rows::PROTON_MEET).build();
+    meet.add(&meet_links_row());
+    page.add(&meet);
     // A Flatpak's search provider comes to GNOME turned off (Flatpak exports it with `DefaultDisabled`), and nothing in
     // the sandbox may turn it on: said here, where the person looks for what Cera does on the desktop.
     if cera_linux::portal::sandboxed() {

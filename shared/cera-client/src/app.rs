@@ -1599,6 +1599,7 @@ pub struct ChatLine {
 #[uniffi::remote(Enum)]
 pub enum LinkOpening {
     Open { href: String, failed: String },
+    OpenWith { href: String, app: String, failed: String },
     Ask { href: String, title: String, words: String, before: String, host: String, after: String, cancel: String, copy: String, open: String },
     Refused { href: String, words: String, copy: String },
 }

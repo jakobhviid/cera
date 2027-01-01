@@ -706,6 +706,11 @@ fn open_from_outside(app: &adw::Application, held: &Rc<Held>, line: &gio::Applic
             }
         });
     }
+    // A `proton-meet:` link (Meet's "Join from Proton Meet app") by the core's route: the browser, Cera's Meet window
+    // or Proton's Meet app, never back to Cera as the scheme's handler.
+    if let Some(link) = launch.meeting {
+        crate::meeting::join(app.active_window().as_ref(), &link);
+    }
     if !launch.notes.is_empty() {
         present_mail(app, held);
         when_open(held, Opens::Mail, false, move |_| {
@@ -1216,7 +1221,7 @@ list.boxed-list > row.setting-found { background-color: alpha(@accent_bg_color, 
 
 fn style() {
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(&format!("{STYLE}{}{}{}{}", crate::calendar::STYLE, crate::list_row::mark_style(), crate::drag::STYLE, crate::composer::FREE_TIMES_STYLE));
+    provider.load_from_string(&format!("{STYLE}{}{}{}{}{}", crate::calendar::STYLE, crate::list_row::mark_style(), crate::drag::STYLE, crate::composer::FREE_TIMES_STYLE, crate::meet_window::STYLE));
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }

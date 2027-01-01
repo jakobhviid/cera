@@ -10731,63 +10731,6 @@ async fn the_calendar_apps_settings_export_and_import_ask_what_gnomes_dialogs_as
     process.quit();
 }
 
-/// Open Proton Meet in Cera switched on and off from the Settings window, and Meet links asked of the core's one route
-/// from the Calendar app (an event's Join) and Go To's (`cera_core::meet::route`): the switch is Cera's own, kept on
-/// this computer, and the route decides from the settings alone, so none of it asks Proton anything. While no Meet
-/// window is built, every route is the browser, with the switch on or off, and no session is forked.
-const MEET_SWITCHED_AND_ROUTED: Budget = Budget { first: 0, again: 0 };
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_meet_switch_and_its_route_ask_proton_nothing() {
-    use cera_wire::hello::App;
-    use cera_wire::messages::{Change, LinkOpening, Outcome, Value};
-    use cera_wire::views::{Control, Rows, View};
-    let fake = FakeProton::new().await;
-    let (core, account) = fake.sign_in().await;
-    drop((account, core));
-    let process = remote::process(&fake).await;
-    let (mail, _) = remote::app(&process, App::Mail).await;
-    let (calendar, _) = remote::app(&process, App::Calendar).await;
-    let mut window = mail.open(View::Settings).await.expect("open");
-    let switch_now = |rows: &Rows| match rows {
-        Rows::Settings(rows) => rows.iter().find(|row| row.key == "set:meet-in-cera").map(|row| {
-            assert_eq!((row.title.as_str(), row.mark.as_deref()), ("Open Proton Meet in Cera", Some("Beta")), "marked Beta");
-            matches!(row.slots[0].control, Control::Switch { on: true, .. })
-        }),
-        _ => None,
-    };
-    let rows = remote::until(&mut window, |rows| switch_now(rows).is_some()).await;
-    assert_eq!(switch_now(&rows), Some(false), "off by default");
-    let before = fake.settled_count().await;
-
-    let calendar = &calendar;
-    let join = |href: &'static str| async move { calendar.link(Some(TEST_USER_ID.to_owned()), href.to_owned()).await.expect("answered") };
-    let meeting = "https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1";
-    let browser = |href: &str| LinkOpening::Open { href: href.to_owned(), failed: "The link could not be opened".to_owned() };
-    assert_eq!(join(meeting).await, browser(meeting), "off: the browser, as before");
-    for on in [true, false] {
-        let (_, outcome) = mail
-            .change(Change { setting: "meet-in-cera".into(), account: None, value: Value::Switch(on) })
-            .await
-            .expect("answered");
-        assert_eq!(outcome, Outcome::Done { changed: vec![] });
-        remote::until(&mut window, |rows| switch_now(rows) == Some(on)).await;
-        assert_eq!(join(meeting).await, browser(meeting), "on or off, the browser until the window comes");
-        assert_eq!(
-            join("proton-meet://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1").await,
-            browser(meeting),
-            "Meet's app link as Meet's own address"
-        );
-        assert_eq!(join("https://zoom.us/j/1").await, browser("https://zoom.us/j/1"));
-    }
-    let first = fake.settled_count().await - before;
-    assert!(fake.requests("POST", "/auth/v4/sessions/forks").await.is_empty(), "no session forked");
-    let again_before = fake.settled_count().await;
-    assert_eq!(join(meeting).await, browser(meeting));
-    let again = fake.settled_count().await - again_before;
-    within("the Meet switch and its route", &MEET_SWITCHED_AND_ROUTED, first, again);
-}
-
 /// A Proton Meet meeting opened in Cera (MN2): the fork of the account's session for Meet's core, one request each time
 /// (`POST auth/v4/sessions/forks`, for Cera's own client, with no payload), counted by the request guard though it is
 /// under `auth/`. The rest of a meeting is Meet's core's, on that fork, and counted there

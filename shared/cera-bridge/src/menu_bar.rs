@@ -274,8 +274,9 @@ pub enum Chosen {
     /// Open `app` and bring it forward: the core has carried the row's place to it (held for its hello when it is not
     /// running yet).
     Open { app: AppKind },
-    /// Open this address in the browser (Join Meeting).
-    Link { url: String },
+    /// Open this address (Join Meeting), with `app` where the core's route names one (Proton's Meet app, by its
+    /// bundle's path), else in the browser.
+    Link { url: String, app: Option<String> },
     /// Quit Cera, as the app menu's does.
     Quit,
     /// Update Cera…: Sparkle's window, showing the update found.
@@ -393,7 +394,7 @@ impl Menu {
                 (Chosen::Open { app: app.into() }, Some((app, route)))
             }
             // Only a web address: a meeting's link is the calendar's, from an event any invitee made.
-            Some(Act::Link(url)) if url.starts_with("https://") || url.starts_with("http://") => (Chosen::Link { url }, None),
+            Some(Act::Link(url)) if url.starts_with("https://") || url.starts_with("http://") => (Chosen::Link { url, app: None }, None),
             Some(Act::Link(_)) => (Chosen::Nothing, None),
             Some(Act::Quit) => (Chosen::Quit, None),
             Some(Act::Update) => (Chosen::Update, None),

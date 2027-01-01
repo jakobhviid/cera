@@ -46,6 +46,7 @@ pub(crate) fn opening(fake: &FakeProton) -> Opening {
         notices: None,
         spotlight: None,
         login: None,
+        meet_app: None,
         agent_command: None,
         names: cera_calendar::view::DateNames::default(),
         meetings: cera_core::meeting::Meetings::default(),

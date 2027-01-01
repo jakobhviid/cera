@@ -262,7 +262,7 @@ fn act(found: &Found, id: &str, title: Option<&str>, learned: &Rc<Learned>) -> O
         "act:join" => {
             if let Some(link) = &found.link {
                 let parent = gio::Application::default().and_downcast::<gtk::Application>().and_then(|app| app.active_window());
-                crate::meeting::join(parent.as_ref(), link);
+                crate::meeting::join_as(parent.as_ref(), link, Some(&found.user_id));
             }
         }
         _ => {}

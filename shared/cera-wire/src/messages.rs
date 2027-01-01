@@ -368,6 +368,9 @@ pub struct FileCard {
 pub enum LinkOpening {
     /// Opened at once in the browser; `failed` what to say where the platform cannot open it.
     Open { href: String, failed: String },
+    /// Opened at once with the app `app` (Proton's Meet app, Open Meet Links In; its bundle's path on the Mac), never
+    /// the address's default app, which may be Cera; `failed` as for `Open`, where the app would not open it.
+    OpenWith { href: String, app: String, failed: String },
     /// Asked first: the reason, the address split around its host to bold it where it stands, and the question's
     /// heading and buttons (`cancel` the default, `open` the destructive one).
     Ask { href: String, title: String, words: String, before: String, host: String, after: String, cancel: String, copy: String, open: String },

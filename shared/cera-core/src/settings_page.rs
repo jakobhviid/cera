@@ -136,6 +136,8 @@ pub struct Inputs<'a> {
     /// The Sync page's Serve to Other Apps and Contacts from the System, where the process runs them (the Mac's core
     /// process; GNOME's Preferences draws its own).
     pub system: Option<&'a SystemPage>,
+    /// What the platform has for Meet links (Cera's Meet window, Proton's Meet app), for Open Meet Links In's choices.
+    pub meet: crate::meet::Offered,
 }
 
 /// Serve to Other Apps and Contacts from the System as the process that runs them reads them
@@ -457,7 +459,6 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
         DayStarts => hours(0, 23, now.day_starts, hour),
         DayEnds => hours(1, 24, now.day_ends, hour),
         AiAgents => switch(now.ai_agents),
-        MeetInCera => switch(now.meet_in_cera),
         ForgetGoTo => {
             use crate::goto::learned as learned;
             Control::Button {
@@ -1190,6 +1191,13 @@ fn save_contacts_in_control(inputs: &Inputs<'_>) -> Option<Control> {
     Some(Control::Choice { options: options.into_iter().map(|(key, title)| Choice { key, title }).collect(), selected })
 }
 
+/// Open Meet Links In's control: the choices the platform offers now (`crate::meet::choices`), the one chosen being
+/// where a link goes now (the browser where the person's choice is not offered).
+fn meet_links_control(inputs: &Inputs<'_>) -> Control {
+    let options = crate::meet::choices(&inputs.meet).into_iter().map(|(choice, title)| Choice { key: key_of(choice), title }).collect();
+    Control::Choice { options, selected: key_of(crate::meet::chosen(inputs.preferences, &inputs.meet)) }
+}
+
 /// The Settings window's rows: the pages in order, each a head and its settings.
 pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
     let proton_accounts: Vec<&AccountInput> = inputs.accounts.iter().filter(|account| !account.signed_out).collect();
@@ -1241,6 +1249,10 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
             }
             if id == SettingId::SystemCalendars {
                 rows.extend(inputs.system.map(calendar_rows::calendar_rows).unwrap_or_default());
+                continue;
+            }
+            if id == SettingId::MeetLinks {
+                rows.push(row_of(id, alone(meet_links_control(inputs))));
                 continue;
             }
             if id == SettingId::SaveContactsIn {
@@ -1398,7 +1410,7 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
         ContactsAddedOutside => after.contacts_added_outside = parse(&chosen(value)?)?,
         CopyEncryptionKeys => after.copy_encryption_keys = on(value)?,
         AiAgents => after.ai_agents = on(value)?,
-        MeetInCera => after.meet_in_cera = on(value)?,
+        MeetLinks => after.meet_links = parse(&chosen(value)?)?,
         RemindersNotify => after.notify_reminders = on(value)?,
         InvitationsNotify => after.notify_invitations = on(value)?,
         _ => return Err("That setting is not one Cera keeps here.".to_owned()),
@@ -1504,6 +1516,7 @@ mod tests {
             agent_command: Some("/Applications/Cera Mail.app/Contents/MacOS/Cera --mcp"),
             sync: None,
             system: None,
+            meet: Default::default(),
         })
     }
 
@@ -1638,7 +1651,7 @@ mod tests {
     }
 
     fn made_on_linux(preferences: &Preferences, accounts: &[AccountInput]) -> Vec<SettingsRow> {
-        rows(&Inputs { platform: Platform::Linux, preferences, login: None, accounts, agents_connected: 0, proton: true, hour: &hour, agent_command: None, sync: None, system: None })
+        rows(&Inputs { platform: Platform::Linux, preferences, login: None, accounts, agents_connected: 0, proton: true, hour: &hour, agent_command: None, sync: None, system: None, meet: Default::default() })
     }
 
     /// Main Contacts Account (Preferences, Sync) shows with two accounts or more only, offers "The Account in Use" and
@@ -1712,6 +1725,7 @@ mod tests {
             agent_command: None,
             sync: None,
             system: None,
+            meet: Default::default(),
         };
         let row = rows(&inputs).into_iter().find(|row| row.key == "set:open-at-login").expect("the row");
         let Control::Button { act, words, .. } = &row.slots[0].control else { panic!("a button") };
@@ -1734,6 +1748,7 @@ mod tests {
             agent_command: None,
             sync: None,
             system: Some(system),
+            meet: Default::default(),
         })
     }
 
@@ -1840,6 +1855,7 @@ mod tests {
             agent_command: Some("tool --mcp"),
             sync: None,
             system: None,
+            meet: Default::default(),
         };
         let all = rows(&inputs);
         let note = |key: &str| match &all.iter().find(|row| row.key == key).expect(key).slots[0].control {
@@ -1994,6 +2010,7 @@ mod tests {
                 agent_command: None,
                 sync: Some(sync),
                 system: None,
+                meet: Default::default(),
             })
         };
         let off = rows_of(&page(State::Off { copies_found: 0 }));

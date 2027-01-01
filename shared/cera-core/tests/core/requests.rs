@@ -611,6 +611,85 @@ async fn the_mac_settings_and_the_mail_rules_forms_again_ask_nothing() {
     again.checked();
 }
 
+/// Open Meet Links In on the Mac's Settings window (`cera_core::meet`): its choices, the browser and Proton's Meet app
+/// where the system has one (Cera's window is not offered on the Mac before MN5); the choice changed; and Meet links
+/// asked of the core's one route from the Calendar app (an event's Join): the browser at Meet's own address, or the
+/// Meet app by name with the link as `proton-meet:`. The setting is Cera's own, kept on this computer, and the route
+/// decides from it and from what the platform has, so none of it asks Proton anything, the first time or again, and
+/// no session is forked.
+#[tokio::test(flavor = "multi_thread")]
+async fn open_meet_links_in_and_its_route_ask_nothing() {
+    use cera_core::meet::MeetApp;
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Change, LinkOpening, Outcome, Value};
+    use cera_wire::views::{Control, Rows, View};
+    use mail_common::test_utils::message_body::TEST_USER_ID;
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in_counted().await;
+    drop((account, core));
+    let found: cera_core::meet::MeetAppFinder =
+        std::sync::Arc::new(|| Some(MeetApp { id: "/Applications/Proton Meet.app".to_owned(), name: "Proton Meet".to_owned() }));
+    let opening = cera_core::remote::Opening { meet_app: Some(found), ..crate::remote::opening(&fake) };
+    let process = cera_core::remote::Process::start(opening).await.expect("the core process starts");
+    fake.watch(process.core().expect("open"));
+    let (mail, _) = crate::remote::app(&process, App::Mail).await;
+    let (calendar, _) = crate::remote::app(&process, App::Calendar).await;
+    let mut window = mail.open(View::Settings).await.expect("open");
+    let chosen_now = |rows: &Rows| match rows {
+        Rows::Settings(rows) => rows.iter().find(|row| row.key == "set:meet-links").map(|row| match &row.slots[0].control {
+            Control::Choice { options, selected } => {
+                assert_eq!(row.title, "Open Meet Links In");
+                let titles: Vec<&str> = options.iter().map(|option| option.title.as_str()).collect();
+                assert_eq!(titles, ["Default Browser", "Proton Meet"], "Cera's window is not offered on the Mac before MN5");
+                selected.clone()
+            }
+            other => panic!("a choice, not {other:?}"),
+        }),
+        _ => None,
+    };
+    let rows = crate::remote::until(&mut window, |rows| chosen_now(rows).is_some()).await;
+    assert_eq!(chosen_now(&rows).as_deref(), Some("browser"), "the browser by default");
+    fake.settled_exactly().await;
+
+    let calendar = &calendar;
+    let join = |href: &'static str| async move { calendar.link(Some(TEST_USER_ID.to_owned()), href.to_owned()).await.expect("answered") };
+    let meeting = "https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1";
+    let app_link = "proton-meet://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1";
+    let failed = "The link could not be opened".to_owned();
+    let browser = |href: &str| LinkOpening::Open { href: href.to_owned(), failed: failed.clone() };
+    let meet_app = LinkOpening::OpenWith { href: app_link.to_owned(), app: "/Applications/Proton Meet.app".to_owned(), failed: failed.clone() };
+    let mut again = Again::new(&fake);
+    again
+        .flow("a Meet link routed to the browser", 0, 0, || async {
+            assert_eq!(join(meeting).await, browser(meeting));
+            assert_eq!(join(app_link).await, browser(meeting), "Meet's app link as Meet's own address");
+            assert_eq!(join("https://zoom.us/j/1").await, browser("https://zoom.us/j/1"));
+        })
+        .await;
+    for (choice, key) in [("meet-app", "meet-app"), ("cera", "browser"), ("browser", "browser")] {
+        again
+            .flow(&format!("Open Meet Links In chosen: {choice}"), 0, 0, || async {
+                let (_, outcome) = mail
+                    .change(Change { setting: "meet-links".into(), account: None, value: Value::Choice(choice.to_owned()) })
+                    .await
+                    .expect("answered");
+                assert_eq!(outcome, Outcome::Done { changed: vec![] });
+            })
+            .await;
+        crate::remote::until(&mut window, |rows| chosen_now(rows).as_deref() == Some(key)).await;
+        again
+            .flow(&format!("a Meet link routed with {choice} chosen"), 0, 0, || async {
+                let expected = if key == "meet-app" { meet_app.clone() } else { browser(meeting) };
+                assert_eq!(join(meeting).await, expected, "{choice}: Cera not offered is the browser");
+                assert_eq!(join("https://zoom.us/j/1").await, browser("https://zoom.us/j/1"), "another link as it is");
+            })
+            .await;
+    }
+    again.checked();
+    assert!(fake.requests("POST", "/auth/v4/sessions/forks").await.is_empty(), "no session forked");
+    process.quit();
+}
+
 /// GNOME's Mail sidebar with Pinned and More (`cera_core::favorites`, `pickers::favorites_first`): the places read from
 /// the store, a place pinned by a drop, Move Up and Move Down, a merged place hidden under More, what is pinned and
 /// hidden kept in the data folder and read again, and Move to… listing the pinned places first. They are a view kept on

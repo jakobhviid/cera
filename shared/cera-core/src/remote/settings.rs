@@ -240,6 +240,7 @@ pub(super) fn rows(inner: &Inner, proton: bool, read: &Read) -> Vec<SettingsRow>
         agent_command: inner.serving.agent_command.as_deref(),
         sync: read.sync.as_ref(),
         system: read.system.as_ref(),
+        meet: super::meet::offered(inner),
     });
     if offer {
         rows.push(settings_page::login_offer_row());

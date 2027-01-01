@@ -232,7 +232,7 @@ setting_ids! {
     ContactsAddedOutside = "contacts-added-outside",
     CopyEncryptionKeys = "copy-encryption-keys",
     ServeToOtherApps = "serve-to-other-apps",
-    MeetInCera = "meet-in-cera",
+    MeetLinks = "meet-links",
 }
 
 /// A setting Go To finds.
@@ -360,11 +360,9 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::TopBarColour, Page::General, TOP_BAR, "Colour Icon", Owner::Cera)
     },
     SettingRow {
-        meaning: "Meet links are to open in a window of Cera's, signed in already. Until that window comes, they open in your browser, on or off",
-        keywords: "meeting window, webcam, video meeting",
-        platforms: MAC,
-        mark: Some(crate::meet::words::BETA),
-        ..row(SettingId::MeetInCera, Page::General, PROTON_MEET, "Open Proton Meet in Cera", Owner::Cera)
+        meaning: "Where a Proton Meet link opens: your default browser, Cera's own window, signed in already, or Proton's Meet app where it is installed",
+        keywords: "meeting window, proton meet app, video meeting",
+        ..row(SettingId::MeetLinks, Page::General, PROTON_MEET, "Open Meet Links In", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, a conversation reads oldest first, from its first unread message",

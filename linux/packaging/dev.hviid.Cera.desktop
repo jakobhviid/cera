@@ -10,7 +10,7 @@ StartupNotify=true
 DBusActivatable=false
 Categories=Network;Email;Calendar;ContactManagement;
 Keywords=cera;mail;email;proton;protonmail;calendar;events;agenda;contacts;address book;
-MimeType=x-scheme-handler/mailto;x-scheme-handler/webcal;x-scheme-handler/webcals;text/calendar;text/vcard;text/x-vcard;
+MimeType=x-scheme-handler/mailto;x-scheme-handler/webcal;x-scheme-handler/webcals;x-scheme-handler/proton-meet;text/calendar;text/vcard;text/x-vcard;
 Actions=new-message;new-event;new-contact;mail;calendar;contacts;
 
 [Desktop Action new-message]

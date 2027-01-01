@@ -328,6 +328,9 @@ pub struct Launch {
     pub calendar: Option<String>,
     /// Every `.vcf`.
     pub contacts: Vec<String>,
+    /// The first `proton-meet:` link (Meet's "Join from Proton Meet app", which GNOME's Meet launcher is registered for),
+    /// for the core's route (`crate::meet::route`).
+    pub meeting: Option<String>,
     /// What to tell the person: what was refused, and what was left for being one more than the app takes.
     pub notes: Vec<String>,
 }
@@ -335,7 +338,12 @@ pub struct Launch {
 impl Launch {
     /// Whether the launch asks for nothing a window shows (no arguments).
     pub fn is_none(&self) -> bool {
-        self.message.is_none() && self.subscribe.is_none() && self.calendar.is_none() && self.contacts.is_empty() && self.notes.is_empty()
+        self.message.is_none()
+            && self.subscribe.is_none()
+            && self.calendar.is_none()
+            && self.contacts.is_empty()
+            && self.meeting.is_none()
+            && self.notes.is_empty()
     }
 }
 
@@ -361,6 +369,12 @@ pub fn launch<'a>(arguments: impl IntoIterator<Item = &'a str>) -> Launch {
                 Ok(address) if launch.subscribe.is_none() => launch.subscribe = Some(address),
                 Ok(_) => more_subscriptions = true,
                 Err(refused) => launch.notes.push(refused.words().to_owned()),
+            }
+        } else if scheme_of(argument).is_some_and(|scheme| scheme.eq_ignore_ascii_case(crate::meet::SCHEME)) {
+            match crate::meet::Link::read(argument) {
+                Some(_) if launch.meeting.is_none() => launch.meeting = Some(argument.to_owned()),
+                Some(_) => {}
+                None => launch.notes.push(crate::meeting::words::NOT_A_MEETING.to_owned()),
             }
         } else if scheme_of(argument).is_some_and(|scheme| !scheme.eq_ignore_ascii_case("file")) {
             launch.notes.push(Refused::NotThisKind.words().to_owned());
@@ -576,6 +590,14 @@ mod tests {
         assert_eq!(launch.calendar.as_deref(), Some("file:///tmp/one.ics"));
         assert_eq!(launch.contacts, ["file:///tmp/a.vcf", "/tmp/b.VCF"]);
         assert_eq!(launch.notes.len(), 3, "{:?}", launch.notes);
+    }
+
+    #[test]
+    fn a_launch_takes_the_first_proton_meet_link_for_the_route() {
+        let launch = launch(["proton-meet://meet.proton.me/join/id-A#pwd-b", "proton-meet://meet.proton.me/join/id-C#pwd-d", "proton-meet://elsewhere.example/x"]);
+        assert_eq!(launch.meeting.as_deref(), Some("proton-meet://meet.proton.me/join/id-A#pwd-b"));
+        assert_eq!(launch.notes, ["This is not a Proton Meet link"]);
+        assert!(!launch.is_none());
     }
 
     #[test]

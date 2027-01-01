@@ -1,6 +1,7 @@
 // What only the Mac knows, for the core process (cera-bridge's `Platform`): the person's clock, the check of each
 // app's code at the socket's other end (PeerCheck.swift), whether the background holds back, Open at Login, and the end.
 import CeraCoreBridge
+import AppKit
 import Foundation
 import Network
 
@@ -109,6 +110,18 @@ final class MacPlatform: Platform, @unchecked Sendable {
     /// The key was pressed with none of Cera's apps running: the app opens with no window, for the card alone.
     func openForGoTo(app: AppKind) {
         DispatchQueue.main.async { MainActor.assumeIsolated { CoreDelegate.shared?.openForGoTo(Kind(app)) } }
+    }
+
+    /// Proton's Meet app for Open Meet Links In: the first app the system says opens `proton-meet:` links that is not
+    /// one of Cera's (every build of Cera registers the scheme too), wherever it was installed from.
+    func meetApp() -> FoundApp? {
+        guard let probe = URL(string: "proton-meet://meet.proton.me/") else { return nil }
+        for url in NSWorkspace.shared.urlsForApplications(toOpen: probe) {
+            if Bundle(url: url)?.bundleIdentifier?.hasPrefix("dev.hviid.Cera") ?? false { continue }
+            let name = FileManager.default.displayName(atPath: url.path)
+            return FoundApp(path: url.path, name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
+        }
+        return nil
     }
 
     /// The apps shown before the restart, opened again without coming forward.

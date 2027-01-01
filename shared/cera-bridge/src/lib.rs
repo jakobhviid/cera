@@ -152,6 +152,44 @@ pub trait Platform: Send + Sync {
     /// The key Go To from Anywhere has was pressed with no app of Cera's running: `app` is started for Go To alone, shows
     /// it, and opens no window of its own (`-goToOnly YES`).
     fn open_for_go_to(&self, app: AppKind);
+    /// Proton's Meet app, if the system has one that opens `proton-meet:` links
+    /// (`NSWorkspace.urlsForApplications(toOpen:)`), Cera's own bundles left out: Open Meet Links In offers it. Asked
+    /// each time Settings shows the row or a Meet link goes by the route, since it may be installed or removed while Cera
+    /// runs.
+    fn meet_app(&self) -> Option<FoundApp>;
+}
+
+/// An app the system has, found by what it opens: its bundle's path, which it is launched by, and its name as the Finder
+/// shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FoundApp {
+    pub path: String,
+    pub name: String,
+}
+
+/// Where a link goes, by the core's route for Proton Meet links (`cera_core::meet::route`): the address, and the app
+/// to open it with (Proton's Meet app, by its bundle's path), none for the browser.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Routed {
+    pub href: String,
+    pub app: Option<String>,
+}
+
+/// The core's Meet app finder on the platform's.
+fn meet_app_finder(platform: Arc<dyn Platform>) -> cera_core::meet::MeetAppFinder {
+    Arc::new(move || platform.meet_app().map(|found| cera_core::meet::MeetApp { id: found.path, name: found.name }))
+}
+
+/// Where `href` goes on the Mac, as the preferences kept at `settings` and the Meet app `platform` finds stand. Cera's
+/// own window is not offered on the Mac until its window comes (MN5).
+fn routed(settings: &std::path::Path, platform: &dyn Platform, href: &str) -> Routed {
+    use cera_core::meet::{Offered, Route};
+    let offered = Offered { window: false, app: platform.meet_app().map(|found| cera_core::meet::MeetApp { id: found.path, name: found.name }) };
+    match cera_core::meet::route(&Preferences::load(settings), &offered, href) {
+        Route::Browser { href } => Routed { href, app: None },
+        Route::App { app, href } => Routed { href, app: Some(app) },
+        Route::Cera { link } => Routed { href: link.https(), app: None },
+    }
 }
 
 /// One item of Sparkle's feed, as Get Beta Versions' default is decided from them.
@@ -278,7 +316,8 @@ pub fn click_key() -> String {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Answering {
     pub open: Option<AppKind>,
-    pub link: Option<String>,
+    /// The link, where the core's route sends it: the address and the app to open it with (none: the browser).
+    pub link: Option<Routed>,
 }
 
 /// The core's notifications for the platform's.
@@ -1092,6 +1131,7 @@ impl CoreProcess {
             notices: Some(Arc::new(Poster(notifications))),
             spotlight: Some(Arc::new(Indexer(spotlight))),
             login: Some(Arc::new(Login(Arc::clone(&platform)))),
+            meet_app: Some(meet_app_finder(Arc::clone(&platform))),
             agent_command,
             names: platform.date_words().names(),
             meetings: cera_core::meeting::Meetings::default(),
@@ -1152,7 +1192,7 @@ impl CoreProcess {
             return Answering { open: None, link: None };
         };
         // A reminder's Join goes by the core's route for Proton Meet links (`cera_core::meet::route`).
-        let link = target.link().map(|link| cera_core::meet::browser_address(&Preferences::load(&self.settings), link));
+        let link = target.link().map(|link| routed(&self.settings, &*self.platform, link));
         let answering = Answering { open: target.app().and_then(AppKind::of), link };
         let _ = self.answers.send(target);
         answering
@@ -1192,16 +1232,20 @@ impl CoreProcess {
         }
         match chosen {
             // The next event's Join goes by the core's route for Proton Meet links (`cera_core::meet::route`).
-            Chosen::Link { url } => Chosen::Link { url: self.link_address(url) },
+            Chosen::Link { url, .. } => {
+                let routed = self.link_route(url);
+                Chosen::Link { url: routed.href, app: routed.app }
+            }
             chosen => chosen,
         }
     }
 
     /// Where a link the core process was given goes, by the core's route for Proton Meet links
-    /// (`cera_core::meet::route`): a `proton-meet:` link from outside (Meet's "Join from Proton Meet app") as Meet's own
-    /// address in the browser, anything else as it is. Asks nothing.
-    pub fn link_address(&self, href: String) -> String {
-        cera_core::meet::browser_address(&Preferences::load(&self.settings), &href)
+    /// (`cera_core::meet::route`): a `proton-meet:` link from outside (Meet's "Join from Proton Meet app") to the browser
+    /// as Meet's own address, or to Proton's Meet app where Open Meet Links In chose it (never back to Cera); anything
+    /// else as it is. Asks nothing.
+    pub fn link_route(&self, href: String) -> Routed {
+        routed(&self.settings, &*self.platform, &href)
     }
 
     /// The app that came to the front last, none when it is something else (the rows that go "to the app in front":
@@ -1546,6 +1590,9 @@ mod tests {
         fn reopen(&self, _apps: Vec<AppKind>) {}
         fn set_go_to_key(&self, _key: String) {}
         fn open_for_go_to(&self, _app: AppKind) {}
+        fn meet_app(&self) -> Option<FoundApp> {
+            None
+        }
     }
 
     struct Unindexed;
@@ -1644,7 +1691,7 @@ mod tests {
         let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).expect("a core");
         let answers = r#"{"click":{"do":"event","account":"u1","calendar":"c","event":"e","start":5,"all_day":false},"join":{"do":"join","link":"https://meet.proton.me/x"}}"#;
         assert_eq!(core.answer(answers.into(), click_key()), Answering { open: Some(AppKind::Calendar), link: None });
-        assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some("https://meet.proton.me/x".into()) });
+        assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some(Routed { href: "https://meet.proton.me/x".into(), app: None }) });
         assert_eq!(core.answer("{}".into(), click_key()), Answering { open: None, link: None });
     }
 

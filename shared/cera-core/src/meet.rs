@@ -1,12 +1,16 @@
 //! Proton Meet links, and the one place that decides where each goes (ROADMAP.md, "Proton Meet inside Cera"; DESIGN.md,
 //! "Proton Meet in Cera"). Every Meet link Cera opens comes here first: an event's Join (Calendar, Go To, the menu bar
 //! item, a reminder's notification), a link in a message's body, the invitation card's, and `proton-meet:` from
-//! outside (Meet's "Join from Proton Meet app", registered by the Mac's core process). [`route`] says where it goes.
+//! outside (Meet's "Join from Proton Meet app", registered by the Mac's core process and GNOME's launchers). [`route`]
+//! says where it goes.
 //!
-//! Meet inside Cera is an opt-in, marked Beta wherever it shows, even in a stable release (`Preferences::meet_in_cera`,
-//! off by default; maintainer, 2026-12-31). Its window is not built: a spike on a native Meet runs first (ROADMAP.md,
-//! "MT-native"), and the window it decides on, native or Proton's web client, joins here. Until then every route is the
-//! browser, with the switch on or off, as Cera did before: a `proton-meet:` link as Meet's own `https` address.
+//! **Open Meet Links In** (`Preferences::meet_links`; maintainer, 2026-12-31: "Let's have it on both platforms."): the
+//! default browser, the default; Cera, marked Beta wherever it shows, even in a stable release, offered once the
+//! platform has Cera's Meet window (GNOME's, MN4; the Mac's with MN5); or Proton's Meet app, offered only where the
+//! system has one that opens `proton-meet:` links, found by asking the system which apps open the scheme (never where
+//! one lives), Cera left out since it opens the scheme too, and launched by name, never as "the default", so a link is
+//! never handed back to Cera. What the platform has is its to say ([`Offered`]); the words, what is offered and where a
+//! link goes are decided here.
 //!
 //! Routing asks Proton nothing (`tests/core/guard.rs`, `the_meet_switch_and_its_route_ask_proton_nothing`).
 
@@ -16,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
-use crate::preferences::Preferences;
+use crate::preferences::{MeetLinks, Preferences};
 
 /// Where Proton Meet's web client is.
 pub const ORIGIN: &str = "https://meet.proton.me";
@@ -30,6 +34,58 @@ pub const SCHEME: &str = "proton-meet";
 pub mod words {
     /// The mark Meet carries wherever it shows, even in a stable release (maintainer, 2026-12-31).
     pub const BETA: &str = "Beta";
+    /// Open Meet Links In's choices: the browser, and Cera (marked Beta in its title, since a choice in a list has no
+    /// capsule of its own). Meet's app is named as the system names it.
+    pub const BROWSER: &str = "Default Browser";
+    pub const CERA: &str = "Cera (Beta)";
+    /// The Meet app's name where the system gives none.
+    pub const MEET_APP: &str = "Proton Meet";
+}
+
+/// What the platform has for Meet links: Cera's own Meet window, and Proton's Meet app if the system has one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offered {
+    /// Cera's Meet window is built on this platform (GNOME's, with Meet in the build; the Mac's once MN5 comes).
+    pub window: bool,
+    /// The Meet app the system says opens `proton-meet:` links, Cera left out.
+    pub app: Option<MeetApp>,
+}
+
+/// An app, not Cera, that the system says opens `proton-meet:` links: launched by `id`, never as the scheme's default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeetApp {
+    /// How the platform launches it: its desktop file's ID on GNOME (`me.proton.Meet.desktop`), its bundle's path on
+    /// the Mac.
+    pub id: String,
+    /// Its name as the system shows it.
+    pub name: String,
+}
+
+/// What finds Proton's Meet app where a platform's process asks the system each time (the Mac's core process): the app
+/// may be installed or removed while Cera runs.
+pub type MeetAppFinder = std::sync::Arc<dyn Fn() -> Option<MeetApp> + Send + Sync>;
+
+/// Open Meet Links In's choices as `offered` stands, each with its words, in their order: the browser always, Cera
+/// where its window is, the Meet app where the system has one.
+pub fn choices(offered: &Offered) -> Vec<(MeetLinks, String)> {
+    let mut choices = vec![(MeetLinks::Browser, words::BROWSER.to_owned())];
+    if offered.window {
+        choices.push((MeetLinks::Cera, words::CERA.to_owned()));
+    }
+    if let Some(app) = &offered.app {
+        let name = if app.name.trim().is_empty() { words::MEET_APP } else { app.name.trim() };
+        choices.push((MeetLinks::MeetApp, name.to_owned()));
+    }
+    choices
+}
+
+/// Where Meet links go now: the person's choice where it is offered, else the browser.
+pub fn chosen(preferences: &Preferences, offered: &Offered) -> MeetLinks {
+    match preferences.meet_links {
+        MeetLinks::Cera if offered.window => MeetLinks::Cera,
+        MeetLinks::MeetApp if offered.app.is_some() => MeetLinks::MeetApp,
+        _ => MeetLinks::Browser,
+    }
 }
 
 /// A Proton Meet link: `meet.proton.me/join/…` (an event's, a message's, an invitation's), or the same through
@@ -135,36 +191,53 @@ impl OpenAccount {
 /// Where a link goes.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Route {
-    /// The person's browser, at `href`: today every Meet link's route, with Meet in Cera on or off, and every other
-    /// link's. Cera's own Meet window, once the native spike has decided what it is, is added beside it.
+    /// The person's browser, at `href`: every link not Meet's, and Meet's with the browser chosen (or what was chosen
+    /// not offered now).
     Browser { href: String },
+    /// Cera's own Meet window, opened on the link (Open Meet Links In: Cera).
+    Cera { link: Link },
+    /// Proton's Meet app, launched by its `app` ID with `href`, the link as `proton-meet:` (Open Meet Links In: the Meet
+    /// app): never the scheme's default, which may be Cera.
+    App { app: String, href: String },
 }
 
 impl std::fmt::Debug for Route {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The address may hold a meeting's password.
         match self {
-            // The address may hold a meeting's password.
             Route::Browser { .. } => f.write_str("Browser"),
+            Route::Cera { .. } => f.write_str("Cera"),
+            Route::App { app, .. } => write!(f, "App({app})"),
         }
     }
 }
 
-/// Where `href` goes, as `preferences` stand: the one decision for every Meet link Cera opens. A `proton-meet:` link
-/// goes to the browser as Meet's own `https` address; anything else as it is. With Open Proton Meet in Cera on, a Meet
-/// link goes to the browser too until Cera's window is built.
-pub fn route(preferences: &Preferences, href: &str) -> Route {
-    let Some(link) = Link::read(href) else { return Route::Browser { href: href.to_owned() } };
-    // The switch decides nothing yet: no window takes the link. The window the native spike decides on is chosen here
-    // when `preferences.meet_in_cera` is on.
-    let _wanted = preferences.meet_in_cera;
-    Route::Browser { href: link.https() }
+impl Link {
+    /// The link as Meet's app opens it: `proton-meet://meet.proton.me/join/…#pwd-…`.
+    pub fn app_address(&self) -> String {
+        format!("{SCHEME}://{HOST}{}", self.page())
+    }
 }
 
-/// The address the browser opens for `href` ([`route`]'s, while every route is the browser).
-pub fn browser_address(preferences: &Preferences, href: &str) -> String {
-    match route(preferences, href) {
-        Route::Browser { href } => href,
+/// Where `href` goes, as `preferences` and what the platform `offered` stand: the one decision for every Meet link Cera
+/// opens. A link not Meet's goes to the browser as it is; a Meet link where Open Meet Links In says, as far as it is
+/// offered: the browser (a `proton-meet:` link as Meet's own `https` address), Cera's window, or the Meet app.
+pub fn route(preferences: &Preferences, offered: &Offered, href: &str) -> Route {
+    let Some(link) = Link::read(href) else { return Route::Browser { href: href.to_owned() } };
+    match chosen(preferences, offered) {
+        MeetLinks::Cera => Route::Cera { link },
+        MeetLinks::MeetApp => match &offered.app {
+            Some(app) => Route::App { app: app.id.clone(), href: link.app_address() },
+            None => Route::Browser { href: link.https() },
+        },
+        MeetLinks::Browser => Route::Browser { href: link.https() },
     }
+}
+
+/// The address the browser opens for `href`: a Meet link as Meet's own `https` address, whatever Open Meet Links In
+/// says (where the route is not the caller's to follow, or to fall back to when an app did not open).
+pub fn browser_address(href: &str) -> String {
+    Link::read(href).map_or_else(|| href.to_owned(), |link| link.https())
 }
 
 #[cfg(test)]
@@ -206,15 +279,39 @@ mod tests {
     }
 
     #[test]
-    fn every_route_is_the_browser_until_the_window_comes_with_the_switch_on_or_off() {
+    fn a_meet_link_goes_where_open_meet_links_in_says_as_far_as_it_is_offered() {
         let href = "https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-x";
-        let on = Preferences { meet_in_cera: true, ..Preferences::default() };
-        for preferences in [Preferences::default(), on] {
-            assert_eq!(route(&preferences, href), Route::Browser { href: href.to_owned() });
-            assert_eq!(browser_address(&preferences, "proton-meet://meet.proton.me/join/id-A#pwd-b"), "https://meet.proton.me/join/id-A#pwd-b");
-            assert_eq!(browser_address(&preferences, "https://zoom.us/j/1"), "https://zoom.us/j/1");
+        let app = MeetApp { id: "me.proton.Meet.desktop".to_owned(), name: "Proton Meet".to_owned() };
+        let all = Offered { window: true, app: Some(app.clone()) };
+        let none = Offered::default();
+        let with = |meet_links| Preferences { meet_links, ..Preferences::default() };
+        assert_eq!(Preferences::default().meet_links, MeetLinks::Browser, "the browser until the person chooses");
+        assert_eq!(route(&Preferences::default(), &all, href), Route::Browser { href: href.to_owned() });
+        assert_eq!(route(&with(MeetLinks::Cera), &all, "proton-meet://meet.proton.me/join/id-ABCDEFGHIJ#pwd-x"), Route::Cera { link: Link::read(href).unwrap() });
+        assert_eq!(
+            route(&with(MeetLinks::MeetApp), &all, href),
+            Route::App { app: app.id.clone(), href: "proton-meet://meet.proton.me/join/id-ABCDEFGHIJ#pwd-x".to_owned() }
+        );
+        for chosen in [MeetLinks::Cera, MeetLinks::MeetApp] {
+            assert_eq!(route(&with(chosen), &none, href), Route::Browser { href: href.to_owned() }, "{chosen:?} not offered is the browser");
+            assert_eq!(route(&with(chosen), &all, "https://zoom.us/j/1"), Route::Browser { href: "https://zoom.us/j/1".to_owned() }, "another link as it is");
         }
-        assert!(!Preferences::default().meet_in_cera, "an opt-in, off by default");
-        assert_eq!(format!("{:?}", route(&Preferences::default(), href)), "Browser", "no password in a log");
+        assert_eq!(browser_address("proton-meet://meet.proton.me/join/id-A#pwd-b"), "https://meet.proton.me/join/id-A#pwd-b");
+        assert_eq!(browser_address("https://zoom.us/j/1"), "https://zoom.us/j/1");
+        for route in [route(&Preferences::default(), &all, href), route(&with(MeetLinks::Cera), &all, href), route(&with(MeetLinks::MeetApp), &all, href)] {
+            assert!(!format!("{route:?}").contains("pwd"), "no password in a log: {route:?}");
+        }
+    }
+
+    #[test]
+    fn the_choices_are_the_browser_then_cera_then_the_meet_app_each_where_offered() {
+        let titles = |offered: &Offered| choices(offered).into_iter().map(|(_, title)| title).collect::<Vec<_>>();
+        assert_eq!(titles(&Offered::default()), ["Default Browser"]);
+        assert_eq!(titles(&Offered { window: true, app: None }), ["Default Browser", "Cera (Beta)"]);
+        let app = |name: &str| Some(MeetApp { id: "x".to_owned(), name: name.to_owned() });
+        assert_eq!(titles(&Offered { window: true, app: app("Proton Meet") }), ["Default Browser", "Cera (Beta)", "Proton Meet"]);
+        assert_eq!(titles(&Offered { window: false, app: app(" ") }), ["Default Browser", "Proton Meet"], "the system's name, or Meet's");
+        let cera = Preferences { meet_links: MeetLinks::Cera, ..Preferences::default() };
+        assert_eq!(chosen(&cera, &Offered::default()), MeetLinks::Browser, "a choice not offered now is the browser");
     }
 }

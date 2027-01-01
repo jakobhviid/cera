@@ -647,9 +647,89 @@ fn with_temporal_delimiter(data: Bytes) -> Bytes {
     Bytes::from(unit)
 }
 
+/// One remote video track's frames as the room opened them (`crate::assemble::ReceivedFrame`) decoded into pictures:
+/// libvpx for VP8 and VP9, Meet's two. Nothing is decoded before the first keyframe, nor after a loss until the next
+/// one (a delta frame then refers to a picture this side lacks and would decode garbled); the room asks the sender for
+/// the keyframe itself.
+pub struct FrameDecoder {
+    decoder: VpxDecoder,
+    waiting_for_keyframe: bool,
+    /// Frames passed over or undecodable, waiting for a keyframe.
+    pub skipped: u64,
+}
+
+impl FrameDecoder {
+    pub fn new(codec: VideoCodec) -> Result<Self, VideoError> {
+        Ok(Self { decoder: VpxDecoder::new(codec)?, waiting_for_keyframe: true, skipped: 0 })
+    }
+
+    pub fn codec(&self) -> VideoCodec {
+        self.decoder.codec
+    }
+
+    /// Whether a keyframe is awaited (none yet, or a loss).
+    pub fn wants_keyframe(&self) -> bool {
+        self.waiting_for_keyframe
+    }
+
+    /// Decodes `frame`: the pictures it holds, none while a keyframe is awaited.
+    pub fn push(&mut self, frame: &crate::assemble::ReceivedFrame) -> Vec<I420Frame> {
+        if frame.after_loss && !frame.keyframe {
+            self.waiting_for_keyframe = true;
+        }
+        if self.waiting_for_keyframe && !frame.keyframe {
+            self.skipped += 1;
+            return Vec::new();
+        }
+        match self.decoder.decode(&frame.data) {
+            Ok(pictures) => {
+                self.waiting_for_keyframe = false;
+                pictures
+            }
+            Err(_) => {
+                self.waiting_for_keyframe = true;
+                self.skipped += 1;
+                Vec::new()
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The room's opened frames decode from the first keyframe on; after a loss, nothing until the next keyframe.
+    #[test]
+    fn opened_frames_decode_from_a_keyframe_and_wait_again_after_a_loss() {
+        use crate::assemble::ReceivedFrame;
+        let mut encoder = VpxEncoder::new(VideoCodec::Vp8, &EncoderSettings { width: 320, height: 240, bitrate_kbps: 500, fps: 30 }).unwrap();
+        let mut frames = Vec::new();
+        for index in 0..12 {
+            for encoded in encoder.encode(&I420Frame::test_pattern(320, 240, index), index == 0 || index == 8).unwrap() {
+                frames.push((encoded.data.clone(), encoded.keyframe));
+            }
+        }
+        let received = |(data, keyframe): &(Vec<u8>, bool), after_loss: bool| ReceivedFrame {
+            codec: VideoCodec::Vp8,
+            data: Bytes::from(data.clone()),
+            keyframe: *keyframe,
+            after_loss,
+        };
+        let mut decoder = FrameDecoder::new(VideoCodec::Vp8).unwrap();
+        assert!(decoder.wants_keyframe());
+        assert!(decoder.push(&received(&frames[1], false)).is_empty(), "nothing before the first keyframe");
+        let first = decoder.push(&received(&frames[0], false));
+        assert_eq!((first.len(), first[0].width, first[0].height), (1, 320, 240));
+        assert_eq!(decoder.push(&received(&frames[2], false)).len(), 1);
+        assert!(decoder.push(&received(&frames[4], true)).is_empty(), "after a loss, a delta frame waits");
+        assert!(decoder.wants_keyframe());
+        assert!(decoder.push(&received(&frames[5], false)).is_empty());
+        assert!(frames[8].1, "the eighth was asked as a keyframe");
+        assert_eq!(decoder.push(&received(&frames[8], true)).len(), 1, "a keyframe after a loss decodes");
+        assert!(!decoder.wants_keyframe());
+        assert_eq!(decoder.skipped, 3);
+    }
 
     #[test]
     fn frames_survive_vp8_and_vp9() {

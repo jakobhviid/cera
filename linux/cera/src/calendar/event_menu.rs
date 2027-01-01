@@ -158,7 +158,7 @@ fn run(window: &CalendarWindow, item: &Item, name: &str, widget: Option<gtk::Wid
         }
         "join" => {
             if let Some(link) = &item.occurrence.link {
-                crate::meeting::join(Some(window.window()), link);
+                crate::meeting::join_as(Some(window.window()), link, Some(&item.user_id));
             }
         }
         "edit" => super::pane::open_at(window, item, None),

@@ -69,10 +69,10 @@ fn show_link(window: &CalendarWindow, item: &Item, line: &Line, link: &str, remo
     };
     let said = cera_calendar::links::meeting_line(link, times, &jiff::Zoned::now());
     let open = {
-        let (link, window) = (link.to_owned(), window.clone());
+        let (link, window, account) = (link.to_owned(), window.clone(), item.user_id.clone());
         Rc::new(move |widget: &gtk::Widget| {
             super::popover::close_popover(widget);
-            crate::meeting::join(Some(window.window()), &link);
+            crate::meeting::join_as(Some(window.window()), &link, Some(&account));
         })
     };
     let join = gtk::Button::builder().label(&said.join).halign(gtk::Align::Start).build();
@@ -180,8 +180,8 @@ pub fn to_join(window: &CalendarWindow) -> Option<Item> {
 
 /// Join Meeting: opens the meeting's link, or says there is none to join now.
 pub fn join(window: &CalendarWindow) {
-    match to_join(window).and_then(|item| item.occurrence.link) {
-        Some(link) => crate::meeting::join(Some(window.window()), &link),
+    match to_join(window).and_then(|item| item.occurrence.link.clone().map(|link| (link, item.user_id))) {
+        Some((link, account)) => crate::meeting::join_as(Some(window.window()), &link, Some(&account)),
         None => window.toast("No meeting to join now"),
     }
 }

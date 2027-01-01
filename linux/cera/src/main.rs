@@ -65,6 +65,9 @@ mod row_hover;
 mod sender;
 mod sending;
 mod meeting;
+mod meet_window;
+#[cfg(feature = "meet")]
+mod meet_media;
 mod settings;
 mod site_icons;
 mod shortcuts;

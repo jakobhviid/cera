@@ -1190,7 +1190,7 @@ mod tests {
         let offer = offerer.create_offer().await.unwrap();
         let offered: Vec<Option<VideoCodec>> = video_formats(&offer).into_iter().map(|format| format.codec).filter(Option::is_some).collect();
         assert_eq!(offered, vec![Some(VideoCodec::Vp9), Some(VideoCodec::Vp8)], "both, in the link's order");
-        assert!(offer.contains("goog-remb") && offer.contains("ccm fir"));
+        assert!(offer.contains("goog-remb") && offer.contains("ccm fir"), "{offer}");
         let answer = answerer.accept_offer(&offer).await.unwrap();
         offerer.apply_answer(&answer).await.unwrap();
         assert_eq!(offerer.video_sending().await, Some(VideoSending { codec: VideoCodec::Vp9, can_switch: true }));

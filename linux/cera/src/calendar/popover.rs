@@ -1471,7 +1471,7 @@ fn act(window: &CalendarWindow, item: &Item, name: &str) {
         "duplicate-event" => edit::duplicate(window, item),
         "copy-event" => edit::copy(window, item),
         "join-meeting" => match &item.occurrence.link {
-            Some(link) => crate::meeting::join(Some(window.window()), link),
+            Some(link) => crate::meeting::join_as(Some(window.window()), link, Some(&item.user_id)),
             None => window.toast("This event has no meeting to join"),
         },
         "edit-event" => super::pane::open_at(window, item, None),

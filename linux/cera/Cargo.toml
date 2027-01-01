@@ -16,6 +16,14 @@ qrcode = { workspace = true }
 gio = { workspace = true }
 cera-calendar = { workspace = true }
 cera-core = { workspace = true }
+cera-wire = { workspace = true }
+# Proton Meet in Cera's window (the feature `meet`, on by default): Meet's core and the meeting's runner, the call
+# engine with its video (libvpx), and GStreamer for the microphone, speakers and camera, as Vox Nubis's call window
+# has them (`meet_media`).
+cera-meet = { path = "../../shared/cera-meet", optional = true }
+cera-call = { path = "../../shared/cera-call", optional = true }
+gstreamer = { version = "0.25", optional = true }
+gstreamer-app = { version = "0.25", optional = true }
 cera-linux = { workspace = true }
 gtk = { workspace = true }
 jiff = { workspace = true }
@@ -26,6 +34,10 @@ libc = { workspace = true }
 quickpick = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[features]
+default = ["meet"]
+meet = ["dep:cera-meet", "cera-meet/meet", "dep:cera-call", "cera-call/video", "dep:gstreamer", "dep:gstreamer-app"]
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -178,6 +178,8 @@ pub struct Serving {
     pub data: Option<PathBuf>,
     /// Open at Login as the platform keeps it (`SMAppService`); none where there is none to show.
     pub login: Option<Arc<dyn LoginItem>>,
+    /// Finds Proton's Meet app where the system has one (Open Meet Links In); none finds none.
+    pub meet_app: Option<crate::meet::MeetAppFinder>,
     /// The command an AI agent's tool runs (`Cera.app/Contents/MacOS/Cera --mcp`), for the AI Agents page to copy.
     pub agent_command: Option<String>,
     /// What the menu bar item says now ([`menu_bar::View`]), for the Next event row at the foot of Mail's sidebar, which
@@ -206,6 +208,7 @@ impl Serving {
             asked: None,
             data: None,
             login: None,
+            meet_app: None,
             agent_command: None,
             next_event: None,
             names: Arc::default(),
@@ -659,6 +662,9 @@ pub struct Opening {
     pub spotlight: Option<Arc<dyn spotlight::Index>>,
     /// Open at Login as the platform keeps it; none shows no row for it.
     pub login: Option<Arc<dyn LoginItem>>,
+    /// Finds Proton's Meet app where the system has one (the Mac's `NSWorkspace`), for Open Meet Links In; none finds
+    /// none.
+    pub meet_app: Option<crate::meet::MeetAppFinder>,
     /// The command an AI agent's tool runs, for the AI Agents page to copy.
     pub agent_command: Option<String>,
     /// The locale's month and weekday names, which the Calendar's titles and spoken dates are written in
@@ -779,6 +785,7 @@ impl Process {
             asked: Some(asking.clone()),
             data: Some(opening.paths.data.clone()),
             login: opening.login.clone(),
+            meet_app: opening.meet_app.clone(),
             agent_command: opening.agent_command.clone(),
             next_event: Some(next_event),
             names: Arc::new(opening.names.clone()),

@@ -32,6 +32,7 @@ pub async fn serve(socket: &str) -> Result<(), String> {
         notices: None,
         spotlight: None,
         login: None,
+        meet_app: None,
         agent_command: None,
         names: cera_calendar::view::DateNames::default(),
         meetings: cera_core::meeting::Meetings::default(),

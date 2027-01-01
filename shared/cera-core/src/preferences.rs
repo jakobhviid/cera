@@ -244,6 +244,19 @@ impl UnreadCount {
     }
 }
 
+/// Where a Proton Meet link opens (Settings, General on the Mac and Preferences, General on GNOME: Open Meet Links In;
+/// `crate::meet::route`; maintainer, 2026-12-31): the default browser, the default; Cera's own Meet window, marked Beta,
+/// offered where the platform has one; or Proton's Meet app, offered where the system has one that opens
+/// `proton-meet:` links. A choice not offered now (the app removed) goes to the browser, and the row says so.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MeetLinks {
+    #[default]
+    Browser,
+    Cera,
+    MeetApp,
+}
+
 /// How tall the Mail list's rows are (Preferences, Mail: List Density; DESIGN.md, "The list"): Comfortable, the default,
 /// has air between the lines and a 40 pixel picture; Compact is the denser list with a 32 pixel picture; Relaxed has
 /// more air still, with a 48 pixel picture (maintainer, 2026-12-29). The numbers
@@ -508,12 +521,10 @@ pub struct Preferences {
     /// apart, by account (`crate::mcp::accounts`).
     #[serde(default)]
     pub ai_agents: bool,
-    /// Proton Meet inside Cera (Settings, General: Open Proton Meet in Cera, marked Beta; `crate::meet`): off until
-    /// the person turns it on (maintainer, 2026-12-31). Off, a Meet link goes to the browser as any link does; on, to
-    /// Cera's Meet window once one is built (the native spike decides which, ROADMAP.md, "MT-native"), and to the
-    /// browser until then. The Mac's alone until GNOME's window.
+    /// Where Proton Meet links open ([`MeetLinks`]): the browser until the person chooses Cera (Beta) or the Meet app.
+    /// Kept before as a switch, `meetInCera`, whose on is read as Cera (the person had asked for Cera's window).
     #[serde(default)]
-    pub meet_in_cera: bool,
+    pub meet_links: MeetLinks,
     /// Pictures from Gravatar and Libravatar (Preferences, Privacy and Security): off until the person turns them on
     /// (the maintainer's decision, 2026-12-29), since it sends a hash of each sender's address to Libravatar
     /// (`crate::avatars`).
@@ -606,7 +617,7 @@ impl Default for Preferences {
             seal_wax: Wax::default(),
             app_icon_frame: Frame::default(),
             ai_agents: false,
-            meet_in_cera: false,
+            meet_links: MeetLinks::Browser,
             sender_avatars: false,
             website_icons: true,
             spotlight_contacts: false,
@@ -673,7 +684,12 @@ impl Preferences {
             seal_wax: field(&kept, "sealWax", defaults.seal_wax),
             app_icon_frame: field(&kept, "appIconFrame", defaults.app_icon_frame),
             ai_agents: field(&kept, "aiAgents", defaults.ai_agents),
-            meet_in_cera: field(&kept, "meetInCera", defaults.meet_in_cera),
+            // Before the choice of three, a switch: "Open Proton Meet in Cera", on meaning Cera's window.
+            meet_links: field(
+                &kept,
+                "meetLinks",
+                if field(&kept, "meetInCera", false) { MeetLinks::Cera } else { defaults.meet_links },
+            ),
             sender_avatars: field(&kept, "senderAvatars", defaults.sender_avatars),
             website_icons: field(&kept, "websiteIcons", defaults.website_icons),
             spotlight_contacts: field(&kept, "spotlightContacts", defaults.spotlight_contacts),
@@ -776,6 +792,16 @@ mod tests {
         assert_eq!(MessageBackgrounds::ALL.map(MessageBackgrounds::title), ["Automatic", "Every Message Light", "Every Message Dark"]);
     }
 
+    /// Where Meet links open is read by its words; the switch it replaced, on, is Cera's window.
+    #[test]
+    fn where_meet_links_open_is_read_and_the_old_switch_too() {
+        let read = |json: &str| Preferences::from_json(json.as_bytes()).meet_links;
+        assert_eq!(read(r#"{"meetLinks": "meet-app"}"#), MeetLinks::MeetApp);
+        assert_eq!(read(r#"{"meetInCera": true}"#), MeetLinks::Cera);
+        assert_eq!(read(r#"{"meetInCera": false}"#), MeetLinks::Browser);
+        assert_eq!(read(r#"{"meetInCera": true, "meetLinks": "browser"}"#), MeetLinks::Browser);
+    }
+
     /// The density is read by its words.
     #[test]
     fn the_lists_density_is_read_by_its_words() {
@@ -856,7 +882,7 @@ mod tests {
             seal_wax: Wax::Violet,
             app_icon_frame: Frame::Rounded,
             ai_agents: true,
-            meet_in_cera: true,
+            meet_links: MeetLinks::MeetApp,
             sender_avatars: true,
             website_icons: false,
             spotlight_contacts: true,
@@ -883,7 +909,7 @@ mod tests {
     fn the_app_icon_is_ivory_until_chosen_and_an_old_or_bad_one_costs_itself_alone() {
         let defaults = Preferences::default();
         assert!(!defaults.ai_agents, "AI agents are off until switched on (ROADMAP.md, \"Cera for AI agents\")");
-        assert!(!defaults.meet_in_cera, "Meet in Cera is an opt-in, off until turned on (maintainer, 2026-12-31)");
+        assert_eq!(defaults.meet_links, MeetLinks::Browser, "Meet links open in the browser until the person chooses (maintainer, 2026-12-31)");
         assert!(!defaults.sender_avatars, "pictures from Gravatar and Libravatar are off until turned on");
         assert!(defaults.website_icons, "website icons are on until turned off");
         assert_eq!(defaults.save_contacts_in, None, "contacts are saved by today's rule until an account is chosen");
