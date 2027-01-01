@@ -393,6 +393,13 @@ the register and the project's memory; `~/scratch` and `/tmp` are wiped. On star
    heartbeats).
 5. Releases: `ci/release.sh builds` lists the builds made; a build is published only on a grant for that release
    (`decisions.sh granted action:publish-beta`), and stable's notes are `docs/releases/VERSION.md`.
+6. Archive the one before you, by yourself, once you have taken over (registered, subscribed, heartbeat made) and it
+   is done (idle), without being asked; but first read its last work (`get_agent_activity`, the last 60 or so
+   entries) and check each step landed: its records applied, its ROADMAP edits on `develop` and its own worktree
+   clean, the agents it started archived or subscribed to by you, its heartbeat gone, anything it promised or left
+   half done in your handover note. What did not land is yours to finish or write down before it goes (maintainer,
+   2027-01-01: "automatically archive the old one once it's done. But check the last work from the other agent
+   first, so you are secure that work is carried over").
 
 **Rules are never retold; state is.** A summary, a handover note and a doorbell carry state. A rule is read from its
 file every time: after a summary the hook prints the role card and `tools/agents/watch.sh rules next` prints each
@@ -412,9 +419,9 @@ Once a day, at a quiet point (no merge running, no review half done), by yoursel
    prompt: "Read `.claude/skills/orchestrate/SKILL.md`, 'Starting as a new orchestrator', and start as it says"),
    and delete your heartbeat.
 4. Before you are archived, detach each builder still running (`paseo agent detach <id>`: it keeps running, in its
-   place, and only loses the link to you), since archiving an agent archives its subagents with it. You are archived
-   once the successor has written itself into `who.md`, subscribed to the builders (`subscribe_agent`) and made its
-   heartbeat. Builders are made as your subagents (`create_agent` without `detached`), so the maintainer sees them
+   place, and only loses the link to you), since archiving an agent archives its subagents with it. The successor
+   archives you once it has written itself into `who.md`, subscribed to the builders (`subscribe_agent`), made its
+   heartbeat and checked your last work ("Starting as a new orchestrator", 6). Builders are made as your subagents (`create_agent` without `detached`), so the maintainer sees them
    nested under you in Paseo (maintainer, 2027-01-01: "i cannot see that they are related easily"); Paseo cannot move
    a subagent to another parent, so a builder detached at a handover shows on its own until it is done.
 
