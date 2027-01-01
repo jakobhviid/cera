@@ -2619,7 +2619,9 @@ Decline and Show Invitation in Mail; answering removes it. The same three are in
 invitation card in Mail and the notification. Answering one from outside Proton asks which calendar once per account.
 - **Overlaps and names in the Invitations list (built on GNOME, 2027-01-01):** a row says what its invitation overlaps
   among the person's own events under its time, in red ("Overlaps “Standup” and “Lunch”"), read from the store of the
-  row's own account and nothing asked (`OpenAccount::clashes_of`, the row's `overlaps` on the wire for the Mac). **An
+  row's own account and nothing asked (`OpenAccount::clashes_of`, the row's `overlaps` on the wire for the Mac).
+  Planned (the maintainer, 2027-01-01, D-0063): read across every open account's calendars, the same meeting in two
+  accounts (one UID) not counted, so a work invitation over a personal appointment says so. **An
   answer's notice and its row in Mail's list name the answer** ("Jane Doe accepted “Lunch”", "answered Maybe to",
   "declined"; a row's subject "Accepted: Lunch"), from the attendee's answer in the calendar store, and a row shown is
   named again, a second after the store changes, where the store now names what Proton's subject only hinted at.
