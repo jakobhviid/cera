@@ -28,9 +28,10 @@
 #                                     running Cera app, a cera-* checkout with no worktree here. Prints each, exits 1
 #                                     on any; read-only. The maintainer's own install (the released apps in
 #                                     /Applications, Developer ID signed, no .Dev) is listed and never a finding. With
-#                                     --clean it unregisters stale records and those under the cera-* checkouts' build
-#                                     folders (never /Applications, a running app or anything on disk), re-audits and
-#                                     prints the counts before and after. Run it before a Mac package's report
+#                                     --clean it unregisters stale records (anywhere, /Applications too) and those
+#                                     under the cera-* checkouts' build folders, unregisters and deletes Cera*'s
+#                                     folders in Xcode's DerivedData, never a running app or the maintainer's
+#                                     install; re-audits and prints the counts before and after. Run it before a Mac package's report
 #
 # Reads from the environment, else from the git-ignored ci/.env.local (KEY=value lines): MAC_HOST, user@address of the
 # Mac; MAC_SSH_OPTIONS, the ssh options that reach it (-i KEY -o IdentitiesOnly=yes); MAC_CHECKOUT, the checkout there
@@ -311,7 +312,8 @@ SCRIPT
 }
 
 # Unregisters stale Launch Services records and the records under the cera-* checkouts' build folders. Never
-# /Applications, never a running app, never another project's (the bundle id names Cera); nothing is deleted on disk.
+# /Applications unless the path is gone, never a running app, never another project's (the bundle id names Cera). The
+# only deletion on disk is Cera's own folders in Xcode's DerivedData, matched by name.
 clean_records() {
   mac_script "$lsregister" <<'SCRIPT'
 lsregister=$1
@@ -319,9 +321,11 @@ running=$(pgrep -fl '/Cera[^/]*\.app/Contents/MacOS/' </dev/null || true)
 done_count=0
 while IFS=$'\t' read -r path id; do
   [ -n "$path" ] || continue
-  case $path in /Applications/*) continue ;; esac
   take=no
+  # A record whose path is gone goes anywhere, /Applications included; what is there is never touched (the maintainer's
+  # own install is present, so never stale).
   [ -e "$path" ] || take=yes
+  case $path in /Applications/*) [ "$take" = yes ] || continue ;; esac
   case $path in "$HOME"/Developer/Private/cera-*/mac/build/* | "$HOME"/Developer/Private/cera-*/mac/build.noindex/*) take=yes ;; esac
   [ "$take" = yes ] || continue
   case $running in *"$path/"*) echo "  kept, running: $path"; continue ;; esac
@@ -330,7 +334,19 @@ while IFS=$'\t' read -r path id; do
 done < <("$lsregister" -dump </dev/null 2>/dev/null | awk '
   /^path:/ { path = $0; sub(/^path: +/, "", path); sub(/ \(0x[0-9a-f]+\)$/, "", path) }
   /^identifier:/ && $2 ~ /^dev\.hviid\.Cera/ { print path "\t" $2 }' | sort -u)
-echo "unregistered $done_count records (nothing deleted on disk)"
+echo "unregistered $done_count records"
+# Cera's folders in Xcode's DerivedData are build leftovers: their records unregistered, the folders deleted, listed first.
+derived=$HOME/Library/Developer/Xcode/DerivedData
+deleted=0
+for folder in "$derived"/Cera*; do
+  [ -d "$folder" ] || continue
+  case $running in *"$folder/"*) echo "  kept, running: $folder"; continue ;; esac
+  echo "  deleting $folder"
+  while IFS= read -r app; do "$lsregister" -u "$app" </dev/null >/dev/null 2>&1 || true; done < <(find -P "$folder" -name '*.app' -type d)
+  rm -rf "$folder"
+  deleted=$((deleted + 1))
+done
+echo "deleted $deleted of Cera's DerivedData folders"
 SCRIPT
 }
 

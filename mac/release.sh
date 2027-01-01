@@ -133,9 +133,10 @@ else
   settings+=(DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application"
     CORE_PROFILE="$CORE_PROFILE" OTHER_CODE_SIGN_FLAGS=--timestamp)
 fi
+# Derived data inside build/ (build.noindex), never Xcode's own folder, where its archives stayed registered and findable.
 # ${array[@]+...}: macOS's bash 3.2 calls an empty array unbound under `set -u`.
 xcodebuild archive -quiet -project CeraMail.xcodeproj -scheme CeraMail -configuration Release \
-  -destination 'generic/platform=macOS' -archivePath "$archive" ${provisioning[@]+"${provisioning[@]}"} \
+  -destination 'generic/platform=macOS' -archivePath "$archive" -derivedDataPath build/ReleaseData ${provisioning[@]+"${provisioning[@]}"} \
   ${settings[@]+"${settings[@]}"}
 
 if [ "$signed" = yes ]; then
