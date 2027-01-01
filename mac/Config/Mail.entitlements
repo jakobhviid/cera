@@ -29,5 +29,12 @@
 	<true/>
 	<key>com.apple.security.personal-information.addressbook</key>
 	<true/>
+	<!-- Not for this app's own code, which captures nothing: a Proton Meet meeting's microphone and camera are the
+	     core's (Contents/Helpers/Cera.app), and macOS asks in the outer bundle's name, as for the calendars
+	     (ARCHITECTURE.md, "Proton Meet natively", the Mac's media path). -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<key>com.apple.security.device.camera</key>
+	<true/>
 </dict>
 </plist>

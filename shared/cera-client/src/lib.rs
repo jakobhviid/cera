@@ -121,8 +121,15 @@ struct State {
     composers: HashMap<Ask, oneshot::Sender<Composed>>,
     /// Each composer's events, and the end not yet claimed by its opening's answer (a state can come before it).
     composer_events: HashMap<ComposerId, (mpsc::UnboundedSender<ComposerHeard>, Option<mpsc::UnboundedReceiver<ComposerHeard>>)>,
+    /// Where each meeting's pictures go, by the meeting's key.
+    pictures: HashMap<String, PictureSink>,
     ended: bool,
 }
+
+/// What takes each picture of a meeting's call ([`Client::pictures`]): the tile (the person's ID in the meeting, "me"
+/// for this person's own camera), its width and height, and its NV12, empty where the tile has no picture now. Called
+/// on the connection's reader: it copies what it keeps and returns.
+pub type PictureSink = Arc<dyn Fn(&str, u32, u32, Vec<u8>) + Send + Sync>;
 
 impl State {
     fn composer(&mut self, composer: ComposerId) -> &mut (mpsc::UnboundedSender<ComposerHeard>, Option<mpsc::UnboundedReceiver<ComposerHeard>>) {
@@ -210,7 +217,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), finds: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), places: HashMap::new(), restores: HashMap::new(), meetings: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), finds: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), places: HashMap::new(), restores: HashMap::new(), meetings: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), pictures: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -337,6 +344,22 @@ impl Client {
         }
         self.shared.send(&ToCore::Meeting { ask, request }).await?;
         answered.await.map_err(|_| Lost)
+    }
+
+    /// The pictures of the meeting `meeting`'s call handed to `sink` from now, each tile's latest; none: no longer.
+    pub async fn pictures(&self, meeting: String, sink: Option<PictureSink>) -> Result<(), Lost> {
+        let on = sink.is_some();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            match sink {
+                Some(sink) => state.pictures.insert(meeting.clone(), sink),
+                None => state.pictures.remove(&meeting),
+            };
+        }
+        self.shared.send(&ToCore::Pictures { meeting, on }).await
     }
 
     /// Asks for a change of contacts (`cera_wire::messages::ContactsRequest`), and gives the core's answer; never sent
@@ -709,6 +732,12 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             }
             FromCore::Routed { route } => {
                 let _ = events.send(Event::Routed(route));
+            }
+            FromCore::Picture { meeting, tile, width, height } => {
+                let sink = shared.state().pictures.get(&meeting).cloned();
+                if let Some(sink) = sink {
+                    sink(&tile, width, height, std::mem::take(&mut tail));
+                }
             }
             FromCore::Holding { page } => {
                 let _ = events.send(Event::Holding(page));

@@ -37,7 +37,7 @@ struct MailApp: App {
 
     var body: some Scene {
         SwiftUI.Window(Tree.current.name(of: .mail), id: "main") {
-            MailWindow(model: model, primary: true).goToCard().composerOpener()
+            MailWindow(model: model, primary: true).goToCard().composerOpener().meetingOpener()
         }
             .defaultLaunchBehavior(GoToModel.startedForGoTo ? .suppressed : .automatic)
             .restorationBehavior(GoToModel.startedForGoTo ? .disabled : .automatic)
@@ -65,6 +65,8 @@ struct MailApp: App {
         WindowGroup(id: "conversation", for: String.self) { $key in
             if let key { ConversationWindow(key: key).goToCard(viewer: key) }
         }
+        // A Proton Meet meeting's window (mac/Mail/Meet/), one per meeting.
+        MeetingScene()
         SignInWindow(model: model)
         KeyboardShortcutsWindow(model: model)
         SettingsWindow(model: model)

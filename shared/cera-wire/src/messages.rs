@@ -100,6 +100,10 @@ pub enum ToCore {
     /// A Proton Meet meeting opened, joined, acted in or left (`crate::meeting`): one [`FromCore::Meeting`] answers it.
     /// Only opening and joining ask Proton (a person's acts); the rest goes over the meeting's own session and call.
     Meeting { ask: Ask, request: crate::meeting::MeetingRequest },
+    /// The call's pictures of the meeting `meeting` wanted (`on`) or no longer: each tile's latest comes as a
+    /// [`FromCore::Picture`] while wanted, a picture not yet sent replaced by the next. Never answered. Asks Proton
+    /// nothing.
+    Pictures { meeting: String, on: bool },
     /// Where this app's window is now (`crate::kept`), each time that changes, once the window has been put back where
     /// it was ([`ToCore::Restore`]). Never answered. Asks Proton nothing.
     Kept { request: crate::kept::KeptRequest },
@@ -376,6 +380,9 @@ pub enum LinkOpening {
     Ask { href: String, title: String, words: String, before: String, host: String, after: String, cancel: String, copy: String, open: String },
     /// Not opened, with Copy Link.
     Refused { href: String, words: String, copy: String },
+    /// Opened in Cera's Meet window (Open Meet Links In: Cera), which is Mail's: the app that asked routes
+    /// [`Route::Meeting`] to Mail, or takes it itself where it is Mail.
+    Meeting { account: Option<String>, href: String },
 }
 
 /// How an app's windows stand: one on screen in the app in front (`in-use`), shown but behind another app or covered
@@ -463,6 +470,10 @@ pub enum FromCore {
     CalendarGhost { key: String, ghost: Option<crate::calendar::EventGhost> },
     /// The answer to [`ToCore::Meeting`] `ask`.
     Meeting { ask: Ask, answer: crate::meeting::MeetingAnswer },
+    /// A tile's latest picture in the meeting `meeting` ([`ToCore::Pictures`]): `tile` the person's ID in the meeting,
+    /// "me" for this person's own camera; NV12 of `width` by `height` in the frame's tail, an empty tail where the
+    /// tile has no picture now.
+    Picture { meeting: String, tile: String, width: u32, height: u32 },
 }
 
 /// What the rows selected can have done to them: which of the core's commands are on (a verb with an opposite by the
@@ -1115,6 +1126,13 @@ pub enum Route {
     /// A message found, opened in Mail's conversation pane at that message, the list's selection let go: `key` as
     /// [`FindAnswer::Open`]'s.
     Found { key: String },
+    /// The Proton Meet meeting `href` names in Mail's Meet window, joined with `account` (none: the core's choice):
+    /// its window brought forward where it is open, else opened at the lobby (Open Meet Links In: Cera).
+    Meeting {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        href: String,
+    },
 }
 
 #[cfg(test)]

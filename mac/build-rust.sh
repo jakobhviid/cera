@@ -62,11 +62,52 @@ if command -v brew >/dev/null && [ -x "$(brew --prefix rustup 2>/dev/null)/bin/c
     fi
   fi
 fi
+# Proton Meet's call in the core process (ARCHITECTURE.md, "Proton Meet natively", the Mac's media path) builds libopus
+# with cmake (the opus crate's own copy). Where the Mac lacks cmake it is kept in mac/build/tools, a Python environment
+# of this checkout's own, never installed on the Mac (Vox Nubis's way). One that no longer runs (its scripts name the
+# folder it was made in) is made again.
+tools=$PWD/$out/tools
+tools_path=
+if ! command -v cmake >/dev/null; then
+  tools_path=$tools/bin
+  if ! "$tools/bin/cmake" --version >/dev/null 2>&1; then
+    echo "cmake missing: kept in $out/tools"
+    /usr/bin/python3 -m venv --clear "$tools"
+    "$tools/bin/python3" -m pip install -q cmake==3.31.6
+  fi
+fi
+
 # Homebrew stays out of the build from here on: the core links nothing outside the system (SQLCipher on CommonCrypto,
 # the Security framework; ARCHITECTURE.md, "The Mac"), so no library of Homebrew's is found by a build script.
-export PATH="$(dirname "$(command -v cargo)"):/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$(dirname "$(command -v cargo)"):${tools_path:+$tools_path:}/usr/bin:/bin:/usr/sbin:/sbin"
 export PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH=
 export CFLAGS="-arch arm64" CXXFLAGS="-arch arm64" LDFLAGS="-arch arm64"
+
+# libvpx, VP8 and VP9 for Meet's video (cera-call's `video`), built from source at a pinned commit as Vox Nubis's Mac
+# build has it: a static library for Apple silicon and the apps' oldest macOS, kept in mac/build, which
+# libvpx-native-sys links through VPX_LIB_DIR.
+libvpx_version=1.17.0
+libvpx_commit=6df3ec34557879fff673706f4a1d9fbd0f3a6f0e
+libvpx=$PWD/$out/libvpx-$libvpx_version
+if [ ! -f "$libvpx/lib/libvpx.a" ]; then
+  echo "libvpx $libvpx_version: built in $out (once)"
+  rm -rf "$libvpx" "$libvpx-source"
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "v$libvpx_version" \
+    https://chromium.googlesource.com/webm/libvpx "$libvpx-source"
+  [ "$(git -C "$libvpx-source" rev-parse HEAD)" = "$libvpx_commit" ] ||
+    { echo "libvpx's v$libvpx_version is not commit $libvpx_commit" >&2; exit 1; }
+  (
+    cd "$libvpx-source"
+    CFLAGS= CXXFLAGS= LDFLAGS= ./configure --target=arm64-darwin23-gcc --prefix="$libvpx" --enable-pic --enable-static \
+      --disable-shared --enable-vp8 --enable-vp9 --disable-examples --disable-tools --disable-docs --disable-unit-tests \
+      --extra-cflags="-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" >configure.log 2>&1 ||
+      { cat configure.log >&2; exit 1; }
+    make -s -j"$(sysctl -n hw.ncpu)" >/dev/null
+    make -s install >/dev/null
+  )
+  rm -rf "$libvpx-source"
+fi
+export VPX_LIB_DIR="$libvpx/lib" VPX_INCLUDE_DIR="$libvpx/include" VPX_VERSION=$libvpx_version VPX_STATIC=1
 
 if [ "$mode" = test ] || [ "$mode" = clippy ]; then
   # Every package under linux/ is the GTK app's and builds on GTK, libadwaita and WebKitGTK, which the Mac has not:

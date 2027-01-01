@@ -576,6 +576,8 @@ final class ConversationModel {
                     cancel: cancel, copy: copy, open: open)
             case .refused(let href, let words, let copy):
                 LinkQuestion.refused(href: href, words: words, copy: copy)
+            case .meeting(let account, let href):
+                ClientModel.shared.openMeeting(href, account: account)
             }
         }
     }

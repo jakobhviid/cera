@@ -43,4 +43,4 @@ pub mod zoom;
 
 /// The wire's own version, said at hello: raised with every change to a message after hello, so two builds that
 /// carry no build number (a build of one's own) and speak different messages refuse each other too.
-pub const PROTOCOL: u32 = 68;
+pub const PROTOCOL: u32 = 69;

@@ -26,6 +26,8 @@ bindgen = ["uniffi/cli"]
 cera-calendar = { workspace = true }
 cera-core = { workspace = true }
 cera-wire = { workspace = true }
+# Proton Meet's meetings in the core process, and their media between the room and the Mac's devices (`meet`).
+cera-meet = { path = "../cera-meet", features = ["media"] }
 # Vox Nubis's version; the SDK's own pin (0.29) is behind features Cera does not build.
 uniffi = "0.32"
 async-trait = { workspace = true }

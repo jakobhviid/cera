@@ -951,6 +951,7 @@ dependencies = [
  "async-trait",
  "cera-calendar",
  "cera-core",
+ "cera-meet",
  "cera-wire",
  "jiff",
  "tempfile",

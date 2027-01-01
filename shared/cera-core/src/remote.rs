@@ -583,6 +583,11 @@ impl Service {
         Arc::clone(&self.inner.accounts.borrow())
     }
 
+    /// The accounts served, as they change: where the Mac's core process finds the open account a meeting joins with.
+    pub fn accounts(&self) -> watch::Receiver<Arc<Vec<Served>>> {
+        self.inner.accounts.subscribe()
+    }
+
     /// Carries `route` to the app `to`, waiting for its hello if it is not running (a notification's click, the menu
     /// bar item's rows).
     pub fn route(&self, to: App, route: Route) {

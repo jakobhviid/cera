@@ -25,7 +25,10 @@ use cera_core::settings_page::LoginState;
 use cera_core::update_restart::Answer;
 use tokio::sync::{Notify, mpsc};
 
+mod meet;
 mod menu_bar;
+
+pub use meet::{CallDevices, CallFeed};
 
 pub use menu_bar::{
     Chosen, MenuBadge, MenuBarListener, MenuBarView, MenuMark, MenuPanel, MenuRow, PanelAlert, PanelAlertKind, PanelButton, PanelDay, PanelEvent, PanelInbox,
@@ -168,11 +171,13 @@ pub struct FoundApp {
 }
 
 /// Where a link goes, by the core's route for Proton Meet links (`cera_core::meet::route`): the address, and the app
-/// to open it with (Proton's Meet app, by its bundle's path), none for the browser.
+/// to open it with (Proton's Meet app, by its bundle's path), none for the browser; or, `meeting`, Cera's own Meet
+/// window, which is Cera Mail's: the core has carried the meeting to Mail, and Swift opens Mail.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Routed {
     pub href: String,
     pub app: Option<String>,
+    pub meeting: bool,
 }
 
 /// The core's Meet app finder on the platform's.
@@ -180,15 +185,15 @@ fn meet_app_finder(platform: Arc<dyn Platform>) -> cera_core::meet::MeetAppFinde
     Arc::new(move || platform.meet_app().map(|found| cera_core::meet::MeetApp { id: found.path, name: found.name }))
 }
 
-/// Where `href` goes on the Mac, as the preferences kept at `settings` and the Meet app `platform` finds stand. Cera's
-/// own window is not offered on the Mac until its window comes (MN5).
-fn routed(settings: &std::path::Path, platform: &dyn Platform, href: &str) -> Routed {
+/// Where `href` goes on the Mac, as the preferences kept at `settings` and the Meet app `platform` finds stand, Cera's
+/// own window offered where `window` (this build opens meetings).
+fn routed(settings: &std::path::Path, platform: &dyn Platform, window: bool, href: &str) -> Routed {
     use cera_core::meet::{Offered, Route};
-    let offered = Offered { window: false, app: platform.meet_app().map(|found| cera_core::meet::MeetApp { id: found.path, name: found.name }) };
+    let offered = Offered { window, app: platform.meet_app().map(|found| cera_core::meet::MeetApp { id: found.path, name: found.name }) };
     match cera_core::meet::route(&Preferences::load(settings), &offered, href) {
-        Route::Browser { href } => Routed { href, app: None },
-        Route::App { app, href } => Routed { href, app: Some(app) },
-        Route::Cera { link } => Routed { href: link.https(), app: None },
+        Route::Browser { href } => Routed { href, app: None, meeting: false },
+        Route::App { app, href } => Routed { href, app: Some(app), meeting: false },
+        Route::Cera { link } => Routed { href: link.https(), app: None, meeting: true },
     }
 }
 
@@ -1035,6 +1040,25 @@ pub struct CoreProcess {
     answering: Mutex<Option<mpsc::UnboundedReceiver<cera_core::notify::notice::Target>>>,
     updates: mpsc::UnboundedSender<Updating>,
     updating: Mutex<Option<mpsc::UnboundedReceiver<Updating>>>,
+    /// Cera's Meet window is offered (this build opens meetings), and where the meetings find the accounts served.
+    meet_window: bool,
+    meet_accounts: MeetAccounts,
+}
+
+/// Where the meetings find the accounts the core serves, once its service has started.
+type MeetAccounts = meet::Accounts;
+
+impl CoreProcess {
+    /// Where `href` goes, by the core's route for Proton Meet links; where that is Cera's window, the meeting is
+    /// carried to Mail (held for its hello while it is not running), which Swift opens.
+    fn route_link(&self, href: &str) -> Routed {
+        let routed = routed(&self.settings, &*self.platform, self.meet_window, href);
+        if routed.meeting {
+            let route = cera_wire::messages::Route::Meeting { account: None, href: routed.href.clone() };
+            let _ = self.routes.send((cera_wire::hello::App::Mail, route));
+        }
+        routed
+    }
 }
 
 /// What Sparkle tells the running core process.
@@ -1073,6 +1097,7 @@ impl CoreProcess {
         system_contacts: Arc<dyn SystemContacts>,
         system_calendars: Arc<dyn SystemCalendars>,
         agent_command: Option<String>,
+        call_devices: Arc<dyn CallDevices>,
     ) -> Result<Arc<Self>, BridgeError> {
         let paths = Paths { data: PathBuf::from(&folders.data), cache: PathBuf::from(&folders.cache) };
         std::fs::create_dir_all(&paths.data).map_err(|error| BridgeError::Failed { said: error.to_string() })?;
@@ -1103,6 +1128,7 @@ impl CoreProcess {
         let (present, presenting) = mpsc::unbounded_channel();
         let (switches, switching) = mpsc::unbounded_channel();
         let (routes, routing) = mpsc::unbounded_channel();
+        let meet_accounts: MeetAccounts = Arc::default();
         let menu = Arc::new(menu_bar::Menu::new(cera_core::remote::menu_bar::View::bare(
             &Preferences::load(&settings),
             &jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system()),
@@ -1110,6 +1136,7 @@ impl CoreProcess {
         )));
         let (answers, answering) = mpsc::unbounded_channel();
         let (updates, updating) = mpsc::unbounded_channel();
+        let meetings = meet::meetings(&paths.cache, call_devices, Arc::clone(&meet_accounts), runtime.handle().clone());
         let opening = Opening {
             paths,
             keyring,
@@ -1134,9 +1161,10 @@ impl CoreProcess {
             meet_app: Some(meet_app_finder(Arc::clone(&platform))),
             agent_command,
             names: platform.date_words().names(),
-            meetings: cera_core::meeting::Meetings::default(),
+            meetings,
             system: Some(system),
         };
+        let meet_window = opening.meetings.built();
         Ok(Arc::new(Self {
             runtime,
             platform,
@@ -1156,6 +1184,8 @@ impl CoreProcess {
             answering: Mutex::new(Some(answering)),
             updates,
             updating: Mutex::new(Some(updating)),
+            meet_window,
+            meet_accounts,
         }))
     }
 
@@ -1175,10 +1205,11 @@ impl CoreProcess {
         let (platform, quit, standing) = (Arc::clone(&self.platform), Arc::clone(&self.quit), Arc::clone(&self.standing));
         let menu = Arc::clone(&self.menu);
         let settings = self.settings.clone();
+        let meet_accounts = Arc::clone(&self.meet_accounts);
         self.runtime.spawn(drive(
             opening,
             platform,
-            Ends { quit, presenting, switching, routing, menu, answering, updating, settings },
+            Ends { quit, presenting, switching, routing, menu, answering, updating, settings, meet_accounts },
             standing,
         ));
     }
@@ -1191,9 +1222,14 @@ impl CoreProcess {
             tracing::info!(key, "a notification's answer the core does not know");
             return Answering { open: None, link: None };
         };
-        // A reminder's Join goes by the core's route for Proton Meet links (`cera_core::meet::route`).
-        let link = target.link().map(|link| routed(&self.settings, &*self.platform, link));
-        let answering = Answering { open: target.app().and_then(AppKind::of), link };
+        // A reminder's Join goes by the core's route for Proton Meet links (`cera_core::meet::route`): Cera's window
+        // is Mail's, which opens.
+        let link = target.link().map(|link| self.route_link(link));
+        let (open, link) = match link {
+            Some(routed) if routed.meeting => (Some(AppKind::Mail), None),
+            link => (target.app().and_then(AppKind::of), link),
+        };
+        let answering = Answering { open, link };
         let _ = self.answers.send(target);
         answering
     }
@@ -1233,8 +1269,8 @@ impl CoreProcess {
         match chosen {
             // The next event's Join goes by the core's route for Proton Meet links (`cera_core::meet::route`).
             Chosen::Link { url, .. } => {
-                let routed = self.link_route(url);
-                Chosen::Link { url: routed.href, app: routed.app }
+                let routed = self.route_link(&url);
+                if routed.meeting { Chosen::Open { app: AppKind::Mail } } else { Chosen::Link { url: routed.href, app: routed.app } }
             }
             chosen => chosen,
         }
@@ -1245,7 +1281,7 @@ impl CoreProcess {
     /// as Meet's own address, or to Proton's Meet app where Open Meet Links In chose it (never back to Cera); anything
     /// else as it is. Asks nothing.
     pub fn link_route(&self, href: String) -> Routed {
-        routed(&self.settings, &*self.platform, &href)
+        self.route_link(&href)
     }
 
     /// The app that came to the front last, none when it is something else (the rows that go "to the app in front":
@@ -1383,6 +1419,8 @@ struct Ends {
     updating: mpsc::UnboundedReceiver<Updating>,
     /// The settings' file, for Keep Running in the Background.
     settings: PathBuf,
+    /// Where the meetings find the accounts served, set once the service has started.
+    meet_accounts: MeetAccounts,
 }
 
 /// The restart for an update, now: every app quit and what to open again kept, then Sparkle installs.
@@ -1404,6 +1442,7 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
         }
     };
     *locked(&standing) = standing_of(&process);
+    *locked(&asks.meet_accounts) = Some(process.service().accounts());
     // A restart for an update: the apps that had a window shown open again, each composer on its draft.
     let reopen: Vec<AppKind> = process.reopened().into_iter().filter_map(AppKind::of).collect();
     if !reopen.is_empty() {
@@ -1601,6 +1640,15 @@ mod tests {
 
     struct NoCalendars;
 
+    /// No microphone, speakers or camera: no meeting is joined here.
+    struct NoDevices;
+
+    impl CallDevices for NoDevices {
+        fn start(&self, _feed: Arc<CallFeed>) {}
+        fn camera(&self, _on: bool) {}
+        fn stop(&self) {}
+    }
+
     impl SystemCalendars for NoCalendars {
         fn access(&self) -> CalendarAccess {
             CalendarAccess::NotAsked
@@ -1688,10 +1736,10 @@ mod tests {
         assert!(message.buttons.iter().all(|button| !button.opens), "none of the three opens an app");
         assert_eq!(message.hidden_words, "New Mail");
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices)).expect("a core");
         let answers = r#"{"click":{"do":"event","account":"u1","calendar":"c","event":"e","start":5,"all_day":false},"join":{"do":"join","link":"https://meet.proton.me/x"}}"#;
         assert_eq!(core.answer(answers.into(), click_key()), Answering { open: Some(AppKind::Calendar), link: None });
-        assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some(Routed { href: "https://meet.proton.me/x".into(), app: None }) });
+        assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some(Routed { href: "https://meet.proton.me/x".into(), app: None, meeting: false }) });
         assert_eq!(core.answer("{}".into(), click_key()), Answering { open: None, link: None });
     }
 
@@ -1713,7 +1761,7 @@ mod tests {
     #[test]
     fn get_beta_versions_is_decided_once_by_the_feeds_first_reading() {
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices)).expect("a core");
         assert_eq!(core.get_beta_versions(), None, "undecided");
         assert!(core.update_channels().is_empty(), "the releases alone until then");
         let feed = vec![
@@ -1729,11 +1777,11 @@ mod tests {
     #[test]
     fn one_core_at_a_time() {
         let folder = tempfile::tempdir().expect("a folder");
-        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).expect("the first");
-        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None);
+        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices)).expect("the first");
+        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices));
         assert_eq!(second.err(), Some(BridgeError::AnotherCore));
         drop(first);
-        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None).is_ok(), "taken again");
+        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), Arc::new(NoBooks), Arc::new(NoCalendars), None, Arc::new(NoDevices)).is_ok(), "taken again");
     }
 
     #[test]

@@ -15,6 +15,11 @@
 	<!-- What macOS says when it asks for the system's calendars and contacts (mac-process-model.md, section 6). -->
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Cera shows your Proton events in the calendars of this Mac and copies the calendars you choose into Proton, only when you turn these on in Settings, Sync.</string>
+	<!-- What macOS says when it asks for the microphone and camera, for a Proton Meet meeting joined in Cera. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Cera sends your voice in the Proton Meet meetings you join in Cera, only while your microphone is on.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Cera sends your camera in the Proton Meet meetings you join in Cera, only while your camera is on.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Cera copies the address books you choose into Proton, only when you turn this on in Settings, Sync.</string>
 	<!-- A new message's notification is a communication notification (Notifications/CoreNotifications.swift): the

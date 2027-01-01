@@ -749,6 +749,114 @@ async fn a_meeting_forks_the_session_once_and_its_view_asks_nothing() {
     process.quit();
 }
 
+/// The Mac's Meet window over the wire (ARCHITECTURE.md, "Proton Meet natively", the Mac's media path), on a build
+/// that opens meetings (a host that opens one at once, as the Mac's core's does after the fork counted above): Cera's
+/// window offered under Open Meet Links In and a Meet link sent to it, the meeting opened, its pictures followed as the
+/// media put them (the latest of each tile, NV12 in the frame's tail), the window's acts, and the meeting left when the
+/// app that opened it goes. None of it asks Proton: the fork, Meet's core and the call are counted above and in
+/// `cera-meet`'s budget.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_macs_meeting_window_over_the_wire_asks_nothing() {
+    use std::sync::{Arc, Mutex};
+
+    use cera_client::Event;
+    use cera_core::meet::Link;
+    use cera_core::preferences::MeetLinks;
+    use cera_core::meeting::{Act, Control, Host, Meetings, Picture, State};
+    use cera_wire::hello::App;
+    use cera_wire::meeting::{MeetingAnswer, MeetingRequest, MeetingRow};
+    use cera_wire::messages::{LinkOpening, Route};
+    use cera_wire::views::{Rows, View};
+
+    /// What the window asked of the meeting.
+    #[derive(Clone, Default)]
+    struct Acts(Arc<Mutex<Vec<Act>>>);
+    impl Control for Acts {
+        fn act(&self, act: Act) {
+            self.0.lock().expect("the acts").push(act);
+        }
+    }
+    struct Opens(Acts);
+    impl Host for Opens {
+        fn open(&self, meetings: &Meetings, account: &str, link: Link) -> String {
+            meetings.add(link, State::opening(account, "Jane"), Arc::new(self.0.clone())).0
+        }
+    }
+
+    let (fake, _) = crate::remote::kept_inbox(&["m-0"]).await;
+    let mut preferences = cera_core::preferences::Preferences::default();
+    preferences.meet_links = MeetLinks::Cera;
+    preferences.save(&fake.paths().data.join(cera_core::preferences::FILE)).expect("kept");
+    let acts = Acts::default();
+    let meetings = Meetings::new(Some(Arc::new(Opens(acts.clone()))));
+    let mut opening = crate::remote::opening(&fake);
+    opening.meetings = meetings.clone();
+    let process = cera_core::remote::Process::start(opening).await.expect("the core process starts");
+    if let Some(core) = process.core() {
+        fake.watch(core);
+    }
+    let href = "https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1";
+    let mut again = Again::new(&fake);
+    again
+        .flow("a Meet link in Cera's window, the meeting's rows and pictures, its acts, and its app gone", 0, 0, || async {
+            let (mail, mut events) = crate::remote::app(&process, App::Mail).await;
+            // Cera is chosen and offered: an app's link goes to Mail's window.
+            let opening = mail.link(None, href.to_owned()).await.expect("answered");
+            assert_eq!(opening, LinkOpening::Meeting { account: None, href: href.to_owned() });
+            // From Calendar, the route to Mail carries it.
+            let (calendar, _) = crate::remote::app(&process, App::Calendar).await;
+            calendar.route(App::Mail, Route::Meeting { account: None, href: href.to_owned() }).await.expect("sent");
+            let routed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    if let Some(Event::Routed(route)) = events.recv().await {
+                        return route;
+                    }
+                }
+            })
+            .await
+            .expect("in time");
+            assert_eq!(routed, Route::Meeting { account: None, href: href.to_owned() });
+            let MeetingAnswer::Opened { meeting } =
+                mail.meeting(MeetingRequest::Open { account: None, href: href.to_owned() }).await.expect("answered")
+            else {
+                panic!("opened")
+            };
+            let mut view = mail.open(View::Meeting { meeting: meeting.clone() }).await.expect("open");
+            let rows = crate::remote::until(&mut view, |rows| matches!(rows, Rows::Meeting(_))).await;
+            let Rows::Meeting(rows) = rows else { unreachable!() };
+            assert!(matches!(&rows[0], MeetingRow::Head(head) if head.status == "Opening the meeting…"));
+            // Its pictures: the latest of each tile, a tile's end an empty tail.
+            let (pictured, mut seen) = tokio::sync::mpsc::unbounded_channel();
+            let sink: cera_client::PictureSink = Arc::new(move |tile: &str, width, height, nv12: Vec<u8>| {
+                let _ = pictured.send((tile.to_owned(), width, height, nv12.len()));
+            });
+            mail.pictures(meeting.clone(), Some(sink)).await.expect("followed");
+            let picture = |byte: u8| Picture { width: 4, height: 2, nv12: Arc::new(vec![byte; 12]) };
+            meetings.pictures().put("me", Some(picture(1)));
+            let first = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.expect("in time").expect("a picture");
+            assert_eq!(first, ("me".to_owned(), 4, 2, 12));
+            meetings.pictures().put("me", None);
+            let gone = tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv()).await.expect("in time").expect("its end");
+            assert_eq!(gone, ("me".to_owned(), 0, 0, 0));
+            mail.meeting(MeetingRequest::Say { meeting: meeting.clone(), text: "Hi".to_owned() }).await.expect("answered");
+            // The app goes: the meeting it opened is left.
+            drop((view, mail, events, calendar));
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !acts.0.lock().expect("the acts").contains(&Act::Leave) {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("left when its app went");
+            assert_eq!(acts.0.lock().expect("the acts").first(), Some(&Act::Say("Hi".to_owned())));
+            acts.0.lock().expect("the acts").clear();
+            meeting
+        })
+        .await;
+    again.checked();
+    process.quit();
+}
+
 /// GNOME's Mail sidebar with Pinned and More (`cera_core::favorites`, `pickers::favorites_first`): the places read from
 /// the store, a place pinned by a drop, Move Up and Move Down, a merged place hidden under More, what is pinned and
 /// hidden kept in the data folder and read again, and Move to… listing the pinned places first. They are a view kept on

@@ -19,6 +19,8 @@
 mod identity;
 #[cfg(feature = "meet")]
 pub mod live;
+#[cfg(feature = "media")]
+pub mod media;
 pub mod meeting;
 mod requests;
 #[cfg(feature = "meet")]

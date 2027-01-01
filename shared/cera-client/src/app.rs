@@ -1604,6 +1604,7 @@ pub enum LinkOpening {
     OpenWith { href: String, app: String, failed: String },
     Ask { href: String, title: String, words: String, before: String, host: String, after: String, cancel: String, copy: String, open: String },
     Refused { href: String, words: String, copy: String },
+    Meeting { account: Option<String>, href: String },
 }
 
 #[uniffi::remote(Enum)]
@@ -1909,6 +1910,7 @@ pub enum Route {
     Settings,
     Search { query: SearchQuery },
     Found { key: String },
+    Meeting { account: Option<String>, href: String },
 }
 
 // The composer's (cera_wire::composer).
@@ -2438,6 +2440,14 @@ pub trait AppHost: Send + Sync {
 }
 
 /// A view's listener.
+/// Takes a meeting's pictures ([`AppClient::follow_pictures`]), on the connection's reader: a tile's NV12 picture,
+/// `width` by `height` (the luma plane, then the chroma's interleaved), empty where the tile has none now. It copies
+/// what it keeps and returns.
+#[uniffi::export(with_foreign)]
+pub trait PictureListener: Send + Sync {
+    fn picture(&self, tile: String, width: u32, height: u32, nv12: Vec<u8>);
+}
+
 #[uniffi::export(with_foreign)]
 pub trait ViewListener: Send + Sync {
     fn rows(&self, rows: ViewRows);
@@ -2640,6 +2650,24 @@ impl AppClient {
     /// Opens a Proton Meet meeting's rows, by the key [`AppClient::meeting`]'s `Open` gave.
     pub fn open_meeting(&self, meeting: String, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
         self.open_view(View::Meeting { meeting }, listener)
+    }
+
+    /// The pictures of the meeting `meeting`'s call told to `listener` from now, each tile's latest, until
+    /// [`AppClient::stop_pictures`]. Not carried over a new connection: the meeting was left with the old one.
+    pub fn follow_pictures(&self, meeting: String, listener: Arc<dyn PictureListener>) {
+        let Some(client) = locked(&self.inner.state).client.clone() else { return };
+        let sink: crate::PictureSink = Arc::new(move |tile: &str, width, height, nv12| listener.picture(tile.to_owned(), width, height, nv12));
+        self.runtime.spawn(async move {
+            let _ = client.pictures(meeting, Some(sink)).await;
+        });
+    }
+
+    /// No more pictures of the meeting `meeting`.
+    pub fn stop_pictures(&self, meeting: String) {
+        let Some(client) = locked(&self.inner.state).client.clone() else { return };
+        self.runtime.spawn(async move {
+            let _ = client.pictures(meeting, None).await;
+        });
     }
 }
 

@@ -121,7 +121,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             let core = try CoreProcess(
                 folders: folders, tree: tree.root.path, keychain: CoreKeychain(tree: tree), platform: platform,
                 notifications: notifications, spotlight: SpotlightIndex(tree: tree),
-                systemContacts: SystemContacts(tree: tree), systemCalendars: SystemCalendars(tree: tree), agentCommand: agentCommand)
+                systemContacts: SystemContacts(tree: tree), systemCalendars: SystemCalendars(tree: tree), agentCommand: agentCommand,
+                callDevices: MeetDevices(tree: tree))
             self.core = core
             listenForMenuBar(core)
             tree.log.notice("took core.lock in \(folders.data, privacy: .public); the core opens, its log in \(folders.cache, privacy: .public)/logs")
@@ -261,9 +262,14 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     // MARK: Proton Meet's links from outside
 
     /// A link where the core's route sends it: with the app it names (Proton's Meet app, by its bundle's path, never
-    /// the scheme's default, which may be Cera), else in the browser. False where it did not open.
+    /// the scheme's default, which may be Cera), else in the browser; or Cera's Meet window, which is Cera Mail's, the
+    /// core having carried the meeting to it. False where it did not open.
     @discardableResult
     static func open(_ routed: Routed) -> Bool {
+        if routed.meeting {
+            shared?.open(.mail, why: "a Proton Meet link", presenting: false)
+            return true
+        }
         guard let url = URL(string: routed.href) else { return false }
         guard let app = routed.app else { return NSWorkspace.shared.open(url) }
         NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: app), configuration: NSWorkspace.OpenConfiguration())
@@ -271,8 +277,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     /// A `proton-meet:` link (Meet's "Join from Proton Meet app"), which this bundle registers: opened where the core's
-    /// route for Meet links says (cera_core::meet::route), the browser at Meet's own address until a Meet window is
-    /// built. Any other address the system hands the core is not its to open.
+    /// route for Meet links says (cera_core::meet::route): the browser at Meet's own address, Proton's Meet app, or
+    /// Cera Mail's Meet window. Any other address the system hands the core is not its to open.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "proton-meet" {
             guard let core else {

@@ -381,6 +381,7 @@ struct Inner {
 pub struct Meetings {
     inner: Arc<Mutex<Inner>>,
     host: Option<Arc<dyn Host>>,
+    pictures: Pictures,
 }
 
 /// Why a meeting was not opened.
@@ -404,7 +405,18 @@ impl Refused {
 impl Meetings {
     /// Meetings opened by `host`; none where this build has no Meet core (every open is refused).
     pub fn new(host: Option<Arc<dyn Host>>) -> Self {
-        Self { inner: Arc::default(), host }
+        Self { inner: Arc::default(), host, pictures: Pictures::default() }
+    }
+
+    /// Whether this build opens meetings (a host is given): where Cera's Meet window may be offered.
+    pub fn built(&self) -> bool {
+        self.host.is_some()
+    }
+
+    /// The call's pictures, for a window in another process (the Mac's, over the wire): the media put each tile's
+    /// latest here, and [`Pictures::follow`] hands them on.
+    pub fn pictures(&self) -> &Pictures {
+        &self.pictures
     }
 
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -462,6 +474,115 @@ impl Meetings {
     }
 }
 
+/// One picture of a tile: NV12 (the luma plane, then the chroma's two bytes to each two by two pixels), `width` by
+/// `height`, both even.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub nv12: Arc<Vec<u8>>,
+}
+
+/// The tile of this person's own camera in [`Pictures`]; the others' are their IDs in the meeting ([`Person::id`]).
+pub const OWN_TILE: &str = "me";
+
+#[derive(Default)]
+struct Kept {
+    /// Each tile's latest picture (none: it has none now), and the count it was put at.
+    tiles: HashMap<String, (u64, Option<Picture>)>,
+    count: u64,
+}
+
+/// The call's pictures as the media put them, each tile's latest only, for windows that draw them in another process.
+/// A follower is handed what changed since it last looked, never a backlog: a picture not yet taken is replaced by
+/// the next (the wire's rule 3, "a feed that falls behind is replaced by a fresh snapshot").
+#[derive(Clone)]
+pub struct Pictures {
+    kept: Arc<Mutex<Kept>>,
+    changed: watch::Sender<u64>,
+}
+
+impl Default for Pictures {
+    fn default() -> Self {
+        Self { kept: Arc::default(), changed: watch::Sender::new(0) }
+    }
+}
+
+/// What a follower of [`Pictures`] is handed: a tile's picture, or none where it has none now.
+pub type Handed = Vec<(String, Option<Picture>)>;
+
+impl Pictures {
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `tile`'s picture now; none: it has none (the camera stopped, the person left).
+    pub fn put(&self, tile: &str, picture: Option<Picture>) {
+        let count = {
+            let mut kept = self.kept();
+            if picture.is_none() && kept.tiles.get(tile).is_none_or(|(_, held)| held.is_none()) {
+                return;
+            }
+            kept.count += 1;
+            let count = kept.count;
+            kept.tiles.insert(tile.to_owned(), (count, picture));
+            count
+        };
+        self.changed.send_replace(count);
+    }
+
+    /// Every tile's picture forgotten (the meeting ended).
+    pub fn clear(&self) {
+        let tiles: Vec<String> = self.kept().tiles.iter().filter(|(_, (_, held))| held.is_some()).map(|(tile, _)| tile.clone()).collect();
+        for tile in tiles {
+            self.put(&tile, None);
+        }
+    }
+
+    /// Follows the pictures from now: each call of [`Following::next`] waits for a change and hands every tile changed
+    /// since the last, at its latest.
+    pub fn follow(&self) -> Following {
+        Following { pictures: self.clone(), changed: self.changed.subscribe(), seen: 0 }
+    }
+}
+
+/// A follower of [`Pictures`].
+pub struct Following {
+    pictures: Pictures,
+    changed: watch::Receiver<u64>,
+    seen: u64,
+}
+
+impl Following {
+    /// What changed since the last call (the first: every tile with a picture), waiting for a change where nothing
+    /// has. Never ends while the pictures are kept.
+    pub async fn next(&mut self) -> Handed {
+        loop {
+            // Marked seen before reading, so a picture put meanwhile wakes the next wait.
+            self.changed.borrow_and_update();
+            let handed: Handed = {
+                let kept = self.pictures.kept();
+                let first = self.seen == 0;
+                let mut handed: Vec<(u64, String, Option<Picture>)> = kept
+                    .tiles
+                    .iter()
+                    .filter(|(_, (count, held))| *count > self.seen && (!first || held.is_some()))
+                    .map(|(tile, (count, held))| (*count, tile.clone(), held.clone()))
+                    .collect();
+                handed.sort_by_key(|(count, _, _)| *count);
+                self.seen = kept.count;
+                handed.into_iter().map(|(_, tile, held)| (tile, held)).collect()
+            };
+            if !handed.is_empty() {
+                return handed;
+            }
+            if self.changed.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+}
+
 /// How a meeting's runner keeps its state: each change is seen by every window that follows it.
 #[derive(Clone)]
 pub struct Publisher {
@@ -491,6 +612,29 @@ impl Publisher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_follower_is_handed_each_tiles_latest_picture_never_a_backlog() {
+        let pictures = Pictures::default();
+        let picture = |byte: u8| Picture { width: 2, height: 2, nv12: Arc::new(vec![byte; 6]) };
+        // Nothing yet, and a tile's end with no picture before it, is nothing to hand.
+        pictures.put("p1", None);
+        let mut following = pictures.follow();
+        pictures.put("me", Some(picture(1)));
+        pictures.put("me", Some(picture(2)));
+        pictures.put("p1", Some(picture(3)));
+        let handed = following.next().await;
+        assert_eq!(handed, vec![("me".to_owned(), Some(picture(2))), ("p1".to_owned(), Some(picture(3)))], "the latest of each, in order");
+        pictures.clear();
+        let handed = following.next().await;
+        assert_eq!(handed.len(), 2, "both tiles' ends");
+        assert!(handed.iter().all(|(_, held)| held.is_none()));
+        // A follower from now is handed only what has a picture.
+        pictures.put("p2", Some(picture(4)));
+        let mut late = pictures.follow();
+        assert_eq!(late.next().await, vec![("p2".to_owned(), Some(picture(4)))]);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(50), late.next()).await.is_err(), "then it waits");
+    }
 
     fn link(name: &str) -> Link {
         Link::read(&format!("https://meet.proton.me/join/id-{name}#pwd-secret")).expect("a link")

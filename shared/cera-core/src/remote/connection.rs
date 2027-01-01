@@ -341,8 +341,23 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             }
             ToCore::Meeting { ask, request } => {
                 let answer = super::meeting::answer(&inner, request);
+                // A meeting this app opened is left when the app goes away (`Drop for Open`).
+                if let cera_wire::meeting::MeetingAnswer::Opened { meeting } = &answer
+                    && !open.meetings.contains(meeting)
+                {
+                    open.meetings.push(meeting.clone());
+                }
                 if let Ok(frame) = Frame::of(&FromCore::Meeting { ask, answer }) {
                     let _ = out.send(frame).await;
+                }
+            }
+            ToCore::Pictures { meeting, on } => {
+                if let Some(old) = open.pictures.remove(&meeting) {
+                    old.abort();
+                }
+                if on {
+                    let task = tokio::spawn(super::meeting::pictures(Arc::clone(&inner), meeting.clone(), out.clone()));
+                    open.pictures.insert(meeting, task.abort_handle());
                 }
             }
             ToCore::Front { conversation } => inner.in_front(connection, conversation.as_deref()),
@@ -418,6 +433,11 @@ struct Open {
     find: Option<tokio::task::AbortHandle>,
     /// Its composers: closed with it, each as its window would close.
     composers: Arc<super::composer::Sessions>,
+    /// The Proton Meet meetings it opened, left when it goes: a meeting no one sees stops sending the camera and
+    /// microphone.
+    meetings: Vec<String>,
+    /// The meetings whose pictures it follows, by key.
+    pictures: HashMap<String, tokio::task::AbortHandle>,
 }
 
 impl Open {
@@ -436,6 +456,8 @@ impl Open {
             go_to: None,
             find: None,
             composers,
+            meetings: Vec::new(),
+            pictures: HashMap::new(),
         }
     }
 }
@@ -499,8 +521,13 @@ impl Lists {
 
 impl Drop for Open {
     fn drop(&mut self) {
-        for task in self.views.values().chain(&self.go_to).chain(&self.find) {
+        for task in self.views.values().chain(&self.go_to).chain(&self.find).chain(self.pictures.values()) {
             task.abort();
+        }
+        for meeting in &self.meetings {
+            if self.inner.serving.meetings.act(meeting, crate::meeting::Act::Leave) {
+                tracing::info!("the app that opened a meeting went away: the meeting is left");
+            }
         }
         self.writer.abort();
         self.inner.left(self.connection);

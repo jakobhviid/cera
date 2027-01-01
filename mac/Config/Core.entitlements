@@ -18,6 +18,12 @@
 	<true/>
 	<key>com.apple.security.personal-information.addressbook</key>
 	<true/>
+	<!-- A Proton Meet meeting's microphone and camera, captured in this process beside the call
+	     (ARCHITECTURE.md, "Proton Meet natively", the Mac's media path). macOS asks in the outer bundle's name. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<key>com.apple.security.device.camera</key>
+	<true/>
 	<!-- The App Group's container: core.sock, attachments/, mcp.sock. -->
 	<key>com.apple.security.application-groups</key>
 	<array>

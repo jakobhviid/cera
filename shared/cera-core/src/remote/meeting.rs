@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use cera_wire::frame::Frame;
 use cera_wire::meeting::{MeetingAnswer, MeetingHead, MeetingNote, MeetingRequest, MeetingRow};
-use cera_wire::messages::ViewId;
+use cera_wire::messages::{FromCore, ViewId};
 use cera_wire::views::{Rows, ViewChanges};
 use tokio::sync::{mpsc, watch};
 
@@ -40,6 +40,30 @@ pub(super) async fn subscribe(inner: Arc<Inner>, view: ViewId, key: String, out:
         at.map_or_else(String::new, |at| clock(&at.to_zoned(jiff::tz::TimeZone::system())))
     };
     super::views::feed(view, current, move |state| Some(meeting::rows(state, &time)), Rows::Meeting, ViewChanges::Meeting, out).await;
+}
+
+/// Hands the pictures of the meeting `key` to one app while it wants them (`ToCore::Pictures`), each tile's latest:
+/// at most two waiting in the app's queue, a picture not yet sent replaced by the next (the wire's rule 3). Asks Proton
+/// nothing.
+pub(super) async fn pictures(inner: Arc<Inner>, key: String, out: mpsc::Sender<Frame>) {
+    let mut following = inner.serving.meetings.pictures().follow();
+    loop {
+        // The app is behind: the next look takes the latest of each tile, never a backlog.
+        while out.capacity() + 2 < out.max_capacity() {
+            if out.is_closed() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        for (tile, picture) in following.next().await {
+            let (width, height, tail) = picture.map_or((0, 0, Vec::new()), |picture| (picture.width, picture.height, picture.nv12.to_vec()));
+            let Ok(mut frame) = Frame::of(&FromCore::Picture { meeting: key.clone(), tile, width, height }) else { continue };
+            frame.tail = tail;
+            if out.send(frame).await.is_err() {
+                return;
+            }
+        }
+    }
 }
 
 /// The account a meeting is opened with: the one asked for if it is open, else the first open account.

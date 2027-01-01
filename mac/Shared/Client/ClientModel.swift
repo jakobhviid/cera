@@ -31,7 +31,7 @@ final class ClientModel {
     /// Cera's own settings alone, always: what follows them outside the window (the style, Open at Login's offer).
     private(set) var preferences: [SettingsRow] = []
     /// The icon the Dock shows now, and what watches the system's style for the look chosen for it.
-    private var shownIcon = ""
+    private(set) var shownIcon = ""
     private var iconWatch: NSKeyValueObservation?
     /// Words the core said once, to the window in use (the request guard stopped a kind of request), shown over the
     /// window until dismissed.
@@ -348,6 +348,14 @@ final class ClientModel {
         case .goTo(let outside):
             // The key set in Settings: this app's window in front has its own Go To; none in front, Go To alone.
             if outside { GoToModel.shared.openOutside() } else { GoToModel.shared.open() }
+        case .meeting(let account, let href):
+            // A Proton Meet link for Cera's Meet window, Mail's alone (mac/Mail/Meet/).
+            #if CERA_MAIL
+            NSApp.activate()
+            MeetWindows.shared.open(href, account: account)
+            #else
+            show(.mail, route: route)
+            #endif
         default:
             // A place in a window (the menu bar item's rows, a notification's click, Go To's "Go to Inbox" in another
             // app): this app comes forward, and the window that draws the place (10A to 10F) takes it from `place`.
@@ -536,10 +544,18 @@ final class ClientModel {
                 openWith(href, app: app)
             case .refused(_, let words, _):
                 say(words)
+            case .meeting(let account, let href):
+                openMeeting(href, account: account)
             case .ask:
                 note("a link the core asks about outside a message: not opened")
             }
         }
+    }
+
+    /// A Proton Meet link in Cera's Meet window (Open Meet Links In: Cera), which is Cera Mail's: this app's own where
+    /// it is Mail, else Mail opened and the meeting carried to it by the core.
+    func openMeeting(_ href: String, account: String?) {
+        show(.mail, route: .meeting(account: account, href: href))
     }
 
     /// A link opened with the app the core's route names (Proton's Meet app, by its bundle's path), never the address's
