@@ -319,22 +319,7 @@ pub(super) async fn places_now(served: &[Served]) -> Vec<PlaceRow> {
 }
 
 fn kind_name(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Inbox => "inbox",
-        Kind::Drafts => "drafts",
-        Kind::Scheduled => "scheduled",
-        Kind::Outbox => "outbox",
-        Kind::Snoozed => "snoozed",
-        Kind::Sent => "sent",
-        Kind::Starred => "starred",
-        Kind::Spam => "spam",
-        Kind::Archive => "archive",
-        Kind::Trash => "trash",
-        Kind::AllMail => "all-mail",
-        Kind::OtherSystem => "other",
-        Kind::Folder => "folder",
-        Kind::Label => "label",
-    }
+    kind.slug()
 }
 
 /// The sidebar's rows (DESIGN.md, "The sidebar"): the places merged across accounts, each with one row per account

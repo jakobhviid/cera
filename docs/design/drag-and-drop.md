@@ -98,7 +98,7 @@ Facts and their sources are in section 12; anything not read there is marked unv
   between rows: the top or bottom quarter of a folder's row (half of a label's) puts it before or after, the middle
   nests it, an account's heading puts it at the top level, last; Proton's order is the web app's request
   (`PUT core/v4/labels/order`, the folders' parent with them), the SDK having none (ARCHITECTURE.md, "Using the
-  SDK"). Not yet: Favorites (they wait for Favorites), a message's head dragged onto a place, the drag image's "1
+  SDK"). Favorites are built on GNOME (GF: a place dragged up pins it at the line, a Favorite dragged within them reorders, local). Not yet: a message's head dragged onto a place, the drag image's "1
   Conversation (4 Messages)" (the card says the subject and the count of rows).
 
 ## 3. The composer
@@ -395,7 +395,7 @@ VoiceOver vo14056); proton.me/support/attaching-multiple-documents-to-a-message;
 | Drag images with a count | Partly | Designed | on purpose: a `GtkDragIcon` card; the system's stack and badge |
 | Message onto another account: refused, a copy once import exists | Built | Designed | |
 | Cards and events onto another account: copied, never moved | Built | Designed | not yet: the Mac (M3). Built on GNOME 2026-12-28: events onto a calendar in the sidebar, cards onto an account's heading or group |
-| Folders nested and reordered by drag, Favorites by drag | Partly | Designed | |
+| Folders nested and reordered by drag, Favorites by drag | Partly | Designed | Favorites by drag built on GNOME (GF) and the Mac (MB2) |
 | Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); built on GNOME with the token menu's Move to (2026-12-27) |
 | Message into a composer attached as `.eml`; event as details and `.ics` | Built | Designed | not yet: the Mac (M3) |
 | Calendar spring-loading over the views, ‹ ›, mini month, edges | Built | Designed | not yet: the Mac (M3) |

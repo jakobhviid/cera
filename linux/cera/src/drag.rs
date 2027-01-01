@@ -54,11 +54,26 @@ pub struct Rows {
 #[derive(Clone)]
 pub enum What {
     Rows(Rows),
-    Place(DraggedPlace),
+    /// A folder or label, with the key Favorites know its place by (`cera_core::favorites`): dropped on the sidebar's
+    /// folders and labels it nests or reorders at Proton; dropped in Favorites it is pinned.
+    Place(DraggedPlace, Option<String>),
+    /// Any other place, or a Favorite: its only drop is in Favorites.
+    Pin(Pin),
     /// Contacts dragged out of Contacts' list (`crate::contacts::dragged` names them): held for the drag's icon.
     Cards,
     /// An event dragged out of Calendar's window: what a composer takes from it.
     Event(Event),
+}
+
+/// A place dragged to be pinned to Favorites, or a Favorite dragged to be put elsewhere among them.
+#[derive(Clone)]
+pub struct Pin {
+    /// The place's key as every window names it (`cera_core::favorites`).
+    pub key: String,
+    /// What the drag's card and its words call it.
+    pub name: String,
+    /// It is a Favorite's own row already.
+    pub favorite: bool,
 }
 
 /// An event dragged out of the Calendar window, for a composer to take: its details as text, and its `.ics` once read.
@@ -411,6 +426,13 @@ pub const STYLE: &str = "
 /// What the list's rows `rows` (the selection, or the row under the pointer alone) carry in a drag, and the drag
 /// held: their groups, as the core's drops take them.
 pub fn hold_rows(window: &MailWindow, rows: Vec<FeedRow>, places: &[(Arc<OpenAccount>, u64)]) -> Option<Rows> {
+    let held = rows_of(window, rows, places)?;
+    hold(What::Rows(held.clone()));
+    Some(held)
+}
+
+/// What `rows` carry when they are moved as a drop moves them: their groups, as the core's drops take them.
+fn rows_of(window: &MailWindow, rows: Vec<FeedRow>, places: &[(Arc<OpenAccount>, u64)]) -> Option<Rows> {
     let selection = triage::on_rows(rows.clone(), || triage::selection(window))?;
     let labelled: Vec<String> = match rows.first() {
         Some(first) => first
@@ -434,9 +456,37 @@ pub fn hold_rows(window: &MailWindow, rows: Vec<FeedRow>, places: &[(Arc<OpenAcc
         .iter()
         .filter_map(|row| places.get(row.account).map(|(account, _)| (Arc::clone(account), row.row.id, row.row.conversation)))
         .collect();
-    let held = Rows { selection, dragged, rows: listed, feed: rows };
-    hold(What::Rows(held.clone()));
-    Some(held)
+    Some(Rows { selection, dragged, rows: listed, feed: rows })
+}
+
+/// Move to Favorite 1 to 9 (`move-to-favorite-1` to `-9`, Go To's rows): the rows selected go where a drop of them on that
+/// Favorite's row would, by the drop's own rules (`cera_core::drag::answer`), so that a command and a drag never
+/// differ: moved to a folder or a system place, labelled, starred, or refused with the drop's reason in a toast.
+pub fn move_to_favorite(window: &MailWindow, number: usize) {
+    let Some(favorite) = window.favorite_row(number) else {
+        window.toast("There is no such Favourite.");
+        return;
+    };
+    let rows = window.selected_rows();
+    let places = window.with_list(|list| list.places()).unwrap_or_default();
+    let Some(held) = rows_of(window, rows, &places) else {
+        window.toast("Nothing is selected.");
+        return;
+    };
+    let Some(onto) = onto(&favorite) else {
+        window.toast("Mail can't be moved there");
+        return;
+    };
+    match rows_answer(window, &held.dragged, &onto, Modifier::Plain) {
+        Answer::Drop(drop) => apply(window, held, onto.kind, &drop),
+        // Without Alt the drop is the first meaning, so a command never asks; were it asked, the first is taken.
+        Answer::Ask(drops) => {
+            if let Some(drop) = drops.first() {
+                apply(window, held, onto.kind, drop);
+            }
+        }
+        Answer::Refused(why) => window.toast(&why),
+    }
 }
 
 /// What a sidebar row is as a target.
@@ -463,6 +513,12 @@ pub fn position(y: f64, height: f64, folder: bool) -> Position {
 /// What the drag on would do dropped on the sidebar row `selected` (at `at` for a place dragged), with `modifier`:
 /// the words for the drag's icon, and the action, none when refused.
 pub fn over_place(window: &MailWindow, selected: &Selected, at: Position, modifier: Modifier) -> (String, gdk::DragAction) {
+    if let Some(pinned) = pinned_over(window, selected, at) {
+        return match pinned {
+            Ok((_, words)) => (words, gdk::DragAction::MOVE),
+            Err(why) => (why, gdk::DragAction::empty()),
+        };
+    }
     match current() {
         Some(What::Rows(rows)) => {
             let Some(onto) = onto(selected) else {
@@ -476,11 +532,16 @@ pub fn over_place(window: &MailWindow, selected: &Selected, at: Position, modifi
             };
             (words, action_of(&found))
         }
-        Some(What::Place(place)) => match place_answer(window, &place, selected, at) {
+        Some(What::Place(place, _)) => match place_answer(window, &place, selected, at) {
             Ok((_, words)) => (words, gdk::DragAction::MOVE),
             Err(why) => (why, gdk::DragAction::empty()),
         },
-        // Contacts and an event take no place in Mail's sidebar.
+        // Contacts and an event take no place in Mail's sidebar; a place that only Favorites take, or a Favorite, is
+        // refused outside them (it slides back).
+        Some(What::Pin(pin)) => (
+            if pin.favorite { "Drag within Favourites to move it".to_owned() } else { "Drop it in Favourites to pin it".to_owned() },
+            gdk::DragAction::empty(),
+        ),
         Some(What::Cards | What::Event(_)) | None => (String::new(), gdk::DragAction::empty()),
     }
 }
@@ -511,6 +572,18 @@ fn place_answer(window: &MailWindow, place: &DraggedPlace, selected: &Selected, 
 /// Does the drop on the sidebar row `selected`: rows moved, labelled or starred, or a place nested or reordered.
 /// With Ask, a menu at the row offers what the row can do. True when it was taken.
 pub fn drop_on_place(window: &MailWindow, selected: &Selected, at: Position, modifier: Modifier, row: &gtk::Widget, point: (f64, f64)) -> bool {
+    if let Some(pinned) = pinned_over(window, selected, at) {
+        return match pinned {
+            Ok((place, _)) => {
+                pin_at(window, place);
+                true
+            }
+            Err(why) => {
+                announce(window.window(), &why);
+                false
+            }
+        };
+    }
     match current() {
         Some(What::Rows(rows)) => {
             let Some(onto) = onto(selected) else { return false };
@@ -529,7 +602,7 @@ pub fn drop_on_place(window: &MailWindow, selected: &Selected, at: Position, mod
                 }
             }
         }
-        Some(What::Place(place)) => match place_answer(window, &place, selected, at) {
+        Some(What::Place(place, _)) => match place_answer(window, &place, selected, at) {
             Ok((plan, words)) => {
                 change_place(window, &place, plan, words);
                 true
@@ -539,8 +612,50 @@ pub fn drop_on_place(window: &MailWindow, selected: &Selected, at: Position, mod
                 false
             }
         },
-        Some(What::Cards | What::Event(_)) | None => false,
+        Some(What::Pin(_) | What::Cards | What::Event(_)) | None => false,
     }
+}
+
+/// A place put in Favorites: `key` at position `at` among the Favorites listed (`Favorites::place_at`).
+pub struct Pinning {
+    key: String,
+    at: usize,
+    listed: Vec<String>,
+}
+
+/// What a place or a Favorite dragged does dropped on the row `selected` where that row is in Favorites (a Favorite's
+/// or their heading): none where the drag carries no place or the row is not in Favorites. Else where it goes and the
+/// words for the drag's card, or why it cannot, and the position: the line above a Favorite's upper half and below its
+/// lower, the top for the heading. The rule is the core's, a drag and a menu's Move Up the same act (`cera_core::
+/// favorites::Favorites::place_at`), local, asking Proton nothing.
+fn pinned_over(window: &MailWindow, selected: &Selected, at: Position) -> Option<Result<(Pinning, String), String>> {
+    let (key, name, was) = match current()? {
+        What::Place(place, Some(pin)) => (pin, place.name, false),
+        What::Pin(pin) => (pin.key, pin.name, pin.favorite),
+        _ => return None,
+    };
+    if selected.part == crate::sidebar::Part::Places {
+        return None;
+    }
+    let listed = window.favorites_listed();
+    let index = match (selected.part, selected.pin.as_ref()) {
+        (crate::sidebar::Part::Favorite, Some(pin)) => listed.iter().position(|place| place == pin)? + usize::from(at == Position::After),
+        _ => 0,
+    };
+    let mut after = crate::favorites::get();
+    let pinned = after.is_pinned(&key);
+    if !after.place_at(&key, index, &listed) {
+        return Some(Err(format!("{name} is here already")));
+    }
+    let words = if pinned || was { format!("Move {name} here") } else { format!("Add {name} to Favourites") };
+    Some(Ok((Pinning { key, at: index, listed }, words)))
+}
+
+/// Does the pin or the move `pinning` says, and says so to a screen reader.
+fn pin_at(window: &MailWindow, pinning: Pinning) {
+    let Pinning { key, at, listed } = pinning;
+    crate::favorites::change(|favorites| favorites.place_at(&key, at, &listed));
+    announce(window.window(), "Favourites changed");
 }
 
 /// Mutter's Ask: a menu at the row with what the drop can do and Cancel.

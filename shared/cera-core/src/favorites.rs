@@ -44,6 +44,21 @@ pub fn can_pin(key: &str) -> bool {
     key.starts_with("all:") || key.starts_with("place:")
 }
 
+/// The key of a place merged across accounts (`all:inbox`), as the sidebar's rows of every window name it.
+pub fn merged_key(kind: crate::places::Kind) -> String {
+    format!("all:{}", kind.slug())
+}
+
+/// The key of one account's row under a merged place (`all:inbox:<user>`), the account by its user ID.
+pub fn account_key(kind: crate::places::Kind, user: &str) -> String {
+    format!("all:{}:{user}", kind.slug())
+}
+
+/// The key of an account's folder or label (`place:<user>:<id>`).
+pub fn place_key(user: &str, id: u64) -> String {
+    format!("place:{user}:{id}")
+}
+
 /// The place a favorite's row (`favorite:<place>`) stands for, or `key` itself for any other row.
 pub fn place_of(key: &str) -> &str {
     key.strip_prefix(ROW).unwrap_or(key)
@@ -121,6 +136,18 @@ impl Favorites {
         self.places != before
     }
 
+    /// Moves the favorite `key` one place earlier, or later where `later`, among the favorites `listed` (Move Up and
+    /// Move Down in its row's menu): the same act as a drag one line over, so both go through [`Favorites::place_at`].
+    /// False where it is not listed or is first (last) already.
+    pub fn step(&mut self, key: &str, later: bool, listed: &[String]) -> bool {
+        let key = place_of(key);
+        let Some(index) = listed.iter().position(|place| place == key) else { return false };
+        match step_to(index, listed.len(), later) {
+            Some(at) => self.place_at(key, at, listed),
+            None => false,
+        }
+    }
+
     /// The favorites that are listed now, in their order: `present` is every row key the sidebar has.
     pub fn listed(&self, present: &[String]) -> Vec<String> {
         self.places.iter().filter(|place| present.contains(place)).cloned().collect()
@@ -130,6 +157,13 @@ impl Favorites {
     pub fn keyed(listed: &[String], number: usize) -> Option<&str> {
         (1..=KEYED).contains(&number).then(|| listed.get(number - 1)).flatten().map(String::as_str)
     }
+}
+
+/// The position [`Favorites::place_at`] takes to move the favorite at `index` of `count` listed one place earlier, or
+/// later where `later`: before the one above it, or before the one two below it (past the last, after it). None where
+/// it cannot move that way (the first cannot go up, the last cannot go down): its menu item is dimmed.
+pub fn step_to(index: usize, count: usize, later: bool) -> Option<usize> {
+    if later { (index + 1 < count).then_some(index + 2) } else { index.checked_sub(1) }
 }
 
 /// The command a favorite's key is: `go-to-favorite-1` to `go-to-favorite-9`.
@@ -218,6 +252,43 @@ mod tests {
         assert_eq!(favorites.listed(&listed), ["place:u1:7", "all:sent", "all:inbox"]);
         assert!(!favorites.place_at("account:u1", 0, &listed), "a section is no place");
         assert!(!favorites.place_at("all:inbox", 3, &listed), "last already");
+    }
+
+    /// Move Up and Move Down in a favorite's menu are one place by the drag's own act, and the first and the last have
+    /// nowhere to go that way.
+    #[test]
+    fn a_favorite_steps_one_place_up_or_down() {
+        let mut favorites = Favorites::default();
+        for key in ["all:inbox", "all:sent", "place:u1:7", "all:trash"] {
+            favorites.pin(key);
+        }
+        let listed = favorites.listed(&keys(&["all:inbox", "all:sent", "place:u1:7", "all:trash"]));
+        assert_eq!((step_to(0, 4, false), step_to(0, 4, true)), (None, Some(2)));
+        assert_eq!((step_to(3, 4, false), step_to(3, 4, true)), (Some(2), None));
+        assert!(favorites.step("all:sent", true, &listed), "Move Down");
+        assert_eq!(favorites.listed(&listed), ["all:inbox", "place:u1:7", "all:sent", "all:trash"]);
+        let listed = favorites.listed(&listed);
+        assert!(favorites.step("favorite:all:trash", false, &listed), "Move Up, by the favorite's own row");
+        assert_eq!(favorites.listed(&listed), ["all:inbox", "place:u1:7", "all:trash", "all:sent"]);
+        let listed = favorites.listed(&listed);
+        assert!(!favorites.step("all:inbox", false, &listed), "the first stays first");
+        assert!(!favorites.step("all:sent", true, &listed), "the last stays last");
+        assert!(!favorites.step("all:spam", true, &listed), "not listed");
+        // Only the listed count: a favorite whose place is not shown is stepped over as the drag steps over it.
+        favorites.pin("place:u9:1");
+        let listed = favorites.listed(&keys(&["all:inbox", "place:u1:7", "all:trash", "all:sent"]));
+        assert!(favorites.step("all:sent", false, &listed));
+        assert_eq!(favorites.listed(&listed), ["all:inbox", "place:u1:7", "all:sent", "all:trash"]);
+    }
+
+    /// The keys of a place as every window names it.
+    #[test]
+    fn a_places_key_is_the_same_everywhere() {
+        use crate::places::Kind;
+        assert_eq!(merged_key(Kind::AllMail), "all:all-mail");
+        assert_eq!(account_key(Kind::Inbox, "uA=="), "all:inbox:uA==");
+        assert_eq!(place_key("uA==", 7), "place:uA==:7");
+        assert!(can_pin(&merged_key(Kind::Sent)) && can_pin(&account_key(Kind::Sent, "u")) && can_pin(&place_key("u", 1)));
     }
 
     #[test]

@@ -527,6 +527,62 @@ async fn the_mac_settings_and_the_mail_rules_forms_again_ask_nothing() {
     again.checked();
 }
 
+/// GNOME's Mail sidebar with Favorites (`cera_core::favorites`, `pickers::favorites_first`): the places read from the
+/// store, a place pinned by a drop, Move Up and Move Down, the favorites kept in the data folder and read again, and
+/// Move to… listing the Favorites first. Favorites are a view kept on this computer: nothing of it asks Proton, the first
+/// time or again (ARCHITECTURE.md, "What Cera may keep itself").
+#[tokio::test(flavor = "multi_thread")]
+async fn gnomes_sidebar_favorites_again_ask_nothing() {
+    use cera_core::favorites::{self, Favorites};
+    use cera_core::pickers::{Touched, favorites_first, move_targets};
+    use cera_core::places::Kind;
+    let fake = FakeProton::with(crate::places::with_places()).await;
+    let (core, account) = fake.sign_in_counted().await;
+    let kept = tempfile::tempdir().expect("a folder");
+    let user = fake.user_id.clone();
+    let mut again = Again::new(&fake);
+    again
+        .flow("the places read, Favorites pinned, moved up and down, kept and read again, and Move to… with them first", 0, 0, || async {
+            let places = account.places().await.expect("places");
+            let work = places.folders.iter().find(|place| place.name == "Work").expect("Work").id;
+            let trash = places.system.iter().find(|place| place.kind == Kind::Trash).expect("Trash").id;
+            let (inbox_key, work_key, trash_key) = (favorites::merged_key(Kind::Inbox), favorites::place_key(&user, work), favorites::merged_key(Kind::Trash));
+            // Work dropped into the empty section, the Inbox above it, Trash on the heading (first).
+            let mut pinned = Favorites::default();
+            assert!(pinned.place_at(&work_key, 0, &[]) && pinned.place_at(&inbox_key, 0, &favorites_listed(&pinned)));
+            assert!(pinned.place_at(&trash_key, 0, &favorites_listed(&pinned)));
+            let listed = pinned.listed(&[inbox_key.clone(), work_key.clone(), trash_key.clone()]);
+            assert_eq!(listed, [trash_key.clone(), inbox_key.clone(), work_key.clone()]);
+            // Move Down on the Inbox, Move Up on Work.
+            assert!(pinned.step(&inbox_key, true, &listed));
+            let listed = pinned.listed(&listed);
+            assert!(pinned.step(&work_key, false, &listed));
+            let listed = pinned.listed(&listed);
+            assert_eq!(listed, [work_key.clone(), trash_key.clone(), inbox_key.clone()]);
+            pinned.save(kept.path()).expect("kept");
+            assert_eq!(Favorites::load(kept.path()), pinned, "read again from the data folder");
+            // Move to…: Work, Trash and the Inbox are Favorites, so they come first, in the Favorites' order.
+            let inbox = places.system.iter().find(|place| place.kind == Kind::Inbox).expect("Inbox").id;
+            let targets = move_targets(&[&places], &[Touched { account: 0, shown_in: 0, threads: true }]);
+            let first = favorites_first(targets, &[vec![(0, work)], vec![(0, trash)], vec![(0, inbox)]]);
+            let keys: Vec<&str> = first.iter().map(|target| target.key.as_str()).collect();
+            assert_eq!(keys[..3], ["folder:work", "trash", "inbox"], "{keys:?}");
+        })
+        .await;
+    again.checked();
+    drop((core, account));
+}
+
+/// The ids of `favorites` that are listed, taking every one as present.
+fn favorites_listed(favorites: &cera_core::favorites::Favorites) -> Vec<String> {
+    favorites.listed(&favorites_keys(favorites))
+}
+
+/// Every key pinned (a test's own reading of the file, since the sidebar alone knows which places are listed).
+fn favorites_keys(favorites: &cera_core::favorites::Favorites) -> Vec<String> {
+    serde_json::to_value(favorites).ok().and_then(|json| serde_json::from_value::<Vec<String>>(json["places"].clone()).ok()).unwrap_or_default()
+}
+
 /// The Calendar window's first look over two calendars, on a store with none of them: the list and the settings, and
 /// each calendar's change log, bootstrap, and four kinds of event for each of four parts (the mini month's weeks and
 /// the invitations' half year).

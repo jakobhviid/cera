@@ -257,6 +257,22 @@ pub fn move_targets(accounts: &[&Places], touched: &[Touched]) -> Vec<Target> {
     offered
 }
 
+/// Move to… with the Favorites first (DESIGN.md, "The sidebar", "Favorites"): the targets a Favorite names come before
+/// the rest, in the Favorites' order, and the rest keep their own. `favorites` is each Favorite listed now, in order, as
+/// the places it lists: (account, place ID) pairs in the accounts `move_targets` was given. A Favorite that is a label,
+/// or whose place the rows are in, names no target and leaves no gap.
+pub fn favorites_first(targets: Vec<Target>, favorites: &[Vec<(usize, u64)>]) -> Vec<Target> {
+    let mut rest = targets;
+    let mut first = Vec::new();
+    for places in favorites {
+        if let Some(at) = rest.iter().position(|target| target.each.iter().any(|each| places.contains(each))) {
+            first.push(rest.remove(at));
+        }
+    }
+    first.extend(rest);
+    first
+}
+
 /// The labels Label As… offers for the rows of `accounts` (one entry per account touched, in order): merged by name,
 /// a name any account has offered, with how many rows have it in all the accounts; an account that lacks it makes it
 /// first ([`LabelTarget::make`]), or holds it back at its plan's limit ([`LabelTarget::blocked`]). In the order the
@@ -487,6 +503,24 @@ mod tests {
         assert!(!keys(&sent_messages).contains(&"inbox") && !keys(&sent_messages).contains(&"spam"), "as Proton's MoveTo");
         let sent_threads = move_targets(&[&jane], &[Touched { account: 0, shown_in: 2, threads: true }]);
         assert!(keys(&sent_threads).contains(&"inbox"));
+    }
+
+    /// DESIGN.md, "The sidebar", "Favorites": Move to… lists the Favorites first, in their order, then the rest as before.
+    #[test]
+    fn move_to_lists_the_favorites_first_in_their_order() {
+        let jane = account(0, vec![place(20, Kind::Folder, "Work"), place(22, Kind::Folder, "Receipts")], vec![place(30, Kind::Label, "Later")]);
+        let targets = move_targets(&[&jane], &[Touched { account: 0, shown_in: 1, threads: true }]);
+        assert_eq!(keys(&targets), ["folder:work", "folder:receipts", "archive", "spam", "trash"]);
+        // Trash, then Receipts are Favorites; a label names no target, and the Inbox the rows are in none.
+        let favorites = [vec![(0, 5)], vec![(0, 30)], vec![(0, 22)], vec![(0, 1)]];
+        assert_eq!(keys(&favorites_first(targets.clone(), &favorites)), ["trash", "folder:receipts", "folder:work", "archive", "spam"]);
+        assert_eq!(keys(&favorites_first(targets.clone(), &[])), keys(&targets), "none pinned: as before");
+        // A merged Favorite (every account's Archive) and one account's own Spam.
+        let john = account(100, vec![place(120, Kind::Folder, "Work")], Vec::new());
+        let touched = [Touched { account: 0, shown_in: 1, threads: true }, Touched { account: 1, shown_in: 101, threads: true }];
+        let both = move_targets(&[&jane, &john], &touched);
+        let favorites = [vec![(0, 3), (1, 103)], vec![(1, 104)]];
+        assert_eq!(keys(&favorites_first(both, &favorites))[..2], ["archive", "spam"]);
     }
 
     #[test]

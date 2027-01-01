@@ -11,7 +11,7 @@ use crate::places::{Kind, Place, Places};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     /// Its words, and the command it does (`mark-all-read`, `new-folder`, `new-label`, `new-subfolder`, `rename`,
-    /// `move-folder`, `delete`, `empty`, `favorite`, `unfavorite`).
+    /// `move-folder`, `delete`, `empty`, `favorite`, `unfavorite`, `favorite-up`, `favorite-down`).
     Act(&'static str, &'static str),
     /// The submenu of Proton's colours.
     Colour,
@@ -25,15 +25,19 @@ pub struct Target {
     /// The row stands for at least one place (a heading does not).
     pub has_places: bool,
     pub kind: Option<Kind>,
-    /// Whether the row is a Favorite, where Favorites are drawn: none where they are not (GNOME until it draws them), so
-    /// its menu has no Add to Favorites.
+    /// Whether the row is a Favorite, where Favorites are drawn: none where they are not, so its menu has no Add to
+    /// Favorites.
     pub favourite: Option<bool>,
+    /// Where the row is among the Favorites listed, as (its place from 0, how many are listed), when it is a Favorite's
+    /// own row: its menu then has Move Up and Move Down, the way to reorder without dragging.
+    pub among: Option<(usize, usize)>,
 }
 
 /// A row's context menu as sections (DESIGN.md, "The sidebar", "Context menus"): a folder's Mark All as Read, New
 /// Subfolder…, Rename…, Move to Folder…, Colour and Delete…; a label's the same without the subfolder; Spam's and
 /// Trash's emptying; every other place's Mark All as Read; and a section heading's New Folder… and New Label…. Where
-/// Favorites are drawn, a place's has Add to Favorites or Remove from Favorites first.
+/// Favorites are drawn, a place's has Add to Favorites or Remove from Favorites last, and a Favorite's own row
+/// Move Up and Move Down before Remove ([`move_enabled`] says which of the two can go).
 pub fn sections(target: &Target) -> Vec<Vec<Item>> {
     if !target.has_places {
         return if target.heading {
@@ -61,12 +65,21 @@ pub fn sections(target: &Target) -> Vec<Vec<Item>> {
         Some(Kind::Trash) => sections.push(vec![Item::Act("Empty Trash…", "empty")]),
         _ => {}
     }
+    if target.among.is_some() {
+        sections.push(vec![Item::Act("Move Up", "favorite-up"), Item::Act("Move Down", "favorite-down")]);
+    }
     match target.favourite {
         Some(true) => sections.push(vec![Item::Act("Remove from Favourites", "unfavorite")]),
         Some(false) => sections.push(vec![Item::Act("Add to Favourites", "favorite")]),
         None => {}
     }
     sections
+}
+
+/// Whether Move Up (`later` false) or Move Down is on for a Favorite at `among` (`Target::among`): the first cannot go
+/// up, the last cannot go down.
+pub fn move_enabled(among: (usize, usize), later: bool) -> bool {
+    crate::favorites::step_to(among.0, among.1, later).is_some()
 }
 
 /// A title as `platform` spells it: GNOME's family writes British English ("Colour", "Favourites"), the Mac Apple's US
@@ -274,6 +287,12 @@ mod tests {
         let pinned = |favourite| Target { favourite: Some(favourite), ..row(Kind::Label) };
         assert_eq!(labelled(pinned(false)).last(), Some(&vec!["Add to Favourites"]));
         assert_eq!(labelled(pinned(true)).last(), Some(&vec!["Remove from Favourites"]));
+        // A Favorite's own row also has Move Up and Move Down, before Remove; the first cannot go up, the last down.
+        let own = |among| Target { favourite: Some(true), among: Some(among), ..row(Kind::Inbox) };
+        assert_eq!(labelled(own((1, 3))), [vec!["Mark All as Read"], vec!["Move Up", "Move Down"], vec!["Remove from Favourites"]]);
+        assert!(!move_enabled((0, 3), false) && move_enabled((0, 3), true));
+        assert!(move_enabled((2, 3), false) && !move_enabled((2, 3), true));
+        assert!(!move_enabled((0, 1), false) && !move_enabled((0, 1), true), "alone, it stays");
     }
 
     #[test]

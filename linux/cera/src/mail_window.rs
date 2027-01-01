@@ -401,6 +401,7 @@ impl MailWindow {
         }
         this.window.add_action(&open_draft);
         this.add_triage();
+        this.add_favorites();
         this.add_zoom();
         crate::message_tools::add_actions(&this);
         place_menus::add_actions(&this);
@@ -637,6 +638,75 @@ impl MailWindow {
             action.connect_activate(move |_, _| open(&this));
             self.window.add_action(&action);
         }
+    }
+
+    /// Go to Favorite 1 to 9 (Ctrl+1 to Ctrl+9, and Go To's rows) and Move to Favorite 1 to 9 (Go To's rows: on GNOME
+    /// it has no key, `docs/shortcuts.md`), by the core's command table; on where that many Favorites are listed
+    /// ([`Self::favorite_actions_follow`]).
+    fn add_favorites(&self) {
+        for number in 1..=cera_core::favorites::KEYED {
+            let go = gio::SimpleAction::new(&cera_core::favorites::command(number), None);
+            go.set_enabled(false);
+            let this = self.clone();
+            go.connect_activate(move |_, _| this.go_to_favorite(number));
+            self.window.add_action(&go);
+            let to = gio::SimpleAction::new(&cera_core::favorites::move_command(number), None);
+            to.set_enabled(false);
+            let this = self.clone();
+            to.connect_activate(move |_, _| crate::drag::move_to_favorite(&this, number));
+            self.window.add_action(&to);
+        }
+    }
+
+    /// The Favorites listed now, in their order, as their places' keys.
+    pub fn favorites_listed(&self) -> Vec<String> {
+        self.sidebar.borrow().as_ref().map(Sidebar::favorites_listed).unwrap_or_default()
+    }
+
+    /// The row of Favorite `number` (1 to 9), as its place is selected.
+    pub fn favorite_row(&self, number: usize) -> Option<Selected> {
+        self.sidebar.borrow().as_ref()?.favorite_row(number)
+    }
+
+    /// The commands for the Favorites are on as many as are listed (Move to Favorite also where rows are selected).
+    fn favorite_actions_follow(&self) {
+        let rows = self.selected_rows();
+        let context = self.command_context(&rows);
+        for number in 1..=cera_core::favorites::KEYED {
+            for name in [cera_core::favorites::command(number), cera_core::favorites::move_command(number)] {
+                let on = commands::definition(&name).is_some_and(|definition| (definition.applies)(&context));
+                self.enable(&name, on);
+            }
+        }
+    }
+
+    /// Go to Favorite `number`: its row is selected and its list opens, the list focused, as Go To's "Go to Inbox" does.
+    fn go_to_favorite(&self, number: usize) {
+        let Some(sidebar) = self.sidebar.borrow().clone() else { return };
+        let Some(pin) = cera_core::favorites::Favorites::keyed(&sidebar.favorites_listed(), number).map(str::to_owned) else { return };
+        let row = format!("{}{pin}", cera_core::favorites::ROW);
+        let current = self.selected.borrow().clone();
+        self.going.set(true);
+        match current {
+            // The sidebar says nothing of a row chosen again: its list opens anew from here.
+            Some(selected) if sidebar.current_row().as_deref() == Some(row.as_str()) => self.open_list(&selected, true),
+            _ => sidebar.choose(&row),
+        }
+        self.going.set(false);
+        self.with_list(MessageList::focus);
+    }
+
+    /// The Favorites changed (a pin, a move, a removal): the sidebar shows them again from the places as last read.
+    fn favorites_changed(&self, sidebar: &Sidebar, names: &[String]) {
+        let places = self.places.borrow().clone();
+        if places.len() != names.len() || places.is_empty() {
+            return;
+        }
+        let named: Vec<(String, cera_core::places::Places)> = names.iter().cloned().zip(places).collect();
+        if let Some(first) = sidebar.show(&named) {
+            self.open_list(&first, false);
+        }
+        self.favorite_actions_follow();
     }
 
     /// Message text zoom, whose keys and menu items come from the core's command table.
@@ -912,8 +982,7 @@ impl MailWindow {
             viewer: self.is_viewer(),
             sidebar: self.overlay.borrow().as_ref().is_some_and(|overlay| overlay.shows_sidebar()),
             person_pane: self.person_pane_state(),
-            // Favorites are not drawn on GNOME yet (ROADMAP.md, "Designed on both platforms, built on neither").
-            favorites: 0,
+            favorites: self.favorites_listed().len(),
         }
     }
 
@@ -1348,7 +1417,7 @@ impl MailWindow {
     }
 
     /// The rows the window's commands are as the selection stands: the list's selection, or in a viewer its one message.
-    fn selected_rows(&self) -> Vec<FeedRow> {
+    pub fn selected_rows(&self) -> Vec<FeedRow> {
         if self.is_viewer() { self.viewed_rows() } else { self.with_list(MessageList::selected).unwrap_or_default() }
     }
 
@@ -1633,6 +1702,7 @@ impl MailWindow {
         for (name, on) in cera_core::mail_window::commands_on(rows, self.kind(), &context) {
             self.enable(name, on);
         }
+        self.favorite_actions_follow();
         snooze::prepare(self);
         if let Some(reading) = &*self.reading.borrow() {
             self.fill_triage_menu(&reading.menu, rows, false);
@@ -2192,6 +2262,7 @@ impl MailWindow {
         // The sidebar, then what follows its places: the readings of the closed account end.
         self.stop_following();
         let named: Vec<(String, Places)> = names.into_iter().zip(places).collect();
+        sidebar.set_users(self.opened.borrow().iter().map(|(account, _)| account.user_id.clone()).collect());
         let chosen = sidebar.show_moved(&named, Some(moved));
         let current = chosen.clone().or_else(|| sidebar.current());
         self.selected.replace(current.clone());
@@ -2359,6 +2430,22 @@ impl MailWindow {
         }
         let _ = ring.try_send(());
         let names: Vec<String> = self.opened.borrow().iter().map(|(account, _)| label(account)).collect();
+        sidebar.set_users(self.opened.borrow().iter().map(|(account, _)| account.user_id.clone()).collect());
+        // The Favorites are a view kept on this computer, shared by every window: a change shows again from the places
+        // as last read, asking the stores and Proton nothing. The listener ends with the reading it belongs to.
+        {
+            let (favoured, changes) = async_channel::unbounded::<()>();
+            crate::favorites::watch(favoured);
+            let (window, shown, sidebar, names) = (self.clone(), self.shown.get(), sidebar.clone(), names.clone());
+            glib::spawn_future_local(async move {
+                while changes.recv().await.is_ok() {
+                    if window.shown.get() != shown {
+                        break;
+                    }
+                    window.favorites_changed(&sidebar, &names);
+                }
+            });
+        }
         let (window, shown) = (self.clone(), self.shown.get());
         glib::spawn_future_local(async move {
             let mut first = true;
@@ -2392,6 +2479,7 @@ impl MailWindow {
                         }
                         window.keep_place();
                         window.refresh_header(&sidebar);
+                        window.favorite_actions_follow();
                         window.placed_now();
                     }
                     Err(problem) => {
@@ -2598,6 +2686,7 @@ impl MailWindow {
             button.connect_clicked(move |_| window.show(Rc::clone(&model)));
             header.pack_start(&button);
         }
+        header.pack_end(&signed_out_menu());
         toolbar.add_top_bar(&header);
         toolbar.set_content(Some(page));
         self.leave_pane_draft();
@@ -3025,6 +3114,21 @@ fn show_default_reply(button: &adw::SplitButton, default: cera_core::preferences
     answers.append(Some("Forward"), Some("win.forward"));
     answers.append(Some("Forward as Attachment"), Some("win.forward-as-attachment"));
     button.set_menu_model(Some(&answers));
+}
+
+/// The main menu of a page shown with no mail (the sign-in page, and the pages of adding an account), at the end of its
+/// header as GNOME's HIG has the primary menu: only what works without an account, Keyboard Shortcuts, About Cera (with
+/// the non-affiliation notice) and Quit Cera. The rest of the mail window's menu needs accounts.
+fn signed_out_menu() -> gtk::MenuButton {
+    let menu = gio::Menu::new();
+    let help = gio::Menu::new();
+    help.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
+    help.append(Some("About Cera"), Some("win.about"));
+    menu.append_section(None, &help);
+    let quit = gio::Menu::new();
+    quit.append(Some("Quit Cera"), Some("app.quit"));
+    menu.append_section(None, &quit);
+    gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).tooltip_text("Main Menu").build()
 }
 
 /// About Cera, with the non-affiliation notice (DESIGN.md, principle 10).

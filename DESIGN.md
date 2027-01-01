@@ -420,10 +420,12 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   Work lists Work's Inbox, titled "Inbox" with "Work" under it. With one account, no disclosure.
 - **Favorites:** any place, folder or label pinned to the top; the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in
   the Mail window). A view kept on this computer, never state. Which places, their order and the nine keys are the
-  core's (`cera_core::favorites`, the commands `go-to-favorite-1` to `-9`), so GNOME draws the same later; the Mac
-  draws them (MA). **Move to Favorite 1 to 9** (`move-to-favorite-1` to `-9`, ⌃⌘1 to ⌃⌘9 on the Mac, in the Message menu
-  and in Go To as command rows; GNOME's key waits for its Favorites) sends the rows selected where a drop of them on
-  that Favorite's row would go, by the drop's own rules (`cera_core::drag::answer`, so a key and a drag cannot differ):
+  core's (`cera_core::favorites`, the commands `go-to-favorite-1` to `-9`), which both windows draw and neither decides
+  again (the Mac, MA and MB2; GNOME, GF). **Move to Favorite 1 to 9** (`move-to-favorite-1` to `-9`, ⌃⌘1 to ⌃⌘9 on the
+  Mac, in the Message menu and in Go To as command rows; on GNOME Go To's rows only, with **no key**: Ctrl+Shift+digit
+  types a symbol on most layouts, and Move to… lists the Favorites first) sends the rows selected where a drop of them
+  on that Favorite's row would go, by the drop's own rules (`cera_core::drag::answer`, so a key and a drag cannot
+  differ):
   a folder or Inbox, Archive, Spam or Trash moves them, each account's rows to its own place; a label adds the label
   and keeps the others; Starred stars them; Drafts, Sent, Scheduled, Outbox, All Mail and Snoozed refuse, as does a
   place the rows are in already ("Already in Inbox") and, for one account's own Favorite, a selection with another
@@ -431,8 +433,24 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   dimmed until as many Favorites are listed as the number. Pinning and reordering are local (no request). **A place
   is pinned by dragging it up into Favorites**, at the line where it is dropped (a drop on the heading pins it first),
   and **a favorite is reordered by dragging it within them**; one already pinned is moved, a favorite dragged out does
-  nothing. The Favorites heading is always drawn (its tooltip, while none is pinned, says to drag a place to it).
-  Flatpak impact: the file is in Cera's own data folder; none otherwise.
+  nothing. **Without dragging:** Add to Favorites and Remove from Favorites in a place's row menu, and **Move Up and
+  Move Down** in a Favorite's own row menu (the first dimmed on the first Favorite, the second on the last; the same act
+  as a drag one line over, `Favorites::place_at`, and the same two items, from the core's menu, on the Mac). The
+  Favorites heading is always drawn (its tooltip, while none is pinned, says to drag a place to it). Flatpak impact: the
+  file is in Cera's own data folder; none otherwise.
+  **On GNOME (GF, 2027-01-01):** the section is the first in the sidebar, above the places, headed like the accounts'
+  sections (a dim caption heading, collapsible, its rows lined up with the places'), open at first; it is drawn even
+  with nothing pinned, as a heading alone with the hint for a tooltip. A Favorite is its place's row drawn again, with
+  the place's icon, colour and unread count, named for whose it is where that is not clear ("Receipts · Work", "Inbox ·
+  Work"; a merged place by its own name); its tooltip is its key, Ctrl+1 to Ctrl+9 for the first nine. Choosing one lists
+  what its place lists and highlights the Favorite's row, so Go To's places list each place once. A Favorite taken off
+  while it is the row selected leaves the person on its place, opening nothing again, and one whose place is not listed
+  (an account signed out, a folder deleted elsewhere) is kept and not shown, and takes no key; deleting a folder or label
+  in Cera takes its Favorite with it. The drags use the window's own (`docs/design/drag-and-drop.md`): every place row
+  drags, the card saying "Add Inbox to Favourites" or "Move Receipts here", a line above or below a Favorite by the
+  pointer's half, and the same row dropped outside Favorites refused, so it slides back. Ctrl+1 to Ctrl+9 open the
+  Favorite, with the list focused as Go To's places do. **Move to…** lists the Favorites first, in their order, then the
+  rest as before (`cera_core::pickers::favorites_first`, on the Mac too).
 - **Per account**, a section headed by its label, collapsible and remembered: **Folders** (nested; each folder's
   icon in its colour when Proton's Use Folder Colours is on, a subfolder in its top folder's colour with Inherit
   Colour from Parent Folder, as the web app draws them; 2026-12-28) and **Labels** (a dot in the label's colour). The heading is a section's
@@ -480,7 +498,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; on Starred it
   is starred; on Archive, Spam or Trash it goes there; on Snoozed or another account's place it is refused, with the
   reason shown while dragging. Folders nest and reorder by drag (at Proton; not built: until then a folder nests with
-  Move to Folder… and Folder Location in Preferences), Favorites reorder by drag (here; built on the Mac, MB2). A
+  Move to Folder… and Folder Location in Preferences), Favorites reorder by drag (here; built on the Mac, MB2, and GNOME, GF). A
   closed folder opens after a second's hover (the system's delay on the Mac).
   **Built on GNOME (2026-12-28),** the meaning of every drop the core's (`cera_core::drag`), the window only drawing
   it. A row, or the selection when the row is in it, drags with a card: its subject, a count badge past one, and under
@@ -499,7 +517,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   level, last. Refused: another account, the other kind ("A folder stays among the folders"), a folder into itself
   or below itself, and Trash ("Use Delete… to delete it"). The order is Proton's (its order request, as the web app
   sends it), the toast saying "saved in your Proton account". A closed folder or section opens after a second's
-  hover. Not yet: Favorites (they wait for Favorites), a message's head in the conversation dragged onto a place.
+  hover. Not yet: a message's head in the conversation dragged onto a place.
   Flatpak impact: none within Cera (the private type never leaves the app); a row dragged out to another app is
   written as a head's is, to the sandbox's own staging folder when that app asks, the file-transfer portal still to
   build with the Flatpak.
@@ -524,7 +542,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **On the Mac:** the system sidebar; an account with a problem shows a symbol of its notice beside its name (the
   short words as its help, the line in a popover; a signed-out account is a row with a key and Sign In…). Favorites
   are a section above the places, open (a place's row stays where it is); Add to Favorites and Remove from Favorites
-  are in a row's menu, ⌘1 to ⌘9 in the Mailbox menu and Move to Favorite 1 to 9 on ⌃⌘1 to ⌃⌘9 in the Message menu. Every row has the context menu the core words (Mark All as Read,
+  are in a row's menu (a Favorite's own row also has Move Up and Move Down), ⌘1 to ⌘9 in the Mailbox menu and Move to Favorite 1 to 9 on ⌃⌘1 to ⌃⌘9 in the Message menu. Every row has the context menu the core words (Mark All as Read,
   New Subfolder…, Rename…, Move to Folder…, Color, Delete…, Empty…), a name asked in a sheet that checks it as it is
   typed, the parent in a picker, Delete… and Empty… asking first. The sidebar's foot carries the passing lines:
   Mail's ("Sending 1 Message… Undo", "Offline"), what the last row act did ("4 messages marked as read", "Folder
@@ -3900,7 +3918,10 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 ## Sign-in and accounts
 
 - **First run:** Cera's icon, "Sign In to Proton", one line saying Proton's page opens in the browser, **Sign In…**,
-  and the non-affiliation notice. Never a password field.
+  and the non-affiliation notice. Never a password field. **On GNOME the page's header has the main menu** (the ☰ at
+  its end, as GNOME's HIG has the primary menu), with only what works with no account: Keyboard Shortcuts and About Cera
+  (whose notice says we are unofficial), then Quit Cera; a page that adds an account has it too. Without it there was
+  no way to open About while signed out (GF, 2027-01-01).
 - **Waiting:** the eight-character code large and monospaced, "Check that Proton's page shows this code", "Waiting
   for Proton…", Open the Page Again, Copy Link, Cancel. After nine minutes: "The sign-in request ended." with Start
   Again.
@@ -4208,8 +4229,8 @@ Ctrl+Z and the toast's Undo as any triage:
   where it was; a move selects the next row. Before anything is used the person's folders come first, then Inbox,
   Archive, Spam and Trash, so a first Enter never moves to Spam or Trash. The first row before anything is typed, once
   a place has been picked, is marked "Suggested": ⇧⌘M or Ctrl+Shift+M then Return is Move to Suggested Folder. The
-  last row is "New Folder “…”" for the text typed, which makes the folder and moves into it. Favorites come first
-  once Favorites are built.
+  last row is "New Folder “…”" for the text typed, which makes the folder and moves into it. The Favorites come
+  first, in their order (`cera_core::pickers::favorites_first`).
   **From a row's hover button (maintainer, 2026-12-28)** it opens over that one row, not the selection, and since
   that row is not selected the bar names what Enter will move, in its title and placeholder ("Move “Lunch on
   Friday” to…"); Escape leaves with nothing moved and the focus on the list.

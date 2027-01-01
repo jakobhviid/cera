@@ -146,6 +146,27 @@ impl Kind {
         })
     }
 
+    /// The word the apps' row keys and Proton-side names use for the kind (`inbox`, `all-mail`, `folder`): a sidebar row's
+    /// key is `all:<slug>` for a place merged across accounts (`cera_core::favorites`).
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Drafts => "drafts",
+            Self::Scheduled => "scheduled",
+            Self::Outbox => "outbox",
+            Self::Snoozed => "snoozed",
+            Self::Sent => "sent",
+            Self::Starred => "starred",
+            Self::Spam => "spam",
+            Self::Archive => "archive",
+            Self::Trash => "trash",
+            Self::AllMail => "all-mail",
+            Self::OtherSystem => "other",
+            Self::Folder => "folder",
+            Self::Label => "label",
+        }
+    }
+
     fn of(description: &LabelDescription) -> Self {
         match description {
             LabelDescription::Folder => Self::Folder,

@@ -20,6 +20,7 @@ mod dock;
 mod drag;
 mod content_search;
 mod conversation;
+mod favorites;
 mod finding;
 mod goto;
 mod go_to_window;

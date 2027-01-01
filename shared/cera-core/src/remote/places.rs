@@ -187,7 +187,17 @@ pub(super) async fn answer(inner: &Arc<Inner>, request: PlaceRequest) -> (PlaceA
 async fn menu(inner: &Inner, key: &str) -> PlaceAnswer {
     let Some(row) = Row::read(inner, key).await else { return refused(GONE) };
     let pinned = inner.favorites.borrow().is_pinned(&row.key);
-    let target = Target { heading: row.heading.is_some(), has_places: row.heading.is_none(), kind: row.kind, favourite: Some(pinned) };
+    // A Favorite's own row also has Move Up and Move Down, by where it is among the Favorites listed now (the store and
+    // the favorites file: no request).
+    let among = if key.starts_with(crate::favorites::ROW) {
+        let served = Arc::clone(&inner.accounts.borrow());
+        let present: Vec<String> = super::views::places_now(&served).await.into_iter().map(|row| row.key).filter(|key| crate::favorites::can_pin(key)).collect();
+        let listed = inner.favorites.borrow().listed(&present);
+        listed.iter().position(|place| *place == row.key).map(|at| (at, listed.len()))
+    } else {
+        None
+    };
+    let target = Target { heading: row.heading.is_some(), has_places: row.heading.is_none(), kind: row.kind, favourite: Some(pinned), among };
     let mac = |words: &str| menus::spelled(Platform::Mac, words);
     let sections = menus::sections(&target)
         .into_iter()
@@ -212,10 +222,20 @@ async fn menu(inner: &Inner, key: &str) -> PlaceAnswer {
                                 "empty" => PlaceThen::Ask { act: PlaceAct::Empty },
                                 "favorite" => PlaceThen::Do { act: PlaceAct::Favorite },
                                 "unfavorite" => PlaceThen::Do { act: PlaceAct::Unfavorite },
+                                // The same act as a drag one line over (`Favorites::place_at`); dimmed where there is no such line.
+                                "favorite-up" | "favorite-down" => {
+                                    let later = command == "favorite-down";
+                                    let at = among.and_then(|(at, count)| crate::favorites::step_to(at, count, later)).unwrap_or(0);
+                                    PlaceThen::Do { act: PlaceAct::FavoriteAt { at: u32::try_from(at).unwrap_or(0) } }
+                                }
                                 _ => return None,
                             };
-                            // Mark All as Read is dimmed where nothing is unread.
-                            let enabled = command != "mark-all-read" || row.unread() > 0;
+                            // Mark All as Read is dimmed where nothing is unread, Move Up on the first Favorite, Move Down on the last.
+                            let enabled = match command {
+                                "mark-all-read" => row.unread() > 0,
+                                "favorite-up" | "favorite-down" => among.is_some_and(|among| menus::move_enabled(among, command == "favorite-down")),
+                                _ => true,
+                            };
                             PlaceItem { title: mac(title), enabled, then }
                         }
                     })

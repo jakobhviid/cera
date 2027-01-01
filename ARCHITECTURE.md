@@ -3863,7 +3863,7 @@ and drag and drop between the apps and out to others.
   favorites`: the places pinned, in order; no state of an account's, no Proton), served in `View::Places` as a
   "favorites" section row and one `favorite:<key>` row per pinned place that still exists, each carrying its own
   number (`PlaceRow::favorite`, 1 to 9) and the place it opens (`opens`); the first nine are on ⌘1 to ⌘9, the
-  commands `go-to-favorite-1` to `-9` (applying while that many are listed). The *Next event row* rides the same
+  commands `go-to-favorite-1` to `-9` (applying while that many are listed). GNOME (GF) is in the core's process and reads the same rule through `cera_core::favorites` (one shared `Favorites` per app, saved on each change, its watchers told), keying pins as the core does (`merged_key`, `account_key`, `place_key`); a Favorite row selects its place, so the list, shapes and search follow the place. A Favorite's row menu has Move Up and Move Down (`place_menus::Target::among`, `Favorites::step`): the core's menu maps them to `PlaceAct::FavoriteAt`, so the Mac has them with no wire or Swift change. Move to… lists the Favorites first (`pickers::favorites_first`). Pinning, reordering and moving read the store and ask Proton nothing (`requests.rs`, `gnomes_sidebar_favorites_again_ask_nothing`). The *Next event row* rides the same
   view as its last row (`PlaceRow::route`, `detail`, `spoken`, `tip`), made from the menu bar item's store-only
   summary, so it changes when that does. An account's problem mark needs no message: the Mac reads `AccountRow`'s
   notice. Every read here is the store's and asks Proton nothing; each act asks what GNOME's choice asks, once

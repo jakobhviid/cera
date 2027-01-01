@@ -275,6 +275,8 @@ mod tests {
             unread: 0,
             colour: None,
             colour_offer: crate::sidebar::ColourOffer::None,
+            part: crate::sidebar::Part::Places,
+            pin: None,
         }
     }
 

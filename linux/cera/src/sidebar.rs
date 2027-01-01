@@ -9,15 +9,30 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use cera_core::commands::Platform;
 use cera_core::drag::{DraggedPlace, Modifier, Position};
+use cera_core::favorites::Favorites;
 use cera_core::places::{Kind, Place, Places, merged, palette};
 use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
 
+/// Where in the sidebar a row is: among the places and the accounts' sections, or in Favorites (DESIGN.md, "The
+/// sidebar", "Favorites").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Part {
+    #[default]
+    Places,
+    /// The Favorites heading: always drawn, since it is where a place is dragged to pin it.
+    FavoritesHeading,
+    /// A Favorite's row: the row of the place it stands for, shown again at the top.
+    Favorite,
+}
+
 /// What a selected row lists: one place in each of one or more accounts, merged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selected {
-    /// The row's key, by which it is found again after the sidebar is built anew.
+    /// The row's key, by which it is found again after the sidebar is built anew. A Favorite's row gives its place's,
+    /// so that everything that knows the place (its list, its shape, a drop on it) knows the Favorite.
     pub key: String,
     /// The place's name, for the list's title.
     pub title: String,
@@ -37,6 +52,10 @@ pub struct Selected {
     /// What the menu's Colour offers: always a folder's and a label's, saying what a choice does where the colour is
     /// not shown ([`ColourOffer`]).
     pub colour_offer: ColourOffer,
+    /// The row is in Favorites, or is their heading.
+    pub part: Part,
+    /// The place's key as every window names it (`cera_core::favorites`), what Favorites keep: none for a heading.
+    pub pin: Option<String>,
 }
 
 pub use cera_core::place_menus::ColourOffer;
@@ -70,6 +89,11 @@ pub enum PlaceAction {
     Delete,
     /// Empty Spam… or Empty Trash…, by the row's kind.
     Empty,
+    /// Add to Favourites, Remove from Favourites, and a Favorite's Move Up and Move Down: local, asking Proton nothing.
+    Favorite,
+    Unfavorite,
+    MoveUp,
+    MoveDown,
 }
 
 /// What the window does with a menu's choice.
@@ -127,6 +151,17 @@ pub struct Entry {
     open_at_first: bool,
     /// An account's problem, on its heading: what is wrong with it (offline, Proton asking to wait), in words.
     problem: Option<String>,
+    /// Where it is: among the places, or in Favorites.
+    part: Part,
+    /// The place's key as every window names it (`cera_core::favorites`); none for a heading or where the accounts are
+    /// not known.
+    pin: Option<String>,
+    /// What the row says when hovered: the Favorites heading's hint while none is pinned.
+    tip: Option<String>,
+    /// A Favorite's key (`<Control>1`), shown in its tooltip as GTK labels it.
+    accel: Option<String>,
+    /// The key of the row a Favorite stands for, which is what it selects ([`Selected::key`]).
+    selects: Option<String>,
 }
 
 /// A row's entry as an object of its own, which changes in place and says so with `changed`, and holds the store of
@@ -301,6 +336,10 @@ pub struct Sidebar {
     problems: Rc<RefCell<Vec<Option<String>>>>,
     /// Told when Return is pressed on a place: its list takes the focus (`areas`).
     entered: Entered,
+    /// Each account's user ID, in the accounts' order, by which a place is named for Favorites.
+    users: Rc<RefCell<Vec<String>>>,
+    /// The Favorites listed now, in their order, as the places' keys (`cera_core::favorites`).
+    listed: Rc<RefCell<Vec<String>>>,
 }
 
 impl Sidebar {
@@ -348,6 +387,8 @@ impl Sidebar {
             menus,
             problems: Rc::default(),
             entered,
+            users: Rc::default(),
+            listed: Rc::default(),
         };
         // The Menu key and Shift+F10 open the menu of the row selected.
         {
@@ -401,6 +442,24 @@ impl Sidebar {
         self.menus.drops.replace(Some(Rc::new(drops)));
     }
 
+    /// The accounts' user IDs, in the accounts' order, for the next [`Sidebar::show`]: a place is pinned to Favorites by
+    /// the account's ID, not by its place among the accounts open.
+    pub fn set_users(&self, users: Vec<String>) {
+        self.users.replace(users);
+    }
+
+    /// The Favorites listed now, in their order, as their places' keys (`cera_core::favorites`): where a drag or a Move
+    /// Up puts one is a position among them.
+    pub fn favorites_listed(&self) -> Vec<String> {
+        self.listed.borrow().clone()
+    }
+
+    /// The row the Favorite numbered `number` (1 to 9) is, as its place's `Selected` (what Move to Favorite drops on).
+    pub fn favorite_row(&self, number: usize) -> Option<Selected> {
+        let pin = Favorites::keyed(&self.listed.borrow(), number)?.to_owned();
+        self.find_all(|entry| entry.part == Part::Favorite && entry.pin.as_deref() == Some(pin.as_str())).map(Entry::selected)
+    }
+
     /// Shows the accounts' places (named as given), keeping what was open and selected; selects the first place when
     /// nothing was, or the row selected is gone, and says which.
     pub fn show(&self, accounts: &[(String, Places)]) -> Option<Selected> {
@@ -410,7 +469,13 @@ impl Sidebar {
     /// As [`Sidebar::show`], the accounts having moved: `moved` gives each account's place before, its place now (none
     /// when it closed), so the rows open and the row selected are found under their new keys.
     pub fn show_moved(&self, accounts: &[(String, Places)], moved: Option<&[Option<usize>]>) -> Option<Selected> {
-        let entries = entries(accounts);
+        let favorites = crate::favorites::get();
+        let entries = entries(accounts, &self.users.borrow(), &favorites);
+        let listed = entries.iter().find(|entry| entry.part == Part::FavoritesHeading).map(|heading| {
+            heading.children.iter().filter_map(|entry| entry.pin.clone()).collect::<Vec<String>>()
+        });
+        self.listed.replace(listed.unwrap_or_default());
+        self.menus.listed.replace(self.listed.borrow().clone());
         let rename = |key: String| match moved {
             Some(moved) => renumber_key(&key, moved),
             None => Some(key),
@@ -447,6 +512,18 @@ impl Sidebar {
             at += 1;
         }
         drop(known);
+        // A Favorite that is gone (unpinned, or its place is not listed now) leaves the person on its place, where it was.
+        let gone = self
+            .current
+            .borrow()
+            .as_deref()
+            .filter(|key| key.starts_with(cera_core::favorites::ROW) && self.find(key).is_none())
+            .map(|key| cera_core::favorites::place_of(key).to_owned());
+        if let Some(pin) = gone
+            && let Some(place) = self.find_all(|entry| entry.part == Part::Places && entry.pin.as_deref() == Some(pin.as_str()))
+        {
+            self.current.replace(Some(place.key));
+        }
         let current = self.current.borrow().clone();
         let restoring = self.restoring.take();
         let found = current.as_deref().and_then(|key| self.find(key).or_else(|| restoring.then(|| self.reveal(key)).flatten()));
@@ -519,13 +596,30 @@ impl Sidebar {
     /// The row selected, as it lists now; none while none is.
     pub fn current(&self) -> Option<Selected> {
         let key = self.current.borrow().clone()?;
-        self.places().into_iter().find(|selected| selected.key == key)
+        self.find_all(|entry| entry.key == key && !entry.places.is_empty()).map(Entry::selected)
+    }
+
+    /// The key of the row selected, a Favorite's own where one is: the row, not the place it opens.
+    pub fn current_row(&self) -> Option<String> {
+        self.current.borrow().clone()
+    }
+
+    /// The first row, in the tree's order, that `wanted` says yes to, closed sections' too.
+    fn find_all(&self, wanted: impl Fn(&Entry) -> bool) -> Option<Entry> {
+        fn walk(entry: &Entry, wanted: &impl Fn(&Entry) -> bool) -> Option<Entry> {
+            if wanted(entry) {
+                return Some(entry.clone());
+            }
+            entry.children.iter().find_map(|child| walk(child, wanted))
+        }
+        (0..self.root.n_items()).find_map(|at| walk(&self.root.item(at).and_downcast::<EntryObject>()?.entry(), &wanted))
     }
 
     /// Every row that lists something, closed sections' too, for Go To.
     pub fn places(&self) -> Vec<Selected> {
         fn walk(entry: &Entry, found: &mut Vec<Selected>) {
-            if !entry.places.is_empty() {
+            // A Favorite is its place's row shown again: Go To lists the place once.
+            if !entry.places.is_empty() && entry.part != Part::Favorite {
                 found.push(entry.clone().selected());
             }
             for child in &entry.children {
@@ -601,7 +695,8 @@ impl Sidebar {
     fn first_place(&self) -> Option<Selected> {
         (0..self.tree.n_items()).find_map(|at| {
             let entry = entry_at(&self.selection, at)?;
-            if entry.places.is_empty() {
+            // The first place, not the first Favorite: the window opens on the Inbox.
+            if entry.places.is_empty() || entry.part == Part::Favorite {
                 return None;
             }
             self.selection.set_selected(at);
@@ -639,11 +734,16 @@ impl Entry {
             && self.colour == other.colour
             && self.colour_offer == other.colour_offer
             && self.problem == other.problem
+            && self.part == other.part
+            && self.pin == other.pin
+            && self.tip == other.tip
+            && self.accel == other.accel
+            && self.selects == other.selects
     }
 
     fn selected(self) -> Selected {
         Selected {
-            key: self.key,
+            key: self.selects.unwrap_or(self.key),
             title: self.title,
             subtitle: self.subtitle,
             places: self.places,
@@ -652,6 +752,8 @@ impl Entry {
             unread: self.count,
             colour: self.colour,
             colour_offer: self.colour_offer,
+            part: self.part,
+            pin: self.pin,
         }
     }
 }
@@ -677,8 +779,83 @@ fn entry_at(selection: &gtk::SingleSelection, at: u32) -> Option<Entry> {
     entry_of(&selection.item(at)?.downcast::<gtk::TreeListRow>().ok()?)
 }
 
-/// The tree for the accounts' places.
-fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
+/// The tree for the accounts' places, under the Favorites section: `users` are the accounts' user IDs in the same order,
+/// by which a place is named for Favorites (`cera_core::favorites`); with them unknown nothing can be pinned.
+fn entries(accounts: &[(String, Places)], users: &[String], favorites: &Favorites) -> Vec<Entry> {
+    let mut places = place_entries(accounts, users);
+    if !places.is_empty() {
+        places.insert(0, favorites_section(&places, favorites));
+    }
+    places
+}
+
+/// The Favorites section: its heading, always there so that a place can be dragged onto it, and a row for each place
+/// pinned that is listed now, in the order pinned, the first nine with their keys.
+fn favorites_section(places: &[Entry], favorites: &Favorites) -> Entry {
+    fn walk<'a>(entries: &'a [Entry], found: &mut Vec<&'a Entry>) {
+        for entry in entries {
+            if entry.pin.is_some() {
+                found.push(entry);
+            }
+            walk(&entry.children, found);
+        }
+    }
+    let mut pinnable = Vec::new();
+    walk(places, &mut pinnable);
+    let present: Vec<String> = pinnable.iter().filter_map(|entry| entry.pin.clone()).collect();
+    let listed = favorites.listed(&present);
+    let children: Vec<Entry> = listed
+        .iter()
+        .enumerate()
+        .filter_map(|(at, pin)| {
+            let place = pinnable.iter().find(|entry| entry.pin.as_deref() == Some(pin))?;
+            // Which account's, where the name alone would not say: "Receipts · Work", or "Inbox · Work" for an account's
+            // own under the merged one. The merged place is its own name.
+            let merged = pin.starts_with("all:") && pin.matches(':').count() == 1;
+            let name = if merged { place.title.clone() } else { cera_core::finding::scope_name(&place.title, place.subtitle.as_deref()) };
+            let number = at + 1;
+            let accel = (number <= cera_core::favorites::KEYED)
+                .then(|| cera_core::commands::definition(&cera_core::favorites::command(number)).and_then(|command| command.key(Platform::Linux)))
+                .flatten();
+            Some(Entry {
+                key: format!("{}{pin}", cera_core::favorites::ROW),
+                name,
+                children: Vec::new(),
+                open_at_first: false,
+                problem: None,
+                part: Part::Favorite,
+                tip: None,
+                accel,
+                selects: Some(place.key.clone()),
+                ..(*place).clone()
+            })
+        })
+        .collect();
+    Entry {
+        key: cera_core::favorites::SECTION.to_owned(),
+        name: cera_core::favorites::TITLE.to_owned(),
+        title: cera_core::favorites::TITLE.to_owned(),
+        subtitle: None,
+        mark: Mark::None,
+        count: 0,
+        places: Vec::new(),
+        recipients: false,
+        kind: None,
+        colour: None,
+        colour_offer: ColourOffer::None,
+        open_at_first: true,
+        problem: None,
+        part: Part::FavoritesHeading,
+        pin: None,
+        tip: children.is_empty().then(|| cera_core::favorites::EMPTY_TIP.to_owned()),
+        accel: None,
+        selects: None,
+        children,
+    }
+}
+
+/// The places merged across accounts, then each account's section.
+fn place_entries(accounts: &[(String, Places)], users: &[String]) -> Vec<Entry> {
     let several = accounts.len() > 1;
     let all: Vec<&Places> = accounts.iter().map(|(_, places)| places).collect();
     let mut entries: Vec<Entry> = merged(&all)
@@ -708,6 +885,11 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                         children: Vec::new(),
                         open_at_first: false,
                         problem: None,
+                        part: Part::Places,
+                        pin: users.get(each.account).map(|user| cera_core::favorites::account_key(place.kind, user)),
+                        tip: None,
+                        accel: None,
+                        selects: None,
                     })
                     .collect()
             } else {
@@ -727,6 +909,11 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                 children,
                 open_at_first: false,
                 problem: None,
+                part: Part::Places,
+                pin: Some(cera_core::favorites::merged_key(place.kind)),
+                tip: None,
+                accel: None,
+                selects: None,
                 key,
             }
         })
@@ -734,8 +921,8 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
     for (account, (name, places)) in accounts.iter().enumerate() {
         let whose = several.then(|| name.clone());
         let mut children: Vec<Entry> =
-            places.folders.iter().map(|folder| place_entry(account, places, folder, folder, &whose)).collect();
-        children.extend(places.labels.iter().map(|label| place_entry(account, places, label, label, &whose)));
+            places.folders.iter().map(|folder| place_entry(account, users, places, folder, folder, &whose)).collect();
+        children.extend(places.labels.iter().map(|label| place_entry(account, users, places, label, label, &whose)));
         entries.push(Entry {
             key: format!("account/{account}"),
             name: name.clone(),
@@ -751,13 +938,18 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
             children,
             open_at_first: true,
             problem: None,
+            part: Part::Places,
+            pin: None,
+            tip: None,
+            accel: None,
+            selects: None,
         });
     }
     entries
 }
 
 /// One of an account's folders (with the folders in it, `root` the one at the top they are in) or labels.
-fn place_entry(account: usize, places: &Places, place: &Place, root: &Place, whose: &Option<String>) -> Entry {
+fn place_entry(account: usize, users: &[String], places: &Places, place: &Place, root: &Place, whose: &Option<String>) -> Entry {
     let mark = match (place.kind, &place.color) {
         (Kind::Label, Some(color)) => Mark::Dot(color.clone()),
         _ => Mark::Folder(places.folder_colour(place, root).map(str::to_owned)),
@@ -774,9 +966,14 @@ fn place_entry(account: usize, places: &Places, place: &Place, root: &Place, who
         kind: Some(place.kind),
         colour: place.color.clone(),
         colour_offer: cera_core::place_menus::colour_offer(places, place, root),
-        children: place.children.iter().map(|child| place_entry(account, places, child, root, whose)).collect(),
+        children: place.children.iter().map(|child| place_entry(account, users, places, child, root, whose)).collect(),
         open_at_first: true,
         problem: None,
+        part: Part::Places,
+        pin: users.get(account).map(|user| cera_core::favorites::place_key(user, place.id)),
+        tip: None,
+        accel: None,
+        selects: None,
     }
 }
 
@@ -806,13 +1003,20 @@ fn icon(kind: Kind) -> &'static str {
 use cera_core::place_menus::Item;
 
 /// A row's context menu as sections (DESIGN.md, "The sidebar", "Context menus"), the core's
-/// (`cera_core::place_menus::sections`): GNOME draws no Favorites yet, so none is offered.
-fn sections(target: &Selected) -> Vec<Vec<Item>> {
+/// (`cera_core::place_menus::sections`): a place has Add to Favourites or Remove from Favourites, and a Favorite's own
+/// row Move Up and Move Down as well, by where it is among the `listed` Favorites.
+fn sections(target: &Selected, listed: &[String]) -> Vec<Vec<Item>> {
+    let (favourite, among) = match (&target.part, &target.pin) {
+        (Part::Favorite, Some(pin)) => (Some(true), listed.iter().position(|place| place == pin).map(|at| (at, listed.len()))),
+        (Part::Places, Some(pin)) => (Some(listed.contains(pin)), None),
+        _ => (None, None),
+    };
     cera_core::place_menus::sections(&cera_core::place_menus::Target {
         heading: target.heading().is_some(),
         has_places: !target.places.is_empty(),
         kind: target.kind,
-        favourite: None,
+        favourite,
+        among,
     })
 }
 
@@ -823,11 +1027,19 @@ struct Menus {
     group: gio::SimpleActionGroup,
     /// What drops on the rows do, once the window has said ([`Sidebar::take_drops`]).
     drops: RefCell<Option<Rc<Drops>>>,
+    /// The Favorites listed now, as the sidebar last showed them: what a row's menu offers follows where it is among them.
+    listed: RefCell<Vec<String>>,
 }
 
 impl Menus {
     fn new(on: OnMenu) -> Rc<Self> {
-        let this = Rc::new(Self { target: RefCell::default(), on, group: gio::SimpleActionGroup::new(), drops: RefCell::default() });
+        let this = Rc::new(Self {
+            target: RefCell::default(),
+            on,
+            group: gio::SimpleActionGroup::new(),
+            drops: RefCell::default(),
+            listed: RefCell::default(),
+        });
         let plain = [
             ("mark-all-read", PlaceAction::MarkAllRead),
             ("new-folder", PlaceAction::NewFolder),
@@ -837,6 +1049,10 @@ impl Menus {
             ("move-folder", PlaceAction::MoveFolder),
             ("delete", PlaceAction::Delete),
             ("empty", PlaceAction::Empty),
+            ("favorite", PlaceAction::Favorite),
+            ("unfavorite", PlaceAction::Unfavorite),
+            ("favorite-up", PlaceAction::MoveUp),
+            ("favorite-down", PlaceAction::MoveDown),
         ];
         for (name, action) in plain {
             let simple = gio::SimpleAction::new(name, None);
@@ -861,12 +1077,20 @@ impl Menus {
     /// Shows `entry`'s context menu on `parent` (the row, or a heading's button), at `at` in the parent when the
     /// pointer asked.
     fn open(self: &Rc<Self>, parent: &gtk::Widget, target: Selected, at: Option<(f64, f64)>) -> bool {
-        let sections = sections(&target);
+        let listed = self.listed.borrow().clone();
+        let sections = sections(&target, &listed);
         if sections.is_empty() {
             return false;
         }
         if let Some(action) = self.group.lookup_action("mark-all-read").and_downcast::<gio::SimpleAction>() {
             action.set_enabled(target.unread > 0);
+        }
+        // Move Up is dimmed on the first Favorite and Move Down on the last (`place_menus::move_enabled`).
+        let among = target.pin.as_ref().and_then(|pin| listed.iter().position(|place| place == pin)).map(|at| (at, listed.len()));
+        for (name, later) in [("favorite-up", false), ("favorite-down", true)] {
+            if let Some(action) = self.group.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(among.is_some_and(|among| cera_core::place_menus::move_enabled(among, later)));
+            }
         }
         let menu = gio::Menu::new();
         for items in &sections {
@@ -1115,6 +1339,9 @@ fn take_drags(expander: &gtk::TreeExpander, menus: &Rc<Menus>) {
         move |y: f64| {
             let height = weak.upgrade().map_or(0.0, |expander| f64::from(expander.height()));
             match entry_now() {
+                // Favorites: above or below a Favorite by the pointer's half; anywhere on the heading is the first.
+                Some(entry) if entry.part == Part::Favorite => crate::drag::position(y, height, false),
+                Some(entry) if entry.part == Part::FavoritesHeading => Position::Into,
                 Some(entry) if entry.kind == Some(Kind::Label) => crate::drag::position(y, height, false),
                 Some(entry) if entry.kind == Some(Kind::Folder) => crate::drag::position(y, height, true),
                 _ => Position::Into,
@@ -1145,7 +1372,7 @@ fn take_drags(expander: &gtk::TreeExpander, menus: &Rc<Menus>) {
             let at = position_at(y);
             let (words, action) = (drops.over)(&entry.selected(), at, crate::drag::modifier(target, Some(drop)));
             crate::drag::say(Some(&words), action.is_empty());
-            let place = matches!(crate::drag::current(), Some(crate::drag::What::Place(_)));
+            let place = matches!(crate::drag::current(), Some(crate::drag::What::Place(..) | crate::drag::What::Pin(_)));
             mark((place && !action.is_empty()).then_some(at));
             crate::drag::offered(drop, action)
         }
@@ -1184,15 +1411,24 @@ fn take_drags(expander: &gtk::TreeExpander, menus: &Rc<Menus>) {
             }
         });
     }
-    // A folder or label drags, to nest or reorder it within its account; nothing else in the sidebar does.
+    // A place drags up into Favorites to be pinned there, and a Favorite within them to be reordered; a folder or label
+    // also drags within its account, to nest or reorder it (a Favorite's row does not: dragged out it does nothing).
     let source = gtk::DragSource::builder().actions(gtk::gdk::DragAction::MOVE).build();
     {
         let entry_now = entry_now.clone();
         source.connect_prepare(move |_, _, _| {
             let entry = entry_now()?;
-            let kind = entry.kind.filter(|kind| matches!(kind, Kind::Folder | Kind::Label))?;
-            let &[(account, id)] = entry.places.as_slice() else { return None };
-            crate::drag::hold(crate::drag::What::Place(DraggedPlace { account, id, kind, name: entry.name.clone() }));
+            let pin = entry.pin.clone()?;
+            let one = entry.kind.filter(|kind| matches!(kind, Kind::Folder | Kind::Label)).zip(match entry.places.as_slice() {
+                &[one] => Some(one),
+                _ => None,
+            });
+            match one {
+                Some((kind, (account, id))) if entry.part == Part::Places => {
+                    crate::drag::hold(crate::drag::What::Place(DraggedPlace { account, id, kind, name: entry.name.clone() }, Some(pin)));
+                }
+                _ => crate::drag::hold(crate::drag::What::Pin(crate::drag::Pin { key: pin, name: entry.name.clone(), favorite: entry.part == Part::Favorite })),
+            }
             Some(crate::drag::provider(None))
         });
     }
@@ -1238,7 +1474,8 @@ fn fill(item: &gtk::ListItem) {
         // column of the chevrons, with a row's gap more above than below, so it binds to the group it names.
         name.add_css_class("caption-heading");
         name.add_css_class("dimmed");
-        line.set_margin_top(HEADING_ABOVE);
+        // The first section has nothing above it to bind to.
+        line.set_margin_top(if entry.part == Part::FavoritesHeading { HEADING_BELOW + 6 } else { HEADING_ABOVE });
         line.set_margin_bottom(HEADING_BELOW);
     } else {
         name.remove_css_class("caption-heading");
@@ -1248,6 +1485,8 @@ fn fill(item: &gtk::ListItem) {
     }
     expander.set_indent_for_icon(!heading);
     expander.set_hide_expander(heading);
+    let key = entry.accel.as_deref().and_then(gtk::accelerator_parse).map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers));
+    expander.set_tooltip_text(entry.tip.as_deref().or(key.as_ref().map(|label| label.as_str())));
     // A section's rows line up with the places above it: the heading is no level of its own.
     let under_heading = heading_above(&row);
     expander.set_indent_for_depth(!under_heading);
@@ -1263,7 +1502,8 @@ fn show_state(expander: &gtk::TreeExpander, row: &gtk::TreeListRow) {
     let Some(line) = expander.child() else { return };
     let (_, _, _, Some(count), Some(add), Some(toggle)) = parts(&line) else { return };
     let heading = entry.places.is_empty();
-    add.set_visible(heading);
+    // New Folder or Label is an account's; Favorites make none.
+    add.set_visible(heading && entry.part != Part::FavoritesHeading);
     let open = row.is_expanded();
     let shown = entry.count > 0 && (!heading || !open);
     count.set_label(&entry.count.to_string());
@@ -1388,7 +1628,7 @@ mod tests {
 
     #[test]
     fn one_account_has_its_places_and_a_section_without_per_account_rows() {
-        let entries = entries(&[("Jane".into(), places(1))]);
+        let entries = place_entries(&[("Jane".into(), places(1))], &[]);
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, ["Inbox", "Sent", "Jane"]);
         assert!(entries[0].children.is_empty(), "with one account, no disclosure");
@@ -1409,7 +1649,7 @@ mod tests {
         jane.folders[0].color = Some("#8080FF".into());
         jane.folders[0].children[0].color = Some("#DB60D6".into());
         let marks = |places: &Places| {
-            let tree = entries(&[("Jane".into(), places.clone())]);
+            let tree = place_entries(&[("Jane".into(), places.clone())], &[]);
             let receipts = &tree[2].children[0];
             let colour = |mark: &Mark| if let Mark::Folder(colour) = mark { colour.clone() } else { panic!("a folder's mark") };
             (colour(&receipts.mark), colour(&receipts.children[0].mark))
@@ -1423,7 +1663,7 @@ mod tests {
 
     #[test]
     fn two_accounts_merge_and_open_to_each() {
-        let entries = entries(&[("Jane".into(), places(1)), ("John".into(), places(100))]);
+        let entries = place_entries(&[("Jane".into(), places(1)), ("John".into(), places(100))], &[]);
         let inbox = &entries[0];
         assert_eq!(inbox.count, 4);
         assert_eq!(inbox.places, [(0, 1), (1, 100)]);
@@ -1441,9 +1681,11 @@ mod tests {
         assert_eq!((receipts.title.as_str(), receipts.subtitle.as_deref()), ("Receipts", Some("Jane")));
     }
 
+    /// A row's menu by its entries' words, without the Favorites' section (its own test has that).
     fn labelled(target: &Selected) -> Vec<Vec<&'static str>> {
-        sections(target)
+        sections(target, &[])
             .into_iter()
+            .filter(|items| !matches!(items.as_slice(), [Item::Act(_, "favorite" | "unfavorite")]))
             .map(|items| {
                 items
                     .into_iter()
@@ -1460,7 +1702,7 @@ mod tests {
     #[test]
     fn every_row_has_the_context_menu_its_kind_has() {
         let accounts = [("Jane".into(), places(1)), ("John".into(), places(100))];
-        let tree = entries(&accounts);
+        let tree = place_entries(&accounts, &[]);
         let inbox = tree[0].clone().selected();
         assert_eq!(inbox.places.len(), 2, "a merged place holds every account's");
         assert_eq!(labelled(&inbox), [["Mark All as Read"]], "the merged Inbox reads every account's");
@@ -1484,7 +1726,7 @@ mod tests {
         let mut with = places(1);
         with.system.push(place(50, Kind::Spam, "Spam", 0));
         with.system.push(place(51, Kind::Trash, "Trash", 0));
-        let tree = entries(&[("Jane".into(), with)]);
+        let tree = place_entries(&[("Jane".into(), with)], &[]);
         let named = |name: &str| tree.iter().find(|entry| entry.name == name).expect(name).clone().selected();
         assert_eq!(labelled(&named("Spam")), [vec!["Mark All as Read"], vec!["Empty Spam…"]]);
         assert_eq!(labelled(&named("Trash")), [vec!["Mark All as Read"], vec!["Empty Trash…"]]);
@@ -1505,7 +1747,7 @@ mod tests {
                 jane
             };
             let offered = |jane: Places| {
-                let tree = entries(&[("Jane".into(), jane)]);
+                let tree = place_entries(&[("Jane".into(), jane)], &[]);
                 let folder = tree[2].children[0].clone();
                 let (top, sub) = (folder.clone().selected(), folder.children[0].clone().selected());
                 assert!(labelled(&top)[1].contains(&"Colour") && labelled(&sub)[1].contains(&"Colour"), "always in a folder's menu");
@@ -1540,7 +1782,7 @@ mod tests {
             private.folder_colours = cera_core::places::FolderColours { shown: true, inherited: true };
             private.folders[0].color = Some("#8080FF".into());
             let work = places(100);
-            let tree = entries(&[("Private".into(), private), ("Work".into(), work)]);
+            let tree = place_entries(&[("Private".into(), private), ("Work".into(), work)], &[]);
             let folder_of = |name: &str| tree.iter().find(|entry| entry.name == name).expect(name).children[0].clone();
             let menus = Menus::new(Rc::new(|_, _| {}));
             let popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
@@ -1585,7 +1827,7 @@ mod tests {
         jane.system[1].name = "All Sent".into();
         jane.folders[0].children[0].count = 2;
         jane.labels[0].count = 5;
-        let entries = entries(&[("Jane".into(), jane)]);
+        let entries = place_entries(&[("Jane".into(), jane)], &[]);
         assert_eq!(entries[1].name, "Sent");
         assert_eq!(entries[1].clone().selected().subtitle, None, "one account: no subtitle");
         assert_eq!(entries[2].count, 3);
@@ -1609,8 +1851,8 @@ mod tests {
     /// The keys of two accounts' rows, moved as the first closes, are the keys the sidebar makes for the second alone.
     #[test]
     fn the_keys_moved_are_the_keys_made() {
-        let both = entries(&[("Jane".into(), places(1)), ("John".into(), places(100))]);
-        let alone = entries(&[("John".into(), places(100))]);
+        let both = place_entries(&[("Jane".into(), places(1)), ("John".into(), places(100))], &[]);
+        let alone = place_entries(&[("John".into(), places(100))], &[]);
         fn keys(entries: &[Entry], into: &mut Vec<String>) {
             for entry in entries {
                 into.push(entry.key.clone());
@@ -1775,6 +2017,123 @@ mod tests {
             let before = chosen.borrow().len();
             sidebar.selection.set_selected(receipts.position());
             assert_eq!(chosen.borrow().len(), before, "outside results, a row chosen again says nothing");
+        });
+    }
+
+    fn users() -> Vec<String> {
+        vec!["uJ==".to_owned(), "uK==".to_owned()]
+    }
+
+    fn pinned(keys: &[&str]) -> Favorites {
+        let mut favorites = Favorites::default();
+        for key in keys {
+            favorites.pin(key);
+        }
+        favorites
+    }
+
+    /// DESIGN.md, "The sidebar", "Favorites": the heading is always drawn, with its hint while none is pinned; a Favorite
+    /// is its place's row shown again (its name saying whose where that is not clear), the first nine carry their key,
+    /// and one whose place is not listed is kept and not shown.
+    #[test]
+    fn favorites_are_a_section_above_the_places_drawn_from_the_core() {
+        let accounts = [("Jane".to_owned(), places(1)), ("John".to_owned(), places(100))];
+        let none = entries(&accounts, &users(), &Favorites::default());
+        let heading = &none[0];
+        assert_eq!((heading.part, heading.name.as_str()), (Part::FavoritesHeading, "Favourites"));
+        assert!(heading.children.is_empty() && heading.places.is_empty(), "nothing pinned: a heading only");
+        assert_eq!(heading.tip.as_deref(), Some(cera_core::favorites::EMPTY_TIP), "its hint while none is pinned");
+        assert_eq!(none[1].name, "Inbox", "the places follow");
+
+        let favorites = pinned(&["place:uJ==:3", "all:inbox", "all:sent:uK==", "place:uK==:999", "all:sent"]);
+        let with = entries(&accounts, &users(), &favorites);
+        let section = &with[0];
+        assert_eq!(section.tip, None, "no hint once one is pinned");
+        let rows: Vec<(&str, &str, Option<&str>, Option<&str>)> = section
+            .children
+            .iter()
+            .map(|row| (row.key.as_str(), row.name.as_str(), row.accel.as_deref(), row.selects.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("favorite:place:uJ==:3", "Receipts · Jane", Some("<Control>1"), Some("place/0/3")),
+                ("favorite:all:inbox", "Inbox", Some("<Control>2"), Some("all/Inbox")),
+                ("favorite:all:sent:uK==", "Sent · John", Some("<Control>3"), Some("all/Sent/1")),
+                ("favorite:all:sent", "Sent", Some("<Control>4"), Some("all/Sent")),
+            ],
+            "in the order pinned; the folder that is not there is kept and not shown"
+        );
+        assert!(section.children.iter().all(|row| row.part == Part::Favorite && row.children.is_empty()));
+        let selected = section.children[1].clone().selected();
+        assert_eq!((selected.key.as_str(), selected.part), ("all/Inbox", Part::Favorite), "a Favorite selects its place");
+        assert_eq!(selected.pin.as_deref(), Some("all:inbox"));
+        assert_eq!(selected.places, with[1].places, "and lists what the place lists");
+        // Without the accounts' IDs nothing can be pinned, so none is listed.
+        let unknown = entries(&accounts, &[], &favorites);
+        assert_eq!(unknown[0].children.len(), 2, "only what the merged rows can name: the Inbox and Sent");
+    }
+
+    /// A Favorite's own row has Move Up and Move Down; a place's own row has Add to or Remove from Favourites.
+    #[test]
+    fn the_menus_follow_where_a_row_is_among_the_favorites() {
+        let accounts = [("Jane".to_owned(), places(1))];
+        let listed = vec!["all:inbox".to_owned(), "place:uJ==:3".to_owned()];
+        let tree = entries(&accounts, &["uJ==".to_owned()], &pinned(&["all:inbox", "place:uJ==:3"]));
+        let titles = |target: Selected| -> Vec<Vec<&'static str>> {
+            sections(&target, &listed)
+                .into_iter()
+                .map(|items| items.into_iter().map(|item| match item { Item::Act(title, _) => title, Item::Colour => "Colour" }).collect())
+                .collect()
+        };
+        let place = |key: &str| tree.iter().flat_map(|entry| std::iter::once(entry).chain(entry.children.iter())).find(|entry| entry.key == key).cloned().expect(key).selected();
+        assert_eq!(titles(place("all/Sent")).last(), Some(&vec!["Add to Favourites"]));
+        assert_eq!(titles(place("all/Inbox")).last(), Some(&vec!["Remove from Favourites"]), "pinned: its own row offers Remove");
+        assert!(!titles(place("all/Inbox")).iter().flatten().any(|title| title.starts_with("Move ")), "but a place's row cannot be moved");
+        let own = tree[0].children[0].clone().selected();
+        assert_eq!(titles(own), [vec!["Mark All as Read"], vec!["Move Up", "Move Down"], vec!["Remove from Favourites"]]);
+        assert!(titles(tree[0].clone().selected()).is_empty(), "the heading has no menu: nothing is made in Favorites");
+    }
+
+    /// The Favorites section in the tree: the heading first and always; a Favorite's row chosen opens its place's list
+    /// and is the row highlighted; Go To's places list the place once; the first place stays the Inbox; a Favorite taken
+    /// off while it is the row selected leaves the person on its place, choosing nothing again.
+    #[test]
+    fn a_favorite_is_chosen_as_its_place_and_leaves_the_person_on_the_place_when_taken_off() {
+        crate::gtk_test::run("a_favorite_is_chosen_as_its_place_and_leaves_the_person_on_the_place_when_taken_off", || {
+            let chosen: Rc<RefCell<Vec<String>>> = Rc::default();
+            let kept = Rc::clone(&chosen);
+            let sidebar = Sidebar::new(move |selected| kept.borrow_mut().push(selected.key.clone()), |_, _| {});
+            sidebar.set_users(vec!["uJ==".to_owned()]);
+            let accounts = [("Jane".to_owned(), places(1))];
+            // Nothing pinned: the heading alone, above the places, the Inbox the first list.
+            assert_eq!(sidebar.show(&accounts).map(|first| first.key).as_deref(), Some("all/Inbox"));
+            assert_eq!(row_of_at(&sidebar, 0), "favorites", "the heading is always there");
+            assert_eq!(row_of_at(&sidebar, 1), "all/Inbox");
+            assert!(sidebar.favorites_listed().is_empty());
+
+            crate::favorites::change(|favorites| favorites.pin("place:uJ==:3") && favorites.pin("all:sent"));
+            assert!(sidebar.show(&accounts).is_none(), "the list open stays open");
+            assert_eq!(sidebar.favorites_listed(), ["place:uJ==:3", "all:sent"]);
+            assert_eq!([row_of_at(&sidebar, 1), row_of_at(&sidebar, 2), row_of_at(&sidebar, 3)], ["favorite:place:uJ==:3", "favorite:all:sent", "all/Inbox"]);
+            assert_eq!(sidebar.places().iter().filter(|place| place.key == "all/Sent").count(), 1, "Go To lists a place once");
+            assert_eq!(sidebar.favorite_row(1).map(|row| row.key).as_deref(), Some("place/0/3"));
+            assert_eq!(sidebar.favorite_row(3).map(|row| row.key), None);
+
+            // Ctrl+2: its row is chosen, and the list that opens is its place's.
+            sidebar.choose("favorite:all:sent");
+            assert_eq!(*chosen.borrow(), ["all/Sent"]);
+            assert_eq!(sidebar.current_row().as_deref(), Some("favorite:all:sent"));
+            assert_eq!(sidebar.current().map(|current| current.key).as_deref(), Some("all/Sent"));
+            assert!(sidebar.show(&accounts).is_none(), "shown again, it stays where it is");
+            assert_eq!(sidebar.current_row().as_deref(), Some("favorite:all:sent"));
+
+            // Taken off, it is its place's row that is selected, and no list is opened again.
+            crate::favorites::change(|favorites| favorites.unpin("all:sent"));
+            assert!(sidebar.show(&accounts).is_none());
+            assert_eq!(sidebar.current_row().as_deref(), Some("all/Sent"));
+            assert_eq!(*chosen.borrow(), ["all/Sent"], "nothing chosen again");
+            crate::favorites::change(|favorites| favorites.unpin("place:uJ==:3"));
         });
     }
 

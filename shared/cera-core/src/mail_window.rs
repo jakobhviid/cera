@@ -71,7 +71,9 @@ pub struct Window {
 
 /// Whether the window lets `name` (GNOME's action name) be on at all, whatever is selected.
 pub fn allowed(name: &str, window: Window) -> bool {
-    !(window.viewer && NEEDS_LIST.contains(&name))
+    // A viewer has no sidebar, so no Favorites to go to or move to.
+    let favorite = crate::favorites::number_of(name).is_some() || crate::favorites::move_number_of(name).is_some();
+    !(window.viewer && (NEEDS_LIST.contains(&name) || favorite))
         && !(window.typing && TEXT_KEYS.contains(&name))
         && !(NEEDS_ACCOUNT.contains(&name) && !window.accounts_open)
 }

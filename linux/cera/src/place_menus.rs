@@ -3,7 +3,9 @@
 //! Trash…. Each writes
 //! through the core (`cera_core::places`, `cera_core::actions`), which puts it in the store at once and sends it to
 //! Proton from the SDK's queue; each that destroys asks first, and Mark All as Read is undone by the toast and Ctrl+Z
-//! as the triage marks are. The same commands, from Go To or their keys, act on the place listed.
+//! as the triage marks are. The same commands, from Go To or their keys, act on the place listed. Add to Favourites,
+//! Remove from Favourites, Move Up and Move Down change the places pinned, which are kept on this computer
+//! (`crate::favorites`).
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -68,7 +70,23 @@ pub fn run(window: &MailWindow, action: PlaceAction, target: Selected) {
         PlaceAction::Colour(hex) => recolour(window, &target, &hex),
         PlaceAction::Delete => delete(window, &target),
         PlaceAction::Empty => empty(window, &target),
+        PlaceAction::Favorite | PlaceAction::Unfavorite | PlaceAction::MoveUp | PlaceAction::MoveDown => favorites(window, &action, &target),
     }
+}
+
+/// Add to Favourites, Remove from Favourites, and a Favorite's Move Up and Move Down: the core's act on the places
+/// pinned (`cera_core::favorites`), kept on this computer and asking Proton nothing. A move is by the Favorites listed
+/// now, the same act as a drag one line over.
+fn favorites(window: &MailWindow, action: &PlaceAction, target: &Selected) {
+    let Some(pin) = target.pin.clone() else { return };
+    let listed = window.favorites_listed();
+    crate::favorites::change(|favorites| match action {
+        PlaceAction::Favorite => favorites.pin(&pin),
+        PlaceAction::Unfavorite => favorites.unpin(&pin),
+        PlaceAction::MoveUp => favorites.step(&pin, false, &listed),
+        PlaceAction::MoveDown => favorites.step(&pin, true, &listed),
+        _ => false,
+    });
 }
 
 /// What the row stands for: the open accounts that hold its places, with each place.
@@ -313,7 +331,7 @@ pub use cera_core::place_menus::{delete_body, folder_colours_on_words};
 fn delete(window: &MailWindow, target: &Selected) {
     let (Some(kind), Some(&(account, id))) = (target.kind, target.places.first()) else { return };
     let Some(open) = window.open_account(account) else { return };
-    let (window, title) = (window.clone(), target.title.clone());
+    let (window, title, pin) = (window.clone(), target.title.clone(), target.pin.clone());
     let asked = Arc::clone(&open);
     tasks::run(async move { asked.messages_in(id).await.unwrap_or(0) }, move |count| {
         let (heading, body) = cera_core::place_menus::delete_question(kind == Kind::Label, &title, count);
@@ -326,9 +344,15 @@ fn delete(window: &MailWindow, target: &Selected) {
             if response != "delete" {
                 return;
             }
-            let (window, open) = (again.clone(), Arc::clone(&open));
+            let (window, open, pin) = (again.clone(), Arc::clone(&open), pin.clone());
             tasks::run(async move { open.delete_place(id).await.map_err(|error| error.to_string()) }, move |result| match result {
-                Ok(pending) => triage::hear(&window, vec![pending]),
+                Ok(pending) => {
+                    // A Favorite whose place is deleted goes with it.
+                    if let Some(pin) = &pin {
+                        crate::favorites::change(|favorites| favorites.unpin(pin));
+                    }
+                    triage::hear(&window, vec![pending]);
+                }
                 Err(problem) => window.toast(&format!("Could not delete it: {problem}")),
             });
         });

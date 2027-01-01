@@ -242,7 +242,18 @@ pub(super) async fn picking_of(inner: &Inner, keys: &[String], view: Option<u64>
     } else {
         None
     };
-    Ok(Picking { view, keys: keys.to_vec(), groups, touched, threads, places, names, labels, named: None, users })
+    let mut picking = Picking { view, keys: keys.to_vec(), groups, touched, threads, places, names, labels, named: None, users, favorites: Vec::new() };
+    picking.favorites = favorite_places(inner, &picking).await;
+    Ok(picking)
+}
+
+/// The places each Favorite lists now, in the Favorites' order, as (account, place ID) in `picking`'s accounts: what
+/// Move to… puts first (`pickers::favorites_first`). Read from the stores and the favorites file (no request).
+async fn favorite_places(inner: &Inner, picking: &Picking) -> Vec<Vec<(usize, u64)>> {
+    let served = Arc::clone(&inner.accounts.borrow());
+    let present: Vec<String> = super::views::places_now(&served).await.into_iter().map(|row| row.key).filter(|key| crate::favorites::can_pin(key)).collect();
+    let listed = inner.favorites.borrow().listed(&present);
+    listed.iter().filter_map(|key| favorite_onto(key, picking)).map(|onto| onto.each).collect()
 }
 
 /// Rows of the Mail list a verb is for: the selection, or a hover button's row (DESIGN.md, "Move to… and Label As…").
@@ -263,6 +274,8 @@ pub(super) struct Picking {
     labels: Option<Vec<crate::triage::AccountCounts>>,
     /// The one row's subject, where the rows are not the list's selection: the list names what Enter acts on.
     named: Option<String>,
+    /// The places each Favorite lists, in their order, as (account, place ID) in `places`: Move to… puts them first.
+    favorites: Vec<Vec<(usize, u64)>>,
 }
 
 impl Picking {
@@ -270,8 +283,9 @@ impl Picking {
         self.places.iter().collect()
     }
 
+    /// Where Move to… can move the rows, the Favorites first.
     fn move_targets(&self) -> Vec<crate::pickers::Target> {
-        crate::pickers::move_targets(&self.accounts(), &self.touched)
+        crate::pickers::favorites_first(crate::pickers::move_targets(&self.accounts(), &self.touched), &self.favorites)
     }
 
     /// The labels offered, with how many rows have each; none until counted.

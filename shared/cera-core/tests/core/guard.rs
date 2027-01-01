@@ -11205,7 +11205,7 @@ const SIDEBAR_ACTS_ASK_ONCE: Budget = Budget { first: 4, again: 0 };
 async fn the_mac_sidebars_rows_and_menus_ask_nothing_and_each_act_asks_once() {
     use crate::places::{answer, label, with_places};
     use cera_wire::hello::App;
-    use cera_wire::places::{Naming, PlaceAct, PlaceAnswer, PlaceRequest};
+    use cera_wire::places::{Naming, PlaceAct, PlaceAnswer, PlaceRequest, PlaceThen};
     use cera_wire::views::{Rows, View};
     use mail_core_api::services::proton::LabelType as ApiLabelType;
 
@@ -11257,7 +11257,24 @@ async fn the_mac_sidebars_rows_and_menus_ask_nothing_and_each_act_asks_once() {
         // Favorites: pinned and taken off, a file of the person's and no request.
         let pinned = ask(PlaceRequest::Do { key: work.clone(), act: PlaceAct::Favorite }).await;
         assert!(matches!(pinned, PlaceAnswer::Done { .. }), "{pinned:?}");
+        let pinned = ask(PlaceRequest::Do { key: inbox.clone(), act: PlaceAct::Favorite }).await;
+        assert!(matches!(pinned, PlaceAnswer::Done { .. }), "{pinned:?}");
+        // A Favorite's own row has Move Up and Move Down, the first dimmed on the first and the second on the last: the
+        // one act a drag one line over is (`FavoriteAt`), so the Mac needs no act of its own.
+        for (key, up, down) in [(work.clone(), false, true), (inbox.clone(), true, false)] {
+            let PlaceAnswer::Menu { sections } = ask(PlaceRequest::Menu { key: format!("favorite:{key}") }).await else { panic!("a menu") };
+            let item = |title: &str| sections.iter().flatten().find(|item| item.title == title).unwrap_or_else(|| panic!("{title}: {sections:?}")).clone();
+            assert_eq!((item("Move Up").enabled, item("Move Down").enabled), (up, down), "{key}");
+            let then = item(if up { "Move Up" } else { "Move Down" }).then;
+            assert!(matches!(then, PlaceThen::Do { act: PlaceAct::FavoriteAt { .. } }), "{then:?}");
+            assert!(sections.iter().flatten().any(|item| item.title == "Remove from Favorites"), "{sections:?}");
+        }
+        // A place's own row has neither.
+        let PlaceAnswer::Menu { sections } = ask(PlaceRequest::Menu { key: work.clone() }).await else { panic!("a menu") };
+        assert!(!sections.iter().flatten().any(|item| item.title.starts_with("Move Up")), "{sections:?}");
         let off = ask(PlaceRequest::Do { key: work.clone(), act: PlaceAct::Unfavorite }).await;
+        assert!(matches!(off, PlaceAnswer::Done { .. }), "{off:?}");
+        let off = ask(PlaceRequest::Do { key: inbox.clone(), act: PlaceAct::Unfavorite }).await;
         assert!(matches!(off, PlaceAnswer::Done { .. }), "{off:?}");
     };
     round().await;
