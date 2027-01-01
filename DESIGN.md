@@ -3315,6 +3315,12 @@ Berg, 28 December 2026 (Message-ID: <…>). The line is plain text the person ma
 
 A menu, not a popover (the family's decision: it answers the keyboard and screen readers as menus do), on by default.
 Neither the tray nor the menu bar item is a drop target: neither protocol has drops.
+- **The Mac's menu bar item, to be redesigned** (the maintainer, 2027-01-01, D-0064: "on the Mac specifically we need
+  to redesign the menu bar interaction in general. The Mac is not constrained here. This means that the idea of
+  showing next up and more functions here like modern calendar apps do is. Possible. Just as easy join buttons in a
+  modern interface. This should be explored and designed"): the Mac is not held to the tray's flat menu; the next
+  meeting up, easy Join buttons and more, as modern calendar apps show them, designed first on Apple's newest
+  guidelines (D-0047), a popover allowed. Until then the Mac keeps the menu below; GNOME's and Plasma's stay a menu.
 - **What it is for** (the maintainer, 2026-12-28; designed and built as package 6I, 2026-12-29): one click shows what
   matters, never a click, then a submenu, then a window; new mail is seen on the icon itself; the tray's jobs are
   unread mail, the next meeting to join, today's agenda and alerts. A StatusNotifierItem gives GNOME and Plasma a menu

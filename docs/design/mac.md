@@ -715,7 +715,7 @@ first release, no classic layout (maintainer, 2027-01-01, D-0042); label chips i
 
 **Settled since the first draft** (the maintainer; ROADMAP.md, "To decide with the maintainer"; DESIGN.md): replies
 inline, with Reply in a New Window as a setting; no single-letter keys, and no option for Proton's; each app stays in
-the Dock until ⌘Q; the menu bar item is a flat menu, the next meeting's title in the bar an option, off; hover actions
+the Dock until ⌘Q; the next meeting's title in the bar an option, off (the flat menu bar item is reopened for a redesign, D-0064); hover actions
 on, with their setting; Spotlight opt-in per kind; Smart Mailboxes not planned; Writing Tools kept in the composer.
 
 ## Sources
