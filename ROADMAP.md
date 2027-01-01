@@ -6,7 +6,7 @@ took out, so a cleanup can show nothing open was lost.
 
 ## Where things stand, and what is next (2027-01-01)
 
-**Built:** on GNOME, the whole app, and the events overhaul but Busy Times (E6). On the Mac, three apps (Cera Mail,
+**Built:** on GNOME, the whole app, and the events overhaul, Busy Times last (E6, merged 2027-01-01). On the Mac, three apps (Cera Mail,
 Cera Calendar, Cera Contacts) over one core process, caught up with GNOME but for MK, which is split into FM3, FM1 and
 FM2 (merged 2027-01-01) and FM1b. docs/parity.md counts what each platform has; DESIGN.md and ARCHITECTURE.md say how it looks and how it is built.
 
@@ -16,9 +16,9 @@ FM2 (merged 2027-01-01) and FM1b. docs/parity.md counts what each platform has; 
 
 **Next, in order:**
 1. The found work's next waves ("The found work's next waves"): FM1b, the Mac revamp's rest on
-   FM3's frame, Settings and shared states (merged 2027-01-01) (high priority: in before the Mac's first stable release, D-0049), with E6 in a slot
-   beside them.
-2. What is left of the request tests ("Request tests: what is left"), with FI.
+   FM3's frame, Settings and shared states (merged 2027-01-01) (high priority: in before the Mac's first stable release, D-0049), with FF and FE in
+   the slots beside it.
+2. What is left of the request tests ("Request tests: what is left"), with FE.
 3. The live checks with a beta ("For the maintainer to check live").
 4. Meet's native packages, MN4 to MN7 ("Proton Meet inside Cera"), in the slots the first release's packages leave.
 5. What built work left, in its feature's section below (the first steps, M1, GNOME's packages, M2, After the basics,
@@ -154,7 +154,6 @@ not found).
   matters for any Mac path that still opens files through the disk (found with 10B).
 - **From EV3c (the invitee, merged 2026-12-31):** the Mac does not use
   `EventDragged` yet, so its invitation-copy drag needs the core's rule (`drag::event_onto`, `own_copy`; with 10G2).
-- **From EV3a (the pane, merged 2026-12-30):** a person sub-page, as E4a drew it, is left.
 
 **From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** `cera-core` took `#![recursion_limit = "256"]`
 for the Mac's rustc (the DAV write's future).
@@ -176,9 +175,7 @@ for the Mac's rustc (the DAV write's future).
 
 **The next batch** (errors the maintainer finds in use, collected here and built together as one package when the
 maintainer says; each with where it is and how it shows):
-- **A calendar's own settings by kind** (built; DESIGN.md, "Get Info / Calendar Settings"). Left: "Show
-  others when I'm busy", which the web calendar offers only on a plan with busy slots, waits for Cera to read the
-  plan's entitlements.
+- **A calendar's own settings by kind** (built; DESIGN.md, "Get Info / Calendar Settings").
 - **gavekort.dk shows no website icon.** Its site answers Cera's request with an empty 202 (a bot check that wants
   a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
   `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's
@@ -204,11 +201,11 @@ the package that touches that window. How many run at once follows the week's pa
 
 | ID | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
-| E6 | **Busy Times** (the events overhaul's last) (building) | Busy Times behind the plan's flag, with its count (DESIGN.md); "Show others when I'm busy" once the plan's entitlements are read (next batch); the pane's person sub-page (from EV3a) | `cera_calendar`'s new card and pane, the account's entitlements in the core | FI (the same calendar files) | M | Opus, high |
+| FE | **The calendar across accounts, and the Mac's Calendar and Contacts caught up** | Invitations' overlaps across accounts (D-0063, above; `OpenAccount::clashes_of`, both platforms); E6's Mac half in Cera Calendar's event popover (Busy Times with the plan's flag, Show others when I'm busy in Calendar Settings, the person sub-page's words, all from the core: `busy_slots_offered`, `read_busy_times`, `cera_calendar::busy`, `shows_busy`, `cera_calendar::pane`'s constants); Contacts' sidebar collapsed at first (D-0076, above, both platforms); the calendar-write tests onto `answers_sync_as_proton` ("Request tests: what is left"); from FM2: Go To's zone picker icon and VoiceOver in Calendar's and Contacts' windows seen on a Mac VM, an undone invitee in the popover; from 10E3: the empty time drawn after a paste | `cera_core`'s calendar invitations and tests, `mac/Calendar/`, `mac/Contacts/`, GNOME's Contacts sidebar | E6 | L | Sonnet, high (the rules are the core's and settled; D-0063's one UID counted once is the care) |
 | FF | **The Mac's frame and Settings finished** | The Mac's menu bar item redesigned (D-0064, with D-0038; designed in docs/design/ first); a search field in Settings' sidebar (D-0059, the Mac and GNOME); GNOME drawing the core's `rules::copy` and `rules::places` forms (from MG3); FM3's leftovers: MR2's Dock tile drawing the date with the app not running, Safari's page title handed over by Share, the hotkey's key names on a Danish keyboard, the Dock plug-in's date in the core's words, the menu bar item's own menu and VoiceOver and focus rings in Settings checked on a Mac VM, and the D-0061 check of a plain start after a login start | `mac/Core/` (the menu bar, the Dock), `mac/Settings/`, GNOME's Preferences, `cera_core::remote::menu_bar` and `settings_rows` | FM3 | L | Opus, high (the menu bar's design) |
 | FM1b | **The Mac's Cera Mail finished** (FM1 merged 2027-01-01 the revamp's window, Show Mail, Search All Mailboxes, Show Message anywhere, Reply All dimmed, Forward as Attachment, Delete Forever asked first, the inspector's lists, Request Read Receipt, spring-loading, New Message as a drop target) | The sidebar reshaped (D-0071, above): the core's rule (`cera_core::favorites` and the places' order) and both platforms' Mail sidebars, GNOME's too, since this is the one package in Mail's sidebars; FC's Mac half left: Insert ▸ Free Times…'s week drawn from the core's `free_times`, and the footer drawn as its own block (`KeptKind::Footer`); FI's Mac half on Mail's invitation card (what an update changed, `InvitationCard.changed`; Reply with a Note, `InvitationCard.note` and `ReadingAsk::InvitationAnswerNoted`, its count from `invitee::note_count` and `can_send_note`; the card's date names in the core's words, not English defaults; the service's mark); triage, Reply and the pickers on a message opened from the suggestions, with the focus (from MD); Go To's New Folder… and the Next event row on time (from MA); the invitation card keeping its place (from 10G3); undo after an automatic link and the signature drawn twice (from MF); from MM: recipient tokens dragged between fields (AppKit's `NSFilePromiseReceiver.m:300` assertion cancels every drag that starts on a token), a list row dragged to the Desktop writing no file, an inline picture dragged out; `orderFrontRegardless` for composers from another app and Go To's Settings result, with the app left inactive, and `one_list::needs` on the Mac (from FM3); VoiceOver and focus rings in Mail's windows; the Mail VM checks of MC, MD, MF, MB, MB2, MV and MM (its attachment-card drag and ⌘ move), the list's new one-row replies, and the new-mail notification's buttons (Mark as Read, Archive, Trash, D-0046) | `mac/Mail/`, `cera_core::mac_menus` | FM1 | L | Sonnet, high (the revamp's design judgment is done in FM1; this is drawing from the core's rules inside FM1's patterns, with AppKit's drag traps) |
 
-**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053, FF 0054 to 0055; the next free 0056). **F2**: FM1 and FM2 merged (2027-01-01); FM1b, E6 and FF building (FF shares no file with them). **F3**, cut from the pool by shared files: the composer's items (D-0056, D-0066, D-0065, D-0032) and the Mac Mail's toolbar and menus (D-0067, too late for the running FM1b) after FM1b, which holds the Mac's Mail; the calendar's (D-0063, and D-0069's spike) after E6; the Mac's keys on a Danish layout (D-0075) after FF, which holds the Mac's frame and menus; Contacts' sidebar (D-0076) with the next Contacts work. MK's row above is replaced by FM3,
+**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055, FE 0056 to 0057; the next free 0058). **F2**: FM1 and FM2 merged (2027-01-01); FM1b, FF and FE building (none shares a file with another); E6 merged (2027-01-01). **F3**, cut from the pool by shared files: the composer's items (D-0056, D-0066, D-0065, D-0032) and the Mac Mail's toolbar and menus (D-0067, too late for the running FM1b) after FM1b, which holds the Mac's Mail; D-0069's spike (the same meeting shown once) when a slot is free, after FE's D-0063; the Mac's keys on a Danish layout (D-0075) after FF, which holds the Mac's frame and menus; Contacts' sidebar (D-0076) in FE. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
 maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
 clear, from MN2, goes with MN4).
@@ -233,6 +230,7 @@ it off once it is checked.
   a reply's background the window's own; Go To one list in every window (built on GNOME, 2026-12-28; left: the
   composer's recipient menu and the event popover's own layout still in their own order, the Mac); the tray
   icon telling new mail at a glance, and its click showing what it should with no second step.
+- **Busy Times and Show others when I'm busy on a paid plan** (E6, built on GNOME 2027-01-01): the invitees' busy slots on the grid in Day and Week, each person's dot and Availability unknown, the one entitlements read and the busy-schedule counts, and the Calendar Settings switch writing MakesUserBusy (checked on the fake only; the lab accounts are free).
 - **Booking pages on the Mac** (MI, 2026-12-31): made, edited, copied and deleted from Cera Calendar's sidebar,
   the booked mark and "Booked through…" line on an event booked through one, and Delete in the booking page's dialog
   (FM2) (a paid plan; checked on the fake only).
@@ -757,7 +755,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (reserved), FF 56 (reserved); the next free is 57.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56 (reserved), FE 57 (reserved); the next free is 58.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
