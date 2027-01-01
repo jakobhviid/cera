@@ -293,9 +293,20 @@ pub fn contacts_go_to_serves(id: &str) -> bool {
 
 /// The actions of a person's and an event's level that the Mac does now: the address put on the pasteboard, the events
 /// found with them in place, a meeting's link in the browser, their card shown, edited or made in the Contacts window,
-/// a new event with them in the Calendar's and a new message to them in a composer. Show Mail waits for Mail's search.
-const GO_TO_OWN: &[&str] =
-    &["act:copy-address", "act:events-with", "act:join", "act:show-contact", "act:edit-contact", "act:add-contact", "act:add-existing-contact", "act:new-event-with", "act:new-message"];
+/// a new event with them in the Calendar's, a new message to them in a composer, and their mail in Mail's search for
+/// the address (FM1), as GNOME's Show Mail searches.
+const GO_TO_OWN: &[&str] = &[
+    "act:copy-address",
+    "act:events-with",
+    "act:join",
+    "act:show-contact",
+    "act:edit-contact",
+    "act:add-contact",
+    "act:add-existing-contact",
+    "act:new-event-with",
+    "act:new-message",
+    "act:show-mail",
+];
 
 /// The actions of the event in view the Mac's Calendar window does from Go To, on the event selected, as its menu
 /// does them (`calendar_pane::MAC_DOES`).
@@ -785,7 +796,7 @@ mod tests {
         for searching in ["search:", "cmd:search-messages", "cmd:search-field"] {
             assert!(go_to_serves(searching) && mail_go_to_serves(searching), "{searching}: Mail's search, from every window");
         }
-        for waiting in ["cmd:archive", "cmd:new-viewer-window", "act:show-mail", "act:open-event", "move:folder:1", "calendar-hide:a/b"] {
+        for waiting in ["cmd:archive", "cmd:new-viewer-window", "act:open-event", "move:folder:1", "calendar-hide:a/b"] {
             assert!(!go_to_serves(waiting), "{waiting}: its window is not built, or Go To does not know the selection");
         }
         // Over the Mail window Go To knows the list's selection: its commands, moves and labels, and the window's own.
@@ -802,7 +813,7 @@ mod tests {
         ] {
             assert!(mail_go_to_serves(over_mail), "{over_mail}");
         }
-        assert!(!mail_go_to_serves("act:show-mail"), "a person's Show Mail waits for its level's package");
+        assert!(go_to_serves("act:show-mail") && mail_go_to_serves("act:show-mail"), "a person's Show Mail: Mail's search for them");
         assert_eq!(go_to_serves("set:forget-go-to"), SERVED.contains(&"preferences"), "settings with the Settings window");
     }
 

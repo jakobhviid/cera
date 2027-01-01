@@ -799,6 +799,8 @@ impl Session {
                         None => Picked::Gone,
                     },
                     "act:new-event-with" => show(App::Calendar, Route::NewEventWith { name: known.name.clone(), address, account: known.user_id.clone() }),
+                    // Their mail: Mail's search for the address in every mailbox, as GNOME's Show Mail searches it.
+                    "act:show-mail" if !address.is_empty() => show(App::Mail, Route::Search { query: cera_wire::views::SearchQuery { words: address, tokens: Vec::new() } }),
                     _ => Picked::Gone,
                 };
             }
