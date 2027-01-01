@@ -11456,6 +11456,13 @@ async fn drags_out_and_drops_between_the_apps_ask_proton_nothing_but_a_messages_
         let field = DropOnto::Field { field: RecipientField::Cc };
         let (over, _) = contacts.drag(DragRequest::Over { carried: carried.clone(), onto: field.clone(), modifier: DragModifier::Plain }).await.expect("answered");
         assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words.ends_with("to Cc")), "{over:?}");
+        // Over the grid the answer says the hour the new event would take, for the ghost drawn there.
+        let at = DropOnto::Grid { at: "2026-12-29T14:20".into() };
+        let (ghost, _) = contacts.drag(DragRequest::Over { carried: carried.clone(), onto: at, modifier: DragModifier::Plain }).await.expect("answered");
+        assert!(
+            matches!(&ghost, DragAnswer::Ghost { words, start, end, all_day: false } if words.starts_with("With ") && start == "2026-12-29T14:00" && end == "2026-12-29T15:00"),
+            "{ghost:?}"
+        );
         let (dropped, _) = contacts.drag(DragRequest::Drop { carried: carried.clone(), onto: field, modifier: DragModifier::Plain }).await.expect("answered");
         assert!(matches!(&dropped, DragAnswer::Dropped { then: DropThen::Tokens { field: RecipientField::Cc, text } } if text.contains('@')), "{dropped:?}");
         let (dropped, _) = contacts.drag(DragRequest::Drop { carried: carried.clone(), onto: DropOnto::NewMessage, modifier: DragModifier::Plain }).await.expect("answered");

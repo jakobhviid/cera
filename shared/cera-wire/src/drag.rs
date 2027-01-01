@@ -175,6 +175,10 @@ pub enum DragAnswer {
     File { name: String },
     /// What a drop would do (`words`), or why it cannot (`refused` true: `words` is the reason, shown while hovering).
     Over { words: String, refused: bool },
+    /// What a drop on Calendar's grid would do, as [`DragAnswer::Over`], and the time the event it makes would take, for
+    /// the ghost drawn there while contacts hover: `start` and `end` as the new event's seed has them
+    /// (`YYYY-MM-DDTHH:MM`), the day alone (`YYYY-MM-DD`) when `all_day`.
+    Ghost { words: String, start: String, end: String, all_day: bool },
     /// A drop done or begun: what the app does next.
     Dropped { then: DropThen },
     /// It cannot be done, and why.

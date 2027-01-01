@@ -146,6 +146,11 @@ private struct CalendarSplit: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+                // A drag held over a segment opens that view (Day, Week, Month, Year), the segments sharing the width.
+                .springLoaded(in: 4) { index in
+                    let views: [CalendarView] = [.day, .week, .month, .year]
+                    calendar.view = views[index]
+                }
             }
             ToolbarItem(placement: .navigation) {
                 Button { events.newEvent() } label: { Image(systemName: "plus") }
@@ -160,11 +165,13 @@ private struct CalendarSplit: View {
                 Button { calendar.step(false) } label: { Image(systemName: "chevron.left") }
                     .help(CalendarWords.previous)
                     .accessibilityLabel(CalendarWords.previous)
+                    .springLoaded { calendar.step(false) }
                 Button(CalendarWords.today) { _ = calendar.menuCommand("today") }
                     .disabled(calendar.head?.states.contains("today-shown") == true)
                 Button { calendar.step(true) } label: { Image(systemName: "chevron.right") }
                     .help(CalendarWords.next)
                     .accessibilityLabel(CalendarWords.next)
+                    .springLoaded { calendar.step(true) }
             }
         }
         .onExitCommand { if calendar.searching { calendar.closeSearch() } }
@@ -267,6 +274,7 @@ private struct CalendarSidebar: View {
 private struct CalendarLine: View {
     let calendar: CalendarModel
     let line: CalendarRow
+    @State private var targeted = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -282,6 +290,13 @@ private struct CalendarLine: View {
             default: EmptyView()
             }
         }
+        .background {
+            if targeted { RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: 2).padding(-2) }
+        }
+        // An event dropped here moves to this calendar, ⌥ copies it (the core decides and words it).
+        .onDrop(of: [.ceraItems], delegate: CeraItemsDrop(onto: .calendar(calendar: line.calendar ?? ""), targeted: $targeted) { carried, modifier in
+            if let target = line.calendar { EventModel.shared.dropped(carried, onto: target, modifier: modifier) }
+        })
         .accessibilityElement(children: .combine)
         .accessibilityLabel(line.spoken)
         .accessibilityAddTraits(.isToggle)
@@ -365,8 +380,10 @@ private struct MiniMonth: View {
                 Spacer()
                 Button { calendar.stepMini(false) } label: { Image(systemName: "chevron.left") }.buttonStyle(.borderless)
                     .accessibilityLabel(CalendarWords.previousMonth)
+                    .springLoaded { calendar.stepMini(false) }
                 Button { calendar.stepMini(true) } label: { Image(systemName: "chevron.right") }.buttonStyle(.borderless)
                     .accessibilityLabel(CalendarWords.nextMonth)
+                    .springLoaded { calendar.stepMini(true) }
             }
             let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
             LazyVGrid(columns: columns, spacing: 2) {
@@ -377,6 +394,8 @@ private struct MiniMonth: View {
                     Button { calendar.show(day: cell.date) } label: { MiniDay(cell: cell) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(cell.spoken)
+                        // A drag held over a day shows it, and goes on there.
+                        .springLoaded { calendar.show(day: cell.date) }
                 }
             }
         }

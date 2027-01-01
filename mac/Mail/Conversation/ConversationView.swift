@@ -245,6 +245,8 @@ private struct MessageHead: View {
                 model.focus = card.id
                 model.toggle(card.id)
             }
+            // The message out to another app as an `.eml`, to a composer as an attachment (ConversationDrags.swift).
+            .onDrag { model.headProvider(card) }
             HeadMarks(model: model, card: card)
             Answers(model: model, card: card)
             Menu {
@@ -349,6 +351,7 @@ private struct FilesStrip: View {
                             .background(.background, in: RoundedRectangle(cornerRadius: 6))
                         }
                         .buttonStyle(.plain)
+                        .onDrag { model.fileProvider(card, file) }
                         .help(file.tooltip)
                         .accessibilityLabel(file.spoken)
                         .contextMenu {

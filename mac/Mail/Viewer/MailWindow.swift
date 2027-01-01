@@ -242,6 +242,8 @@ private struct PlaceLine: View {
         // The menu is an `NSMenu` (its Colour submenu shows swatches), the entries the core's.
         .overlay { PlaceMenuCatcher(key: place.key, actions: actions) }
         .modifier(PlaceDragSource(key: place.key, on: draggable))
+        // Mail's rows dropped here move, label or star (mac/Mail/Viewer/MailDrops.swift).
+        .modifier(RowsDrop(key: place.key, actions: actions))
         // The menu is the core's, asked as the row shows and again when the row or an act changes what it can do.
         .task(id: "\(place.key)|\(place.count)|\(place.colour ?? "")|\(place.favorite ?? 0)|\(actions.generation)") {
             await actions.load(place.key)

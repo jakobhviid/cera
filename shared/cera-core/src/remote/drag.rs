@@ -325,12 +325,16 @@ async fn over(inner: &Inner, carried: &[Carried], onto: &DropOnto, held: DragMod
         other => other,
     };
     match (onto, kind) {
-        (DropOnto::Grid { .. }, DragKind::Contacts) => {
+        (DropOnto::Grid { at }, DragKind::Contacts) => {
             let (entries, people) = people(inner, carried);
             if people.is_empty() {
                 return contacts_words(&entries, &people, |_| String::new());
             }
-            DragAnswer::Over { words: drag::with_whom(&people), refused: false }
+            let words = drag::with_whom(&people);
+            match grid_times(at) {
+                Some((start, end, all_day)) => DragAnswer::Ghost { words, start, end, all_day },
+                None => DragAnswer::Over { words, refused: false },
+            }
         }
         (DropOnto::Grid { .. }, _) => not(drag::GRID_TAKES_CONTACTS),
         (DropOnto::Field { field }, DragKind::Contacts) => {
@@ -537,6 +541,24 @@ async fn dropped_plain(inner: &Inner, carried: &[Carried], onto: &DropOnto) -> (
     }
 }
 
+/// The time an event made by dropping contacts on the grid at `at` takes (`YYYY-MM-DDTHH:MM` in the hours, `YYYY-MM-DD`
+/// on the all-day row or in Month): its start and end as the new event's seed has them (`drag::dropped_when`), and whether
+/// it is all day. The time in the seed keeps the card's time as the person types; a day alone is all day.
+fn grid_times(at: &str) -> Option<(String, String, bool)> {
+    let zone = super::calendar::zone_shown();
+    let spot = if at.len() == 10 {
+        at.parse().ok().map(drag::GridAt::Day)
+    } else {
+        at.get(..16).and_then(|text| text.parse().ok()).map(|at| drag::GridAt::Time(cera_calendar::view::minutes_of(at)))
+    };
+    let when = spot.and_then(|spot| drag::dropped_when(spot, &zone))?;
+    let written = |at: &jiff::Zoned| at.with_time_zone(zone.clone()).strftime("%Y-%m-%dT%H:%M").to_string();
+    Some(match &when {
+        cera_calendar::recurrence::When::AllDay { first, last } => (first.to_string(), last.to_string(), true),
+        cera_calendar::recurrence::When::Timed { start, end } => (written(start), written(end), false),
+    })
+}
+
 /// Contacts dropped on Calendar's grid at `at`: the new event's card at the time the core takes for the drop, with
 /// them invited, in their account's calendar where it takes new events (`CalendarRequest::Dropped`). Reads the store
 /// only; nothing is made until its Add.
@@ -549,22 +571,10 @@ pub(super) async fn on_grid(inner: &Arc<Inner>, carried: &[String], at: &str) ->
         let words = if entries.is_empty() { drag::GRID_TAKES_CONTACTS.to_owned() } else { drag::no_address(&first) };
         return cera_wire::messages::CalendarAnswer::Refused { words, retry: false };
     }
-    let zone = super::calendar::zone_shown();
-    let spot = if at.len() == 10 {
-        at.parse().ok().map(drag::GridAt::Day)
-    } else {
-        at.get(..16).and_then(|text| text.parse().ok()).map(|at| drag::GridAt::Time(cera_calendar::view::minutes_of(at)))
-    };
-    let Some(when) = spot.and_then(|spot| drag::dropped_when(spot, &zone)) else {
+    let Some((start, end, _)) = grid_times(at) else {
         return cera_wire::messages::CalendarAnswer::Refused { words: "That time does not read".to_owned(), retry: false };
     };
     let invited = crate::calendar::invitees(people);
-    let written = |at: &jiff::Zoned| at.with_time_zone(zone.clone()).strftime("%Y-%m-%dT%H:%M").to_string();
-    // The time in the seed, so the card keeps it as the person types: a day alone (`YYYY-MM-DD`) is all day.
-    let (start, end) = match &when {
-        cera_calendar::recurrence::When::AllDay { first, last } => (first.to_string(), last.to_string()),
-        cera_calendar::recurrence::When::Timed { start, end } => (written(start), written(end)),
-    };
     let seed = NewSeed {
         account: one_account(&entries),
         people: invited.into_iter().map(|person| SeedPerson { name: person.name, address: person.email }).collect(),

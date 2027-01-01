@@ -514,8 +514,10 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         needsDisplay = true
         // An event held past the window's edge goes out as a system drag: its `.ics` and its words to another app, Cera's
         // own item to a composer (docs/design/drag-and-drop.md, section 5, "On the Mac").
+        // Held over the sidebar or the inspector, beside the grid, it goes the same way: a calendar's row takes it there.
         if case .tile(let row, _, edge: .none) = grab, let content = window?.contentView,
-           !content.bounds.contains(content.convert(event.locationInWindow, from: nil)) {
+           !content.bounds.contains(content.convert(event.locationInWindow, from: nil))
+            || now.map({ $0.x < visibleRect.minX - 6 || $0.x > visibleRect.maxX + 6 }) == true {
             dragOut(row, with: event)
         }
     }
@@ -632,6 +634,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         }
         drawGhost()
         drawGrab()
+        drawGhost()
         // Now, on today's column.
         if let today = rows.first(where: { $0.kind == "day" && $0.states.contains("today") }) {
             let parts = Calendar.current.dateComponents([.hour, .minute], from: Date())
@@ -1041,7 +1044,8 @@ extension TimeGridView: NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        .copy
+        // Within Cera a calendar's row moves it, ⌥ copies; to another app it is a copy.
+        context == .withinApplication ? [.copy, .move] : .copy
     }
 
     /// Where on the hours a drop at `info` lands: `YYYY-MM-DDTHH:MM`, the core taking the time from it.
@@ -1061,15 +1065,39 @@ extension TimeGridView: NSDraggingSource {
         let carried = CeraDrag.carried(on: info.draggingPasteboard)
         if !carried.isEmpty {
             guard let at = dropTime(info) else { return [] }
+            defer { needsDisplay = true }
             return CeraDrag.shared.over(carried, onto: .grid(at: at))
         }
-        return CalendarDrop.files(on: info.draggingPasteboard).isEmpty ? [] : .copy
+        // Files: only `.ics` are taken, and what the core says of them shows while they hover.
+        return CeraDrag.shared.files(CeraDrag.fileNames(on: info.draggingPasteboard), onto: .calendar)
     }
 
-    override func draggingExited(_ info: NSDraggingInfo?) { CeraDrag.shared.left() }
+    override func draggingExited(_ info: NSDraggingInfo?) {
+        CeraDrag.shared.left()
+        needsDisplay = true
+    }
+
+    /// Where the event a drop of contacts would make would be, drawn while they hover: the core's time for the drop.
+    private func drawGhost() {
+        guard let ghost = CeraDrag.shared.ghost, !ghost.allDay, let day = dayOf(date: String(ghost.start.prefix(10))),
+              let from = minutesOf(ghost.start), let to = minutesOf(ghost.end) else { return }
+        let top = y(Int32(from)), bottom = max(y(Int32(to)), top + 8)
+        let rect = NSRect(x: left + CGFloat(day) * dayWidth + 1, y: top, width: dayWidth - 2, height: bottom - top)
+        NSColor.controlAccentColor.withAlphaComponent(0.25).setFill()
+        NSColor.controlAccentColor.setStroke()
+        let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+        path.fill()
+        path.lineWidth = 2
+        path.setLineDash([4, 3], count: 2, phase: 0)
+        path.stroke()
+        if let words = CeraDrag.shared.hint?.words {
+            (words as NSString).draw(in: rect.insetBy(dx: 4, dy: 2), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.labelColor])
+        }
+    }
 
     override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
         CeraDrag.shared.left()
+        needsDisplay = true
         let carried = CeraDrag.carried(on: info.draggingPasteboard)
         if !carried.isEmpty {
             guard let at = dropTime(info) else { return false }
@@ -1100,9 +1128,15 @@ struct CalendarDrop: DropDelegate {
         dropping = true
         guard let date else { return }
         let providers = info.itemProviders(for: [.ceraItems])
+        let files = info.itemProviders(for: [.fileURL])
         Task { @MainActor in
             let carried = await CeraDrag.carried(in: providers)
-            if !carried.isEmpty { _ = CeraDrag.shared.over(carried, onto: .grid(at: date)) }
+            if !carried.isEmpty {
+                _ = CeraDrag.shared.over(carried, onto: .grid(at: date))
+            } else {
+                // Files: what the core says of them by their names, while they hover.
+                _ = CeraDrag.shared.files(await CeraDrag.fileNames(in: files), onto: .calendar)
+            }
         }
     }
 

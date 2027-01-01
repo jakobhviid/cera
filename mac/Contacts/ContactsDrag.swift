@@ -19,6 +19,13 @@ extension ContactsModel {
         return CeraDrag.provider(out, type: .vCard)
     }
 
+    /// The card a drag from `key`'s row shows: the first contact's name and the count, as the core words them.
+    func dragCard(_ key: String) -> some View {
+        let keys = selection.contains(key) && !selectedKeys.isEmpty ? selectedKeys : [key]
+        let out = CeraDrag.out(.contacts, keys: keys)
+        return DragCard(title: out?.title ?? "", badge: out?.badge)
+    }
+
     /// What the list takes: files (`.vcf`s imported) and text (a New Contact from it), never Cera's own items.
     static let listDrops: [UTType] = [.ceraItems, .fileURL, .utf8PlainText, .plainText]
 
@@ -57,6 +64,33 @@ extension ContactsModel {
                 done.resume(returning: (object as? NSURL) as URL?)
             }
         }
+    }
+}
+
+/// The contacts list as a drop target: files hovering over it say what the core makes of their names (only `.vcf` files
+/// make contacts), the reason shown while they hover, and the drop is `dropped(_:)`'s.
+struct ContactsListDrop: DropDelegate {
+    let contacts: ContactsModel
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: ContactsModel.listDrops) }
+
+    func dropEntered(info: DropInfo) {
+        let files = info.itemProviders(for: [.fileURL])
+        guard !files.isEmpty else { return }
+        Task { @MainActor in _ = CeraDrag.shared.files(await CeraDrag.fileNames(in: files), onto: .contactsList) }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: CeraDrag.shared.hint?.refused == true ? .forbidden : .copy)
+    }
+
+    func dropExited(info: DropInfo) { CeraDrag.shared.left() }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let refused = CeraDrag.shared.hint?.refused == true
+        CeraDrag.shared.left()
+        if refused { return false }
+        return contacts.dropped(info.itemProviders(for: ContactsModel.listDrops))
     }
 }
 #endif

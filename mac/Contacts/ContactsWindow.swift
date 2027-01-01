@@ -226,7 +226,7 @@ private struct ContactsList: View {
                             ContactLine(row: row, picture: contacts.pictures[row.key])
                                 .onAppear { contacts.wantPictures([row.key]) }
                                 .tag(row.key)
-                                .onDrag { contacts.dragProvider(row.key) }
+                                .onDrag { contacts.dragProvider(row.key) } preview: { contacts.dragCard(row.key) }
                                 .contextMenu {
                                     Button("Edit Contact") { contacts.selection = [row.key]; contacts.editContact() }
                                     Divider()
@@ -241,7 +241,7 @@ private struct ContactsList: View {
             // Each row tall enough for its picture and both its lines: without it the list kept the one-line height it
             // measured first, and the rows overlapped with their second line hidden (seen on test VM 2 with 10G).
             .environment(\.defaultMinListRowHeight, 38)
-            .onDrop(of: ContactsModel.listDrops, isTargeted: nil) { providers in contacts.dropped(providers) }
+            .onDrop(of: ContactsModel.listDrops, delegate: ContactsListDrop(contacts: contacts))
             .overlay(alignment: .bottom) { DragHintLine() }
         }
     }

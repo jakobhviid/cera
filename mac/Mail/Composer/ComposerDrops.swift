@@ -25,53 +25,37 @@ extension ComposerModel {
         }
     }
 
-    /// Contacts dropped on `field`: their tokens, as the addresses typed there and finished make them.
-    func droppedOnField(_ field: RecipientField, carried: [String]) {
-        Task { @MainActor in
-            guard let filed = await CeraDrag.shared.drop(carried, onto: .field(field: field)),
-                  case .dropped(let then) = filed.answer,
-                  case .tokens(let into, let words) = then else { return }
-            let typed = typing[into] ?? ""
-            typing[into] = typed.isEmpty ? words : "\(typed), \(words)"
-            finish(into)
-        }
+    /// The field `field` of this composer as a target for contacts and tokens.
+    func tokenField(_ field: RecipientField) -> DropOnto {
+        .tokenField(composer: composer ?? 0, field: field)
     }
-}
 
-/// A recipient field as a target for Cera's contacts: outlined while they hover, the core's words in the passing line.
-struct FieldDrop: DropDelegate {
-    let model: ComposerModel
-    let field: RecipientField
-    @Binding var targeted: Bool
-
-    func dropEntered(info: DropInfo) {
-        let providers = info.itemProviders(for: [.ceraItems])
+    /// Contacts dropped on `field` become its tokens, as the addresses typed there and finished make them; a token
+    /// dropped on it from another field of this composer moves here (⌥ copies), from another composer's is copied: the core
+    /// says which, and what the token writes.
+    func droppedOnField(_ field: RecipientField, carried: [String], modifier: DragModifier) {
         Task { @MainActor in
-            let carried = await CeraDrag.carried(in: providers)
-            let operation = CeraDrag.shared.over(carried, onto: .field(field: field))
-            targeted = !operation.isEmpty
+            guard let filed = await CeraDrag.shared.drop(carried, onto: tokenField(field), modifier: modifier),
+                  case .dropped(let then) = filed.answer else { return }
+            switch then {
+            case .tokens(let into, let words):
+                let typed = typing[into] ?? ""
+                typing[into] = typed.isEmpty ? words : "\(typed), \(words)"
+                finish(into)
+            case .move(_, let from, let at, let to):
+                move(from, at: Int(at), to: to)
+            default:
+                break
+            }
         }
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: CeraDrag.shared.hint?.refused == true ? .forbidden : .copy)
-    }
-
-    func dropExited(info: DropInfo) {
-        targeted = false
-        CeraDrag.shared.left()
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        targeted = false
-        CeraDrag.shared.left()
-        let providers = info.itemProviders(for: [.ceraItems])
-        let (model, field) = (model, field)
-        Task { @MainActor in
-            let carried = await CeraDrag.carried(in: providers)
-            if !carried.isEmpty { model.droppedOnField(field, carried: carried) }
-        }
-        return true
+    /// The token `at` of `field` as the start of a drag: its own text, and Cera's item for the composer's other fields.
+    func dragToken(_ field: RecipientField, at: Int, _ token: RecipientToken) -> NSItemProvider {
+        guard let composer else { return NSItemProvider() }
+        let key = dragRecipientKey(composer: composer, field: field, at: UInt32(at), text: token.copy)
+        guard let out = CeraDrag.out(.recipients, keys: [key]) else { return NSItemProvider() }
+        return CeraDrag.provider(out, type: .utf8PlainText)
     }
 }
 

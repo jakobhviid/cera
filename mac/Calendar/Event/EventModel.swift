@@ -410,6 +410,13 @@ final class EventModel {
         ask(.dropped(carried: carried, at: at)) { [weak self] answer in self?.seeded(answer) }
     }
 
+    /// Events dropped on the calendar `calendar` of the sidebar (`<account>/<calendar>`) with `modifier` held: moved there,
+    /// or copied (⌥, or into another account), as the core decides and says.
+    func dropped(_ carried: [String], onto calendar: String, modifier: DragModifier) {
+        CardPopover.close()
+        ask(.onto(carried: carried, calendar: calendar, modifier: modifier))
+    }
+
     /// A new event's card the core began: shown over the grid at its day, its seed kept for the readings that follow.
     private func seeded(_ answer: CalendarAnswer) {
         guard case .newCard(let card) = answer else { return }

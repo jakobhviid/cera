@@ -122,6 +122,11 @@ final class PlaceActions {
         }
     }
 
+    /// Rows dropped on a place, done by the core: its words at the foot, with the Undo ⌘Z does (`DropThen::Done`).
+    func said(dropped words: String) {
+        told(.done(said: words, undo: .undo), key: "drop")
+    }
+
     /// What the act asks first (Delete…, Empty…), or says instead.
     private func ask(_ act: PlaceAct, on key: String) {
         guard let client = ClientModel.shared.client else { return }

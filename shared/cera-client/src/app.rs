@@ -461,6 +461,7 @@ pub enum DragAnswer {
     Out { carried: Vec<String>, files: Vec<String>, text: String, title: String, badge: Option<String>, refused: Option<String> },
     File { name: String },
     Over { words: String, refused: bool },
+    Ghost { words: String, start: String, end: String, all_day: bool },
     Dropped { then: DropThen },
     Refused { words: String },
 }
@@ -2860,6 +2861,13 @@ pub struct IntentWords {
 }
 
 /// A line's quote level one more or one less (`cera_wire::composer::quoted`).
+/// The key a recipient token dragged out of a composer's field carries (`cera_wire::drag::recipient_key`): its composer,
+/// field and place, and what it writes.
+#[uniffi::export]
+pub fn drag_recipient_key(composer: u64, field: RecipientField, at: u32, text: String) -> String {
+    cera_wire::drag::recipient_key(composer, field, at, &text)
+}
+
 #[uniffi::export]
 pub fn composer_quoted(quote: u8, more: bool) -> u8 {
     cera_wire::composer::quoted(quote, more)

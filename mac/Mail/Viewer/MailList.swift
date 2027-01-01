@@ -32,7 +32,7 @@ struct MailList: NSViewRepresentable {
         // Rows drag out as copies: Cera's items to a composer, an `.eml` each to another app (docs/design/drag-and-drop.md,
         // section 8); the list is no target, Proton sorting it.
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
-        table.setDraggingSourceOperationMask(.copy, forLocal: true)
+        table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
         let menu = NSMenu()
         // Each item's own state, the core's, not AppKit's guess from its target.
         menu.autoenablesItems = false

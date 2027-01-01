@@ -34,9 +34,12 @@ struct RecipientsLine: View {
                 if let email = token.email {
                     PersonName(name: token.title, address: email, account: model.state?.account) { Token(token: token) }
                         .contextMenu { menu(token, at: at) }
+                        // A token dragged to another field moves, with ⌥ copies (ComposerDrops.swift).
+                        .onDrag { model.dragToken(field, at: at, token) }
                 } else {
                     Token(token: token)
                         .contextMenu { menu(token, at: at) }
+                        .onDrag { model.dragToken(field, at: at, token) }
                 }
             }
             TextField("", text: text)
@@ -63,8 +66,11 @@ struct RecipientsLine: View {
         .overlay(alignment: .topLeading) {
             if focused, !rows.isEmpty { list.offset(y: 26) }
         }
-        // Contacts dragged from Cera Contacts become the field's tokens (ComposerDrops.swift).
-        .onDrop(of: [.ceraItems], delegate: FieldDrop(model: model, field: field, targeted: $targeted))
+        // Contacts dragged from Cera Contacts become the field's tokens, and a token dragged from another field moves here
+        // (⌥ copies): what each does is the core's (ComposerDrops.swift).
+        .onDrop(of: [.ceraItems], delegate: CeraItemsDrop(onto: model.tokenField(field), targeted: $targeted) { carried, modifier in
+            model.droppedOnField(field, carried: carried, modifier: modifier)
+        })
         .overlay { if targeted { RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 2) } }
     }
 

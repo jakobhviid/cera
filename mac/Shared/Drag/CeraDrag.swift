@@ -46,6 +46,10 @@ final class CeraDrag {
     /// What the target under a drag says it would do, or why not: the window's passing line while the drag hovers.
     private(set) var hint: (words: String, refused: Bool)?
 
+    /// Where Calendar's grid would put the event a drop of contacts makes, while they hover over it: the core's answer,
+    /// drawn as a ghost (`start` and `end` as `YYYY-MM-DDTHH:MM`, a day alone when `allDay`).
+    private(set) var ghost: (start: String, end: String, allDay: Bool)?
+
     /// The core's answer for a drag of `keys` beginning now, waited for here since AppKit asks as the drag begins;
     /// none where nothing is to be dragged.
     /// The writers of the drag under way, kept until it ends: a file promise answers only while it lives.
@@ -162,31 +166,131 @@ final class CeraDrag {
         return found
     }
 
-    /// What Cera's items `carried` would do dropped on `onto`, in the core's words, shown as the passing line; the
-    /// operation AppKit shows on the pointer.
-    func over(_ carried: [String], onto: DropOnto) -> NSDragOperation {
+    /// The key held now, said as one word for the core to read (docs/design/drag-and-drop.md, rule 2): ⌥ copies, ⌘
+    /// moves. Read from the keyboard's state, since neither AppKit nor SwiftUI says it of a drop in a view of SwiftUI's.
+    static func modifier() -> DragModifier {
+        let held = NSEvent.modifierFlags
+        if held.contains(.option) { return .copy }
+        if held.contains(.command) { return .move }
+        return .plain
+    }
+
+    /// What Cera's items `carried` would do dropped on `onto` with `modifier` held, in the core's words, shown as the
+    /// passing line; the operation AppKit shows on the pointer: a copy where ⌥ is held or the target copies (`copies`), else
+    /// a move.
+    func over(_ carried: [String], onto: DropOnto, modifier: DragModifier = CeraDrag.modifier(), copies: Bool = true) -> NSDragOperation {
         guard !carried.isEmpty, let client = ClientModel.shared.client else { return [] }
-        let filed = client.dragNow(request: .over(carried: carried, onto: onto))
+        let filed = client.dragNow(request: .over(carried: carried, onto: onto, modifier: modifier))
+        var (words, refused) = ("", true)
+        switch filed.answer {
+        case .over(let said, let no):
+            (words, refused) = (said, no)
+            ghost = nil
+        case .ghost(let said, let start, let end, let allDay):
+            (words, refused) = (said, false)
+            ghost = (start, end, allDay)
+        default:
+            hint = nil
+            ghost = nil
+            return []
+        }
+        if hint?.words != words || hint?.refused != refused {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: words, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+        hint = (words, refused)
+        return refused ? [] : Self.operation(modifier, copies: copies)
+    }
+
+    /// What the pointer shows for an accepted drop.
+    static func operation(_ modifier: DragModifier, copies: Bool) -> NSDragOperation {
+        copies || modifier == .copy ? .copy : .move
+    }
+
+    /// Files from other apps, `names` their file names, hovering over `onto` in Calendar or Contacts: what the core says
+    /// they would do, or why not, as the passing line.
+    func files(_ names: [String], onto: FilesOnto) -> NSDragOperation {
+        guard !names.isEmpty, let client = ClientModel.shared.client else { return [] }
+        let filed = client.dragNow(request: .files(names: names, onto: onto))
         guard case .over(let words, let refused) = filed.answer else {
             hint = nil
             return []
         }
+        if hint?.words != words || hint?.refused != refused {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: words, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
         hint = (words, refused)
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: words, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         return refused ? [] : .copy
+    }
+
+    /// The names of the files on `pasteboard`.
+    static func fileNames(on pasteboard: NSPasteboard) -> [String] {
+        (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []).map(\.lastPathComponent)
+    }
+
+    /// The names of the files among SwiftUI's dropped item providers, as they hover (a provider's suggested name).
+    static func fileNames(in providers: [NSItemProvider]) async -> [String] {
+        var names: [String] = []
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            let url: URL? = await withCheckedContinuation { done in
+                _ = provider.loadObject(ofClass: NSURL.self) { object, _ in done.resume(returning: (object as? NSURL) as URL?) }
+            }
+            if let url { names.append(url.lastPathComponent) }
+        }
+        return names
     }
 
     /// The drag left the target, or ended.
     func left() {
         hint = nil
+        ghost = nil
+        hovering = nil
+        loading?.cancel()
     }
 
-    /// Cera's items `carried` dropped on `onto`: the core's answer, a file's bytes with it.
-    func drop(_ carried: [String], onto: DropOnto) async -> DragFiled? {
+    // MARK: Hovering in SwiftUI's drops
+
+    /// What hovers over a SwiftUI target: Cera's items as loaded once the drag entered it, and the modifier they were
+    /// last asked with, so the core is asked again only when the target or the key held changes.
+    @ObservationIgnored private var hovering: (carried: [String], modifier: DragModifier)?
+    @ObservationIgnored private var loading: Task<Void, Never>?
+
+    /// A drag entered a SwiftUI target: the items loaded, then the core asked what a drop there would do.
+    func enter(_ providers: [NSItemProvider], onto: DropOnto, copies: Bool, accepts: @escaping (Bool) -> Void = { _ in }) {
+        loading?.cancel()
+        hovering = nil
+        accepting = accepts
+        loading = Task { @MainActor in
+            let carried = await Self.carried(in: providers)
+            guard !Task.isCancelled, !carried.isEmpty else { return }
+            let modifier = Self.modifier()
+            hovering = (carried, modifier)
+            accepts(!over(carried, onto: onto, modifier: modifier, copies: copies).isEmpty)
+        }
+    }
+
+    @ObservationIgnored private var accepting: ((Bool) -> Void)?
+
+    /// The drag moved over the target: asked again where the key held has changed.
+    func updated(onto: DropOnto, copies: Bool) {
+        guard let held = hovering, Self.modifier() != held.modifier else { return }
+        let modifier = Self.modifier()
+        hovering = (held.carried, modifier)
+        accepting?(!over(held.carried, onto: onto, modifier: modifier, copies: copies).isEmpty)
+    }
+
+    /// What SwiftUI's drop proposal is while the core's answer is awaited or known.
+    func proposal(copies: Bool) -> DropProposal {
+        if hint?.refused == true { return DropProposal(operation: .forbidden) }
+        return DropProposal(operation: Self.modifier() == .copy || copies ? .copy : .move)
+    }
+
+    /// Cera's items `carried` dropped on `onto` with `modifier` held: the core's answer, a file's bytes with it.
+    func drop(_ carried: [String], onto: DropOnto, modifier: DragModifier = CeraDrag.modifier()) async -> DragFiled? {
         hint = nil
         guard let client = ClientModel.shared.client else { return nil }
-        let filed = await client.drag(request: .drop(carried: carried, onto: onto))
+        let filed = await client.drag(request: .drop(carried: carried, onto: onto, modifier: modifier))
         if case .refused(let words) = filed.answer {
             hint = (words, true)
             return nil
@@ -195,8 +299,161 @@ final class CeraDrag {
     }
 }
 
+/// A drag's image for SwiftUI's drags (the system's own stack draws AppKit's): the first item's name in a small card and
+/// the count beside it where there are more, as the core words them (`DragOut.title`, `DragOut.badge`).
+struct DragCard: View {
+    let title: String
+    let badge: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).lineLimit(1)
+            if let badge {
+                Text(badge)
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Color.red, in: Capsule())
+                    .foregroundStyle(.white)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// A target in SwiftUI for Cera's items: outlined while they hover where the core says a drop would do something, its words
+/// in the window's passing line, the key held (⌥, ⌘) read again as it changes, and what is dropped handed on with the key
+/// held at the drop. What a drop means is the core's.
+struct CeraItemsDrop: DropDelegate {
+    let onto: DropOnto
+    /// A plain drop copies (a composer, a contact's invitation) rather than moves (a place, a calendar).
+    var copies = false
+    @Binding var targeted: Bool
+    let dropped: @MainActor ([String], DragModifier) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.ceraItems]) }
+
+    func dropEntered(info: DropInfo) {
+        // Outlined only once the core says a drop here does something, never while it refuses.
+        let targeted = $targeted
+        CeraDrag.shared.enter(info.itemProviders(for: [.ceraItems]), onto: onto, copies: copies) { targeted.wrappedValue = $0 }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        CeraDrag.shared.updated(onto: onto, copies: copies)
+        return CeraDrag.shared.proposal(copies: copies)
+    }
+
+    func dropExited(info: DropInfo) {
+        targeted = false
+        CeraDrag.shared.left()
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = false
+        let modifier = CeraDrag.modifier()
+        let providers = info.itemProviders(for: [.ceraItems])
+        let hint = CeraDrag.shared.hint
+        CeraDrag.shared.left()
+        if hint?.refused == true { return false }
+        let dropped = dropped
+        Task { @MainActor in
+            let carried = await CeraDrag.carried(in: providers)
+            if !carried.isEmpty { dropped(carried, modifier) }
+        }
+        return true
+    }
+}
+
+/// Spring-loading (docs/design/drag-and-drop.md, rule 4): a drag held over a control for the system's spring-loading
+/// delay does the control's act, and again each delay it stays, so the drag goes on there (Calendar's ‹ ›, its view
+/// control, a day of the mini month). It takes no drop.
+@MainActor
+final class Spring {
+    private var task: Task<Void, Never>?
+    private var held: AnyHashable?
+
+    /// The system's delay (`com.apple.springing.delay`, Finder's and the Dock's), half a second where none is set.
+    static var delay: Duration {
+        let set = UserDefaults.standard.double(forKey: "com.apple.springing.delay")
+        return .milliseconds(Int((set > 0 ? set : 0.5) * 1000))
+    }
+
+    /// Holds over `key`: the act comes after the delay, and each delay the drag stays; a different key starts again.
+    func hold(_ key: AnyHashable, _ act: @escaping @MainActor () -> Void) {
+        guard held != key else { return }
+        release()
+        held = key
+        task = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.delay)
+                guard !Task.isCancelled else { return }
+                act()
+            }
+        }
+    }
+
+    func release() {
+        task?.cancel()
+        task = nil
+        held = nil
+    }
+}
+
+private struct SpringDrop: DropDelegate {
+    let spring: Spring
+    let size: CGSize
+    /// The act for the pointer at a point of a control `size` large, by what it is over (a segment, a day); none where
+    /// nothing.
+    let at: (CGPoint, CGSize) -> (key: AnyHashable, act: @MainActor () -> Void)?
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.ceraItems, .fileURL]) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        if let spot = at(info.location, size) { spring.hold(spot.key, spot.act) } else { spring.release() }
+        return DropProposal(operation: .cancel)
+    }
+
+    func dropExited(info: DropInfo) { spring.release() }
+
+    func performDrop(info: DropInfo) -> Bool {
+        spring.release()
+        return false
+    }
+}
+
+extension View {
+    /// Springs `act` while a drag is held over this control.
+    func springLoaded(_ act: @escaping @MainActor () -> Void) -> some View {
+        modifier(SpringLoaded(at: { _, _ in (key: 0 as AnyHashable, act: act) }))
+    }
+
+    /// Springs the act of the segment under the pointer, of `count` of equal width (the view control's).
+    func springLoaded(in count: Int, _ act: @escaping @MainActor (Int) -> Void) -> some View {
+        modifier(SpringLoaded(at: { point, size in
+            guard size.width > 0 else { return nil }
+            let index = max(0, min(count - 1, Int(point.x / size.width * CGFloat(count))))
+            return (key: index as AnyHashable, act: { act(index) })
+        }))
+    }
+}
+
+private struct SpringLoaded: ViewModifier {
+    let at: (CGPoint, CGSize) -> (key: AnyHashable, act: @MainActor () -> Void)?
+    @State private var spring = Spring()
+    @State private var size = CGSize.zero
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
+            .onDrop(of: [.ceraItems, .fileURL], delegate: SpringDrop(spring: spring, size: size, at: at))
+    }
+}
+
 /// A completion handler AppKit gives, handed to the main actor that calls it once.
-private struct Handed<T>: @unchecked Sendable {
+struct Handed<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
 }

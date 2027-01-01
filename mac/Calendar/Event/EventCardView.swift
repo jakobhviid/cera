@@ -197,6 +197,8 @@ private struct GroupLine: View {
             }
             if !group.add.isEmpty {
                 AddField(prompt: group.add) { events.edit(.addPeople(text: $0)) }
+                    // Contacts dropped here are invited as the addresses typed are (mac/Calendar/Event/EventDrops.swift).
+                    .modifier(PeopleDrop(events: events))
             }
         case (_, "zone"):
             // The zone the event starts in, and where it ends in another, each opening Go To's zone picker.
