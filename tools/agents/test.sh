@@ -347,6 +347,8 @@ PY
 ok "take keeps a spare's build" env PATH="$T/bin:$PATH" "$HERE/worktree.sh" take feat/keeps Sonnet "FB1 keeps"
 has "take names the worktree it used" "worktree"
 ok "a taken spare kept its target" test -f "$T/worktrees/four/target/debug/deps/dep"
+ok "the gate runs the GTK step on the workspace's units" grep -q -- 'cargo test -q --workspace --bin cera' "$HERE/gate.sh"
+no "and not on the package's" grep -q -- 'cargo test -q -p cera --bin cera' "$HERE/gate.sh"
 ok "neither script deletes a build by hand" test -z "$(grep -n 'rm -rf "\$w/target"' "$HERE/worktree.sh")"
 
 if [ ${#FAILED[@]} -gt 0 ]; then

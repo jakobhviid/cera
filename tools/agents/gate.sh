@@ -79,10 +79,13 @@ cargo clippy -p cera-call --features engine --all-targets -- -D warnings
 RUST_TEST_THREADS=6 cargo test --workspace 2>&1 | tee "/tmp/cera-gate-'"$NAME"'.log" | grep -E "^test result|FAILED|panicked|error" ; test ${PIPESTATUS[0]} -eq 0
 RUST_TEST_THREADS=6 cargo test -p cera-call --features engine 2>&1 | tee "/tmp/cera-gate-'"$NAME"'-call.log" | grep -E "^test result|FAILED|panicked|error" ; test ${PIPESTATUS[0]} -eq 0
 D=$((100 + $$ % 400)); gtk4-broadwayd :$D >/dev/null 2>&1 & B=$!; sleep 1
+# The GTK run selects the workspace (--workspace --bin cera), not the package (-p cera --bin cera): the same 293 tests on
+# the units the run of cargo test --workspace above just built. -p cera resolved the features of shared dependencies on
+# its own and built them again, about 6 GB and 3.5 minutes a gate (measured 2027-01-01; see the orchestrate skill, The machine).
 # Each GTK run on a session bus of its own: the tests register fixed application ids, and two gates sharing one
 # bus made the second registration fail and GTK crash adding a window to it (SIGSEGV in
 # gtk_application_window_added, 2026-12-29).
-GDK_BACKEND=broadway BROADWAY_DISPLAY=:$D dbus-run-session -- cargo test -q -p cera --bin cera -- --test-threads=1 2>&1 | tee "/tmp/cera-gate-'"$NAME"'-gtk.log" | grep -a -E "^test result|FAILED|panicked" ; G=${PIPESTATUS[0]}; kill $B 2>/dev/null || true
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:$D dbus-run-session -- cargo test -q --workspace --bin cera -- --test-threads=1 2>&1 | tee "/tmp/cera-gate-'"$NAME"'-gtk.log" | grep -a -E "^test result|FAILED|panicked" ; G=${PIPESTATUS[0]}; kill $B 2>/dev/null || true
 # A failure that names no test (a crash, a build error, a display that never came up) shows its last lines here.
 if [ $G -ne 0 ]; then echo "GTK TESTS FAILED (exit $G), the end of /tmp/cera-gate-'"$NAME"'-gtk.log:"; tail -n 25 "/tmp/cera-gate-'"$NAME"'-gtk.log"; fi; test $G -eq 0
 echo GATE-GREEN'

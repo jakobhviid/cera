@@ -199,7 +199,7 @@ fi
 if [ -e "$STATE/merge.lock" ] && ! flock -n "$STATE/merge.lock" true 2>/dev/null; then echo "merge train: running"; else echo "merge train: idle"; fi
 [ -s "$STATE/merge-queue/pending" ] && echo "merge queue: $(grep -c . "$STATE/merge-queue/pending") waiting"
 free=$(df -BG --output=avail "$HOME" 2>/dev/null | tail -n 1 | tr -dc 0-9)
-echo "free disk: ${free:-?} GB$([ "${free:-999}" -lt 60 ] && echo " (below 60: clear spare worktrees' builds and ~/scratch leftovers)")"
+echo "free disk: ${free:-?} GB$([ "${free:-999}" -lt 60 ] && echo " (below 60: tools/agents/worktree.sh disk, and ~/scratch leftovers)")"
 
 if command -v paseo >/dev/null 2>&1 && [ -z "${CERA_WATCH_NO_PASEO:-}" ]; then
     echo "== Paseo"

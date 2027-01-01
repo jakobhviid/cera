@@ -142,7 +142,8 @@ tools/agents/worktree.sh take feat/x "Sonnet" "3D open from outside"   # a spare
                                                            # an open record blocks is refused
 tools/agents/worktree.sh roadmap                           # your own worktree for ROADMAP.md, this skill and the
                                                            # scripts (below, "The gate and the merge train")
-tools/agents/worktree.sh release <worktree>                # after its merge: detached, build removed, its build Mac checkout dropped, spare
+tools/agents/worktree.sh release <worktree>                # after its merge: detached, its build kept, its build Mac checkout dropped, spare
+tools/agents/worktree.sh disk [--dry-run]                  # the disk rule alone (below, "The machine"); release runs it too
 ```
 
 None spare: make one with Paseo's `create_workspace` (isolation worktree, branch-off from `refs/heads/develop`).
@@ -267,10 +268,39 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
   and `cera-3` (gate-slot-3.lock), clones of `cera`, so two gates run at once and never beside an agent's own builds (in
   `cera`, where a gate once died of EAGAIN); merges go one at a time under merge.lock. Remake the clones after a package
   is added to `cera` (`podman container commit cera <image>`, `toolbox create -i <image> cera-2`, the same for cera-3).
-- A clean build is about 15 GB and 7 minutes (split debug info and line tables, measured 2026-12-28); a worktree grows
-  to 40 to 90 GB over a day of rebuilds. Release a worktree's build once merged; check `df -h /var/home` at each
-  heartbeat and clear spare worktrees' builds and `~/scratch` leftovers below 60 GB free. sccache was measured and
-  not taken: Proton's SDK and Cera's crates build incrementally, so it saved a minute.
+- **A spare worktree keeps its build** (`worktree.sh take` and `release` never delete `target/`; D-0018, measured
+  2027-01-01 on a loaded machine, load 4 to 20, 14 cores): a clean gate is 1282 s and about 25 GB of files written
+  under `target/` (clippy 213 + 91 + 135 + 29 s, tests 652 + 31 s, the GTK step 131 s; 1696 s and 31 GB with the GTK
+  step as it was); the same gate on a kept build, at a commit 72 files of code away, is 835 s and 12.5 GB, and at one 12
+  files away 803 s and 12.5 GB. (Bytes are the sizes of the files a step wrote under `target/`: the block device's
+  counter also ran, but counts every agent on the machine.) Rerun the measure when the gate
+  changes: cold, then warm on an older commit of develop, from one `cp -a --reflink=always target target.snap` of the
+  warm state (xfs shares the blocks; delete the snapshot before the gate, it is an untracked folder). A clean build
+  alone is about 15 GB and 7 minutes (split debug info and line tables, measured 2026-12-28); a busy worktree grows to
+  40 to 90 GB over a day of rebuilds, half of it `target/debug/incremental`. **The disk rule:** below
+  `CERA_MIN_FREE_GB` (100) free on /var, `worktree.sh release` (or `worktree.sh disk`) drops the oldest spare's
+  `target/debug/incremental` first, one spare at a time, and only when no spare has one left that spare's whole
+  `target/`; never a busy worktree's, never by age alone (a time-based sweep frees almost nothing: every unit of the
+  gate's six commands is in use). Check `df -h /var/home` at each heartbeat (`watch.sh` prints it); below 60 GB free
+  clear `~/scratch` leftovers too. sccache was measured and not taken: Proton's SDK and Cera's crates build
+  incrementally, so it saved a minute.
+- **The gate's GTK step selects the workspace** (`cargo test --workspace --bin cera`, not `-p cera --bin cera`): the
+  same 293 tests on the units the workspace's test run built. `-p cera` resolved the features of shared dependencies
+  on its own and built them again: on a warm build 342 s and 6.2 GB written against 131 s and none (the 127 s of the
+  tests themselves).
+- **One build environment, measured and not needed.** `gate.sh`, AGENTS.md's command and `ci/release.sh` (and
+  `cera-tarball.sh`) already set the same four variables (linker, CC, CXX, AR); `ci/release.sh` adds `NO_COLOR=1` and a
+  `TMPDIR`, which invalidate nothing (a run on a warm build: 0 units, 2 s), and it builds in a target folder of its own
+  anyway. With none of them set the build does not recompile, it fails at the first build script (the global cargo
+  config names zig, which the toolbox lacks), so the settings never part silently. What does invalidate everything:
+  a different linker path (676 units rebuilt, 256 s).
+- **Linking, measured, and mold left out.** Touching `cera-core` and rebuilding the workspace's tests (6 units, 11
+  links): 73 s, of which the links took 219 s added up and 32 s for the longest, with GNU ld; the same with mold 2.40
+  (Fedora's rpm unpacked in `~/scratch`, not installed), on a busier machine, 50 s, the links 31 s added up and 4 s
+  for the longest. A warm gate spends about 150 s compiling its nine changed units, so mold would save some 25 to 60 s
+  of a gate of 800 s, and no bytes (7.3 GB against 7.9 GB written). It needs the package in `cera`, `cera-2` and
+  `cera-3` (remake the two clones), changes the linker path (every worktree rebuilds once) and makes the gate differ
+  from the Flatpak's default linker, so it waits for the maintainer's word.
 - The locks (`merge.lock`, `gate.lock`, `gate-slot-2.lock`, `gate-slot-3.lock`) and the merge train's logs
   (`merge-WORKTREE.log`) are in `~/.local/state/cera-agents/` (`CERA_AGENTS_STATE` moves the folder, `CERA_GATE_LOCK`
   the gate's lock alone), never in `~/scratch`, which is wiped now and then; the scripts make the folder.
