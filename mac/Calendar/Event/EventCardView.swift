@@ -479,21 +479,15 @@ private struct EventReminders: View {
 
     var body: some View {
         ForEach(Array(group.reminders.enumerated()), id: \.offset) { at, row in
-            HStack {
-                Picker(row.said, selection: Binding(get: { row.value }, set: { events.edit(.setReminder(at: UInt32(at), value: $0, email: row.email)) })) {
-                    ForEach(row.choices, id: \.value) { choice in Text(choice.words).tag(choice.value) }
+            // Both menus at their own width, side by side where they fit, else the kind under the time.
+            ViewThatFits(in: .horizontal) {
+                HStack { amount(at, row); kind(at, row); remove(at) }
+                VStack(alignment: .leading, spacing: 4) {
+                    amount(at, row)
+                    HStack { kind(at, row); remove(at) }
                 }
-                .labelsHidden()
-                Picker(row.said, selection: Binding(get: { row.email ? 1 : 0 }, set: { events.edit(.setReminder(at: UInt32(at), value: row.value, email: $0 == 1)) })) {
-                    ForEach(Array(group.kinds.enumerated()), id: \.offset) { index, kind in Text(kind.words).tag(index) }
-                }
-                .labelsHidden()
-                .fixedSize()
-                Button { events.edit(.removeReminder(at: UInt32(at))) } label: { Image(systemName: "minus.circle") }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(group.remove)
-                    .help(group.remove)
             }
+            .padding(.bottom, 3)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(row.said)
         }
@@ -507,6 +501,29 @@ private struct EventReminders: View {
                 Button(group.reset) { events.edit(.calendarReminders) }.buttonStyle(.borderless)
             }
         }
+    }
+
+    private func amount(_ at: Int, _ row: SheetReminder) -> some View {
+        Picker(row.said, selection: Binding(get: { row.value }, set: { events.edit(.setReminder(at: UInt32(at), value: $0, email: row.email)) })) {
+            ForEach(row.choices, id: \.value) { choice in Text(choice.words).tag(choice.value) }
+        }
+        .labelsHidden()
+        .fixedSize()
+    }
+
+    private func kind(_ at: Int, _ row: SheetReminder) -> some View {
+        Picker(row.said, selection: Binding(get: { row.email ? 1 : 0 }, set: { events.edit(.setReminder(at: UInt32(at), value: row.value, email: $0 == 1)) })) {
+            ForEach(Array(group.kinds.enumerated()), id: \.offset) { index, kind in Text(kind.words).tag(index) }
+        }
+        .labelsHidden()
+        .fixedSize()
+    }
+
+    private func remove(_ at: Int) -> some View {
+        Button { events.edit(.removeReminder(at: UInt32(at))) } label: { Image(systemName: "minus.circle") }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(group.remove)
+            .help(group.remove)
     }
 }
 

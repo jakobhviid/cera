@@ -311,8 +311,8 @@ strip; Search Events' "No Results" its own drawing; a context menu dimmed what d
     Note under it;
   - the **time**: the day in bold and the core's line under it; where the event can change, a click opens it into
     labelled rows, labels trailing-aligned on the left as Calendar.app's: starts, ends, time zone (Go To's zone
-    picker, as now), repeat (the core's named choices, Custom… in place), reminders (each row its time and kind, Add
-    Reminder, Use the Calendar's). Closed, the box says under its line what is set, in the core's words, or what can be
+    picker, as now), repeat (the core's named choices, Custom… in place), reminders (each its time and kind, side by
+    side where they fit, else the kind under the time; Add Reminder, Use the Calendar's). Closed, the box says under its line what is set, in the core's words, or what can be
     added;
   - the **meeting and the place**: the place's field ("Add Place"), the meeting's line with Join, the prominent button
     from ten minutes before;
@@ -359,6 +359,9 @@ Merge All and Done, and the dialogs' OK were Swift's words.
   Calendar's.
 - **The list's column has its own top** (Contacts.app's): the search field over the list, the core's placeholder; a +
   at the column's trailing end, a menu of New Contact and New Group… (the core's words and order, as File has them).
+- **A row:** the picture or initials, the name, the first address under it, and with two accounts or more the
+  account's label as a third line in the dim text (the list's column is narrow: at the trailing edge a whole address
+  wrapped over three lines).
 - **The card** (Contacts.app's): the picture or initials large and centred, the name and company under it, the core's
   actions as a row of round symbol buttons with their names as tooltips (New Message, New Event With…, Copy Address);
   then each section of fields a rounded box, the field's kind in small secondary text over its value; Notes, Groups,

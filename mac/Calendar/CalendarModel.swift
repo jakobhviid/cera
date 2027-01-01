@@ -203,7 +203,11 @@ final class CalendarModel {
     /// The event a route or a find asked for, once the period lays it out: selected, its popover open beside it.
     private func openIfShown() {
         guard let toOpen else { return }
-        if let row = rows.first(where: { $0.kind == "event" && eventKey($0.key).hasPrefix(toOpen) }) {
+        // The occurrence asked for where the period shows it, else the event's first (a key with no minute, or a
+        // minute the event no longer has).
+        let event = toOpen.hasSuffix("/") ? toOpen : toOpen.split(separator: "/").dropLast().joined(separator: "/") + "/"
+        let events = rows.filter { $0.kind == "event" }
+        if let row = events.first(where: { eventKey($0.key) == toOpen }) ?? events.first(where: { eventKey($0.key).hasPrefix(event) }) {
             self.toOpen = nil
             EventModel.shared.open(row.key)
             CardPopover.show(key: row.key)
@@ -212,7 +216,7 @@ final class CalendarModel {
 
     /// The event `key` (an occurrence's `account/calendar/event/minute`) opened once the period shows it.
     func openWhenShown(_ key: String) {
-        toOpen = key.split(separator: "/").dropLast().joined(separator: "/") + "/"
+        toOpen = key
         openIfShown()
     }
 
@@ -340,7 +344,7 @@ final class CalendarModel {
     /// A find chosen: its day shown and its card open there.
     func choose(found row: PeriodRow) {
         guard row.kind == "event" else { return }
-        toOpen = row.key.split(separator: "/").dropLast().joined(separator: "/") + "/"
+        toOpen = row.key
         if let day = row.date { date = day }
         closeSearch()
         openIfShown()

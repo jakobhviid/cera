@@ -118,10 +118,25 @@ final class ContactsModel {
         GoToModel.contactsFacts = { ContactsModel.shared.facts }
         sidebarView = ClientModel.shared.open(.contactsSidebar, listener: ContactsListener(kind: .sidebar, generation: 0))
         openList()
-        ask(.words) { [self] answer in
-            guard case .words(let words) = answer else { return }
-            self.words = words
-            titles = Dictionary(words.commands.compactMap { item in item.command.map { ($0, item.title) } }, uniquingKeysWith: { first, _ in first })
+        askWords()
+    }
+
+    /// The window's words, asked again while the connection to the core is still being made (the core's refusal with
+    /// `retry`, or no client yet), as when Contacts is the first app to start the core; only the core is asked.
+    private func askWords(tries: Int = 40) {
+        Task { @MainActor in
+            let answer = await ClientModel.shared.client?.contacts(request: .words)
+            switch answer {
+            case .words(let words):
+                self.words = words
+                titles = Dictionary(words.commands.compactMap { item in item.command.map { ($0, item.title) } }, uniquingKeysWith: { first, _ in first })
+            case .refused(_, let retry) where !retry:
+                return
+            default:
+                guard tries > 1 else { return }
+                try? await Task.sleep(for: .milliseconds(250))
+                askWords(tries: tries - 1)
+            }
         }
     }
 

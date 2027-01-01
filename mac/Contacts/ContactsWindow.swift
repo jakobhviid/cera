@@ -207,7 +207,9 @@ private struct ContactsSidebar: View {
             case "only-in":
                 Label(line.name, systemImage: "person.crop.circle.badge.questionmark").tag(line.key)
             case "note":
-                Text(line.name).font(.caption).foregroundStyle(.secondary).selectionDisabled()
+                // Wrapped, not cut: the sidebar's rows keep to one line otherwise.
+                Text(line.name).font(.caption).foregroundStyle(.secondary).lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true).selectionDisabled()
             default:
                 Text(line.name).selectionDisabled()
             }
@@ -406,14 +408,15 @@ private struct ContactLine: View {
 
     var body: some View {
         HStack {
-            Avatar(picture: picture, initials: row.initials ?? "")
-                .padding(.vertical, 3)
+            Avatar(picture: picture, initials: row.initials ?? "").padding(.vertical, 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).lineLimit(1)
                 if let detail = row.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                // The account's label, with two accounts or more: a line of its own, as the list's column is narrow
+                // (at the trailing edge it wrapped over three lines).
+                if let whose = row.whose { Text(whose).font(.caption).foregroundStyle(.tertiary).lineLimit(1) }
             }
-            Spacer()
-            if let whose = row.whose { Text(whose).font(.caption).foregroundStyle(.secondary) }
+            Spacer(minLength: 0)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.spoken)
