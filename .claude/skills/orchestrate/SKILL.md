@@ -51,6 +51,17 @@ then area, the model's fit, sizes, and waves that may be a single package. "The 
 (2027-01-01) is the worked example: Meeting links joined the invitations for the same links and Join, the drafts'
 requests the composer, MK split into the Mac packages that already touch its windows.
 
+**Waves and packages are named for progress** (maintainer, 2027-01-01, D-0078: "i loose track of progress
+understanding"): waves are W1, W2 and on, counting on from the waves run so far (ROADMAP.md, "Where things stand",
+gives the count; never from 1); a package's ID is its wave and place, `W21P3`, fixed for its life, and "3 of 5" is
+shown beside it in its ROADMAP row, its agent's and workspace's title (`Cera [Sonnet] W21P3 (3 of 5) the composer on
+the Mac`) and every status, never inside the ID, so a wave that grows changes only the display. A split package takes
+the next number. The branch carries the ID (`mac/w21p3-composer`), which is how `progress.sh` finds it in
+`merged.log`; the ID is the first word of `worktree.sh take`'s task, as before. Packages planned before D-0078 keep
+their names until they merge. **Progress is given in the standard tables** (the same decision: "standardized tables
+of progress"): `tools/agents/progress.sh` prints them from ROADMAP.md, `merged.log` and the register, the same
+columns every time; a status to the maintainer uses its output, never a table written by hand.
+
 **Keep GNOME's work and the Mac's going side by side** (maintainer, 2027-01-01: "there is a benefit in keeping both
 mac an linux fixes going at the same time, as they dont depend on the same test and build servers"): the Mac's
 packages share the build Mac and the two macOS test VMs, GNOME's the gate's toolboxes and the GNOME VMs. So a wave

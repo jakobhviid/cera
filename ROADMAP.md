@@ -10,6 +10,12 @@ took out, so a cleanup can show nothing open was lost.
 Cera Calendar, Cera Contacts) over one core process, caught up with GNOME but for MK, which is split into FM3, FM1 and
 FM2 (merged 2027-01-01) and FM1b. docs/parity.md counts what each platform has; DESIGN.md and ARCHITECTURE.md say how it looks and how it is built.
 
+**Waves and packages are named for progress** (D-0078, approved 2027-01-01): 20 waves have run so far (1 to 10, GNOME's
+and the first Mac's; the found work's waves 1 to 4 of 2026-12-29; EV1 to EV3; the Mac's catch-up after the first
+release; F1 and F2), so the next wave is **W21**, its packages W21P1, W21P2 and on, each with "k of m" beside it.
+Packages planned before this (FM1b, FF, FE, FG) keep their names until they merge. `tools/agents/progress.sh` prints
+the standard tables.
+
 **Released:** stable 2.4.0 (2026-12-30), GNOME's tarball and Flatpak; on beta 2.5.0 (build 202612312139,
 2026-12-31), the first with the Mac's notarised disk image beside GNOME's, from one build. The next release is
 `ci/release.sh build`, the VM checks, then `publish BUILD beta` once the maintainer says so (the `release` skill).
