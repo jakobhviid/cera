@@ -1,6 +1,8 @@
 //! Common features of the core domain, such user account and session management and per user settings.
 pub mod actions;
 pub mod auth_store;
+/// (Cera, patch 0032.)
+pub mod background_work;
 mod context;
 pub mod core_clock;
 pub mod datatypes;

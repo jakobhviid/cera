@@ -124,6 +124,10 @@ pub struct Guard {
     accounts: Mutex<HashMap<String, Counts>>,
     told: tokio::sync::broadcast::Sender<Stop>,
     stops: Mutex<Vec<Stop>>,
+    /// The requests let through and not ended yet, every account's (patch 0031), and a count that changes with each
+    /// start and end: what [`crate::settle`] waits on.
+    on_their_way: std::sync::atomic::AtomicUsize,
+    changes: tokio::sync::watch::Sender<u64>,
 }
 
 impl std::fmt::Debug for Guard {
@@ -239,7 +243,34 @@ impl<'a> Asked<'a> {
 
 impl Guard {
     pub fn new(limits: Limits) -> Self {
-        Self { limits, accounts: Mutex::default(), told: tokio::sync::broadcast::channel(16).0, stops: Mutex::default() }
+        Self {
+            limits,
+            accounts: Mutex::default(),
+            told: tokio::sync::broadcast::channel(16).0,
+            stops: Mutex::default(),
+            on_their_way: std::sync::atomic::AtomicUsize::new(0),
+            changes: tokio::sync::watch::Sender::new(0),
+        }
+    }
+
+    /// How many requests the guard let through that have not ended yet: sent and not answered, every account's.
+    pub fn on_their_way(&self) -> usize {
+        self.on_their_way.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Follows every request's start and end.
+    pub fn watch_on_their_way(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn on_its_way(&self, started: bool) {
+        use std::sync::atomic::Ordering;
+        if started {
+            self.on_their_way.fetch_add(1, Ordering::SeqCst);
+        } else {
+            self.on_their_way.fetch_sub(1, Ordering::SeqCst);
+        }
+        self.changes.send_modify(|changes| *changes = changes.wrapping_add(1));
     }
 
     pub fn limits(&self) -> Limits {
@@ -439,7 +470,14 @@ impl Counts {
 
 impl mail_api_session::session::RequestGuard for Guard {
     fn check(&self, account: &str, request: &ProtonRequest) -> mail_muon::Result<()> {
-        self.check_at(account, Asked::of(request), Instant::now()).map_err(mail_muon::Error::other)
+        self.check_at(account, Asked::of(request), Instant::now()).map_err(mail_muon::Error::other)?;
+        self.on_its_way(true);
+        Ok(())
+    }
+
+    /// A request let through has ended (patch 0031).
+    fn ended(&self, _account: &str) {
+        self.on_its_way(false);
     }
 }
 

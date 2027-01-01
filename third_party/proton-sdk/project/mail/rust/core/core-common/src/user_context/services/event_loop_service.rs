@@ -12,7 +12,13 @@ use tracing::{Instrument, Span};
 pub struct EventLoopService {
     event_poll: EventManager,
     last_event_loop_action_ids: Arc<Mutex<EventLoopActionIds>>,
+    /// (Cera, patch 0033.) What runs once at the end of each poll that succeeded, by name.
+    poll_end: parking_lot::Mutex<Vec<(&'static str, PollEnd)>>,
 }
+
+/// Work a product's events leave for the end of the poll, once however many pages the poll brought: what the last
+/// page would supersede if asked for each (Cera, patch 0033).
+pub type PollEnd = Arc<dyn Fn() -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
 
 impl EventLoopService {
     #[must_use]
@@ -24,6 +30,26 @@ impl EventLoopService {
                 last_event_loop_action_id_normal: None,
                 last_rollback_action_id: None,
             })),
+            poll_end: parking_lot::Mutex::default(),
+        }
+    }
+
+    /// Runs `hook` at the end of each poll that succeeded, in the poll's action, replacing a hook of the same `name`.
+    ///
+    /// (Cera, patch 0033.)
+    pub fn on_poll_end(&self, name: &'static str, hook: PollEnd) {
+        let mut hooks = self.poll_end.lock();
+        hooks.retain(|(kept, _)| *kept != name);
+        hooks.push((name, hook));
+    }
+
+    /// Runs every poll-end hook, one after another.
+    ///
+    /// (Cera, patch 0033.)
+    pub async fn poll_ended(&self) {
+        let hooks: Vec<PollEnd> = self.poll_end.lock().iter().map(|(_, hook)| Arc::clone(hook)).collect();
+        for hook in hooks {
+            hook().await;
         }
     }
 

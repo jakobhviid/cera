@@ -45,14 +45,19 @@ pub struct MailEventCache {
     settings: Option<Box<MailSettings>>,
     message_counters: HashMap<LabelId, MessageCount>,
     conversation_counters: HashMap<LabelId, ConversationCount>,
+    /// (Cera, patch 0033.) The page changes what the label counters count, and they are left for the end of the poll.
+    counters_due: bool,
 }
 
 impl MailEventCache {
     #[tracing::instrument(skip_all)]
+    /// Fetches what `event` names. With `counters_at_poll_end`, the label counters the page changes are not asked
+    /// here but marked due ([`Self::counters_due`]), for the end of the poll to ask once (Cera, patch 0033).
     pub async fn fetch_event_data(
         &mut self,
         session: &Session,
         event: &MailEventV6,
+        counters_at_poll_end: bool,
     ) -> Result<(), ApiServiceError> {
         let mut tasks = FuturesUnordered::<FutureTask>::new();
 
@@ -101,7 +106,11 @@ impl MailEventCache {
             || event.messages.as_ref().is_some_and(|v| !v.is_empty())
             || event.conversations.as_ref().is_some_and(|v| !v.is_empty());
 
-        if should_sync_label_counters {
+        if should_sync_label_counters && counters_at_poll_end {
+            // Cera (patch 0033): each page of a catch-up asked both counters again, though only the last page's
+            // answer stays; the poll's end asks them once.
+            self.counters_due = true;
+        } else if should_sync_label_counters {
             tracing::info!("Fetching counters");
             self.fetch_message_counters(&mut tasks, session);
             self.fetch_conversation_counters(&mut tasks, session);
@@ -290,6 +299,12 @@ impl MailEventCache {
 
     pub fn get_settings_mut(&mut self) -> Option<&mut MailSettings> {
         self.settings.as_mut().map(|v| v.as_mut())
+    }
+
+    /// Whether the page changed what the label counters count, left for the end of the poll (Cera, patch 0033).
+    #[must_use]
+    pub fn counters_due(&self) -> bool {
+        self.counters_due
     }
 
     fn fetch_message_counters(

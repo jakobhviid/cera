@@ -169,7 +169,9 @@ impl UserContext {
                         .with_cyclic_service(GrowthService::new)
                         .with_service(CryptoKeyService::new(user_id_cloned))
                         .with_service(telemetry_service)
-                        .with_service(UserEventService::new());
+                        .with_service(UserEventService::new())
+                        // Cera (patch 0033).
+                        .with_service(crate::event_loop::v6::UserSettingsDue::default());
                 }
 
                 builder.build(

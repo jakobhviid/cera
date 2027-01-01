@@ -68,6 +68,21 @@ impl EnvIdExt for EnvId {
 /// (Cera, patch 0015.)
 pub trait RequestGuard: Send + Sync {
     fn check(&self, account: &str, request: &ProtonRequest) -> MuonResult<()>;
+
+    /// A request `check` let through has ended: answered, failed, or dropped on its way. Called once for each, after
+    /// the answer is in hand, so a guard can say how many are on their way.
+    ///
+    /// (Cera, patch 0031.)
+    fn ended(&self, _account: &str) {}
+}
+
+/// Tells the guard a request has ended when dropped, however the send ends (Cera, patch 0031).
+struct OnItsWay<'a>(&'a AccountGuard);
+
+impl Drop for OnItsWay<'_> {
+    fn drop(&mut self) {
+        self.0.guard.ended(&self.0.account);
+    }
 }
 
 /// A guard, and the account (its user ID) whose session asks it.
@@ -307,9 +322,13 @@ impl Sender<ProtonRequest, ProtonResponse> for Session {
 
 impl Session {
     async fn send_impl(&self, req: ProtonRequest) -> MuonResult<ProtonResponse> {
-        if let Some(guard) = &self.config.guard {
-            guard.guard.check(&guard.account, &req)?;
-        }
+        let _on_its_way = match &self.config.guard {
+            Some(guard) => {
+                guard.guard.check(&guard.account, &req)?;
+                Some(OnItsWay(guard))
+            }
+            None => None,
+        };
         let result = self.client.send(req).await;
         self.connection_monitor.inspect_result(&result);
         result

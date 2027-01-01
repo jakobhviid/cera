@@ -45,7 +45,16 @@ impl EventSubscriber<EventManagerContext, CoreEventSourceV6> for CoreEventV6Subs
             .map_err(CoreEventSubscriberError::Other)
             .map_err(|e| -> Box<dyn EventSubscriberError> { Box::new(e) })?;
         async {
-            cache.fetch_event_data(event, ctx.session()).await?;
+            // Cera (patch 0033): the settings this page changes are asked once, at the end of the poll.
+            let settings_due = ctx.get_service_opt::<UserSettingsDue>();
+            cache
+                .fetch_event_data(event, ctx.session(), settings_due.is_some())
+                .await?;
+            if let Some(due) = settings_due
+                && cache.settings_due()
+            {
+                due.mark();
+            }
 
             let mut tether = ctx.user_stash.connection();
             tether
@@ -299,4 +308,51 @@ pub async fn refresh_core_v5(ctx: &UserContext) -> EventSubscriberResult<()> {
     }
     .await
     .map_err(|e| -> Box<dyn EventSubscriberError> { Box::new(e) })
+}
+
+/// The user's settings a poll's pages changed, asked once at the poll's end rather than after each page that names
+/// them: a day away caught up in many pages asked `core/v4/settings` again for each (thirteen in a minute on the Mac
+/// test VM, 2026-12-31), each answer superseded by the next.
+///
+/// (Cera, patch 0033.)
+#[derive(Default)]
+pub struct UserSettingsDue(std::sync::atomic::AtomicBool);
+
+impl UserSettingsDue {
+    fn mark(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Asks the user's settings once if a page of the poll changed them, and keeps them; still due if Proton could not
+    /// be asked, for the next poll.
+    pub async fn ask(ctx: &UserContext) {
+        use mail_core_api::services::proton::ProtonAccount as _;
+        let Some(due) = ctx.get_service_opt::<Self>() else {
+            return;
+        };
+        if !due.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let mut settings: crate::models::UserSettings = match ctx.session().get_settings().await {
+            Ok(answer) => answer.user_settings.into(),
+            Err(error) => {
+                error!("Failed to get user settings at the poll's end: {error}");
+                due.mark();
+                return;
+            }
+        };
+        settings.remote_id = Some(ctx.user_id().clone());
+        let kept = ctx
+            .user_stash
+            .connection()
+            .write_tx(async |tx| {
+                settings.save(tx).await?;
+                Ok::<_, CoreEventSubscriberError>(())
+            })
+            .await;
+        if let Err(error) = kept {
+            error!("Failed to keep user settings at the poll's end: {error}");
+            due.mark();
+        }
+    }
 }

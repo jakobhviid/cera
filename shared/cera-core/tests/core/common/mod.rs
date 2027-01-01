@@ -241,11 +241,27 @@ impl FakeProton {
         self.sign_in_at(&line.url).await
     }
 
+    /// As [`Self::sign_in`], counted: the event loops' clock held from the core's opening, so they poll at the
+    /// account's opening and then only at [`Core::tick`], and the opening's work [`settled`](Self::settled) before it
+    /// returns, rather than waited for by one request (ARCHITECTURE.md, "Counting requests").
+    pub async fn sign_in_counted(&self) -> (Core, OpenAccount) {
+        let (core, account) = self.sign_in_with(&self.server().uri(), true).await;
+        self.settled(&core, &[&account]).await;
+        (core, account)
+    }
+
     async fn sign_in_at(&self, url: &str) -> (Core, OpenAccount) {
+        self.sign_in_with(url, false).await
+    }
+
+    async fn sign_in_with(&self, url: &str, counted: bool) -> (Core, OpenAccount) {
         let paths = Paths { data: self.folder.path().join("data"), cache: self.folder.path().join("cache") };
         let core = Core::open(&paths, self.keyring.clone(), Server::Custom(format!("{url}/api")))
             .await
             .expect("the core opens");
+        if counted {
+            core.hold_clock();
+        }
         self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
         let sign_in = core.begin_sign_in().await.expect("a fork from Proton");
         let (_, key, _) = page_reads(&sign_in.url());
@@ -254,6 +270,9 @@ impl FakeProton {
         let signed_in = sign_in.wait(Duration::from_millis(10), Duration::from_secs(10)).await.expect("signed in");
         assert_eq!(signed_in.user_id, self.user_id);
         let account = core.open_account(&self.user_id, true).await.expect("the account opens");
+        if counted {
+            return (core, account);
+        }
         // Opening ends with work in the background; its last request is the incoming defaults. Waiting for it keeps
         // a short test from ending before a request the SDK's helpers expect.
         let started = tokio::time::Instant::now();
@@ -275,6 +294,48 @@ impl FakeProton {
         self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
         let account = core.open_account(&self.user_id, false).await.expect("the kept account opens");
         (core, account)
+    }
+
+    /// As [`Self::restart`], counted: the new core's event-loop clock held from its opening, and the start's work
+    /// settled before it returns.
+    pub async fn restart_counted(&self, core: Core) -> (Core, OpenAccount) {
+        drop(core);
+        let core = Core::open(&self.paths(), self.keyring.clone(), Server::Custom(format!("{}/api", self.server().uri())))
+            .await
+            .expect("the core opens again");
+        core.hold_clock();
+        self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
+        let account = core.open_account(&self.user_id, false).await.expect("the kept account opens");
+        self.settled(&core, &[&account]).await;
+        (core, account)
+    }
+
+    /// How many requests Proton has had once the work of `core` and its `accounts` is done: nothing on its way,
+    /// nothing due, no action queued (`cera_core::settle`). Exact at any load: it waits for the core's own word, never
+    /// for a quiet moment.
+    pub async fn settled(&self, core: &Core, accounts: &[&OpenAccount]) -> usize {
+        if let Err(unsettled) = cera_core::settle::settled(core, accounts, Duration::from_secs(120)).await {
+            panic!("{unsettled}");
+        }
+        self.count().await
+    }
+
+    /// How many requests Proton has had so far.
+    pub async fn count(&self) -> usize {
+        self.server().received_requests().await.expect("requests are recorded").len()
+    }
+
+    /// The requests Proton has had after the first `from`, as `METHOD path?query`, for a failing count to show.
+    pub async fn requests_after(&self, from: usize) -> Vec<String> {
+        let requests = self.server().received_requests().await.expect("requests are recorded");
+        requests
+            .iter()
+            .skip(from)
+            .map(|request| match request.url.query() {
+                Some(query) => format!("{} {}?{query}", request.method, request.url.path()),
+                None => format!("{} {}", request.method, request.url.path()),
+            })
+            .collect()
     }
 
     /// The keyring every core opened on this fake shares.

@@ -1,0 +1,806 @@
+diff --git a/project/mail/rust/core/core-common/src/background_work.rs b/project/mail/rust/core/core-common/src/background_work.rs
+new file mode 100644
+index 00000000..a0d699c8
+--- /dev/null
++++ b/project/mail/rust/core/core-common/src/background_work.rs
+@@ -0,0 +1,90 @@
++//! The SDK's background work, counted (Cera, patch 0032).
++//!
++//! Some of what the SDK asks Proton is asked after the call that caused it has returned: the event loop's poll,
++//! queued when the loop starts and at each tick of its clock; the prefetch of what a list or an event names, handed to
++//! the prefetch task, which queues it as actions; a list's page, asked by the mail scroller's sync task; an opened
++//! account's feature flags, asked by their own task. Each holds a [`Busy`] from the moment it is due, taken in the call
++//! or task that makes it due before that one lets go of its own, until it has made its requests or queued the actions
++//! that will make them. So a reader that sees nothing running here, nothing in the action queue and no request on its
++//! way knows that every request already caused has been made, whatever the machine's load: no quiet period is waited
++//! for. What a change to the store causes is not counted: a change to the store should cause no request.
++
++use std::sync::Arc;
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++use tokio::sync::watch;
++
++/// The count of the SDK's background work of one context, every account's.
++#[derive(Clone, Debug)]
++pub struct BackgroundWork(Arc<Inner>);
++
++#[derive(Debug)]
++struct Inner {
++    running: AtomicUsize,
++    /// Changes with every start and end of a piece of work.
++    changes: watch::Sender<u64>,
++}
++
++impl Default for BackgroundWork {
++    fn default() -> Self {
++        Self(Arc::new(Inner {
++            running: AtomicUsize::new(0),
++            changes: watch::Sender::new(0),
++        }))
++    }
++}
++
++impl BackgroundWork {
++    /// A piece of work begun: it counts as running until the [`Busy`] is dropped.
++    pub fn busy(&self) -> Busy {
++        self.0.running.fetch_add(1, Ordering::SeqCst);
++        self.0.changes.send_modify(|changes| *changes = changes.wrapping_add(1));
++        Busy(Arc::clone(&self.0))
++    }
++
++    /// How many pieces of work are running now.
++    #[must_use]
++    pub fn running(&self) -> usize {
++        self.0.running.load(Ordering::SeqCst)
++    }
++
++    /// Follows every start and end of a piece of work.
++    #[must_use]
++    pub fn watch(&self) -> watch::Receiver<u64> {
++        self.0.changes.subscribe()
++    }
++}
++
++/// A piece of the SDK's background work, running while held.
++#[derive(Debug)]
++#[must_use = "the work counts as running only while its Busy is held"]
++pub struct Busy(Arc<Inner>);
++
++impl Drop for Busy {
++    fn drop(&mut self) {
++        self.0.running.fetch_sub(1, Ordering::SeqCst);
++        self.0.changes.send_modify(|changes| *changes = changes.wrapping_add(1));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn work_runs_while_its_busy_is_held() {
++        let work = BackgroundWork::default();
++        let mut changes = work.watch();
++        assert_eq!(work.running(), 0);
++        let first = work.busy();
++        let second = work.clone().busy();
++        assert_eq!(work.running(), 2);
++        assert!(changes.has_changed().unwrap());
++        changes.borrow_and_update();
++        drop(first);
++        assert_eq!(work.running(), 1);
++        assert!(changes.has_changed().unwrap());
++        drop(second);
++        assert_eq!(work.running(), 0);
++    }
++}
+diff --git a/project/mail/rust/core/core-common/src/context.rs b/project/mail/rust/core/core-common/src/context.rs
+index 1f40616e..5f7aa5b9 100644
+--- a/project/mail/rust/core/core-common/src/context.rs
++++ b/project/mail/rust/core/core-common/src/context.rs
+@@ -279,6 +279,8 @@ pub struct Context {
+     service_registry: ServiceRegistry<CoreContextError>,
+     /// The guard every account's session asks before each request (Cera, patch 0015).
+     request_guard: std::sync::OnceLock<Arc<dyn RequestGuard>>,
++    /// The SDK's background work, counted (Cera, patch 0032).
++    background_work: crate::background_work::BackgroundWork,
+ }
+ 
+ impl Drop for Context {
+@@ -1040,6 +1042,15 @@ impl Context {
+         self.request_guard.set(guard).is_ok()
+     }
+ 
++    /// The SDK's background work of every account, counted: none running, no action queued and no request on its way,
++    /// every request already caused has been made (`background_work`).
++    ///
++    /// (Cera, patch 0032.)
++    #[must_use]
++    pub fn background_work(&self) -> &crate::background_work::BackgroundWork {
++        &self.background_work
++    }
++
+     async fn new_api_session_app(
+         &self,
+         session: Option<&CoreSession>,
+@@ -1291,6 +1302,10 @@ impl Context {
+         )
+         .await?;
+ 
++        // (Cera, patch 0032.) The account's feature flags are due from now, asked by their own task.
++        if let Some(flags) = self.get_service_opt::<FeatureFlagsService>() {
++            flags.account_opened(user_id.clone(), self.background_work.busy());
++        }
+         active_contexts.insert(user_id, Arc::downgrade(&user_context), self.event_service());
+ 
+         Ok(user_context)
+diff --git a/project/mail/rust/core/core-common/src/context/builder.rs b/project/mail/rust/core/core-common/src/context/builder.rs
+index 25af1e44..bf5ce136 100644
+--- a/project/mail/rust/core/core-common/src/context/builder.rs
++++ b/project/mail/rust/core/core-common/src/context/builder.rs
+@@ -98,6 +98,7 @@ impl ContextBuilder {
+                 task_service,
+                 service_registry: ServiceRegistry::new(services),
+                 request_guard: std::sync::OnceLock::new(),
++                background_work: crate::background_work::BackgroundWork::default(),
+             }
+         });
+ 
+diff --git a/project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs b/project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs
+index 1bce88d0..c4bb7ae2 100644
+--- a/project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs
++++ b/project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs
+@@ -1,14 +1,21 @@
+ use super::Service;
+ use crate::CoreContextError;
+ use crate::event_loop::EventPollMode;
++use crate::background_work::{BackgroundWork, Busy};
+ use async_trait::async_trait;
++use std::sync::atomic::{AtomicBool, Ordering};
+ use std::time::Duration;
+-use tokio::sync::watch;
++use tokio::sync::{mpsc, watch};
+ 
+ pub struct EventPollConfigService {
+     mode: EventPollMode,
+     /// The automatic interval, changeable while the event loops run; `None` in manual mode.
+     interval: Option<watch::Sender<Duration>>,
++    /// (Cera, patch 0032.) Whether the event loops' clock is held: each polls when it starts and then at each
++    /// [`Self::tick`], never by its timer.
++    held: AtomicBool,
++    /// (Cera, patch 0032.) Where each running event loop hears a tick, with the work it is due to do.
++    ticks: parking_lot::Mutex<Vec<mpsc::UnboundedSender<Busy>>>,
+ }
+ 
+ impl EventPollConfigService {
+@@ -18,7 +25,50 @@ impl EventPollConfigService {
+             EventPollMode::Automatic(duration) => Some(watch::Sender::new(duration)),
+             EventPollMode::Manual => None,
+         };
+-        Self { mode, interval }
++        Self {
++            mode,
++            interval,
++            held: AtomicBool::new(false),
++            ticks: parking_lot::Mutex::default(),
++        }
++    }
++
++    /// Holds the event loops' clock: from now each loop polls only at a [`Self::tick`] (and when the app comes to the
++    /// foreground), never by its timer, though each still polls when it starts. The interval stays what it is, and
++    /// changes as before. For a test that counts requests: the loops are measured, at a pace the test sets, never at
++    /// the machine's.
++    ///
++    /// (Cera, patch 0032.)
++    pub fn hold(&self) {
++        self.held.store(true, Ordering::SeqCst);
++    }
++
++    /// Whether the event loops' clock is held ([`Self::hold`]).
++    ///
++    /// (Cera, patch 0032.)
++    #[must_use]
++    pub fn is_held(&self) -> bool {
++        self.held.load(Ordering::SeqCst)
++    }
++
++    /// Makes every running event loop poll now, as its timer would, and the feature flags' first round go on if it
++    /// still waits for an account; each counts as `work` until it has queued its poll. Returns how many it reached.
++    ///
++    /// (Cera, patch 0032.)
++    pub fn tick(&self, work: &BackgroundWork) -> usize {
++        let mut ticks = self.ticks.lock();
++        ticks.retain(|tick| tick.send(work.busy()).is_ok());
++        ticks.len()
++    }
++
++    /// Where a running event loop hears each [`Self::tick`].
++    ///
++    /// (Cera, patch 0032.)
++    #[must_use]
++    pub fn subscribe_ticks(&self) -> mpsc::UnboundedReceiver<Busy> {
++        let (sender, receiver) = mpsc::unbounded_channel();
++        self.ticks.lock().push(sender);
++        receiver
+     }
+ 
+     #[must_use]
+@@ -110,6 +160,26 @@ mod tests {
+         assert_eq!(*watched.borrow_and_update(), Duration::from_secs(300));
+     }
+ 
++    #[tokio::test]
++    async fn a_held_clock_ticks_each_loop_with_its_work() {
++        let config = EventPollConfigService::new(EventPollMode::Automatic(Duration::from_secs(30)));
++        let work = BackgroundWork::default();
++        assert!(!config.is_held());
++        config.hold();
++        assert!(config.is_held());
++        let mut first = config.subscribe_ticks();
++        let second = config.subscribe_ticks();
++        assert_eq!(config.tick(&work), 2);
++        assert_eq!(work.running(), 2, "each loop's poll is due");
++        drop(first.recv().await.unwrap());
++        assert_eq!(work.running(), 1);
++        drop(second);
++        assert_eq!(work.running(), 0, "a loop gone takes its tick with it");
++        assert_eq!(config.tick(&work), 1, "a loop gone is not ticked");
++        assert_eq!(work.running(), 1);
++        assert_eq!(config.automatic_interval(), Some(Duration::from_secs(30)), "the interval stays");
++    }
++
+     #[test]
+     fn manual_mode_has_no_interval_to_change() {
+         let config = EventPollConfigService::new(EventPollMode::Manual);
+diff --git a/project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs b/project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs
+index 4373f830..aa2188b9 100644
+--- a/project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs
++++ b/project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs
+@@ -11,8 +11,11 @@ use mail_core_api::session::Session;
+ use mail_stash::stash::WatcherHandle;
+ use mail_stash::watcher::TableWatcher;
+ use mail_core_api::services::proton::UserId;
++use crate::background_work::Busy;
++use crate::services::EventPollConfigService;
+ use std::collections::{BTreeMap, HashSet};
+-use std::sync::Weak;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Arc, Weak};
+ use std::time::{Duration, Instant};
+ use tracing::{Instrument, debug, error, info, warn};
+ 
+@@ -26,6 +29,10 @@ pub enum FeatureFlagsBackgroundTask {
+ pub struct FeatureFlagsService {
+     ctx: Weak<Context>,
+     background_task_setting: FeatureFlagsBackgroundTask,
++    /// (Cera, patch 0032.) Whether the background task runs, and the accounts opened whose flags it has not asked
++    /// yet, each counted as background work until a round that saw the account has asked.
++    task_running: Arc<AtomicBool>,
++    due: Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>,
+ }
+ 
+ impl FeatureFlagsService {
+@@ -34,6 +41,18 @@ impl FeatureFlagsService {
+         Self {
+             ctx,
+             background_task_setting,
++            task_running: Arc::default(),
++            due: Arc::default(),
++        }
++    }
++
++    /// The account `user_id` has opened: its flags are due, `busy` until a round of the background task that saw the
++    /// account open has asked them. Dropped at once when no task runs.
++    ///
++    /// (Cera, patch 0032.)
++    pub fn account_opened(&self, user_id: UserId, busy: Busy) {
++        if self.task_running.load(Ordering::SeqCst) {
++            self.due.lock().push((user_id, busy));
+         }
+     }
+ 
+@@ -201,6 +220,19 @@ impl FeatureFlagsService {
+     }
+ }
+ 
++/// (Cera, patch 0032.) The background task's end, however it ends: no account's flags are due from it any longer.
++struct TaskEnding {
++    running: Arc<AtomicBool>,
++    due: Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>,
++}
++
++impl Drop for TaskEnding {
++    fn drop(&mut self) {
++        self.running.store(false, Ordering::SeqCst);
++        self.due.lock().clear();
++    }
++}
++
+ const REFRESH_THROTTLE_SECS: u64 = 60; // 1 minute
+ const REFRESH_TIMEOUT_SECS: u64 = 600; // 10 minutes
+ /// (Cera, patch 0026.) How long the first round waits for an account to open before it asks for the flags of no
+@@ -232,6 +264,8 @@ impl Service for FeatureFlagsService {
+         let event_service = ctx.event_service();
+ 
+         let self_clone = self.clone();
++        // (Cera, patch 0032.) A held clock's tick ends the first round's wait for an account, as the wait's time would.
++        let mut first_ticks = ctx.get_service::<EventPollConfigService>().subscribe_ticks();
+         let Some(mut foreground_event_stream) = event_service.subscribe::<OnEnterForegroundEvent>()
+         else {
+             error!("Failed to subscribe to OnEnterForegroundEvent");
+@@ -242,8 +276,14 @@ impl Service for FeatureFlagsService {
+             error!("Failed to subscribe to OnUserContextMapChangedEvent");
+             return Ok(());
+         };
++        self.task_running.store(true, Ordering::SeqCst);
++        let ending = TaskEnding {
++            running: Arc::clone(&self.task_running),
++            due: Arc::clone(&self.due),
++        };
+         task_service.spawn(
+             async move {
++                let _ending = ending;
+                 let Some(ctx) = self_clone.ctx.upgrade() else {
+                     debug!("Could not upgrade context");
+                     return;
+@@ -257,12 +297,39 @@ impl Service for FeatureFlagsService {
+                 // asks its own, not every open account's again.
+                 let none_open = ctx.active_user_contexts.lock().await.values().all(|user_ctx| user_ctx.upgrade().is_none());
+                 drop(ctx);
++                let held = || {
++                    self_clone
++                        .ctx
++                        .upgrade()
++                        .is_some_and(|ctx| ctx.get_service::<EventPollConfigService>().is_held())
++                };
++                // (Cera, patch 0032.) The first round's due work, when a held clock's tick ends its wait.
++                let mut ticked = None;
+                 if none_open {
+-                    tokio::select! { biased;
+-                        _ = ctx_map_changed_stream.next() => debug!("An account opened before the first round"),
+-                        () = tokio::time::sleep(Duration::from_secs(FIRST_ACCOUNT_WAIT_SECS)) => {}
++                    let wait = tokio::time::sleep(Duration::from_secs(FIRST_ACCOUNT_WAIT_SECS));
++                    tokio::pin!(wait);
++                    let mut waited = false;
++                    loop {
++                        tokio::select! { biased;
++                            _ = ctx_map_changed_stream.next() => {
++                                debug!("An account opened before the first round");
++                                break;
++                            }
++                            Some(tick) = first_ticks.recv() => {
++                                ticked = Some(tick);
++                                break;
++                            }
++                            () = &mut wait, if !waited => {
++                                // A held clock waits for an account or a tick, never for the time.
++                                waited = true;
++                                if !held() {
++                                    break;
++                                }
++                            }
++                        }
+                     }
+                 }
++                drop(first_ticks);
+                 let mut refreshed: HashSet<UserId> = HashSet::new();
+                 loop {
+                     let Some(ctx) = self_clone.ctx.upgrade() else {
+@@ -291,8 +358,10 @@ impl Service for FeatureFlagsService {
+                         if let Err(error) = self_clone.fetch_and_update(&session).await {
+                             error!(%error, "Failed to refresh global feature flags");
+                         }
+-                    } else {
+-                        let open: HashSet<UserId> = user_contexts.iter().map(|user_ctx| user_ctx.user_id().clone()).collect();
++                    }
++                    // (Cera, patch 0032.) The accounts this round saw open have their flags asked.
++                    let open: HashSet<UserId> = user_contexts.iter().map(|user_ctx| user_ctx.user_id().clone()).collect();
++                    if !user_contexts.is_empty() {
+                         refreshed.retain(|user_id| open.contains(user_id));
+                         for user_ctx in user_contexts {
+                             if !refreshed.insert(user_ctx.user_id().clone()) {
+@@ -304,6 +373,21 @@ impl Service for FeatureFlagsService {
+                             }
+                         }
+                     }
++                    // (Cera, patch 0032.) An account opened after this round looked is asked in the next, which its
++                    // opening's map change starts; one that has closed since is due no longer.
++                    let waiting: Vec<UserId> = self_clone.due.lock().iter().map(|(user_id, _)| user_id.clone()).collect();
++                    let alive: HashSet<UserId> = match self_clone.ctx.upgrade() {
++                        Some(ctx) => {
++                            let map = ctx.active_user_contexts.lock().await;
++                            waiting
++                                .into_iter()
++                                .filter(|user_id| map.get(user_id).is_some_and(|user_ctx| user_ctx.strong_count() > 0))
++                                .collect()
++                        }
++                        None => HashSet::new(),
++                    };
++                    self_clone.due.lock().retain(|(user_id, _)| !open.contains(user_id) && alive.contains(user_id));
++                    drop(ticked.take());
+                     let last_updated = Instant::now();
+                     let timeout = tokio::time::sleep(Duration::from_secs(REFRESH_TIMEOUT_SECS));
+                     tokio::pin!(timeout);
+diff --git a/project/mail/rust/core/core-common/src/lib.rs b/project/mail/rust/core/core-common/src/lib.rs
+index 2da34940..d1d5068b 100644
+--- a/project/mail/rust/core/core-common/src/lib.rs
++++ b/project/mail/rust/core/core-common/src/lib.rs
+@@ -1,6 +1,8 @@
+ //! Common features of the core domain, such user account and session management and per user settings.
+ pub mod actions;
+ pub mod auth_store;
++/// (Cera, patch 0032.)
++pub mod background_work;
+ mod context;
+ pub mod core_clock;
+ pub mod datatypes;
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller.rs b/project/mail/rust/mail/mail-common/src/mail_scroller.rs
+index 42b76ea1..454a7afa 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller.rs
+@@ -20,6 +20,7 @@ use futures::future::join_all;
+ use futures::select;
+ use itertools::Itertools;
+ use mail_core_common::app_events::{OnEnterForegroundEvent, OnForceEventPollEvent};
++use mail_core_common::background_work::{BackgroundWork, Busy};
+ use mail_core_common::datatypes::LocalLabelId;
+ use mail_core_common::models::{Label, ModelIdExtension};
+ use mail_stash::stash::{Tether, WatcherHandle};
+@@ -207,6 +208,45 @@ impl PartialEq for ScrollerSource {
+     }
+ }
+ 
++/// The scroller's commands, each counted as the SDK's background work from its sending until it has been handled, so
++/// a list's next page is counted from the window's call that asks for it to the task that fetches it. Once the list's
++/// worker has ended for good, what is still in the channel is no longer counted, and nothing sent after is (Cera,
++/// patch 0032).
++#[derive(Clone)]
++struct CommandSender {
++    tx: flume::Sender<(ScrollerCommand, Option<Busy>)>,
++    work: BackgroundWork,
++    ended: Arc<parking_lot::Mutex<bool>>,
++}
++
++impl CommandSender {
++    fn send(&self, command: ScrollerCommand) -> Result<(), flume::SendError<ScrollerCommand>> {
++        let ended = self.ended.lock();
++        let busy = (!*ended).then(|| self.work.busy());
++        self.tx.send((command, busy)).map_err(|flume::SendError((command, _))| flume::SendError(command))
++    }
++
++    async fn send_async(&self, command: ScrollerCommand) -> Result<(), flume::SendError<ScrollerCommand>> {
++        self.send(command)
++    }
++
++    /// The worker has ended for good: what waits in the channel is dropped, and nothing sent after is counted.
++    fn end(&self, receiver: &flume::Receiver<(ScrollerCommand, Option<Busy>)>) {
++        let mut ended = self.ended.lock();
++        *ended = true;
++        drop(receiver.drain());
++    }
++}
++
++/// Ends the commands' counting when the worker's keeper ends, however it ends (Cera, patch 0032).
++struct CommandsEnd(CommandSender, flume::Receiver<(ScrollerCommand, Option<Busy>)>);
++
++impl Drop for CommandsEnd {
++    fn drop(&mut self) {
++        self.0.end(&self.1);
++    }
++}
++
+ /// Paginate over mail related items which implement [`MailScrollerSource`].
+ ///
+ /// You should use [`has_more()`] to check if more data is available and [`fetch_more()`] to
+@@ -225,7 +265,7 @@ where
+     id: Uuid,
+     generation: Arc<AtomicU64>,
+     queries: flume::Sender<ScrollerQuery<T>>,
+-    commands: flume::Sender<ScrollerCommand>,
++    commands: CommandSender,
+     signals: flume::Sender<WorkerSignal>,
+ }
+ 
+@@ -492,7 +532,7 @@ where
+     }
+ 
+     fn do_fetch_new(
+-        sender: &flume::Sender<ScrollerCommand>,
++        sender: &CommandSender,
+         generation: u64,
+         notify: bool,
+     ) -> Result<(), MailContextError> {
+@@ -841,9 +881,9 @@ where
+     alternative_labels: AlternativeLabels,
+ 
+     update_tx: flume::Sender<ScrollerUpdate<S::Item>>,
+-    command_tx: flume::Sender<ScrollerCommand>,
++    command_tx: CommandSender,
+ 
+-    command_rx: flume::Receiver<ScrollerCommand>,
++    command_rx: flume::Receiver<(ScrollerCommand, Option<Busy>)>,
+     queries_rx: flume::Receiver<ScrollerQuery<S::Item>>,
+     invalidation_rx: flume::Receiver<()>,
+     source_db_rx: flume::Receiver<()>,
+@@ -916,7 +956,10 @@ impl<S: MailScrollerSource> ScrollerContext<S> {
+         let ctx = self.ctx.upgrade().ok_or(MailContextError::MissingContext)?;
+         let (worker_tx, worker_rx) = flume::unbounded();
+ 
++        // Cera (patch 0032): the commands stop being counted when this keeper of the worker ends.
++        let ending = CommandsEnd(self.command_tx.clone(), self.command_rx.clone());
+         ctx.spawn(async move {
++            let _ending = ending;
+             while let Ok(signal) = worker_rx.recv_async().await {
+                 match signal {
+                     WorkerSignal::Abort => {
+@@ -973,6 +1016,12 @@ where
+         let (command_tx, command_rx) = flume::unbounded();
+         let (invalidation_tx, invalidation_rx) = flume::unbounded();
+         let arc_ctx = ctx.upgrade().ok_or(MailContextError::MissingContext)?;
++        // Cera (patch 0032).
++        let command_tx = CommandSender {
++            tx: command_tx,
++            work: arc_ctx.mail_context().core_context().background_work().clone(),
++            ended: Arc::default(),
++        };
+         let tether = arc_ctx.user_stash().connection();
+         let alternative_labels = AlternativeLabels::new(label, &tether).await?;
+         let mut category_view = CategoryView::load(label, &arc_ctx).await?;
+@@ -1066,10 +1115,12 @@ where
+             while let Ok(command) = self.command_rx.recv_async().await {
+                 // This prevents abusing the scroller by sending multiple commands
+                 // in a row. We do not want and need to handle all of them one by one.
+-                let commands = self.command_rx.drain().collect_vec();
++                // Cera (patch 0032): each command stays counted until the batch it is in has been handled.
++                let (commands, _busy): (Vec<_>, Vec<_>) =
++                    iter::once(command).chain(self.command_rx.drain()).unzip();
+ 
+-                let commands = iter::once(command)
+-                    .chain(commands)
++                let commands = commands
++                    .into_iter()
+                     .filter(|cmd| cmd.generation() >= generation)
+                     .dedup();
+ 
+@@ -1911,7 +1962,7 @@ where
+     }
+ 
+     async fn schedule_fetch_more(
+-        channel: &flume::Sender<ScrollerCommand>,
++        channel: &CommandSender,
+         src: ScrollerSource,
+         generation: u64,
+     ) {
+@@ -1963,7 +2014,7 @@ where
+     S: MailScrollerSource,
+ {
+     queries: flume::Sender<ScrollerQuery<S::Item>>,
+-    commands: flume::Sender<ScrollerCommand>,
++    commands: CommandSender,
+     updates: flume::Receiver<ScrollerUpdate<S::Item>>,
+     source_db_handle: DropRemoveTableObserverHandle,
+     scroll_ctx: ScrollerContext<S>,
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs
+index 52f9c072..647d88a6 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs
+@@ -46,7 +46,10 @@ impl RemoteSource for ConversationScrollData {
+         order_field: ScrollOrderField,
+         invalidate: Option<flume::Sender<()>>,
+     ) -> Result<MailPaginatorJoinHandle, MailContextError> {
++        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
++        let busy = ctx.mail_context().core_context().background_work().busy();
+         let handle = ctx.spawn_ex(async move |ctx| {
++            let _busy = busy;
+             let items = RemoteConversationScrollerSource::sync_first_page(
+                 &ctx,
+                 local_label_id,
+@@ -125,7 +128,10 @@ impl RemoteSource for ConversationScrollData {
+         let remote_id = scroller.remote_conversation_id.clone();
+         let context_time = scroller.context_time(order_field);
+ 
++        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
++        let busy = ctx.mail_context().core_context().background_work().busy();
+         let task = ctx.spawn_ex(async move |ctx| {
++            let _busy = busy;
+             let items = RemoteConversationScrollerSource::sync_previous_page(
+                 &ctx,
+                 local_label_id,
+@@ -174,7 +180,10 @@ impl RemoteConversationScrollerSource {
+         let remote_id = scroller.remote_conversation_id.clone();
+         let context_time = scroller.context_time(order_field);
+ 
++        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
++        let busy = ctx.mail_context().core_context().background_work().busy();
+         let task = ctx.spawn_ex(async move |ctx| {
++            let _busy = busy;
+             let items = Self::sync_next_page(
+                 &ctx,
+                 label_local_id,
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs
+index 8ebf447a..45a516fe 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs
+@@ -39,7 +39,10 @@ impl RemoteSource for MessageScrollData {
+         order_field: ScrollOrderField,
+         invalidate: Option<flume::Sender<()>>,
+     ) -> Result<MailPaginatorJoinHandle, MailContextError> {
++        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
++        let busy = ctx.mail_context().core_context().background_work().busy();
+         let handle = ctx.spawn_ex(async move |ctx| {
++            let _busy = busy;
+             let items = RemoteMessageScrollerSource::sync_first_page(
+                 &ctx,
+                 local_label_id,
+@@ -117,7 +120,10 @@ impl RemoteSource for MessageScrollData {
+         let remote_id = scroller.remote_message_id.clone();
+         let context_time = scroller.context_time(order_field);
+ 
++        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
++        let busy = ctx.mail_context().core_context().background_work().busy();
+         let task = ctx.spawn_ex(async move |ctx| {
++            let _busy = busy;
+             let items = RemoteMessageScrollerSource::sync_previous_page(
+                 &ctx,
+                 local_label_id,
+@@ -166,7 +172,10 @@ impl RemoteMessageScrollerSource {
+         let remote_id = scroller.remote_message_id.clone();
+         let context_time = scroller.context_time(order_field);
+ 
++        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
++        let busy = ctx.mail_context().core_context().background_work().busy();
+         let task = ctx.spawn_ex(async move |ctx| {
++            let _busy = busy;
+             let items = Self::sync_next_page(
+                 &ctx,
+                 local_label_id,
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs
+index db5f6f91..59f6d1b7 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs
+@@ -108,7 +108,10 @@ impl SearchScrollerSource {
+         let mail_stash = ctx.user_stash().clone();
+         let session = ctx.session().clone();
+ 
++        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
++        let busy = ctx.mail_context().core_context().background_work().busy();
+         let task = ctx.spawn_ex(async move |ctx| {
++            let _busy = busy;
+             let mut tether = mail_stash.connection();
+ 
+             Self::sync_first_page(
+@@ -139,7 +142,10 @@ impl SearchScrollerSource {
+         let mail_stash = ctx.user_stash().clone();
+         let session = ctx.session().clone();
+ 
++        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
++        let busy = ctx.mail_context().core_context().background_work().busy();
+         let task = ctx.spawn_ex(async move |ctx| {
++            let _busy = busy;
+             let tether = mail_stash.connection();
+ 
+             if let Some((remote_id, time)) =
+diff --git a/project/mail/rust/mail/mail-common/src/prefetch.rs b/project/mail/rust/mail/mail-common/src/prefetch.rs
+index c29a5a7f..31a074fc 100644
+--- a/project/mail/rust/mail/mail-common/src/prefetch.rs
++++ b/project/mail/rust/mail/mail-common/src/prefetch.rs
+@@ -2,13 +2,17 @@ use std::sync::{Arc, OnceLock};
+ 
+ use crate::datatypes::{LocalConversationId, LocalMessageId};
+ use flume::Receiver;
++use mail_core_common::background_work::Busy;
+ use mail_core_common::datatypes::LocalLabelId;
+ use tracing::instrument;
+ 
+ use crate::actions::{conversations, messages};
+ use crate::{MailContextError, MailUserContext};
+ 
+-pub type PrefetchNotify = OnceLock<flume::Sender<Vec<PrefetchJob>>>;
++/// Jobs handed to the prefetch task, counted as background work until it has queued them (Cera, patch 0032).
++pub type PrefetchJobs = (Vec<PrefetchJob>, Busy);
++
++pub type PrefetchNotify = OnceLock<flume::Sender<PrefetchJobs>>;
+ 
+ /// Prefetch component for downloading messages and conversations in the background.
+ pub struct Prefetch;
+@@ -27,16 +31,19 @@ impl Prefetch {
+     /// Meaning that if the task is already running, it will not be started again.
+     ///
+     /// If MailUserContext is dropped the background task will die.
+-    pub async fn initialize(ctx: Arc<MailUserContext>, reciever: Receiver<Vec<PrefetchJob>>) {
++    pub async fn initialize(ctx: Arc<MailUserContext>, reciever: Receiver<PrefetchJobs>) {
+         let ctx_weak = Arc::downgrade(&ctx);
+ 
+         ctx.spawn(async move {
+             let ctx = ctx_weak;
+             loop {
+                 let locations;
++                // Cera (patch 0032): held until the jobs are queued, or dropped.
++                let _busy;
+ 
+-                if let Ok(message) = reciever.recv_async().await {
++                if let Ok((message, busy)) = reciever.recv_async().await {
+                     locations = message;
++                    _busy = busy;
+                 } else {
+                     break;
+                 }
+diff --git a/project/mail/rust/mail/mail-common/src/user_context/events/event_loop.rs b/project/mail/rust/mail/mail-common/src/user_context/events/event_loop.rs
+index becea318..68a6722c 100644
+--- a/project/mail/rust/mail/mail-common/src/user_context/events/event_loop.rs
++++ b/project/mail/rust/mail/mail-common/src/user_context/events/event_loop.rs
+@@ -44,6 +44,14 @@ impl MailUserContext {
+             .core_context()
+             .get_service::<EventPollConfigService>()
+             .watch_automatic_interval();
++        // Cera: the loop's clock can be held and ticked, and its first poll, due from now, counts as background work
++        // until it is queued (third_party/patches/0032).
++        let mut ticks = self
++            .mail_context
++            .core_context()
++            .get_service::<EventPollConfigService>()
++            .subscribe_ticks();
++        let starting = self.mail_context.core_context().background_work().busy();
+         let watcher = self
+             .user_context
+             .get_service::<InitializationService>()
+@@ -51,6 +59,7 @@ impl MailUserContext {
+             .clone();
+         self.spawn(async move {
+             async {
++                let mut due = Some(starting);
+                 // Wait until `MailUserContext` is initialized.
+                 tracing::info!("Starting event poll init loop");
+                 loop {
+@@ -73,13 +82,26 @@ impl MailUserContext {
+                     let Some(ctx) = ctx.upgrade() else {
+                         return;
+                     };
++                    // Cera (patch 0032): a held clock polls at its ticks alone, after the poll at the start.
++                    let held = ctx
++                        .mail_context
++                        .core_context()
++                        .get_service::<EventPollConfigService>()
++                        .is_held();
+                     tokio::select! {
+-                        _ = interval.tick() => {}
++                        _ = interval.tick(), if due.is_some() || !held => {}
++                        Some(tick) = ticks.recv() => {
++                            drop(due.replace(tick));
++                        }
+                         Some(duration) = next_interval(interval_changes.as_mut()) => {
+                             tracing::info!("Event loop poll interval now {} seconds", duration.as_secs());
+                             interval = time::interval_at(time::Instant::now() + duration, duration);
+                             interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+-                            continue;
++                            // Cera (patch 0032): a held clock's due poll (the start's, a tick's) is made now, never
++                            // put off by a new interval.
++                            if !(held && due.is_some()) {
++                                continue;
++                            }
+                         }
+                         event = on_enter_foreground_subscriber.next() => {
+                             if event.is_ok() {
+@@ -100,6 +122,9 @@ impl MailUserContext {
+                     if let Err(e) = ctx.verify_and_cleanup_deleted_items().await {
+                         error!("Failed to verify and cleanup deleted items: {e:?}")
+                     }
++
++                    // Cera (patch 0032): the poll is queued; the action queue counts it from here.
++                    drop(due.take());
+                 }
+             }
+             .instrument(tracing::debug_span!("event_loop"))
+diff --git a/project/mail/rust/mail/mail-common/src/user_context.rs b/project/mail/rust/mail/mail-common/src/user_context.rs
+index 75de5db..bcf49b0 100644
+--- a/project/mail/rust/mail/mail-common/src/user_context.rs
++++ b/project/mail/rust/mail/mail-common/src/user_context.rs
+@@ -1067,6 +1067,8 @@ impl MailUserContext {
+             return Ok(());
+         }
+ 
++        // Cera (patch 0032): the prefetch is due from here until the prefetch task has queued it.
++        let jobs = (jobs, self.mail_context.core_context().background_work().busy());
+         let prefetch_service = self.get_service::<PrefetchService>();
+ 
+         if let Some(sender) = prefetch_service.notify.get() {

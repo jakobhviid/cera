@@ -98,6 +98,7 @@ impl ContextBuilder {
                 task_service,
                 service_registry: ServiceRegistry::new(services),
                 request_guard: std::sync::OnceLock::new(),
+                background_work: crate::background_work::BackgroundWork::default(),
             }
         });
 

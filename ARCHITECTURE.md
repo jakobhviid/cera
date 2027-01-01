@@ -356,6 +356,8 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | --- | --- |
 | The SDK reads its session key from the keyring and rejects a key of the wrong length with "The length of the key is invalid", which hides the cause when the keyring gave an empty secret (KWallet's answer for a locked wallet); an absent key it would have replaced | `ForSdk::load_entry` passes every load through `keyring::kept`: an empty secret is a locked keyring, said so, never a key and never "none kept" (tested: `a_locked_keyring_stops_the_start_and_loses_nothing`, `an_empty_secret_is_a_locked_keyring_never_a_key`) |
 | The SDK reads its session key from the key chain on every use: each token it reads (`AuthStore::encryption_key`), each store it opens, a draft's password. Through the platform's keyring that was a bus connection per request, and a keyring locked or hung while Cera runs stopped the request with it | `ForSdk` holds the key in memory once loaded or stored (the process holds it for SQLCipher either way), so only the start reads it from the keyring (tested: `the_sdks_key_is_read_from_the_keyring_once`) |
+| Catching up on events, the SDK asks again after each page what only the last page's answer keeps: both label counters (`messages/count`, `conversations/count`) after every page that names a message or a conversation, and `core/v4/settings` after every page that names the settings. A start after a day away asked each counter fifteen times in nine seconds (Mac test VM, 2026-12-31) | Patch 0033: a page marks them due, and the end of the poll asks each once (`EventLoopService::on_poll_end`, `LabelCountersDue`, `UserSettingsDue`), still due for the next poll if Proton could not be asked. Proton's web app takes the counts from each event; v6 events carry none. Tested: `requests::a_start_after_a_day_away_asks_what_the_pages_supersede_once` (90 requests, 122 without it) |
+| The SDK gives no sign that its background work is over: a poll, a prefetch, a list's next page and an account's feature flags are asked after the call that caused them returns, so a count of requests taken after a quiet moment is wrong under load | Patch 0031 (each request heard ending) and patch 0032 (the background work counted, and the event loops' clock held in a test): `cera_core::settle` ("Counting requests"). Tested by every count in `tests/core/requests.rs`, the same at one thread or fourteen beside other builds |
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
 | A message sender's `is_proton` (the API's `Sender.IsProton`, undocumented in the SDK) reads like "a Proton address" but marks Proton's own official mail; a recipient's `is_proton` and a contact address's are the Proton-address ones | The person card takes a Proton address from `ContactEmail::is_proton` or the `INTERNAL` flag of an authenticated message (`OpenAccount::person_card`; tested in `a_person_card_and_a_signature_ask_nothing`); the sender's flag is used only for the pictures' verified mark |
 | `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
@@ -577,7 +579,8 @@ it with the account's user ID, so every account is counted alone. A request it r
 no account yet (signing in) asks none, and the sign-in and sign-out flows send on `muon`'s client directly; the guard
 also counts nothing under `/auth/`, so a session's refresh, signing in and signing out are never stopped. Not a
 `muon` layer: its auth layer turns an inner layer's error into a network failure, which the SDK would wait to send
-again ("Using the SDK").
+again ("Using the SDK"). The guard also hears each request it let through end, answered or failed (patch 0031), and
+keeps how many are on their way, for counting requests ("Counting requests").
 
 **What it counts,** per account, over the last minute and the last ten minutes (`guard::WINDOWS`):
 - *the same request*: its method, path, query and body, a time in the query (Unix seconds) read to the ten minutes,
@@ -635,6 +638,42 @@ auto-reply read (1, none again while kept) and set (1 each time), and a folder m
 colour setting changed (1, none again), each step of the contacts bond ("Contacts across accounts: the bond"), a message's lock read (1 for a sender not seen, none again) and a key trusted (3, none again) and taken back (1); the person pane and the list's header read the store only.
 
 Flatpak impact: none (in-process counts, no permission).
+
+### Counting requests
+
+A test that counts what Cera asks Proton needs to know when the asking is over, and much of it is asked after the
+call that caused it has returned: the event loops' polls, the prefetch of what a list or an event names, a list's next
+page, an account's feature flags. A count taken after a quiet moment is wrong on a loaded machine, where that work can
+come later than any wait, so the core says when its work is done instead (`cera_core::settle`):
+- no request is on its way (the guard hears each one end, patch 0031);
+- none of the SDK's background work is running (patch 0032's `BackgroundWork`: each piece counted from the moment it is
+  due until it has asked or handed on what will ask: an event loop's poll, the prefetch jobs on their way to the
+  prefetch task, a mail list's command on its way to the list's worker, until handled or the list closed, and the page
+  task it starts, a search's page, an opened account's feature flags until a round that saw it has asked them);
+- no account's action queue holds an action.
+
+All three read at one moment with nothing starting meanwhile mean every request already caused has been made, at any
+load; `settled` waits on the core's own signals for that, never for a period of quiet. A store change is no cause (a
+store change never causes a fetch, "Using the SDK"), so work the store's watchers start is not counted. The event
+loops' timer is the one thing that causes requests by itself: a test holds it (`Core::hold_clock`, patch 0032), so
+each loop polls when its account opens and then only at `Core::tick`. Cera's own fills and loops are awaited by the
+test that starts them. The measurement hides nothing: a loop of the SDK's background work shows as a count, or as a
+core that never settles, which `settled` says with what was still going on. One thing it cannot see: a request
+cancelled on its way (a list closed while its next page is asked) has ended for the core but may still reach Proton,
+so a test settles before it closes what it opened.
+
+On it, `tests/core/requests.rs` holds properties, each count exact:
+- **Again asks nothing:** each window and flow made twice asks nothing the second time, or exactly its named
+  exception, each the person's own use as Proton's apps make it: a list reopened asks the pages on either side of its
+  top and its count, or its conversations' messages (3, the SDK's mail scroller), and a search reopened asks its page
+  and the page after a full one (2, as the web app).
+- **Idle is quiet:** a running core with nothing happening asks only the event loops' polls, three a tick.
+- **Whole scenarios, exact:** the first start (26), a start after a day away (90 for fifteen pages of mail and five of
+  settings, where asking each page's counters and settings again made 122), the calendar's fill at two calendars (78,
+  and nothing again or on a later start but the list, the settings and each change log) and a move of 240 messages (2).
+- **The guard is never tripped:** the fake Proton fails any test that trips it.
+
+Flatpak impact: none (test support and in-process counts).
 
 ### Refresh
 

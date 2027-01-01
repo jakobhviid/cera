@@ -11,8 +11,11 @@ use mail_core_api::session::Session;
 use mail_stash::stash::WatcherHandle;
 use mail_stash::watcher::TableWatcher;
 use mail_core_api::services::proton::UserId;
+use crate::background_work::Busy;
+use crate::services::EventPollConfigService;
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Weak;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tracing::{Instrument, debug, error, info, warn};
 
@@ -26,6 +29,10 @@ pub enum FeatureFlagsBackgroundTask {
 pub struct FeatureFlagsService {
     ctx: Weak<Context>,
     background_task_setting: FeatureFlagsBackgroundTask,
+    /// (Cera, patch 0032.) Whether the background task runs, and the accounts opened whose flags it has not asked
+    /// yet, each counted as background work until a round that saw the account has asked.
+    task_running: Arc<AtomicBool>,
+    due: Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>,
 }
 
 impl FeatureFlagsService {
@@ -34,6 +41,18 @@ impl FeatureFlagsService {
         Self {
             ctx,
             background_task_setting,
+            task_running: Arc::default(),
+            due: Arc::default(),
+        }
+    }
+
+    /// The account `user_id` has opened: its flags are due, `busy` until a round of the background task that saw the
+    /// account open has asked them. Dropped at once when no task runs.
+    ///
+    /// (Cera, patch 0032.)
+    pub fn account_opened(&self, user_id: UserId, busy: Busy) {
+        if self.task_running.load(Ordering::SeqCst) {
+            self.due.lock().push((user_id, busy));
         }
     }
 
@@ -201,6 +220,19 @@ impl FeatureFlagsService {
     }
 }
 
+/// (Cera, patch 0032.) The background task's end, however it ends: no account's flags are due from it any longer.
+struct TaskEnding {
+    running: Arc<AtomicBool>,
+    due: Arc<parking_lot::Mutex<Vec<(UserId, Busy)>>>,
+}
+
+impl Drop for TaskEnding {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::SeqCst);
+        self.due.lock().clear();
+    }
+}
+
 const REFRESH_THROTTLE_SECS: u64 = 60; // 1 minute
 const REFRESH_TIMEOUT_SECS: u64 = 600; // 10 minutes
 /// (Cera, patch 0026.) How long the first round waits for an account to open before it asks for the flags of no
@@ -232,6 +264,8 @@ impl Service for FeatureFlagsService {
         let event_service = ctx.event_service();
 
         let self_clone = self.clone();
+        // (Cera, patch 0032.) A held clock's tick ends the first round's wait for an account, as the wait's time would.
+        let mut first_ticks = ctx.get_service::<EventPollConfigService>().subscribe_ticks();
         let Some(mut foreground_event_stream) = event_service.subscribe::<OnEnterForegroundEvent>()
         else {
             error!("Failed to subscribe to OnEnterForegroundEvent");
@@ -242,8 +276,14 @@ impl Service for FeatureFlagsService {
             error!("Failed to subscribe to OnUserContextMapChangedEvent");
             return Ok(());
         };
+        self.task_running.store(true, Ordering::SeqCst);
+        let ending = TaskEnding {
+            running: Arc::clone(&self.task_running),
+            due: Arc::clone(&self.due),
+        };
         task_service.spawn(
             async move {
+                let _ending = ending;
                 let Some(ctx) = self_clone.ctx.upgrade() else {
                     debug!("Could not upgrade context");
                     return;
@@ -257,12 +297,39 @@ impl Service for FeatureFlagsService {
                 // asks its own, not every open account's again.
                 let none_open = ctx.active_user_contexts.lock().await.values().all(|user_ctx| user_ctx.upgrade().is_none());
                 drop(ctx);
+                let held = || {
+                    self_clone
+                        .ctx
+                        .upgrade()
+                        .is_some_and(|ctx| ctx.get_service::<EventPollConfigService>().is_held())
+                };
+                // (Cera, patch 0032.) The first round's due work, when a held clock's tick ends its wait.
+                let mut ticked = None;
                 if none_open {
-                    tokio::select! { biased;
-                        _ = ctx_map_changed_stream.next() => debug!("An account opened before the first round"),
-                        () = tokio::time::sleep(Duration::from_secs(FIRST_ACCOUNT_WAIT_SECS)) => {}
+                    let wait = tokio::time::sleep(Duration::from_secs(FIRST_ACCOUNT_WAIT_SECS));
+                    tokio::pin!(wait);
+                    let mut waited = false;
+                    loop {
+                        tokio::select! { biased;
+                            _ = ctx_map_changed_stream.next() => {
+                                debug!("An account opened before the first round");
+                                break;
+                            }
+                            Some(tick) = first_ticks.recv() => {
+                                ticked = Some(tick);
+                                break;
+                            }
+                            () = &mut wait, if !waited => {
+                                // A held clock waits for an account or a tick, never for the time.
+                                waited = true;
+                                if !held() {
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
+                drop(first_ticks);
                 let mut refreshed: HashSet<UserId> = HashSet::new();
                 loop {
                     let Some(ctx) = self_clone.ctx.upgrade() else {
@@ -291,8 +358,10 @@ impl Service for FeatureFlagsService {
                         if let Err(error) = self_clone.fetch_and_update(&session).await {
                             error!(%error, "Failed to refresh global feature flags");
                         }
-                    } else {
-                        let open: HashSet<UserId> = user_contexts.iter().map(|user_ctx| user_ctx.user_id().clone()).collect();
+                    }
+                    // (Cera, patch 0032.) The accounts this round saw open have their flags asked.
+                    let open: HashSet<UserId> = user_contexts.iter().map(|user_ctx| user_ctx.user_id().clone()).collect();
+                    if !user_contexts.is_empty() {
                         refreshed.retain(|user_id| open.contains(user_id));
                         for user_ctx in user_contexts {
                             if !refreshed.insert(user_ctx.user_id().clone()) {
@@ -304,6 +373,21 @@ impl Service for FeatureFlagsService {
                             }
                         }
                     }
+                    // (Cera, patch 0032.) An account opened after this round looked is asked in the next, which its
+                    // opening's map change starts; one that has closed since is due no longer.
+                    let waiting: Vec<UserId> = self_clone.due.lock().iter().map(|(user_id, _)| user_id.clone()).collect();
+                    let alive: HashSet<UserId> = match self_clone.ctx.upgrade() {
+                        Some(ctx) => {
+                            let map = ctx.active_user_contexts.lock().await;
+                            waiting
+                                .into_iter()
+                                .filter(|user_id| map.get(user_id).is_some_and(|user_ctx| user_ctx.strong_count() > 0))
+                                .collect()
+                        }
+                        None => HashSet::new(),
+                    };
+                    self_clone.due.lock().retain(|(user_id, _)| !open.contains(user_id) && alive.contains(user_id));
+                    drop(ticked.take());
                     let last_updated = Instant::now();
                     let timeout = tokio::time::sleep(Duration::from_secs(REFRESH_TIMEOUT_SECS));
                     tokio::pin!(timeout);

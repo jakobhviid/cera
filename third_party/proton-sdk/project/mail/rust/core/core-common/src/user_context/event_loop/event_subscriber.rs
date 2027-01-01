@@ -338,6 +338,20 @@ impl UserContext {
                 )
                 .await?;
 
+            // Cera (patch 0033): the settings a poll's pages changed, asked once at its end.
+            let weak = Arc::downgrade(self);
+            event_loop_service.on_poll_end(
+                "core-user-settings",
+                Arc::new(move || {
+                    let weak = weak.clone();
+                    Box::pin(async move {
+                        if let Some(ctx) = weak.upgrade() {
+                            v6::UserSettingsDue::ask(&ctx).await;
+                        }
+                    })
+                }),
+            );
+
             event_poll
                 .subscribe(self.core_event_subscriber_v6())
                 .await?
@@ -371,6 +385,9 @@ impl UserContext {
         let event_loop_service = self.event_loop_service();
 
         let result = event_loop_service.event_poll().poll().await;
+        // Cera (patch 0033): what the poll's pages left for its end, asked once, after a poll that failed part way too:
+        // the pages before the failure are kept, and what they left due would otherwise wait for the next.
+        event_loop_service.poll_ended().await;
         if let Err(e) = &result {
             match e {
                 EventLoopError::Subscriber(_, e) | EventLoopError::Refresh(_, e)

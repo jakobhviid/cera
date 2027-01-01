@@ -108,6 +108,7 @@ pub use cera_wire::picture_contrast;
 pub mod senders;
 pub mod save_pace;
 pub mod sending;
+pub mod settle;
 pub mod site_icons;
 pub mod preferences;
 pub mod save_in;

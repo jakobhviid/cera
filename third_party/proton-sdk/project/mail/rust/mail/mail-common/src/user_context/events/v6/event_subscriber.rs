@@ -53,7 +53,16 @@ impl EventSubscriber<EventManagerContext, MailEventSourceV6> for MailEventV6Subs
         };
 
         async {
-            cache.fetch_event_data(ctx.session(), event).await?;
+            // Cera (patch 0033): the label counters this page changes are asked once, at the end of the poll.
+            let counters_due = ctx.get_service_opt::<LabelCountersDue>();
+            cache
+                .fetch_event_data(ctx.session(), event, counters_due.is_some())
+                .await?;
+            if let Some(due) = counters_due
+                && cache.counters_due()
+            {
+                due.mark();
+            }
             let mut tether = ctx.user_stash().connection();
 
             //TODO: missing dependencies should check the cache?
@@ -205,6 +214,58 @@ impl EventSubscriber<EventManagerContext, MailEventSourceV6> for MailEventV6Subs
                 }
             })
             .map_err(|e| -> Box<dyn EventSubscriberError> { Box::new(e) })
+    }
+}
+
+/// The label counters a poll's pages changed, asked once at the poll's end rather than after each page: a day away
+/// caught up in fifteen pages asked both counters fifteen times in a few seconds, each answer superseded by the next
+/// (found on the Mac test VM, 2026-12-31). Proton's web app takes the counts from each event and never asks for them
+/// again; v6 events carry none, so the last page's answer is the one that counts.
+///
+/// (Cera, patch 0033.)
+#[derive(Default)]
+pub struct LabelCountersDue(std::sync::atomic::AtomicBool);
+
+impl LabelCountersDue {
+    fn mark(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Asks both label counters once if a page of the poll changed what they count, and keeps them; still due if
+    /// Proton could not be asked, for the next poll.
+    pub async fn ask(ctx: &MailUserContext) {
+        let Some(due) = ctx.get_service_opt::<Self>() else {
+            return;
+        };
+        if !due.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        use mail_api::services::proton::ProtonMail as _;
+        let session = ctx.session();
+        let (messages, conversations) = futures::join!(
+            session.get_messages_count(Default::default()),
+            session.get_conversations_count(Default::default())
+        );
+        let (messages, conversations) = match (messages, conversations) {
+            (Ok(messages), Ok(conversations)) => (messages.counts, conversations.counts),
+            (Err(error), _) | (_, Err(error)) => {
+                error!("Failed to fetch label counters at the poll's end: {error}");
+                due.mark();
+                return;
+            }
+        };
+        let mut tether = ctx.user_stash().connection();
+        let kept = tether
+            .write_tx(async |tx| {
+                MessageLabelsCount::upsert(messages.into_iter().map_into().collect(), tx).await?;
+                ConversationLabelsCount::upsert(conversations.into_iter().map_into().collect(), tx).await?;
+                Ok::<_, MailEventSubscriberError>(())
+            })
+            .await;
+        if let Err(error) = kept {
+            error!("Failed to keep label counters at the poll's end: {error}");
+            due.mark();
+        }
     }
 }
 

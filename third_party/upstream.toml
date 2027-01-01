@@ -93,15 +93,55 @@ paths = ["project/mail/rust/mail/mail-common/src/draft/compose.rs", "project/mai
 cera = "shared/cera-core/src/guard.rs"
 source = "sdk"
 how = "follows"
-# The request guard: where every request of an account passes (patch 0015), how a refusal reaches Cera (muon's
-# `Other` error, which the SDK keeps as text alone), and that neither the network monitor nor the action queue takes
-# it for a network failure, so nothing waits to send it again.
+# The request guard: where every request of an account passes (patch 0015) and ends (patch 0031), how a refusal
+# reaches Cera (muon's `Other` error, which the SDK keeps as text alone), and that neither the network monitor nor the
+# action queue takes it for a network failure, so nothing waits to send it again.
 paths = [
     "project/mail/rust/api/mail-api-session/src/session.rs",
     "project/mail/rust/api/mail-api-shared/src/error.rs",
     "project/mail/rust/shared/network-monitor-service/src/muon.rs",
     "project/mail/rust/core/core-common/src/user_context/action_queue.rs",
     "project/mail/rust/forks/muon/src/error/types.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/settle.rs"
+source = "sdk"
+how = "follows"
+# Knowing the core's work is done (patch 0032): every place the SDK starts background work that asks Proton, each
+# counted from when it is due; the event loop's timer a test holds; the action queue's count of its actions and its
+# broadcast, whose `Success` comes after the action's row is gone. A new kind of background work upstream, or a count
+# moved, makes a count here come early.
+paths = [
+    "project/mail/rust/core/core-common/src/background_work.rs",
+    "project/mail/rust/core/core-common/src/context.rs",
+    "project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs",
+    "project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs",
+    "project/mail/rust/mail/mail-common/src/user_context/events/event_loop.rs",
+    "project/mail/rust/mail/mail-common/src/prefetch.rs",
+    "project/mail/rust/mail/mail-common/src/user_context.rs",
+    "project/mail/rust/mail/mail-common/src/mail_scroller.rs",
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs",
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs",
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs",
+    "project/mail/rust/shared/action-queue/src/queue.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/tests/core/requests.rs"
+source = "sdk"
+how = "follows"
+# The request properties' exact counts and named exceptions: what an event page fetches and what is left for the
+# poll's end (patch 0033), the pages a list reopened asks around its top (the mail scroller's remote sources), and
+# the poller that follows a run of pages to its end.
+paths = [
+    "project/mail/rust/mail/mail-common/src/user_context/events/v6/event_source.rs",
+    "project/mail/rust/mail/mail-common/src/user_context/events/v6/event_subscriber.rs",
+    "project/mail/rust/core/core-common/src/user_context/event_loop/v6/core/event_source.rs",
+    "project/mail/rust/core/core-common/src/user_context/services/event_loop_service.rs",
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs",
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs",
+    "project/core/rust/core-event-loop/src/v6/poller.rs",
 ]
 
 [[uses]]
@@ -1171,6 +1211,14 @@ source = "webclients"
 how = "follows"
 # The scroller's cap on pages that bring nothing (patch 0018) follows the web client's cap on loading a list again.
 paths = ["applications/mail/src/app/constants.ts", "applications/mail/src/app/store/elements/elementsSelectors.ts"]
+
+[[uses]]
+cera = "shared/cera-core/tests/core/requests.rs"
+source = "webclients"
+how = "matches"
+# A search's list reopened asks the web app's own count again: its page, and the page after a full one
+# (`SEARCH_RELISTED`).
+paths = ["applications/mail/src/app/store/elements/helpers/elementQuery.ts"]
 
 [[uses]]
 cera = "shared/cera-core/tests/core/guard.rs"

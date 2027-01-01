@@ -284,6 +284,20 @@ impl EventSubscriberList {
                 Err(e) => return Err(e.into()),
             }
 
+            // Cera (patch 0033): the label counters a poll's pages changed, asked once at its end.
+            let weak = ctx.this.clone();
+            event_service.on_poll_end(
+                "mail-label-counters",
+                Arc::new(move || {
+                    let weak = weak.clone();
+                    Box::pin(async move {
+                        if let Some(ctx) = weak.upgrade() {
+                            v6::LabelCountersDue::ask(&ctx).await;
+                        }
+                    })
+                }),
+            );
+
             let mail_subscriber = event_poll
                 .subscribe(v6::MailEventV6Subscriber::from(ctx.this.clone()))
                 .await?
@@ -499,6 +513,8 @@ impl MailUserContext {
                         ))
                         .with_service(RsvpService::new(user_context.mail_stash()))
                         .with_service(PrefetchService::new())
+                        // Cera (patch 0033).
+                        .with_service(v6::LabelCountersDue::default())
                 }
 
                 Origin::ShareExt => builder
@@ -1067,6 +1083,8 @@ impl MailUserContext {
             return Ok(());
         }
 
+        // Cera (patch 0032): the prefetch is due from here until the prefetch task has queued it.
+        let jobs = (jobs, self.mail_context.core_context().background_work().busy());
         let prefetch_service = self.get_service::<PrefetchService>();
 
         if let Some(sender) = prefetch_service.notify.get() {

@@ -20,6 +20,7 @@ use futures::future::join_all;
 use futures::select;
 use itertools::Itertools;
 use mail_core_common::app_events::{OnEnterForegroundEvent, OnForceEventPollEvent};
+use mail_core_common::background_work::{BackgroundWork, Busy};
 use mail_core_common::datatypes::LocalLabelId;
 use mail_core_common::models::{Label, ModelIdExtension};
 use mail_stash::stash::{Tether, WatcherHandle};
@@ -207,6 +208,45 @@ impl PartialEq for ScrollerSource {
     }
 }
 
+/// The scroller's commands, each counted as the SDK's background work from its sending until it has been handled, so
+/// a list's next page is counted from the window's call that asks for it to the task that fetches it. Once the list's
+/// worker has ended for good, what is still in the channel is no longer counted, and nothing sent after is (Cera,
+/// patch 0032).
+#[derive(Clone)]
+struct CommandSender {
+    tx: flume::Sender<(ScrollerCommand, Option<Busy>)>,
+    work: BackgroundWork,
+    ended: Arc<parking_lot::Mutex<bool>>,
+}
+
+impl CommandSender {
+    fn send(&self, command: ScrollerCommand) -> Result<(), flume::SendError<ScrollerCommand>> {
+        let ended = self.ended.lock();
+        let busy = (!*ended).then(|| self.work.busy());
+        self.tx.send((command, busy)).map_err(|flume::SendError((command, _))| flume::SendError(command))
+    }
+
+    async fn send_async(&self, command: ScrollerCommand) -> Result<(), flume::SendError<ScrollerCommand>> {
+        self.send(command)
+    }
+
+    /// The worker has ended for good: what waits in the channel is dropped, and nothing sent after is counted.
+    fn end(&self, receiver: &flume::Receiver<(ScrollerCommand, Option<Busy>)>) {
+        let mut ended = self.ended.lock();
+        *ended = true;
+        drop(receiver.drain());
+    }
+}
+
+/// Ends the commands' counting when the worker's keeper ends, however it ends (Cera, patch 0032).
+struct CommandsEnd(CommandSender, flume::Receiver<(ScrollerCommand, Option<Busy>)>);
+
+impl Drop for CommandsEnd {
+    fn drop(&mut self) {
+        self.0.end(&self.1);
+    }
+}
+
 /// Paginate over mail related items which implement [`MailScrollerSource`].
 ///
 /// You should use [`has_more()`] to check if more data is available and [`fetch_more()`] to
@@ -225,7 +265,7 @@ where
     id: Uuid,
     generation: Arc<AtomicU64>,
     queries: flume::Sender<ScrollerQuery<T>>,
-    commands: flume::Sender<ScrollerCommand>,
+    commands: CommandSender,
     signals: flume::Sender<WorkerSignal>,
 }
 
@@ -492,7 +532,7 @@ where
     }
 
     fn do_fetch_new(
-        sender: &flume::Sender<ScrollerCommand>,
+        sender: &CommandSender,
         generation: u64,
         notify: bool,
     ) -> Result<(), MailContextError> {
@@ -841,9 +881,9 @@ where
     alternative_labels: AlternativeLabels,
 
     update_tx: flume::Sender<ScrollerUpdate<S::Item>>,
-    command_tx: flume::Sender<ScrollerCommand>,
+    command_tx: CommandSender,
 
-    command_rx: flume::Receiver<ScrollerCommand>,
+    command_rx: flume::Receiver<(ScrollerCommand, Option<Busy>)>,
     queries_rx: flume::Receiver<ScrollerQuery<S::Item>>,
     invalidation_rx: flume::Receiver<()>,
     source_db_rx: flume::Receiver<()>,
@@ -916,7 +956,10 @@ impl<S: MailScrollerSource> ScrollerContext<S> {
         let ctx = self.ctx.upgrade().ok_or(MailContextError::MissingContext)?;
         let (worker_tx, worker_rx) = flume::unbounded();
 
+        // Cera (patch 0032): the commands stop being counted when this keeper of the worker ends.
+        let ending = CommandsEnd(self.command_tx.clone(), self.command_rx.clone());
         ctx.spawn(async move {
+            let _ending = ending;
             while let Ok(signal) = worker_rx.recv_async().await {
                 match signal {
                     WorkerSignal::Abort => {
@@ -973,6 +1016,12 @@ where
         let (command_tx, command_rx) = flume::unbounded();
         let (invalidation_tx, invalidation_rx) = flume::unbounded();
         let arc_ctx = ctx.upgrade().ok_or(MailContextError::MissingContext)?;
+        // Cera (patch 0032).
+        let command_tx = CommandSender {
+            tx: command_tx,
+            work: arc_ctx.mail_context().core_context().background_work().clone(),
+            ended: Arc::default(),
+        };
         let tether = arc_ctx.user_stash().connection();
         let alternative_labels = AlternativeLabels::new(label, &tether).await?;
         let mut category_view = CategoryView::load(label, &arc_ctx).await?;
@@ -1066,10 +1115,12 @@ where
             while let Ok(command) = self.command_rx.recv_async().await {
                 // This prevents abusing the scroller by sending multiple commands
                 // in a row. We do not want and need to handle all of them one by one.
-                let commands = self.command_rx.drain().collect_vec();
+                // Cera (patch 0032): each command stays counted until the batch it is in has been handled.
+                let (commands, _busy): (Vec<_>, Vec<_>) =
+                    iter::once(command).chain(self.command_rx.drain()).unzip();
 
-                let commands = iter::once(command)
-                    .chain(commands)
+                let commands = commands
+                    .into_iter()
                     .filter(|cmd| cmd.generation() >= generation)
                     .dedup();
 
@@ -1911,7 +1962,7 @@ where
     }
 
     async fn schedule_fetch_more(
-        channel: &flume::Sender<ScrollerCommand>,
+        channel: &CommandSender,
         src: ScrollerSource,
         generation: u64,
     ) {
@@ -1963,7 +2014,7 @@ where
     S: MailScrollerSource,
 {
     queries: flume::Sender<ScrollerQuery<S::Item>>,
-    commands: flume::Sender<ScrollerCommand>,
+    commands: CommandSender,
     updates: flume::Receiver<ScrollerUpdate<S::Item>>,
     source_db_handle: DropRemoveTableObserverHandle,
     scroll_ctx: ScrollerContext<S>,

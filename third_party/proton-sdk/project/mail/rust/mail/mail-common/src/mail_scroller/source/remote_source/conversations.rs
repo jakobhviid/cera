@@ -46,7 +46,10 @@ impl RemoteSource for ConversationScrollData {
         order_field: ScrollOrderField,
         invalidate: Option<flume::Sender<()>>,
     ) -> Result<MailPaginatorJoinHandle, MailContextError> {
+        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
+        let busy = ctx.mail_context().core_context().background_work().busy();
         let handle = ctx.spawn_ex(async move |ctx| {
+            let _busy = busy;
             let items = RemoteConversationScrollerSource::sync_first_page(
                 &ctx,
                 local_label_id,
@@ -125,7 +128,10 @@ impl RemoteSource for ConversationScrollData {
         let remote_id = scroller.remote_conversation_id.clone();
         let context_time = scroller.context_time(order_field);
 
+        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
+        let busy = ctx.mail_context().core_context().background_work().busy();
         let task = ctx.spawn_ex(async move |ctx| {
+            let _busy = busy;
             let items = RemoteConversationScrollerSource::sync_previous_page(
                 &ctx,
                 local_label_id,
@@ -174,7 +180,10 @@ impl RemoteConversationScrollerSource {
         let remote_id = scroller.remote_conversation_id.clone();
         let context_time = scroller.context_time(order_field);
 
+        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
+        let busy = ctx.mail_context().core_context().background_work().busy();
         let task = ctx.spawn_ex(async move |ctx| {
+            let _busy = busy;
             let items = Self::sync_next_page(
                 &ctx,
                 label_local_id,

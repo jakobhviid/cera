@@ -498,11 +498,11 @@ impl Core {
     /// longer behind (PRINCIPLES.md, 12). Running loops follow at once, polling next one interval from now
     /// (`third_party/patches/0004`).
     pub fn set_poll_interval(&self, every: Duration) {
-        self.config().set_automatic_interval(every);
+        self.poll_config().set_automatic_interval(every);
     }
 
     pub fn poll_interval(&self) -> Option<Duration> {
-        self.config().automatic_interval()
+        self.poll_config().automatic_interval()
     }
 
     /// The accounts whose session ends while Cera runs, by their user IDs, as each ends: Proton signed it out (from
@@ -544,7 +544,7 @@ impl Core {
         &self.site_icons
     }
 
-    fn config(&self) -> &EventPollConfigService {
+    pub(crate) fn poll_config(&self) -> &EventPollConfigService {
         self.mail.core_context().get_service::<EventPollConfigService>()
     }
 

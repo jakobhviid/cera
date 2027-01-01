@@ -279,6 +279,8 @@ pub struct Context {
     service_registry: ServiceRegistry<CoreContextError>,
     /// The guard every account's session asks before each request (Cera, patch 0015).
     request_guard: std::sync::OnceLock<Arc<dyn RequestGuard>>,
+    /// The SDK's background work, counted (Cera, patch 0032).
+    background_work: crate::background_work::BackgroundWork,
 }
 
 impl Drop for Context {
@@ -1040,6 +1042,15 @@ impl Context {
         self.request_guard.set(guard).is_ok()
     }
 
+    /// The SDK's background work of every account, counted: none running, no action queued and no request on its way,
+    /// every request already caused has been made (`background_work`).
+    ///
+    /// (Cera, patch 0032.)
+    #[must_use]
+    pub fn background_work(&self) -> &crate::background_work::BackgroundWork {
+        &self.background_work
+    }
+
     async fn new_api_session_app(
         &self,
         session: Option<&CoreSession>,
@@ -1291,6 +1302,10 @@ impl Context {
         )
         .await?;
 
+        // (Cera, patch 0032.) The account's feature flags are due from now, asked by their own task.
+        if let Some(flags) = self.get_service_opt::<FeatureFlagsService>() {
+            flags.account_opened(user_id.clone(), self.background_work.busy());
+        }
         active_contexts.insert(user_id, Arc::downgrade(&user_context), self.event_service());
 
         Ok(user_context)

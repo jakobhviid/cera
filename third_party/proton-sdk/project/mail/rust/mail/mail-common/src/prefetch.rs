@@ -2,13 +2,17 @@ use std::sync::{Arc, OnceLock};
 
 use crate::datatypes::{LocalConversationId, LocalMessageId};
 use flume::Receiver;
+use mail_core_common::background_work::Busy;
 use mail_core_common::datatypes::LocalLabelId;
 use tracing::instrument;
 
 use crate::actions::{conversations, messages};
 use crate::{MailContextError, MailUserContext};
 
-pub type PrefetchNotify = OnceLock<flume::Sender<Vec<PrefetchJob>>>;
+/// Jobs handed to the prefetch task, counted as background work until it has queued them (Cera, patch 0032).
+pub type PrefetchJobs = (Vec<PrefetchJob>, Busy);
+
+pub type PrefetchNotify = OnceLock<flume::Sender<PrefetchJobs>>;
 
 /// Prefetch component for downloading messages and conversations in the background.
 pub struct Prefetch;
@@ -27,16 +31,19 @@ impl Prefetch {
     /// Meaning that if the task is already running, it will not be started again.
     ///
     /// If MailUserContext is dropped the background task will die.
-    pub async fn initialize(ctx: Arc<MailUserContext>, reciever: Receiver<Vec<PrefetchJob>>) {
+    pub async fn initialize(ctx: Arc<MailUserContext>, reciever: Receiver<PrefetchJobs>) {
         let ctx_weak = Arc::downgrade(&ctx);
 
         ctx.spawn(async move {
             let ctx = ctx_weak;
             loop {
                 let locations;
+                // Cera (patch 0032): held until the jobs are queued, or dropped.
+                let _busy;
 
-                if let Ok(message) = reciever.recv_async().await {
+                if let Ok((message, busy)) = reciever.recv_async().await {
                     locations = message;
+                    _busy = busy;
                 } else {
                     break;
                 }

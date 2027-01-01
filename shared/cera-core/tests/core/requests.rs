@@ -1,0 +1,664 @@
+//! Requests to Proton, counted as properties (ARCHITECTURE.md, "The request guard", "Counting requests"; PRINCIPLES.md,
+//! 13). Every count here is taken when the core says its work is done (`FakeProton::settled`), never after a quiet
+//! moment, and the event loops poll at the test's clock alone (`Core::tick`), so each count is exact at any load.
+
+use serde_json::json;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+use mail_api::services::proton::response_data::{Conversation, Message as ApiMessage};
+use mail_api::services::proton::responses::{
+    GetConversationResponse, GetConversationsResponse, GetMessageResponse, GetMessagesResponse, RunningTasks,
+};
+use mail_core_common::test_utils::users::DEFAULT_USER_SETTINGS;
+
+use cera_core::core::{Core, OpenAccount};
+
+use crate::common::FakeProton;
+use crate::guard::{api_conversation, message_in};
+
+/// The requests a first start makes, from the sign-in to the account's first polls: the session and its fork, the
+/// user, their settings and keys, the mail settings, the labels, both counters, each product's latest event, the
+/// contacts and the incoming defaults, and one poll of each of the three event loops.
+const FIRST_START: usize = 26;
+
+/// How many times `requests` holds a request whose path ends in `tail`.
+fn asked(requests: &[String], tail: &str) -> usize {
+    requests.iter().filter(|request| request.split('?').next().is_some_and(|at| at.ends_with(tail))).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_start_asks_each_thing_once() {
+    let fake = FakeProton::new().await;
+    let (_core, _account) = fake.sign_in_counted().await;
+    let requests = fake.requests_after(0).await;
+    assert_eq!(requests.len(), FIRST_START, "{requests:#?}");
+    // The sign-in reads the user and their settings before the account opens, and the account reads them once more.
+    for (tail, times) in [("/core/v4/users", 2), ("/core/v4/settings", 2), ("/mail/v4/messages/count", 1), ("/mail/v4/conversations/count", 1)] {
+        assert_eq!(asked(&requests, tail), times, "{tail}: {requests:#?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_core_asks_only_the_polls() {
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in_counted().await;
+    for _ in 0..5 {
+        let before = fake.settled(&core, &[&account]).await;
+        assert_eq!(core.tick(), 1, "one account's event loop ticked");
+        fake.settled(&core, &[&account]).await;
+        let polls = fake.requests_after(before).await;
+        assert_eq!(polls.len(), 3, "{polls:#?}");
+        assert!(polls.iter().all(|poll| poll.starts_with("GET /api/") && poll.contains("/v6/events/")), "{polls:#?}");
+    }
+}
+
+/// Mail pages a day away leaves: each a new message in a new conversation, as a day's mail comes in.
+const DAY_MAIL_PAGES: usize = 15;
+/// Core pages a day away leaves: each a change to the user's settings.
+const DAY_SETTINGS_PAGES: usize = 5;
+
+/// The requests a start after [`a_day_away`] makes: the app's own four (the feature flags twice, the session before
+/// sign-in and its ping), the polls (sixteen mail pages, six core, one contacts), each new message and its conversation
+/// by ID, the store's fetch ahead of each as the newest unread mail (its conversation and its body), and at the polls'
+/// end both label counters and the user's settings once. Before they were asked at the end, each page asked them
+/// again: 122 requests, each counter fifteen times and the settings five.
+const DAY_START: usize = 4 + (DAY_MAIL_PAGES + 1) + (DAY_SETTINGS_PAGES + 1) + 1 + 2 * DAY_MAIL_PAGES + 2 * DAY_MAIL_PAGES + 3;
+
+/// Proton holding a day's events after the first start's last event (`0`): mail and core events in pages, each answered
+/// with what it names, until the last page's ID answers quietly.
+async fn a_day_away(fake: &FakeProton) {
+    let server = fake.server();
+    for page in 0..DAY_MAIL_PAGES {
+        let id = format!("day-{page:02}");
+        let event = json!({
+            "Code": 1000, "EventID": (page + 1).to_string(), "More": false, "Refresh": false,
+            "Messages": [{ "ID": id, "Action": 1 }],
+            "Conversations": [{ "ID": format!("conversation-{id}"), "Action": 1 }],
+        });
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v6/events/{page}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(event))
+            .with_priority(1)
+            .mount(server)
+            .await;
+    }
+    for page in 0..DAY_SETTINGS_PAGES {
+        let event = json!({
+            "Code": 1000, "EventID": (page + 1).to_string(), "More": false, "Refresh": false,
+            "UserSettings": [{ "ID": "settings", "Action": 2 }],
+        });
+        Mock::given(method("GET"))
+            .and(path(format!("/api/core/v6/events/{page}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(event))
+            .with_priority(1)
+            .mount(server)
+            .await;
+    }
+    for (product, last) in [("mail", DAY_MAIL_PAGES), ("core", DAY_SETTINGS_PAGES)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/{product}/v6/events/{last}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(crate::common::quiet_event(&last.to_string())))
+            .with_priority(1)
+            .mount(server)
+            .await;
+    }
+    // The day's mail: each message by ID (what an event names), its conversation by ID, and each in full (what the
+    // store fetches ahead for the newest unread mail).
+    let body = crate::bodies::message_with("<p>A day's mail.</p>");
+    let day: Vec<(Conversation, ApiMessage)> = (0..DAY_MAIL_PAGES)
+        .map(|page| {
+            let time = 1_800_000_000 + page as u64 * 60;
+            let conversation = api_conversation(&format!("conversation-day-{page:02}"), 1, time);
+            let message = message_in(&body, &format!("day-{page:02}"), &conversation, time, true);
+            (conversation, message)
+        })
+        .collect();
+    let ids = |request: &wiremock::Request| -> Vec<String> {
+        request.url.query_pairs().filter(|(name, _)| name.starts_with("ID[")).map(|(_, id)| id.into_owned()).collect()
+    };
+    let by_id = std::sync::Arc::new(day.clone());
+    let named = std::sync::Arc::clone(&by_id);
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(move |request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name.starts_with("ID[")))
+        .respond_with(move |request: &wiremock::Request| {
+            let wanted = ids(request);
+            let messages: Vec<_> = named
+                .iter()
+                .filter(|(_, message)| wanted.contains(&message.metadata.id.to_string()))
+                .map(|(_, message)| message.metadata.clone())
+                .collect();
+            ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
+                total: messages.len() as u64,
+                messages,
+                tasks_running: RunningTasks::none(),
+                stale: false,
+            })
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+    let named = std::sync::Arc::clone(&by_id);
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/conversations"))
+        .and(move |request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name.starts_with("ID[")))
+        .respond_with(move |request: &wiremock::Request| {
+            let wanted = ids(request);
+            let conversations: Vec<_> = named
+                .iter()
+                .filter(|(conversation, _)| wanted.contains(&conversation.id.to_string()))
+                .map(|(conversation, _)| conversation.clone())
+                .collect();
+            ResponseTemplate::new(200).set_body_json(GetConversationsResponse {
+                total: conversations.len() as u64,
+                conversations,
+                tasks_running: RunningTasks::none(),
+                stale: false,
+            })
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+    for (conversation, message) in day {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v4/messages/{}", message.metadata.id)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(GetMessageResponse { message: message.clone() }))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v4/conversations/{}", conversation.id)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationResponse {
+                conversation,
+                messages: vec![message.metadata],
+            }))
+            .mount(server)
+            .await;
+    }
+    for (at, body) in [
+        ("/api/mail/v4/messages/count", json!({ "Code": 1000, "Counts": [] })),
+        ("/api/mail/v4/conversations/count", json!({ "Code": 1000, "Counts": [] })),
+        ("/api/core/v4/settings", json!({ "Code": 1000, "UserSettings": DEFAULT_USER_SETTINGS() })),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .with_priority(2)
+            .mount(server)
+            .await;
+    }
+}
+
+/// A start after a day away catches up in one poll per product, however many pages the day left, and asks what the
+/// pages superseded once at the poll's end: both label counters and the user's settings (ARCHITECTURE.md, "Using the
+/// SDK"; found on the Mac test VM, 2026-12-31, where a day's catch-up asked each counter fifteen times in nine seconds).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_after_a_day_away_asks_what_the_pages_supersede_once() {
+    let fake = FakeProton::new().await;
+    let (core, _account) = fake.sign_in_counted().await;
+    let before = fake.count().await;
+    a_day_away(&fake).await;
+    let (_core, _account) = fake.restart_counted(core).await;
+    let start = fake.requests_after(before).await;
+    assert_eq!(start.len(), DAY_START, "{start:#?}");
+    for (tail, times) in [
+        ("/mail/v4/messages/count", 1),
+        ("/mail/v4/conversations/count", 1),
+        ("/core/v4/settings", 1),
+        ("/mail/v4/messages", DAY_MAIL_PAGES),
+        ("/mail/v4/conversations", DAY_MAIL_PAGES),
+        ("/mail/v6/events/0", 1),
+        ("/core/v6/events/0", 1),
+    ] {
+        assert_eq!(asked(&start, tail), times, "{tail}: {start:#?}");
+    }
+}
+
+/// Each flow a window or the core offers, made once and then again with nothing changed: the second time asks Proton
+/// nothing, or exactly the requests its exception names, each the person's own use as Proton's apps make it.
+struct Again<'a> {
+    fake: &'a FakeProton,
+    core: &'a Core,
+    account: &'a OpenAccount,
+    wrong: Vec<String>,
+}
+
+impl<'a> Again<'a> {
+    fn new(fake: &'a FakeProton, core: &'a Core, account: &'a OpenAccount) -> Self {
+        Self { fake, core, account, wrong: Vec::new() }
+    }
+
+    /// Makes `flow` twice, and notes it if the second asked other than `again`: what the flow opened (a window, a
+    /// list) is kept open each time until the count settles, and closed after.
+    async fn flow<T, F: std::future::Future<Output = T>>(&mut self, name: &str, again: usize, flow: impl Fn() -> F) {
+        self.fake.settled(self.core, &[self.account]).await;
+        // Closed only once settled: a request cancelled on its way can still reach Proton after the core has heard it
+        // end, so a count is exact only where nothing is cancelled.
+        let open = flow().await;
+        self.fake.settled(self.core, &[self.account]).await;
+        drop(open);
+        let first = self.fake.settled(self.core, &[self.account]).await;
+        let open = flow().await;
+        let asked = self.fake.settled(self.core, &[self.account]).await - first;
+        drop(open);
+        if asked != again {
+            self.wrong.push(format!("{name}: {asked} again, not {again}: {:#?}", self.fake.requests_after(first).await));
+        }
+    }
+
+    fn checked(self) {
+        assert!(self.wrong.is_empty(), "{}", self.wrong.join("\n"));
+    }
+}
+
+/// A list reopened asks again what is around where it stands, as Proton's apps do with the same SDK (its mail
+/// scroller): the page after its top and the page before it (mail newer than its top), and then the place's count for
+/// a list of messages, or the messages of the page's conversations, in one request, for a list of conversations
+/// (`fetch_conversations_and_messages`).
+const LIST_REOPENED: usize = 3;
+
+/// Both counters answered however often they are asked: the SDK's own mocks of them expect one request, and a list
+/// reopened asks its place's count again.
+async fn counted_again(fake: &FakeProton) {
+    for at in ["/api/mail/v4/messages/count", "/api/mail/v4/conversations/count"] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Counts": [] })))
+            .with_priority(1)
+            .mount(fake.server())
+            .await;
+    }
+}
+
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The Mail window over one message with files: the account opened, the inbox listed, the message opened in each
+/// background, its files, headers and original, and each file opened, previewed, saved and dragged out.
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_again_asks_nothing() {
+    use cera_core::bodies::{Background, Showing};
+    use cera_core::preferences::MessageBackgrounds;
+    let fake = crate::files::inbox_with_files(Some(1_900_000_000)).await;
+    let (core, account) = fake.sign_in_counted().await;
+    counted_again(&fake).await;
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut again = Again::new(&fake, &core, &account);
+    again
+        .flow("the account opened", 0, || async {
+            core.open_account(&fake.user_id, false).await.expect("opened");
+        })
+        .await;
+    again
+        .flow("the inbox listed", LIST_REOPENED, || async {
+            let mut view = crate::views::inbox_view(&account).await;
+            crate::views::settled(&mut view, 1).await;
+            view
+        })
+        .await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    again
+        .flow("the message opened in each background", 0, || async {
+            for standard in MessageBackgrounds::ALL {
+                for background in Background::ALL {
+                    account.open(id, Showing { background, standard, ..Showing::default() }).await.expect("opened");
+                }
+            }
+        })
+        .await;
+    again
+        .flow("the message's files, headers and original", 0, || async {
+            account.message_files(id).await.expect("the files");
+            account.message_headers(id).await.expect("headers");
+            account.message_original(id).await.expect("the original");
+            account.message_expires(id).await.expect("the expiry");
+        })
+        .await;
+    let files = account.message_files(id).await.expect("the files");
+    again
+        .flow("a file opened, previewed, saved and dragged out", 0, || async {
+            account.message_file(files[0].id).await.expect("opened");
+            account.message_file_data(files[0].id).await.expect("previewed");
+            account.save_message_file(files[0].id, &folder.path().join("saved.pdf")).await.expect("saved");
+            account.stage_message_file(files[0].id, "report.pdf", &folder.path().join("drag")).await.expect("staged");
+        })
+        .await;
+    again.checked();
+}
+
+/// A body's inline pictures shown, and a conversation listed, opened and each of its messages read.
+#[tokio::test(flavor = "multi_thread")]
+async fn pictures_and_conversations_again_ask_nothing() {
+    use cera_core::bodies::Showing;
+    let fake = crate::guard::inbox_with_inline_pictures().await;
+    let (core, account) = fake.sign_in_counted().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    let mut again = Again::new(&fake, &core, &account);
+    again
+        .flow("a body's inline pictures shown", 0, || async {
+            account.open(id, Showing::default()).await.expect("opened");
+            crate::guard::pictures_shown(&account, id).await;
+        })
+        .await;
+    again.checked();
+
+    let conversation = api_conversation("c-1", 3, 1_700_000_300);
+    let messages: Vec<ApiMessage> = (0..3)
+        .map(|n| {
+            let body = crate::bodies::message_with(&format!("<p>Message {n}.</p>"));
+            message_in(&body, &format!("m-{n}"), &conversation, 1_700_000_300 - n * 60, false)
+        })
+        .collect();
+    let mut settings = mail_common::test_utils::message_body::message_body_test_mail_settings();
+    settings.view_mode = mail_api::services::proton::response_data::ViewMode::Conversations;
+    let params = mail_common::test_utils::init::Params {
+        mail_settings: Some(settings),
+        conversation_count: vec![mail_api::services::proton::response_data::ConversationCount {
+            label_id: {
+                use mail_common::datatypes::SystemLabelId as _;
+                mail_core_api::services::proton::LabelId::inbox()
+            },
+            total: 1,
+            unread: 0,
+        }],
+        ..mail_common::test_utils::message_body::message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    crate::guard::mount_conversation(&fake, &conversation, &messages).await;
+    // Nothing newer than the list's top, as Proton answers a list asked from its top upwards.
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/conversations"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, value)| name == "Desc" && value == "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationsResponse {
+            conversations: Vec::new(),
+            tasks_running: RunningTasks::none(),
+            stale: false,
+            total: 1,
+        }))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (core, account) = fake.sign_in_counted().await;
+    counted_again(&fake).await;
+    let mut again = Again::new(&fake, &core, &account);
+    again
+        .flow("the threads listed", LIST_REOPENED, || async {
+            let mut view = crate::views::inbox_view(&account).await;
+            crate::views::settled(&mut view, 1).await;
+            view
+        })
+        .await;
+    let thread = account.threads(10, WAIT).await.expect("the threads")[0].id;
+    again
+        .flow("a conversation opened and read", 0, || async {
+            for message in account.thread(thread).await.expect("the conversation") {
+                account.open(message.id, Showing::default()).await.expect("opened");
+            }
+        })
+        .await;
+    again.checked();
+}
+
+/// A search's list reopened asks its page again, and the page after a full one, as Proton's web app asks (WebClients
+/// `elementQuery.ts`: `PAGE_FETCH_COUNT = 2`, `More: elements.length >= pageSize`): a search is never kept.
+const SEARCH_RELISTED: usize = 2;
+
+/// A search's list of ten results, opened again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_again_asks_its_page_again() {
+    let messages: Vec<ApiMessage> = (0..10)
+        .map(|n| {
+            let conversation = api_conversation(&format!("c-{n}"), 1, 1_700_000_000 - n * 60);
+            let body = crate::bodies::message_with(&format!("<p>Result {n}.</p>"));
+            message_in(&body, &format!("m-{n}"), &conversation, 1_700_000_000 - n * 60, false)
+        })
+        .collect();
+    let fake = FakeProton::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name == "Keyword"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
+            total: messages.len() as u64,
+            messages: messages.iter().map(|message| message.metadata.clone()).collect(),
+            tasks_running: RunningTasks::none(),
+            stale: false,
+        }))
+        .mount(fake.server())
+        .await;
+    for message in &messages {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v4/messages/{}", message.metadata.id)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(GetMessageResponse { message: message.clone() }))
+            .mount(fake.server())
+            .await;
+    }
+    let (core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake, &core, &account);
+    again
+        .flow("a search listed", SEARCH_RELISTED, || async {
+            let query = cera_core::finding::Query::new("budget");
+            let mut view = account.open_search(&query, None, 10, &jiff::Zoned::now()).await.expect("the search");
+            tokio::time::timeout(WAIT, async {
+                while view.rows().len() < 10 {
+                    view.next_change().await.expect("a change");
+                }
+            })
+            .await
+            .expect("the rows in time");
+            view
+        })
+        .await;
+    again.checked();
+}
+
+/// The Calendar window over two calendars: its first look (the list, the settings, the mini month, the invitations'
+/// half year), a year, Preferences' Proton settings, and the booking pages; and an event's popover read.
+#[tokio::test(flavor = "multi_thread")]
+async fn calendar_again_asks_nothing() {
+    use jiff::ToSpan as _;
+    let fake = FakeProton::new().await;
+    crate::guard::two_calendars_listed(&fake).await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(r"^/api/calendar/v1/[^/]+/events$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/booking"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "BookingPages": [] })))
+        .mount(fake.server())
+        .await;
+    let (core, account) = fake.sign_in_counted().await;
+    let zone = jiff::tz::TimeZone::system();
+    let mut again = Again::new(&fake, &core, &account);
+    again
+        .flow("the Calendar window's first look", 0, || async {
+            crate::guard::the_windows_first_look(&account, &zone).await;
+        })
+        .await;
+    let calendars = [crate::guard::info("cal1"), crate::guard::info("cal2")];
+    let first = jiff::Zoned::now().start_of_day().expect("a day").with().month(1).day(1).build().expect("1 January");
+    let year = (first.clone(), first.checked_add(1.year()).expect("the next year"));
+    again
+        .flow("a year looked at, and a month and a week of it", 0, || async {
+            account.period(&calendars, &year.0, &year.1).await.expect("the year");
+            let march = first.checked_add(2.months()).expect("March");
+            account.period(&calendars, &march, &first.checked_add(3.months()).expect("April")).await.expect("the month");
+            account.period(&calendars, &march, &march.checked_add(7.days()).expect("a week")).await.expect("the week");
+        })
+        .await;
+    again
+        .flow("Preferences' Proton settings", 0, || async {
+            account.proton_settings().await.expect("read");
+        })
+        .await;
+    again
+        .flow("the booking pages listed, and the composer's menu", 0, || async {
+            account.booking_pages().await.expect("listed");
+            account.composer_booking_pages().await;
+        })
+        .await;
+    again.checked();
+
+    use cera_core::calendar::{EventFields, Target};
+    let fake = crate::calendar::calendar().await;
+    let (core, account) = fake.sign_in_counted().await;
+    crate::calendar::next_made(&fake, "ev7", serde_json::Value::Null).await;
+    let weekly =
+        EventFields { repeat: Some("FREQ=WEEKLY".to_owned()), ..crate::calendar::fields("Lab weekly", 10, 11) };
+    let made = account.make(crate::calendar::CALENDAR, &weekly).await.expect("made");
+    let target = Target { calendar_id: crate::calendar::CALENDAR.into(), event_id: made.event_id.clone(), moment: None };
+    let mut again = Again::new(&fake, &core, &account);
+    again
+        .flow("an event's popover read", 0, || async {
+            account.read_target(&target).await.expect("the event's fields");
+            account.kept_calendar_details(crate::calendar::CALENDAR).await;
+        })
+        .await;
+    again.checked();
+}
+
+/// The Contacts window over two contacts: its look (the list, the groups and their members, each picture), the address
+/// book read as Mail's pickers read it, and an address's encryption; then a hundred and twenty contacts' cards filled
+/// and each card opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_again_ask_nothing() {
+    let fake = crate::contacts::two_contacts().await;
+    let (core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake, &core, &account);
+    again
+        .flow("the Contacts window's look", 0, || async {
+            let watch = account.watch_contacts().await.expect("a watch");
+            let rows = account.contacts().await.expect("the contacts");
+            for group in account.contact_groups().await.expect("the groups") {
+                account.contact_group_members(&group.id).await.expect("the members");
+            }
+            for row in &rows {
+                account.stored_contact_picture(row.id).await;
+            }
+            watch
+        })
+        .await;
+    again
+        .flow("the address book read", 0, || async {
+            account.contacts().await.expect("the contacts");
+            account.contact_groups().await.expect("the groups");
+            account.can_edit_contact_groups().await.expect("the plan");
+        })
+        .await;
+    again.checked();
+
+    let fake = crate::contacts::many_contacts(120).await;
+    let (core, account) = fake.sign_in_counted().await;
+    let mut again = Again::new(&fake, &core, &account);
+    again
+        .flow("the contacts' cards filled", 0, || async {
+            account.fill_contact_cards(cera_core::contacts::FILL_GAP / 20).await.expect("filled");
+        })
+        .await;
+    again
+        .flow("each card opened with its picture", 0, || async {
+            for row in account.contacts().await.expect("the contacts") {
+                account.contact(row.id).await.expect("a card");
+                account.stored_contact_picture(row.id).await;
+            }
+        })
+        .await;
+    again.checked();
+}
+
+/// The calendar's fill over two calendars, as a start makes it (docs/design/caching.md): the warm-up (the list, the
+/// settings, each calendar's bootstrap and change log's start, the mini month's weeks and the invitations' half year),
+/// then the wider range, three months back and twelve ahead, four kinds of event for each 62-day part the store lacks;
+/// filled again, read whole after, and on a later start, it asks nothing but the list, the settings and each log.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendars_fill_asks_each_part_once() {
+    use cera_core::calendar::shown::Shown;
+    use jiff::ToSpan as _;
+    let zone = jiff::tz::TimeZone::system();
+    let fake = FakeProton::new().await;
+    crate::guard::two_calendars_listed(&fake).await;
+    let (core, account) = fake.sign_in_counted().await;
+    let shown = Shown::default();
+    let start = fake.count().await;
+    account.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed");
+    let warmed = fake.settled(&core, &[&account]).await;
+    let parts = account
+        .fill_calendar_range(&shown, false, &zone, std::time::Duration::ZERO, &|| false)
+        .await
+        .expect("filled");
+    let filled = fake.settled(&core, &[&account]).await;
+    assert_eq!(filled - warmed, parts * 4, "four kinds a part: {:#?}", fake.requests_after(warmed).await);
+    assert_eq!(filled - start, CALENDAR_FILL, "{:#?}", fake.requests_after(start).await);
+
+    let again = account
+        .fill_calendar_range(&shown, false, &zone, std::time::Duration::ZERO, &|| false)
+        .await
+        .expect("filled again");
+    let calendars = account.calendars().await.expect("the list");
+    let today = jiff::Timestamp::now().to_zoned(zone.clone()).start_of_day().expect("today");
+    let (back, ahead) = (today.checked_sub(3.months()).expect("back"), today.checked_add(12.months()).expect("ahead"));
+    account.period(&calendars, &back, &ahead).await.expect("the whole range");
+    assert_eq!((again, fake.settled(&core, &[&account]).await - filled), (0, 0), "{:#?}", fake.requests_after(filled).await);
+
+    let (core, account) = fake.restart_counted(core).await;
+    let before = fake.count().await;
+    account.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed on a later start");
+    let parts = account
+        .fill_calendar_range(&shown, false, &zone, std::time::Duration::ZERO, &|| false)
+        .await
+        .expect("filled on a later start");
+    let later = fake.settled(&core, &[&account]).await - before;
+    assert_eq!((parts, later), (0, 2 + 2), "the list, the settings and each calendar's log: {:#?}", fake.requests_after(before).await);
+}
+
+/// The calendar's fill on a first start, two calendars: the warm-up (the list and the settings, and each calendar's
+/// change log, bootstrap and four kinds of event for the mini month's weeks), then the wider range's eight parts a
+/// calendar, four kinds each.
+const CALENDAR_FILL: usize = 2 + 2 * (1 + 1 + 4) + 2 * 8 * 4;
+
+/// Messages in a large move: more than one page of the list, more than one of Proton's batches.
+const MOVED: usize = 240;
+
+/// A large move: every message of a long inbox, listed to its end, moved to the Archive at once. The store has the move
+/// before Proton is asked; Proton is asked in batches, and nothing is read again for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_move_asks_in_batches() {
+    use cera_core::actions::Act;
+    use cera_core::places::Kind;
+    let messages = (0..MOVED as u64)
+        .map(|n| crate::views::inbox_message(&format!("m{n:03}"), &format!("Message {n}"), 1_700_000_000 - n * 60, false))
+        .collect();
+    let fake = crate::views::inbox_with(messages).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/messages/label"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: serde_json::Value = serde_json::from_slice(&request.body).expect("a body");
+            let responses: Vec<serde_json::Value> = body["IDs"]
+                .as_array()
+                .expect("IDs")
+                .iter()
+                .map(|id| json!({ "ID": id, "Response": { "Code": 1000 } }))
+                .collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .mount(fake.server())
+        .await;
+    let (core, account) = fake.sign_in_counted().await;
+    let mut view = crate::views::inbox_view(&account).await;
+    crate::views::settled(&mut view, MOVED).await;
+    let ids: Vec<u64> = view.rows().iter().map(|row| row.id).collect();
+    assert_eq!(ids.len(), MOVED);
+    let archive = account.places().await.expect("places").system.iter().find(|place| place.kind == Kind::Archive).expect("an archive").id;
+    let before = fake.settled(&core, &[&account]).await;
+    account.act(Act::MoveTo(archive), &ids).await.expect("moved").done(WAIT).await.expect("Proton has it");
+    let moved = fake.settled(&core, &[&account]).await;
+    let asked = fake.requests_after(before).await;
+    assert_eq!(asked.len(), MOVE_REQUESTS, "{asked:#?}");
+    assert!(asked.iter().all(|request| request.starts_with("PUT /api/mail/v4/messages/label")), "{asked:#?}");
+    drop(view);
+    assert_eq!(fake.settled(&core, &[&account]).await, moved, "the list closed asked nothing");
+}
+
+/// Requests for [`a_large_move_asks_in_batches`]: the move of 240 messages in two requests, the SDK's batches.
+const MOVE_REQUESTS: usize = 2;

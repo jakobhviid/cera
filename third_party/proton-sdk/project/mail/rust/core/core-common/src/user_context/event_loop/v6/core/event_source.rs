@@ -27,13 +27,18 @@ pub struct CoreEventCache {
     user: Option<User>,
     user_settings: Option<UserSettings>,
     addresses: HashMap<AddressId, Address>,
+    /// (Cera, patch 0033.) The page changed the user's settings, left for the end of the poll.
+    settings_due: bool,
 }
 
 impl CoreEventCache {
+    /// Fetches what `event` names. With `settings_at_poll_end`, the user's settings the page changes are not asked
+    /// here but marked due ([`Self::settings_due`]), for the end of the poll to ask once (Cera, patch 0033).
     pub async fn fetch_event_data(
         &mut self,
         event: &CoreEventV6,
         session: &Session,
+        settings_at_poll_end: bool,
     ) -> Result<(), CoreEventSubscriberError> {
         let mut tasks = FuturesUnordered::<FutureTask>::new();
 
@@ -48,7 +53,12 @@ impl CoreEventCache {
             }));
         }
 
-        if event.user_settings.as_ref().is_some_and(|v| !v.is_empty()) {
+        let settings_changed = event.user_settings.as_ref().is_some_and(|v| !v.is_empty());
+        if settings_changed && settings_at_poll_end {
+            // Cera (patch 0033): each page of a catch-up asked the settings again, though only the last page's
+            // answer stays; the poll's end asks them once.
+            self.settings_due = true;
+        } else if settings_changed {
             let session = session.clone();
             tasks.push(Box::pin(async move {
                 session
@@ -136,6 +146,12 @@ impl CoreEventCache {
         } else {
             Ok(user_settings.insert(api.get_settings().await?.user_settings.into()))
         }
+    }
+
+    /// Whether the page changed the user's settings, left for the end of the poll (Cera, patch 0033).
+    #[must_use]
+    pub fn settings_due(&self) -> bool {
+        self.settings_due
     }
 
     pub fn get_user_settings_mut(&mut self) -> Option<&mut UserSettings> {

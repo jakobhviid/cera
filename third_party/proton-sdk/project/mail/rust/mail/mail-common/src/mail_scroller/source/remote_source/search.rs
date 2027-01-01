@@ -108,7 +108,10 @@ impl SearchScrollerSource {
         let mail_stash = ctx.user_stash().clone();
         let session = ctx.session().clone();
 
+        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
+        let busy = ctx.mail_context().core_context().background_work().busy();
         let task = ctx.spawn_ex(async move |ctx| {
+            let _busy = busy;
             let mut tether = mail_stash.connection();
 
             Self::sync_first_page(
@@ -139,7 +142,10 @@ impl SearchScrollerSource {
         let mail_stash = ctx.user_stash().clone();
         let session = ctx.session().clone();
 
+        // Cera (patch 0032): the page is due from here until it is asked and what it names is handed on.
+        let busy = ctx.mail_context().core_context().background_work().busy();
         let task = ctx.spawn_ex(async move |ctx| {
+            let _busy = busy;
             let tether = mail_stash.connection();
 
             if let Some((remote_id, time)) =

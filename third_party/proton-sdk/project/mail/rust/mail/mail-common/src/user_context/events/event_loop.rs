@@ -44,6 +44,14 @@ impl MailUserContext {
             .core_context()
             .get_service::<EventPollConfigService>()
             .watch_automatic_interval();
+        // Cera: the loop's clock can be held and ticked, and its first poll, due from now, counts as background work
+        // until it is queued (third_party/patches/0032).
+        let mut ticks = self
+            .mail_context
+            .core_context()
+            .get_service::<EventPollConfigService>()
+            .subscribe_ticks();
+        let starting = self.mail_context.core_context().background_work().busy();
         let watcher = self
             .user_context
             .get_service::<InitializationService>()
@@ -51,6 +59,7 @@ impl MailUserContext {
             .clone();
         self.spawn(async move {
             async {
+                let mut due = Some(starting);
                 // Wait until `MailUserContext` is initialized.
                 tracing::info!("Starting event poll init loop");
                 loop {
@@ -73,13 +82,26 @@ impl MailUserContext {
                     let Some(ctx) = ctx.upgrade() else {
                         return;
                     };
+                    // Cera (patch 0032): a held clock polls at its ticks alone, after the poll at the start.
+                    let held = ctx
+                        .mail_context
+                        .core_context()
+                        .get_service::<EventPollConfigService>()
+                        .is_held();
                     tokio::select! {
-                        _ = interval.tick() => {}
+                        _ = interval.tick(), if due.is_some() || !held => {}
+                        Some(tick) = ticks.recv() => {
+                            drop(due.replace(tick));
+                        }
                         Some(duration) = next_interval(interval_changes.as_mut()) => {
                             tracing::info!("Event loop poll interval now {} seconds", duration.as_secs());
                             interval = time::interval_at(time::Instant::now() + duration, duration);
                             interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-                            continue;
+                            // Cera (patch 0032): a held clock's due poll (the start's, a tick's) is made now, never
+                            // put off by a new interval.
+                            if !(held && due.is_some()) {
+                                continue;
+                            }
                         }
                         event = on_enter_foreground_subscriber.next() => {
                             if event.is_ok() {
@@ -100,6 +122,9 @@ impl MailUserContext {
                     if let Err(e) = ctx.verify_and_cleanup_deleted_items().await {
                         error!("Failed to verify and cleanup deleted items: {e:?}")
                     }
+
+                    // Cera (patch 0032): the poll is queued; the action queue counts it from here.
+                    drop(due.take());
                 }
             }
             .instrument(tracing::debug_span!("event_loop"))

@@ -1,0 +1,384 @@
+diff --git a/project/mail/rust/core/core-common/src/user_context.rs b/project/mail/rust/core/core-common/src/user_context.rs
+index ec64d73a..69912fb1 100644
+--- a/project/mail/rust/core/core-common/src/user_context.rs
++++ b/project/mail/rust/core/core-common/src/user_context.rs
+@@ -169,7 +169,9 @@ impl UserContext {
+                         .with_cyclic_service(GrowthService::new)
+                         .with_service(CryptoKeyService::new(user_id_cloned))
+                         .with_service(telemetry_service)
+-                        .with_service(UserEventService::new());
++                        .with_service(UserEventService::new())
++                        // Cera (patch 0033).
++                        .with_service(crate::event_loop::v6::UserSettingsDue::default());
+                 }
+ 
+                 builder.build(
+diff --git a/project/mail/rust/core/core-common/src/user_context/event_loop/event_subscriber.rs b/project/mail/rust/core/core-common/src/user_context/event_loop/event_subscriber.rs
+index 94cabaa8..c7f958da 100644
+--- a/project/mail/rust/core/core-common/src/user_context/event_loop/event_subscriber.rs
++++ b/project/mail/rust/core/core-common/src/user_context/event_loop/event_subscriber.rs
+@@ -338,6 +338,20 @@ impl UserContext {
+                 )
+                 .await?;
+ 
++            // Cera (patch 0033): the settings a poll's pages changed, asked once at its end.
++            let weak = Arc::downgrade(self);
++            event_loop_service.on_poll_end(
++                "core-user-settings",
++                Arc::new(move || {
++                    let weak = weak.clone();
++                    Box::pin(async move {
++                        if let Some(ctx) = weak.upgrade() {
++                            v6::UserSettingsDue::ask(&ctx).await;
++                        }
++                    })
++                }),
++            );
++
+             event_poll
+                 .subscribe(self.core_event_subscriber_v6())
+                 .await?
+@@ -371,6 +385,9 @@ impl UserContext {
+         let event_loop_service = self.event_loop_service();
+ 
+         let result = event_loop_service.event_poll().poll().await;
++        // Cera (patch 0033): what the poll's pages left for its end, asked once, after a poll that failed part way too:
++        // the pages before the failure are kept, and what they left due would otherwise wait for the next.
++        event_loop_service.poll_ended().await;
+         if let Err(e) = &result {
+             match e {
+                 EventLoopError::Subscriber(_, e) | EventLoopError::Refresh(_, e)
+diff --git a/project/mail/rust/core/core-common/src/user_context/event_loop/v6/core/event_source.rs b/project/mail/rust/core/core-common/src/user_context/event_loop/v6/core/event_source.rs
+index 99c9ae48..83586cd8 100644
+--- a/project/mail/rust/core/core-common/src/user_context/event_loop/v6/core/event_source.rs
++++ b/project/mail/rust/core/core-common/src/user_context/event_loop/v6/core/event_source.rs
+@@ -27,13 +27,18 @@ pub struct CoreEventCache {
+     user: Option<User>,
+     user_settings: Option<UserSettings>,
+     addresses: HashMap<AddressId, Address>,
++    /// (Cera, patch 0033.) The page changed the user's settings, left for the end of the poll.
++    settings_due: bool,
+ }
+ 
+ impl CoreEventCache {
++    /// Fetches what `event` names. With `settings_at_poll_end`, the user's settings the page changes are not asked
++    /// here but marked due ([`Self::settings_due`]), for the end of the poll to ask once (Cera, patch 0033).
+     pub async fn fetch_event_data(
+         &mut self,
+         event: &CoreEventV6,
+         session: &Session,
++        settings_at_poll_end: bool,
+     ) -> Result<(), CoreEventSubscriberError> {
+         let mut tasks = FuturesUnordered::<FutureTask>::new();
+ 
+@@ -48,7 +53,12 @@ impl CoreEventCache {
+             }));
+         }
+ 
+-        if event.user_settings.as_ref().is_some_and(|v| !v.is_empty()) {
++        let settings_changed = event.user_settings.as_ref().is_some_and(|v| !v.is_empty());
++        if settings_changed && settings_at_poll_end {
++            // Cera (patch 0033): each page of a catch-up asked the settings again, though only the last page's
++            // answer stays; the poll's end asks them once.
++            self.settings_due = true;
++        } else if settings_changed {
+             let session = session.clone();
+             tasks.push(Box::pin(async move {
+                 session
+@@ -138,6 +148,12 @@ impl CoreEventCache {
+         }
+     }
+ 
++    /// Whether the page changed the user's settings, left for the end of the poll (Cera, patch 0033).
++    #[must_use]
++    pub fn settings_due(&self) -> bool {
++        self.settings_due
++    }
++
+     pub fn get_user_settings_mut(&mut self) -> Option<&mut UserSettings> {
+         self.user_settings.as_mut()
+     }
+diff --git a/project/mail/rust/core/core-common/src/user_context/event_loop/v6/core/event_subscriber.rs b/project/mail/rust/core/core-common/src/user_context/event_loop/v6/core/event_subscriber.rs
+index 900ec632..e6afe361 100644
+--- a/project/mail/rust/core/core-common/src/user_context/event_loop/v6/core/event_subscriber.rs
++++ b/project/mail/rust/core/core-common/src/user_context/event_loop/v6/core/event_subscriber.rs
+@@ -45,7 +45,16 @@ impl EventSubscriber<EventManagerContext, CoreEventSourceV6> for CoreEventV6Subs
+             .map_err(CoreEventSubscriberError::Other)
+             .map_err(|e| -> Box<dyn EventSubscriberError> { Box::new(e) })?;
+         async {
+-            cache.fetch_event_data(event, ctx.session()).await?;
++            // Cera (patch 0033): the settings this page changes are asked once, at the end of the poll.
++            let settings_due = ctx.get_service_opt::<UserSettingsDue>();
++            cache
++                .fetch_event_data(event, ctx.session(), settings_due.is_some())
++                .await?;
++            if let Some(due) = settings_due
++                && cache.settings_due()
++            {
++                due.mark();
++            }
+ 
+             let mut tether = ctx.user_stash.connection();
+             tether
+@@ -300,3 +309,50 @@ pub async fn refresh_core_v5(ctx: &UserContext) -> EventSubscriberResult<()> {
+     .await
+     .map_err(|e| -> Box<dyn EventSubscriberError> { Box::new(e) })
+ }
++
++/// The user's settings a poll's pages changed, asked once at the poll's end rather than after each page that names
++/// them: a day away caught up in many pages asked `core/v4/settings` again for each (thirteen in a minute on the Mac
++/// test VM, 2026-12-31), each answer superseded by the next.
++///
++/// (Cera, patch 0033.)
++#[derive(Default)]
++pub struct UserSettingsDue(std::sync::atomic::AtomicBool);
++
++impl UserSettingsDue {
++    fn mark(&self) {
++        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
++    }
++
++    /// Asks the user's settings once if a page of the poll changed them, and keeps them; still due if Proton could not
++    /// be asked, for the next poll.
++    pub async fn ask(ctx: &UserContext) {
++        use mail_core_api::services::proton::ProtonAccount as _;
++        let Some(due) = ctx.get_service_opt::<Self>() else {
++            return;
++        };
++        if !due.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
++            return;
++        }
++        let mut settings: crate::models::UserSettings = match ctx.session().get_settings().await {
++            Ok(answer) => answer.user_settings.into(),
++            Err(error) => {
++                error!("Failed to get user settings at the poll's end: {error}");
++                due.mark();
++                return;
++            }
++        };
++        settings.remote_id = Some(ctx.user_id().clone());
++        let kept = ctx
++            .user_stash
++            .connection()
++            .write_tx(async |tx| {
++                settings.save(tx).await?;
++                Ok::<_, CoreEventSubscriberError>(())
++            })
++            .await;
++        if let Err(error) = kept {
++            error!("Failed to keep user settings at the poll's end: {error}");
++            due.mark();
++        }
++    }
++}
+diff --git a/project/mail/rust/core/core-common/src/user_context/services/event_loop_service.rs b/project/mail/rust/core/core-common/src/user_context/services/event_loop_service.rs
+index 3a39c453..64db9190 100644
+--- a/project/mail/rust/core/core-common/src/user_context/services/event_loop_service.rs
++++ b/project/mail/rust/core/core-common/src/user_context/services/event_loop_service.rs
+@@ -12,8 +12,14 @@ use tracing::{Instrument, Span};
+ pub struct EventLoopService {
+     event_poll: EventManager,
+     last_event_loop_action_ids: Arc<Mutex<EventLoopActionIds>>,
++    /// (Cera, patch 0033.) What runs once at the end of each poll that succeeded, by name.
++    poll_end: parking_lot::Mutex<Vec<(&'static str, PollEnd)>>,
+ }
+ 
++/// Work a product's events leave for the end of the poll, once however many pages the poll brought: what the last
++/// page would supersede if asked for each (Cera, patch 0033).
++pub type PollEnd = Arc<dyn Fn() -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
++
+ impl EventLoopService {
+     #[must_use]
+     pub fn new(event_loop: EventManager) -> Self {
+@@ -24,6 +30,26 @@ impl EventLoopService {
+                 last_event_loop_action_id_normal: None,
+                 last_rollback_action_id: None,
+             })),
++            poll_end: parking_lot::Mutex::default(),
++        }
++    }
++
++    /// Runs `hook` at the end of each poll that succeeded, in the poll's action, replacing a hook of the same `name`.
++    ///
++    /// (Cera, patch 0033.)
++    pub fn on_poll_end(&self, name: &'static str, hook: PollEnd) {
++        let mut hooks = self.poll_end.lock();
++        hooks.retain(|(kept, _)| *kept != name);
++        hooks.push((name, hook));
++    }
++
++    /// Runs every poll-end hook, one after another.
++    ///
++    /// (Cera, patch 0033.)
++    pub async fn poll_ended(&self) {
++        let hooks: Vec<PollEnd> = self.poll_end.lock().iter().map(|(_, hook)| Arc::clone(hook)).collect();
++        for hook in hooks {
++            hook().await;
+         }
+     }
+ 
+diff --git a/project/mail/rust/mail/mail-common/src/user_context/events/v6/event_source.rs b/project/mail/rust/mail/mail-common/src/user_context/events/v6/event_source.rs
+index dcb38d3e..b311e5a1 100644
+--- a/project/mail/rust/mail/mail-common/src/user_context/events/v6/event_source.rs
++++ b/project/mail/rust/mail/mail-common/src/user_context/events/v6/event_source.rs
+@@ -45,14 +45,19 @@ pub struct MailEventCache {
+     settings: Option<Box<MailSettings>>,
+     message_counters: HashMap<LabelId, MessageCount>,
+     conversation_counters: HashMap<LabelId, ConversationCount>,
++    /// (Cera, patch 0033.) The page changes what the label counters count, and they are left for the end of the poll.
++    counters_due: bool,
+ }
+ 
+ impl MailEventCache {
+     #[tracing::instrument(skip_all)]
++    /// Fetches what `event` names. With `counters_at_poll_end`, the label counters the page changes are not asked
++    /// here but marked due ([`Self::counters_due`]), for the end of the poll to ask once (Cera, patch 0033).
+     pub async fn fetch_event_data(
+         &mut self,
+         session: &Session,
+         event: &MailEventV6,
++        counters_at_poll_end: bool,
+     ) -> Result<(), ApiServiceError> {
+         let mut tasks = FuturesUnordered::<FutureTask>::new();
+ 
+@@ -101,7 +106,11 @@ impl MailEventCache {
+             || event.messages.as_ref().is_some_and(|v| !v.is_empty())
+             || event.conversations.as_ref().is_some_and(|v| !v.is_empty());
+ 
+-        if should_sync_label_counters {
++        if should_sync_label_counters && counters_at_poll_end {
++            // Cera (patch 0033): each page of a catch-up asked both counters again, though only the last page's
++            // answer stays; the poll's end asks them once.
++            self.counters_due = true;
++        } else if should_sync_label_counters {
+             tracing::info!("Fetching counters");
+             self.fetch_message_counters(&mut tasks, session);
+             self.fetch_conversation_counters(&mut tasks, session);
+@@ -292,6 +301,12 @@ impl MailEventCache {
+         self.settings.as_mut().map(|v| v.as_mut())
+     }
+ 
++    /// Whether the page changed what the label counters count, left for the end of the poll (Cera, patch 0033).
++    #[must_use]
++    pub fn counters_due(&self) -> bool {
++        self.counters_due
++    }
++
+     fn fetch_message_counters(
+         &mut self,
+         tasks: &mut FuturesUnordered<FutureTask>,
+diff --git a/project/mail/rust/mail/mail-common/src/user_context/events/v6/event_subscriber.rs b/project/mail/rust/mail/mail-common/src/user_context/events/v6/event_subscriber.rs
+index d1251aea..732c36c4 100644
+--- a/project/mail/rust/mail/mail-common/src/user_context/events/v6/event_subscriber.rs
++++ b/project/mail/rust/mail/mail-common/src/user_context/events/v6/event_subscriber.rs
+@@ -53,7 +53,16 @@ impl EventSubscriber<EventManagerContext, MailEventSourceV6> for MailEventV6Subs
+         };
+ 
+         async {
+-            cache.fetch_event_data(ctx.session(), event).await?;
++            // Cera (patch 0033): the label counters this page changes are asked once, at the end of the poll.
++            let counters_due = ctx.get_service_opt::<LabelCountersDue>();
++            cache
++                .fetch_event_data(ctx.session(), event, counters_due.is_some())
++                .await?;
++            if let Some(due) = counters_due
++                && cache.counters_due()
++            {
++                due.mark();
++            }
+             let mut tether = ctx.user_stash().connection();
+ 
+             //TODO: missing dependencies should check the cache?
+@@ -208,6 +217,58 @@ impl EventSubscriber<EventManagerContext, MailEventSourceV6> for MailEventV6Subs
+     }
+ }
+ 
++/// The label counters a poll's pages changed, asked once at the poll's end rather than after each page: a day away
++/// caught up in fifteen pages asked both counters fifteen times in a few seconds, each answer superseded by the next
++/// (found on the Mac test VM, 2026-12-31). Proton's web app takes the counts from each event and never asks for them
++/// again; v6 events carry none, so the last page's answer is the one that counts.
++///
++/// (Cera, patch 0033.)
++#[derive(Default)]
++pub struct LabelCountersDue(std::sync::atomic::AtomicBool);
++
++impl LabelCountersDue {
++    fn mark(&self) {
++        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
++    }
++
++    /// Asks both label counters once if a page of the poll changed what they count, and keeps them; still due if
++    /// Proton could not be asked, for the next poll.
++    pub async fn ask(ctx: &MailUserContext) {
++        let Some(due) = ctx.get_service_opt::<Self>() else {
++            return;
++        };
++        if !due.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
++            return;
++        }
++        use mail_api::services::proton::ProtonMail as _;
++        let session = ctx.session();
++        let (messages, conversations) = futures::join!(
++            session.get_messages_count(Default::default()),
++            session.get_conversations_count(Default::default())
++        );
++        let (messages, conversations) = match (messages, conversations) {
++            (Ok(messages), Ok(conversations)) => (messages.counts, conversations.counts),
++            (Err(error), _) | (_, Err(error)) => {
++                error!("Failed to fetch label counters at the poll's end: {error}");
++                due.mark();
++                return;
++            }
++        };
++        let mut tether = ctx.user_stash().connection();
++        let kept = tether
++            .write_tx(async |tx| {
++                MessageLabelsCount::upsert(messages.into_iter().map_into().collect(), tx).await?;
++                ConversationLabelsCount::upsert(conversations.into_iter().map_into().collect(), tx).await?;
++                Ok::<_, MailEventSubscriberError>(())
++            })
++            .await;
++        if let Err(error) = kept {
++            error!("Failed to keep label counters at the poll's end: {error}");
++            due.mark();
++        }
++    }
++}
++
+ #[tracing::instrument(skip_all)]
+ pub async fn refresh_mail(ctx: &MailUserContext) -> Result<(), MailEventSubscriberError> {
+     let api = ctx.session().clone();
+diff --git a/project/mail/rust/mail/mail-common/src/user_context.rs b/project/mail/rust/mail/mail-common/src/user_context.rs
+index bcf49b0..3d545b1 100644
+--- a/project/mail/rust/mail/mail-common/src/user_context.rs
++++ b/project/mail/rust/mail/mail-common/src/user_context.rs
+@@ -284,6 +284,20 @@ impl EventSubscriberList {
+                 Err(e) => return Err(e.into()),
+             }
+ 
++            // Cera (patch 0033): the label counters a poll's pages changed, asked once at its end.
++            let weak = ctx.this.clone();
++            event_service.on_poll_end(
++                "mail-label-counters",
++                Arc::new(move || {
++                    let weak = weak.clone();
++                    Box::pin(async move {
++                        if let Some(ctx) = weak.upgrade() {
++                            v6::LabelCountersDue::ask(&ctx).await;
++                        }
++                    })
++                }),
++            );
++
+             let mail_subscriber = event_poll
+                 .subscribe(v6::MailEventV6Subscriber::from(ctx.this.clone()))
+                 .await?
+@@ -499,6 +513,8 @@ impl MailUserContext {
+                         ))
+                         .with_service(RsvpService::new(user_context.mail_stash()))
+                         .with_service(PrefetchService::new())
++                        // Cera (patch 0033).
++                        .with_service(v6::LabelCountersDue::default())
+                 }
+ 
+                 Origin::ShareExt => builder

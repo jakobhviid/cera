@@ -452,7 +452,7 @@ pub(crate) fn message_in(message: &ApiMessage, id: &str, conversation: &Conversa
     message
 }
 
-fn info(id: &str) -> CalendarInfo {
+pub(crate) fn info(id: &str) -> CalendarInfo {
     let email = message_body_test_addresses()[0].email.clone();
     CalendarInfo {
         id: id.to_owned(),
@@ -1157,7 +1157,7 @@ async fn a_conversation_opened_keeps_to_its_budget() {
 }
 
 /// The fake's answers for one conversation and its messages: the list, the thread, each message.
-async fn mount_conversation(fake: &FakeProton, conversation: &Conversation, messages: &[ApiMessage]) {
+pub(crate) async fn mount_conversation(fake: &FakeProton, conversation: &Conversation, messages: &[ApiMessage]) {
     Mock::given(method("GET"))
         .and(path("/api/mail/v4/conversations"))
         .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationsResponse {
@@ -1708,7 +1708,7 @@ pub(crate) async fn two_calendars_listed(fake: &FakeProton) {
 
 /// The Calendar window's first look as the window makes it: the list and the settings, the shown calendars' mini month
 /// around today (`CalendarWindow::read_then`), then the invitations' half year.
-async fn the_windows_first_look(account: &cera_core::core::OpenAccount, zone: &jiff::tz::TimeZone) -> Vec<String> {
+pub(crate) async fn the_windows_first_look(account: &cera_core::core::OpenAccount, zone: &jiff::tz::TimeZone) -> Vec<String> {
     let calendars = account.calendars().await.expect("the list");
     account.calendar_settings().await.expect("the settings");
     let week_start = account.week_start().await.unwrap_or(jiff::civil::Weekday::Monday);
@@ -3655,7 +3655,7 @@ async fn a_card_opened_keeps_to_its_budget() {
 /// A body with three inline pictures (sealed to the account's key as the SDK's own attachment fixtures are), in the
 /// inbox of a fake whose attachment answers are counted, not expected: the SDK prefetches inline pictures when a body
 /// is opened, so a count is of what is asked, not of what a test knows to expect.
-async fn inbox_with_inline_pictures() -> FakeProton {
+pub(crate) async fn inbox_with_inline_pictures() -> FakeProton {
     use mail_api::services::proton::prelude::{
         AttachmentId, AttachmentMetadata, ContentDisposition, Disposition, MessageAttachment, MessageAttachmentHeaders,
     };
@@ -3705,7 +3705,7 @@ async fn inbox_with_inline_pictures() -> FakeProton {
 }
 
 /// A window asks for each picture of an opened body by its `cid:`.
-async fn pictures_shown(account: &cera_core::core::OpenAccount, message: u64) {
+pub(crate) async fn pictures_shown(account: &cera_core::core::OpenAccount, message: u64) {
     for cid in ["one", "two", "three"] {
         let picture = account.picture(message, &format!("cid:{cid}")).await.expect("the picture");
         assert_eq!(picture.data, b"attachment", "{cid}");
