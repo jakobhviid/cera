@@ -183,6 +183,25 @@ For the web apps, in short:
    (a port's tests are Proton's, so their changes say what behaviour moved).
 2. `bump webclients <revision>` in the same commit.
 
+### Following Meet
+
+Meet has two sources, each followed as the SDK and the web apps are, and the same commands work on both:
+
+- **Meet's core and its git dependencies** (`meet`, `meet-client`, `meet-common`, `meet-type`, `esdicawt`, `mls-rs`,
+  `mimi-rs`, `mls-spec`, `ciborium`, `coset`), vendored in `proton-meet/` with Cera's patches. `meet` is
+  `ProtonMeet/mobile-app`, a mirror that moves rarely, so its newest is usually the revision Cera has. A dependency
+  has `pinned_by = "meet:rust/Cargo.lock"` in `upstream.toml`: what Proton ships is the commit the mobile app's lock
+  pins, so `report`, `todo` and `diff` on it go there when `--to` is left out, never to the dependency's own branch
+  head. Follow the mobile app first, and a dependency only as its lock moves. `meet-client` is a submodule the mirror
+  leaves out, with no pin to read: its newest is compared as it is, and a change that is only a lint or a mock is not
+  a reason to move.
+- **Meet's web client** (`applications/meet/`, `applications/meet-desktop/` and `packages/meet/` in WebClients) is
+  part of the `webclients` source. The parts of Cera that follow it (`cera-call`'s frame keys and room,
+  `cera_core::meeting`, `cera-meet`'s meeting, Calendar's Meet link) are uses of it, so `report webclients` lists a
+  change to Meet's web client under the part of Cera that follows it. The web client runs Meet's core as a WebAssembly
+  package (`@proton-meet/proton-meet-core` in `applications/meet/package.json`, 1.4.3 on 2026-12-31) newer than the
+  mirror's (`rust/crates/meet-core`, 1.3.11 on 2026-10-23): the web client says what Proton's servers now expect.
+
 The mirror's `main` is a snapshot (2026-06-24 when taken); the SDK's releases are tags (`mail-uniffi-v0.167.4`,
 2026-06-11), snapshots of their own, so compare with the dates in view: a report says when it compares backwards.
 

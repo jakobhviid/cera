@@ -70,15 +70,46 @@ impl LockChanges {
     }
 }
 
+/// The revision a report on `source` goes to: `to` if given; else, for a dependency pinned by another source's lock
+/// file, the revision that file pins at the other source's newest; else the remote's newest.
+fn target(root: &Path, manifest: &Manifest, source: &str, git: &Git, to: Option<&str>) -> Result<String, Error> {
+    if let Some(revision) = to {
+        return git.resolve(revision);
+    }
+    let entry = manifest.source(source)?;
+    let Some((parent, lock)) = entry.pinned_by.as_deref().and_then(|pinned| pinned.split_once(':')) else {
+        return git.newest();
+    };
+    let parent_source = manifest.source(parent)?;
+    let parent_git = Git::new(root.join(&parent_source.clone));
+    let newest = parent_git.newest()?;
+    let text = parent_git
+        .show(&newest, lock)
+        .ok_or_else(|| Error::Manifest(format!("{parent} has no {lock} at {newest}")))?;
+    let pinned = pinned_revision(&text, &entry.repository)
+        .ok_or_else(|| Error::Manifest(format!("{parent}'s {lock} pins nothing from {}", entry.repository)))?;
+    git.resolve(&pinned)
+}
+
+/// The commit a lock file pins for the git dependency on `repository` (`git+<repository>[.git][?query]#<commit>`).
+pub fn pinned_revision(lock: &str, repository: &str) -> Option<String> {
+    let prefix = format!("source = \"git+{repository}");
+    lock.lines().find_map(|line| {
+        let rest = line.strip_prefix(&prefix)?;
+        let rest = rest.strip_prefix(".git").unwrap_or(rest);
+        if !(rest.starts_with('?') || rest.starts_with('#') || rest.starts_with('"')) {
+            return None;
+        }
+        Some(rest.split_once('#')?.1.trim_end_matches('"').to_owned())
+    })
+}
+
 /// Builds the report on `source` from its recorded revision to `to` (the remote's newest when `None`).
 pub fn report(root: &Path, manifest: &Manifest, source: &str, to: Option<&str>) -> Result<Report, Error> {
     let entry = manifest.source(source)?;
     let git = Git::new(root.join(&entry.clone));
     let from = git.resolve(&entry.revision)?;
-    let to = match to {
-        Some(revision) => git.resolve(revision)?,
-        None => git.newest()?,
-    };
+    let to = target(root, manifest, source, &git, to)?;
     let paths: Vec<String> = match &entry.vendored {
         Some(vendored) => vendored.taken.clone(),
         None => {
@@ -948,10 +979,7 @@ pub fn diff_for_use(
     }
     let git = Git::new(root.join(&entry.clone));
     let from = git.resolve(&entry.revision)?;
-    let to = match to {
-        Some(revision) => git.resolve(revision)?,
-        None => git.newest()?,
-    };
+    let to = target(root, manifest, source, &git, to)?;
     // Moved files are diffed against where they went, so the move shows only what changed in them.
     // Files of another build system are left out: Cargo does not read them.
     let changes = git.changes(&from, &to, &paths)?;
@@ -1216,5 +1244,14 @@ paths = ["src/a/one.rs", "src/b"]
         assert!(markdown.contains("## Elsewhere in the copy: 1 files\n\n- `src/deep/er/than/five`: 1"));
         assert!(markdown.contains("- a 1 → 2"));
         assert!(report.to_markdown(true).contains("- M `src/deep/er/than/five/x.rs`"));
+    }
+
+    #[test]
+    fn reads_the_commit_a_lock_file_pins() {
+        let lock = "[[package]]\nname = \"a\"\nsource = \"git+https://example.com/x/a.git?branch=main#1111\"\n\n[[package]]\nname = \"b\"\nsource = \"git+https://example.com/x/b#2222\"\n\n[[package]]\nname = \"c\"\nsource = \"git+https://example.com/x/ab.git#3333\"\n";
+        assert_eq!(pinned_revision(lock, "https://example.com/x/a").as_deref(), Some("1111"));
+        assert_eq!(pinned_revision(lock, "https://example.com/x/b").as_deref(), Some("2222"));
+        assert_eq!(pinned_revision(lock, "https://example.com/x/ab").as_deref(), Some("3333"));
+        assert_eq!(pinned_revision(lock, "https://example.com/x/c"), None);
     }
 }

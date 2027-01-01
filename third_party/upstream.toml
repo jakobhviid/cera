@@ -369,6 +369,42 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-call/src/frames.rs"
+source = "webclients"
+how = "follows"
+# LiveKit's frame encryption as Meet uses it: the key provider (one shared key per MLS epoch, PBKDF2 to AES-GCM) and
+# the rotation around an epoch change (Cera's `KeyRing` keeps the keys of the epochs still in use).
+paths = [
+    "applications/meet/src/app/utils/ProtonMeetKeyProvider.ts",
+    "applications/meet/src/app/utils/SeamlessKeyRotationScheduler.ts",
+    "applications/meet/src/app/hooks/useKeyManagement.ts",
+]
+
+[[uses]]
+cera = "shared/cera-call/src/room.rs"
+source = "webclients"
+how = "follows"
+# How Meet's web client joins a LiveKit room: its room options (codecs, simulcast, dynacast, end-to-end encryption) and
+# its connection, which Cera's room matches on the wire and keeps simpler (no rejoin by itself, one socket).
+paths = [
+    "applications/meet/src/app/containers/ProtonMeetContainer/WrappedProtonMeetContainer.tsx",
+    "applications/meet/src/app/meetingConnection/useMeetingConnection.ts",
+    "applications/meet/src/app/meetingConnection/MeetingConnection.ts",
+    "applications/meet/src/app/hooks/useActiveSpeakerUpdates.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/meeting.rs"
+source = "webclients"
+how = "follows"
+# The meeting's rows and words as the web client shows it: the waiting room, the chat, and who is named when.
+paths = [
+    "applications/meet/src/app/hooks/bridges/useChatMessage.ts",
+    "applications/meet/src/app/hooks/useParticipantNameMap.ts",
+    "applications/meet/src/app/hooks/protonMeetContainer/waitingRoom/useWaitingRoom.ts",
+]
+
+[[uses]]
 cera = "tools/meet-try/web-check"
 source = "webclients"
 how = "follows"
@@ -1448,6 +1484,10 @@ paths = [
 # the revision Proton's Cargo.lock pins (or, for meet-client, the submodule the public mirror leaves out, at its last
 # commit before the mirror's), with Cera's patches in third_party/proton-meet/patches/<source> (third_party/README.md,
 # "proton-meet"). Cera's root Cargo.toml sends each git dependency to its copy.
+#
+# A git dependency has `pinned_by`: what Proton ships is the commit the mobile app's Cargo.lock pins, so a report with
+# no `--to` goes there, never to the dependency's own newest (a branch head Proton's apps do not run). `meet-client`
+# has none: it is a path dependency (a submodule), with no pin to read.
 
 [sources.meet]
 name = "Proton Meet's mobile apps, whose Rust workspace holds the Meet core"
@@ -1500,6 +1540,7 @@ name = "Proton Meet's shared crates (claims, identifiers, MLS, policy)"
 repository = "https://github.com/ProtonMeet/meet-common"
 clone = "../proton-ref/meet-deps/meet-common"
 revision = "37f4b951b718e687b9eef0e6c2c0c79a59b91714"
+pinned_by = "meet:rust/Cargo.lock"
 vendored = "third_party/proton-meet/deps/meet-common"
 patches = "third_party/proton-meet/patches/meet-common"
 taken = [
@@ -1523,6 +1564,7 @@ name = "Proton Meet's shared types"
 repository = "https://github.com/ProtonMeet/meet-type"
 clone = "../proton-ref/meet-deps/meet-type"
 revision = "17ffbe38af7bd08a0e20394e915d49b507b17c37"
+pinned_by = "meet:rust/Cargo.lock"
 vendored = "third_party/proton-meet/deps/meet-type"
 patches = "third_party/proton-meet/patches/meet-type"
 taken = [
@@ -1536,6 +1578,7 @@ name = "SD-CWT, the credentials of Meet's MLS (Proton's)"
 repository = "https://github.com/ProtonMeet/esdicawt"
 clone = "../proton-ref/meet-deps/esdicawt"
 revision = "3437489578d53ae842f9ad4a6706cf2c0befd546"
+pinned_by = "meet:rust/Cargo.lock"
 vendored = "third_party/proton-meet/deps/esdicawt"
 patches = "third_party/proton-meet/patches/esdicawt"
 taken = [
@@ -1563,6 +1606,7 @@ name = "mls-rs, RFC 9420's MLS (the nexun-foundation fork Meet builds on)"
 repository = "https://github.com/nexun-foundation/mls-rs"
 clone = "../proton-ref/meet-deps/mls-rs"
 revision = "df9f89a6fd9195eee2a933e7ab421519e581c2d7"
+pinned_by = "meet:rust/Cargo.lock"
 vendored = "third_party/proton-meet/deps/mls-rs"
 patches = "third_party/proton-meet/patches/mls-rs"
 taken = [
@@ -1592,6 +1636,7 @@ name = "MIMI content and room policy (the nexun-foundation crates Meet builds on
 repository = "https://github.com/nexun-foundation/mimi-rs"
 clone = "../proton-ref/meet-deps/mimi-rs"
 revision = "d33c7e027a7fc3ab183de623f22a131586334c00"
+pinned_by = "meet:rust/Cargo.lock"
 vendored = "third_party/proton-meet/deps/mimi-rs"
 patches = "third_party/proton-meet/patches/mimi-rs"
 taken = [
@@ -1614,6 +1659,7 @@ name = "MLS's wire types and drafts (OtaK's mls-spec, the draft-galore branch)"
 repository = "https://github.com/OtaK/mls-spec"
 clone = "../proton-ref/meet-deps/mls-spec"
 revision = "a91b04a20bf587688ca644bdc9e329992a7cbccd"
+pinned_by = "meet:rust/Cargo.lock"
 vendored = "third_party/proton-meet/deps/mls-spec"
 patches = "third_party/proton-meet/patches/mls-spec"
 taken = [
@@ -1629,6 +1675,7 @@ name = "ciborium, CBOR (beltram's fork with simple values and deterministic enco
 repository = "https://github.com/beltram/ciborium"
 clone = "../proton-ref/meet-deps/ciborium"
 revision = "b5eb16c8c919cb2c1e325657d6a00f3e93f5ddd6"
+pinned_by = "meet:rust/Cargo.lock"
 vendored = "third_party/proton-meet/deps/ciborium"
 patches = "third_party/proton-meet/patches/ciborium"
 taken = [
@@ -1650,6 +1697,7 @@ name = "coset, COSE (beltram's fork with status lists)"
 repository = "https://github.com/beltram/coset"
 clone = "../proton-ref/meet-deps/coset"
 revision = "26e0d9015d2c055d33045f76fc73df8806f5f106"
+pinned_by = "meet:rust/Cargo.lock"
 vendored = "third_party/proton-meet/deps/coset"
 patches = "third_party/proton-meet/patches/coset"
 taken = [
@@ -1682,6 +1730,20 @@ paths = [
     "rust/vendor/tokio-tungstenite-wasm/Cargo.toml",
     "rust/vendor/tokio-tungstenite-wasm/LICENSE",
     "rust/vendor/tokio-tungstenite-wasm/src",
+]
+
+[[uses]]
+cera = "tools/meet-try"
+source = "meet"
+how = "built on"
+# MN1's live try, which joins as Meet's own terminal program does: the core's API for the meeting and the MLS
+# service, its socket, and the join flow.
+paths = [
+    "rust/crates/meet-core/src/app/join.rs",
+    "rust/crates/meet-core/src/app/meetings.rs",
+    "rust/crates/meet-core/src/infra/meeting_api.rs",
+    "rust/crates/meet-core/src/infra/mls_api.rs",
+    "rust/crates/meet-core/src/infra/ws_client.rs",
 ]
 
 [[uses]]

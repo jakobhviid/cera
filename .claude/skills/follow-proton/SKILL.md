@@ -5,10 +5,13 @@ description: Use when Proton has published something Cera takes from, or the mai
 
 # Following Proton's changes
 
-Cera takes from Proton in two ways, both recorded in `third_party/upstream.toml` with the revision taken:
+Cera takes from Proton in these ways, all recorded in `third_party/upstream.toml` with the revision taken:
 - **`sdk`:** Proton's Rust Mail SDK, copied into `third_party/proton-sdk` with Cera's patches (`third_party/patches`).
 - **`webclients`:** Proton's web apps, whose code Cera ports into Rust (recurrence, the calendar's layout, alarms,
   sign-in) or matches (the composer's markup, the fork payload).
+
+- **Meet** (`meet` and its git dependencies, vendored in `third_party/proton-meet`; the web client's Meet parts, a
+  use of `webclients`): "Following Meet" below.
 
 Each `[[uses]]` entry says which part of Cera uses which upstream files, and how: `built on`, `ported`, `follows`,
 `runs`. `cera-upstream` turns two revisions into a checklist; you work it. Run everything from Cera's root, in the
@@ -114,6 +117,36 @@ Copy the new SDK `Cargo.lock` over Cera's root `Cargo.lock`, then build. A crate
 moved is listed apart: pinned ones must follow the SDK (`kuchikiki` and `html5ever` match `mail-html-transformer`),
 and run the tests of what uses them.
 
+### Meet's sources
+
+Meet is followed with the same commands; what differs:
+- **Where each comes from.** Meet's core is `ProtonMeet/mobile-app` (`meet`; `rust/crates/meet-*`), a public mirror that
+  moves rarely, with its git dependencies (`meet-client`, `meet-common`, `meet-type`, `esdicawt`, `mls-rs`, `mimi-rs`,
+  `mls-spec`, `ciborium`, `coset`), each a source of its own in `third_party/proton-meet/`. Meet's web client is
+  `applications/meet/`, `applications/meet-desktop/` and `packages/meet/` in WebClients, followed through the
+  `webclients` source: its Cera users (`cera-call` frames and room, `cera_core::meeting`, `cera-meet`'s meeting,
+  `meet-try`'s web check, Calendar's Meet link) are uses of it.
+- **Clones for reading** are in `../proton-ref/` (`meet-mobile-app`, `meet-deps/<name>`, `WebClients`); a worktree outside
+  the repository's folder has no `../proton-ref`, so link it from outside the repository (`ln -s
+  ~/developer/Private/proton-ref <worktree's parent>/proton-ref`). To read a newer revision, `report`/`todo`/`diff` fetch
+  it by themselves; by hand, `git -C <clone> fetch --depth=1 origin HEAD` (or the commit) and read with `git -C <clone>
+  diff <from> <to> -- <path>`. Fetching public source repositories is fine; nothing here signs in or asks Proton.
+- **A dependency goes where the mobile app's lock pins it** (`pinned_by` in `upstream.toml`), so `report <dependency>`
+  with no `--to` is empty until the mirror moves, and that is the answer: do not follow a dependency's branch head.
+  After the mirror moves, read `report meet`, then each dependency the new lock moved.
+- **The web client runs a newer core** than the mirror (1.4.3 against 1.3.11 on 2026-12-31). A change in
+  `applications/meet/src/app/wasm/`, the `proton-meet-core` version in its `package.json`, or in what it sends or reads
+  on the wire is the signal that Proton's servers may soon refuse what Cera's copy sends: read it first.
+- **What Cera keeps different on purpose:** `cera-call`'s room opens one WebSocket and never rejoins by itself (the web
+  client's `rejoinAttempts`, `retryJoinStep` and connection health check are not ported; AGENTS.md, "Never more
+  requests than the person's own use"); Cera sends one video layer, no simulcast, no audio DTX, no screen-share
+  layers (ROADMAP.md, "Later for native Meet"); the client identity is Cera's (`linux-mail-cera@<version>`), never a
+  Meet app's; the meeting's session is a fork ended with `DELETE core/v4/auth?Child=1`. A change that touches one of
+  these goes in the verdict, and to the maintainer if Cera would follow it.
+- **A change to `third_party/proton-meet/`** (a new revision vendored, a patch redone), `cera-call` or
+  `cera_core::meeting` is planned around whoever builds the Meet window at that time: write it as **left**, with the
+  verdict and what it needs.
+
 ## 3. Close
 
 The closing items are in the checklist: `bump`, `check --clones`, the gate, the copy's tests, a beta first for the SDK
@@ -152,5 +185,8 @@ The closing items are in the checklist: `bump`, `check --clones`, the gate, the 
   so a patch carries only its real change.
 - Run the SDK's own tests with `CARGO_TARGET_DIR=target/sdk` from Cera's root, never in `/tmp` (a debug build of the
   SDK fills a tmpfs).
+- A dependency of Meet's core is followed by the mobile app's lock, not its branch head: the dependency's own newest can
+  be newer or older than what Proton ships (`ciborium`'s and `coset`'s branch heads are older than the pinned commits,
+  so a report on them with an explicit older `--to` says it compares backwards).
 - The gate's `cera-upstream` test fails when a file cites WebClients without a use recorded: record new ports in
   `third_party/upstream.toml` as you make them.

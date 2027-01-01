@@ -24,6 +24,10 @@ pub struct Source {
     pub vendored: Option<Vendored>,
     /// The word Cera's files cite this source by, if a check should hold them to it.
     pub cited_as: Option<String>,
+    /// For a dependency of another source (Meet's git dependencies): `"<source>:<lock file>"`. What Proton ships is
+    /// the revision that source's lock file pins, not the dependency's own newest, so that is where a report goes
+    /// when no `--to` is given.
+    pub pinned_by: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +95,7 @@ impl Manifest {
                     revision: text("revision")?,
                     vendored,
                     cited_as: table.get("cited_as").and_then(Item::as_str).map(str::to_owned),
+                    pinned_by: table.get("pinned_by").and_then(Item::as_str).map(str::to_owned),
                 },
             );
         }
@@ -115,6 +120,14 @@ impl Manifest {
                     return Err(Error::Manifest(format!("{} uses an unknown source {}", entry.cera, entry.source)));
                 }
                 uses.push(entry);
+            }
+        }
+        for (key, source) in &sources {
+            if let Some(pinned) = &source.pinned_by {
+                let parent = pinned.split_once(':').map(|(parent, _)| parent);
+                if !parent.is_some_and(|parent| parent != key && sources.contains_key(parent)) {
+                    return Err(Error::Manifest(format!("sources.{key}.pinned_by {pinned:?} is not \"<other source>:<lock file>\"")));
+                }
             }
         }
         Ok(Self { sources, uses })
@@ -235,6 +248,10 @@ paths = ["lib/b.ts", "lib/c"]
         assert!(Manifest::parse(&SAMPLE.replace("revision = \"bbb\"\n", "")).is_err());
         assert!(Manifest::parse(&SAMPLE.replace("source = \"web\"", "source = \"elsewhere\"")).is_err());
         assert!(Manifest::parse(&SAMPLE.replace("paths = [\"src/a\"]", "paths = \"src/a\"")).is_err());
+        let pinned = SAMPLE.replace("revision = \"bbb\"\n", "revision = \"bbb\"\npinned_by = \"up:Cargo.lock\"\n");
+        assert_eq!(Manifest::parse(&pinned).unwrap().source("web").unwrap().pinned_by.as_deref(), Some("up:Cargo.lock"));
+        assert!(Manifest::parse(&SAMPLE.replace("revision = \"bbb\"\n", "revision = \"bbb\"\npinned_by = \"nowhere:Cargo.lock\"\n")).is_err());
+        assert!(Manifest::parse(&SAMPLE.replace("revision = \"bbb\"\n", "revision = \"bbb\"\npinned_by = \"web:Cargo.lock\"\n")).is_err());
     }
 
     #[test]
@@ -260,5 +277,9 @@ paths = ["lib/b.ts", "lib/c"]
         let manifest = Manifest::parse(text).unwrap();
         assert!(manifest.source("sdk").unwrap().vendored.is_some());
         assert!(manifest.uses_of("webclients").count() > 0);
+        // Meet's dependencies are followed by the mobile app's lock; its core and its submodule have no pin.
+        assert_eq!(manifest.source("meet-common").unwrap().pinned_by.as_deref(), Some("meet:rust/Cargo.lock"));
+        assert_eq!(manifest.source("meet").unwrap().pinned_by, None);
+        assert_eq!(manifest.source("meet-client").unwrap().pinned_by, None);
     }
 }

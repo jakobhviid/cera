@@ -275,3 +275,143 @@ paths = ["src/a", "src/missing", "elsewhere"]
         ]
     );
 }
+
+/// Meet's two sources on throwaway repositories, as Cera records them: the core's dependency, whose newest is a
+/// branch head Proton's apps do not run (the mobile app's lock pins an older commit), and the web client's Meet
+/// application beside the parts of Cera that follow it. Never the network: each "remote" is a local repository.
+#[test]
+fn follows_meets_core_by_its_pin_and_its_web_client_by_use() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("cera");
+    let remote = |name: &str| folder.path().join("remote").join(name);
+    let clone = |name: &str| folder.path().join("clones").join(name);
+    let lock = |pinned: &str| {
+        format!("[[package]]\nname = \"dep\"\nsource = \"git+file://{}.git?branch=main#{pinned}\"\n", remote("dep").display())
+    };
+
+    // The dependency: three commits, the second pinned by the mobile app's lock, the third its branch head.
+    let dep = remote("dep");
+    write(&dep.join("src/lib.rs"), "fn one() {}\n");
+    git(&dep, &["init", "--quiet"]);
+    git(&dep, &["add", "."]);
+    git(&dep, &["commit", "--quiet", "-m", "one"]);
+    let dep_first = git(&dep, &["rev-parse", "HEAD"]);
+    write(&dep.join("src/lib.rs"), "fn one() -> u8 { 1 }\n");
+    git(&dep, &["commit", "--quiet", "-am", "two"]);
+    let dep_pinned = git(&dep, &["rev-parse", "HEAD"]);
+    write(&dep.join("src/lib.rs"), "fn one() -> u8 { 3 }\n");
+    git(&dep, &["commit", "--quiet", "-am", "three"]);
+    let dep_head = git(&dep, &["rev-parse", "HEAD"]);
+
+    // The mobile app: its lock pinned the dependency at the first commit, then at the second.
+    let app = remote("app");
+    write(&app.join("rust/Cargo.lock"), &lock(&dep_first));
+    write(&app.join("rust/crates/meet-core/src/lib.rs"), "fn core() {}\n");
+    git(&app, &["init", "--quiet"]);
+    git(&app, &["add", "."]);
+    git(&app, &["commit", "--quiet", "-m", "app one"]);
+    let app_first = git(&app, &["rev-parse", "HEAD"]);
+    write(&app.join("rust/Cargo.lock"), &lock(&dep_pinned));
+    git(&app, &["commit", "--quiet", "-am", "app two"]);
+
+    // The web client: Meet's key provider changes, its waiting room does not.
+    let web = remote("web");
+    write(&web.join("applications/meet/src/app/utils/ProtonMeetKeyProvider.ts"), "export const salt = 'a';\n");
+    write(&web.join("applications/meet/src/app/hooks/useWaitingRoom.ts"), "export const wait = 1;\n");
+    git(&web, &["init", "--quiet"]);
+    git(&web, &["add", "."]);
+    git(&web, &["commit", "--quiet", "-m", "web one"]);
+    let web_first = git(&web, &["rev-parse", "HEAD"]);
+    write(&web.join("applications/meet/src/app/utils/ProtonMeetKeyProvider.ts"), "export const salt = 'b';\n");
+    git(&web, &["commit", "--quiet", "-am", "web two"]);
+
+    for name in ["dep", "app", "web"] {
+        std::fs::create_dir_all(clone(name).parent().unwrap()).unwrap();
+        let output = Command::new("git").args(["clone", "--quiet"]).arg(remote(name)).arg(clone(name)).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    write(&root.join("third_party/meet/rust/Cargo.lock"), &lock(&dep_first));
+    write(&root.join("third_party/meet/rust/crates/meet-core/src/lib.rs"), "fn core() {}\n");
+    write(&root.join("third_party/meet-patches/README.md"), "");
+    write(&root.join("third_party/dep/src/lib.rs"), "fn one() {}\n");
+    write(&root.join("third_party/dep-patches/README.md"), "");
+    write(&root.join("shared/cera-meet/lib.rs"), "");
+    write(&root.join("shared/cera-call/frames.rs"), "");
+    write(&root.join("shared/cera-core/meeting.rs"), "");
+    let text = format!(
+        r#"
+[sources.meet]
+name = "Meet's mobile app"
+repository = "file://{app}"
+clone = "{app_clone}"
+revision = "{app_first}"
+vendored = "third_party/meet"
+patches = "third_party/meet-patches"
+taken = ["rust/Cargo.lock", "rust/crates/meet-core/src"]
+
+[sources.dep]
+name = "Meet's dependency"
+repository = "file://{dep}"
+clone = "{dep_clone}"
+revision = "{dep_first}"
+pinned_by = "meet:rust/Cargo.lock"
+vendored = "third_party/dep"
+patches = "third_party/dep-patches"
+taken = ["src"]
+
+[sources.webclients]
+name = "Proton's web apps"
+repository = "https://example.com/WebClients"
+clone = "{web_clone}"
+revision = "{web_first}"
+
+[[uses]]
+cera = "shared/cera-meet"
+source = "meet"
+how = "built on"
+paths = ["rust/crates/meet-core/src"]
+
+[[uses]]
+cera = "shared/cera-call/frames.rs"
+source = "webclients"
+how = "follows"
+paths = ["applications/meet/src/app/utils/ProtonMeetKeyProvider.ts"]
+
+[[uses]]
+cera = "shared/cera-core/meeting.rs"
+source = "webclients"
+how = "follows"
+paths = ["applications/meet/src/app/hooks/useWaitingRoom.ts"]
+"#,
+        app = app.display(),
+        dep = dep.display(),
+        app_clone = clone("app").display(),
+        dep_clone = clone("dep").display(),
+        web_clone = clone("web").display(),
+    );
+    let manifest = Manifest::parse(&text).unwrap();
+    assert_eq!(manifest.source("dep").unwrap().pinned_by.as_deref(), Some("meet:rust/Cargo.lock"));
+
+    // The dependency goes to the commit the app's newest lock pins, not to its own newest.
+    let found = report(&root, &manifest, "dep", None).unwrap();
+    assert_eq!(found.to, dep_pinned);
+    assert_ne!(found.to, dep_head);
+    // A revision asked for is taken as asked.
+    assert_eq!(report(&root, &manifest, "dep", Some(&dep_head)).unwrap().to, dep_head);
+    // The mobile app itself, with no pin, goes to its newest (nothing of the core changed in its second commit).
+    let core = report(&root, &manifest, "meet", None).unwrap();
+    assert!(core.uses[0].changes.is_empty());
+
+    // The web client: the use whose file changed lists it; the other is unchanged; the todo names the part of Cera.
+    let web = report(&root, &manifest, "webclients", None).unwrap();
+    let changed: Vec<(&str, usize)> = web.uses.iter().map(|used| (used.cera.as_str(), used.changes.len())).collect();
+    assert_eq!(changed, [("shared/cera-call/frames.rs", 1), ("shared/cera-core/meeting.rs", 0)]);
+    let todo = web.to_todo(&[]);
+    assert!(todo.contains("shared/cera-call/frames.rs"), "{todo}");
+    let diff = diff_for_use(&root, &manifest, "webclients", "shared/cera-call/frames.rs", None, Part::Recorded).unwrap();
+    assert!(diff.contains("+export const salt = 'b';"), "{diff}");
+
+    // The record is true to the tree (offline) and to the clones.
+    assert!(check(&root, &manifest).is_empty(), "{:?}", check(&root, &manifest));
+}
