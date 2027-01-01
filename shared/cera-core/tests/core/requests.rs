@@ -773,7 +773,7 @@ async fn a_second_mail_window_and_a_viewer_ask_nothing_more() {
 
     // The first window: the sidebar's places, the inbox listed, its row selected, the conversation read and its bodies.
     let before = fake.settled_exactly().await;
-    let mut places = mail.open(View::Places).await.expect("open");
+    let places = mail.open(View::Places).await.expect("open");
     let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
     let rows = crate::remote::until(&mut inbox, |rows| !crate::remote::messages(rows).is_empty()).await;
     let row = crate::remote::messages(&rows)[0].key.clone();
@@ -788,7 +788,7 @@ async fn a_second_mail_window_and_a_viewer_ask_nothing_more() {
     // A second whole Mail window on the same mailboxes, and a viewer of the conversation: the same views opened again,
     // the same row selected, its bodies read again, and the viewer's own selection said.
     let after = fake.settled_exactly().await;
-    let mut places_again = mail.open(View::Places).await.expect("open");
+    let places_again = mail.open(View::Places).await.expect("open");
     let mut inbox_again = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
     crate::remote::until(&mut inbox_again, |rows| !crate::remote::messages(rows).is_empty()).await;
     mail.select(inbox_again.view(), vec![row]).await.expect("said");

@@ -116,9 +116,15 @@ final class MailModel {
             }
         window.tabbingIdentifier = "cera-mail"
         window.tabbingMode = .automatic
-        // A window opened while the system prefers tabs goes into the main window's tabs.
-        if !primary, NSWindow.userTabbingPreference == .always, window.tabbedWindows == nil,
-           let main = MailWindows.primary?.window, main !== window, main.isVisible {
+        // A window opened while the system prefers tabs goes into the main window's tabs, once SwiftUI has set the
+        // window up.
+        guard !primary else { return }
+        Task { @MainActor [weak self, weak window] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self, let window, let main = MailWindows.primary?.window, main !== window else { return }
+            guard NSWindow.userTabbingPreference == .always, main.isVisible, window.tabbedWindows == nil else { return }
+            main.tabbingIdentifier = "cera-mail"
+            main.tabbingMode = .automatic
             main.addTabbedWindow(window, ordered: .above)
             window.makeKeyAndOrderFront(nil)
         }
@@ -433,11 +439,11 @@ final class MailModel {
 }
 
 /// What cera-client says of the window's views, taken to the main actor in the order it came.
-private final class Listening: ViewListener {
+private final class Listening: ViewListener, @unchecked Sendable {
     /// The window's model, which the window keeps: what the core says after the window went has nowhere to go.
     private weak var model: MailModel?
 
-    init(model: MailModel) { self.model = model }
+    @MainActor init(model: MailModel) { self.model = model }
 
     func rows(rows: ViewRows) { onMain { [model] in model?.told(rows) } }
     func selected(selection: Selection) { onMain { [model] in model?.told(selection) } }
