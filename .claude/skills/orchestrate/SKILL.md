@@ -296,7 +296,7 @@ is called unsteady: on 2026-12-31 MG1 was queued three times on a "flake" that f
 
 The global `paseo-away-mode` skill holds, with these differences, which win in Cera:
 
-- **The heartbeat's text** (Paseo has no way to change a heartbeat: delete it and make it again):
+- **The heartbeat's text** (`create_heartbeat` with the name of an existing heartbeat changes that one in place and keeps its id, so a delete afterwards removes the new text too: on 2027-01-01 it left the orchestrator with none for a minute; change it by its name, and check `nextRunAt` after):
 
   ```
   Cera orchestrator heartbeat. First, as its own step, run tools/agents/watch.sh in the main checkout and read all
