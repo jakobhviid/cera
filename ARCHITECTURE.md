@@ -65,7 +65,7 @@ event or contact content (a message is its store ID, a contact its name and firs
 refresh numbering contacts anew), and reading it asks Proton nothing (`tests/core/guard.rs`,
 `a_viewers_reads_and_the_kept_places_ask_nothing`). A place changed is written a moment later and at close and quit
 (`window_state::flush`). A plain start opens the set that was open; with none (first run, or a quit with
-every window closed) Preferences' Window at Launch decides; a start at login opens none. `linux/cera/src/window_state.rs`
+every window closed) Mail opens (`Windows::at_start`); a start at login opens none. `linux/cera/src/window_state.rs`
 reads and writes it (a window's default size is restored at its construction, its notify on size and maximized is
 debounced to one write, and its close keeps it at once); GTK 4 cannot place a window on Wayland, so size and
 maximized are what is kept. Viewer windows (a message in a window of its own) are made from the Mail window's store
@@ -2511,6 +2511,16 @@ backends write "this and following" (Cera's split is tested on the fake only). *
 `--talk-name=org.gnome.evolution.dataserver.Calendar8` beside the contacts' two names; the backups sit in the sandbox's
 data folder.
 
+**The runs of contacts and calendars from the system are the core's on both platforms** (FP, 2027-01-01). GNOME's
+window process holds a `system_contacts::Runner` over `EdsContacts` and a `system_calendars::Runner` over `EdsCalendars`
+(the two implement the core's `Books` and `Calendars`, so Evolution Data Server is one platform's store as EventKit is
+the other's), where it once had a runner of its own for each in `linux/cera/src/system_contacts.rs` and
+`system_calendars.rs`. What stays GNOME's is when a run starts (a glib timer: the first after the accounts open, then
+every quarter of an hour, never while the request guard has stopped anything nor on a metered connection, unless the
+person asked), and carrying the runner's `told` channel to Preferences' window thread. The state, the words, the one
+run at a time, the deletions waiting for a yes and the conflicts are the runner's, so the two platforms cannot differ,
+and the budgets of `guard.rs` (5E, 6H) hold for both. Flatpak impact: none (the same two bus names as before).
+
 **Calendars in from the system on the Mac** (MP2, 2027-01-01; DESIGN.md, "Calendars from the system"). The core process
 runs the same sync (`sync_calendar_from_system`), its runs and their state the core's (`cera_core::system_calendars::Runner`,
 with the words Settings says them in, which GNOME's Preferences reads too), over EventKit through
@@ -3410,13 +3420,13 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   exports, so the Flatpak exports Ivory for the three launchers (`dev.hviid.Cera.svg`, `.Calendar.svg`,
   `.Contacts.svg`, the manifest's install lines) and hides App Icon, with the Appearance page, and Go To's rows for it
   (`settings_rows::set_sandboxed`, from `cera_linux::portal::sandboxed`).
-- **Window at Launch, Allow AI Agents, Plan and Storage** (Preferences, built 2026-12-28): Window at Launch
-  (`launchWindow`: mail, calendar or contacts) and Allow AI Agents (`aiAgents`, off) are Cera's own, in
-  `settings.json`, and ask Proton nothing; the first is read where a start with no window asked for opens one
-  (`application.rs`, the activation), the second starts and stops the server for AI agents ("Cera for AI agents"). An account's plan and storage (`cera_core::plan`) are read from the SDK's store
+- **Allow AI Agents, Plan and Storage** (Preferences, built 2026-12-28): Allow AI Agents (`aiAgents`, off) is Cera's
+  own, in `settings.json`, and asks Proton nothing; it starts and stops the server for AI agents ("Cera for AI agents").
+  (Window at Launch, built the same day, went 2027-01-01: every launcher names its window, and a bare start opens the
+  windows open at quit, else Mail; a kept `launchWindow` is ignored.) An account's plan and storage (`cera_core::plan`) are read from the SDK's store
   (`context().user()`: paid Mail plan, used and maximum space), so showing them asks Proton nothing, checked by
   `tests/core/guard.rs`; the plan's name is a request of Proton's payments service and is not made. **Flatpak impact:**
-  none for any of the three (the file sits in the app's data folder; no request, no permission).
+  none for either (the file sits in the app's data folder; no request, no permission).
 
 ## The wire
 

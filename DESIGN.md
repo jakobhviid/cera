@@ -227,14 +227,24 @@ contact list) are views over each account's state, never copies.
   copies shows them as ordinary cards. Without a bond nothing changes: the main account's order (Save Contacts In's).
   The rule is the core's (`cera_core::contacts::area`), in its reads, so the Mac's apps follow it as they are; making
   and leaving a bond is the Sync page's ("Sync", built on GNOME 2026-12-31). Flatpak impact: none.
-  **The Contacts window looks like one account while copies are on** (maintainer, 2027-01-01; to build, ROADMAP's FP and
-  FM2): one address book is edited, the main account's, so no row and no card names an account, the sidebar has one
-  Groups section, and New Contact and New Group… make theirs in the main account without asking. A follower's own
-  contacts (not brought in yet, or added in its web interface) are not mixed in: a sidebar row "Only in Work (3)" lists
-  them, with Bring In to the main account and Delete, and goes once none is left. One dim line at the sidebar's foot,
-  "Copied to Work" ("Copied to Work, Family and 2 more"; "Copying to Work…" during the first copy), opens Preferences,
-  Sync. The rule is the core's contact reads', so the Mac's Contacts app follows it. Without copies several accounts
-  keep their labels.
+  **The Contacts window looks like one account while copies are on** (maintainer, 2027-01-01; built on GNOME as FP,
+  the Mac's FM2 to follow): one address book is edited, the main account's, so no row and no card names an account,
+  the sidebar has one Groups section, and New Contact, New Group… and an import make theirs in the main account
+  without asking. A follower's own contacts (not brought in yet, or added in its web interface) are not mixed in: a
+  sidebar row "Only in Work (3)" under All Contacts lists them, and goes once none is left. With that list shown a bar
+  above it says what they are ("Only in Work, not in Private. Bring In moves what you select into Private, which
+  copies it back.") with **Bring In** and **Delete…** for the contacts selected (both off until one is; Bring In is
+  the Sync page's Move to the main account, Delete asks first and writes a backup first, "Preferences, Sync, Backups"
+  holds it). On GNOME the note is above the buttons, which sit at its right, and the sidebar row wraps a long account
+  name rather than cutting it, so its count always shows; a card chosen in another list is never one the buttons
+  act on. One dim line at the sidebar's foot, "Copied to Work" ("Copied to Work and Family", "Copied to Work,
+  Family and Home", then "Copied to Work, Family and 2 more"; "Copying to Work…" while the first copy goes), opens
+  Preferences, Sync at Copy Contacts To. The rule is the core's (`contacts::book::merge` with `Source::follows`,
+  `book::apart`, `contacts::sidebar::lines` with `Account::follows`, `own` and `copying`, `OpenAccount::in_area_of`),
+  and reads the stores alone; the Mac's Contacts app takes it as FM2 draws the rows (the core process passes no
+  `follows` yet, so the Mac's list is as it was). With three accounts, one of them following another, the two that
+  follow none are address books and keep their labels; a follower's groups of its own (the bond's copy-only groups are
+  never listed) close the books' Groups section. Without copies several accounts keep their labels.
 
 ### The three windows
 
@@ -252,8 +262,8 @@ Proton, an account only as its user ID, the key). Each kind of window, Mail, Cal
 maximized if it was; a maximized window keeps the size it returns to, and a size no screen could show (under the
 window's minimum, or past 8192) is dropped. **The windows open at quit are open again at the next plain start**: quit
 with Calendar and Mail up and both come back, quit with only Calendar up and only Calendar comes back, a start with
-none open (the first run, or Cera quit with every window closed) opens the one **Window at Launch** names (Preferences,
-General). A start at login opens none, as it always has, and what was kept is not what is open then. Closing the last
+none open (the first run, or Cera quit with every window closed) opens Mail (a launcher that names its window, `cera
+--calendar` say, opens that one; there is no setting for the window of a bare start, maintainer, 2027-01-01). A start at login opens none, as it always has, and what was kept is not what is open then. Closing the last
 window with Run in Background off quits Cera and counts as closing it. A viewer is never opened again: a message
 opened to be read is not what someone returns to. **On GNOME** the compositor places a window itself and GTK 4 cannot
 ask it where, so the size and the maximized state are what is kept; the Mac restores a window's place too, as its
@@ -3753,7 +3763,14 @@ port, turn this off and on again." and Cera serves nowhere else; "Starting…" w
   - **With Other Apps on This Computer** ("Calendars and contacts that other apps here can read, or that Cera reads from
     them. The arrow says which way each goes."): **Show Events in the System Calendar** (Cera → System), **Calendars
     from the System** and **Contacts from the System** (System → Proton), **Serve to Other Apps**, per account (both
-    ways), each with its tag at the end of its heading, and each as it was described above. GNOME only for now.
+    ways), each with its tag at the end of its heading, on the title's line (never inside the line of words under it),
+    and each as it was described above. GNOME only for now. **A setting of each account is one section with a row for
+    each account inside it, never a section for each account** (maintainer, 2027-01-01, built as FP): Serve to Other
+    Apps is one heading with its line once, and under it a row for each account (its name under the switch where there
+    are several) that opens, while on, to the server's URL, the username, the password (copy buttons, shown or hidden)
+    and New Password…; Show Events in the System Calendar, Calendars from the System and Contacts from the System are
+    one section each as they were, a row for each account or book. The Mac's Settings draws the core's rows, one switch
+    row with a slot for each account and, for each account turned on, its own group of credentials.
   - **On the Mac** (MG3): Settings' Sync page is the same page from the same words (`cera_core::contacts::bond::page`,
     `say`): Main Contacts Account, Copy Contacts To with a row for each account (its line, and **Turn On…** or **Turn
     Off…**), what was added outside Cera with **Move to Private** and **Delete** (asking first), the options while a
@@ -3850,10 +3867,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   event with invitees gets a Proton Meet link when saved). Each of Proton's is each account's own, as
   Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. System Calendar and Calendars from the System are on Sync. General holds Run in Background and Show in
   Top Bar (Cera's own; the Tray rows), Open at Login, Unread Count and Colour Icon; Notifications holds what
-  "Notifications" above says (built 2026-12-27), with **Window at Launch** (Launch, first on the page: Mail, the
-  default, Calendar or Contacts, the window a plain start opens when no window was open at quit; the windows open at
-  quit open again first ("The three windows"); a start at login opens none, and starting Cera again raises Mail's
-  window last used, or opens Mail where only Calendar or Contacts shows; Cera's own); **Appearance** holds **Style** and App Icon ("The icon", built 2026-12-28; App
+  "Notifications" above says (built 2026-12-27). A plain start opens the windows open at quit, else Mail ("The three
+  windows"); there is no Window at Launch (gone 2027-01-01, a kept value ignored); **Appearance** holds **Style** and App Icon ("The icon", built 2026-12-28; App
   Icon is left out of a Flatpak, which shows Style alone). **Style** (built 2026-12-29, maintainer, 2026-12-29) is
   Follow System, Light or Dark, three small pictures of a window side by side with their names under them, as GNOME's
   Settings and apps (Text Editor's style switcher) offer it: Follow System is a light window with its lower right half
