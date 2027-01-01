@@ -118,7 +118,12 @@ private struct WindowReader: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        DispatchQueue.main.async { window = view.window }
+        DispatchQueue.main.async {
+            window = view.window
+            // The panel's window opens as the key window with itself as first responder, where Tab reaches no control:
+            // its content first, so Tab moves through the panel's controls with keyboard navigation on (FF, test VM 2).
+            if let shown = view.window { shown.makeFirstResponder(shown.contentView) }
+        }
         return view
     }
 

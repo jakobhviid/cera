@@ -423,6 +423,13 @@ private struct SlotControl: View {
     let slot: Slot
     let label: RowLabel
 
+    /// What VoiceOver names the control by: the setting, and the account where the row has one per account (the
+    /// control's own label is then the account alone).
+    private var spoken: String {
+        guard let account = slot.label, !account.isEmpty else { return row.title }
+        return "\(row.title), \(account)"
+    }
+
     var body: some View {
         switch slot.control {
         case .switch(let on, let words):
@@ -430,12 +437,14 @@ private struct SlotControl: View {
                 RowLabel(title: label.title, mark: label.mark, meaning: label.meaning, proton: label.proton, words: words)
             }
             .toggleStyle(.switch)
+            .accessibilityLabel(spoken)
         case .choice(let options, let selected):
             Picker(selection: Binding(get: { selected }, set: { model.change(row.setting, account: slot.account, to: .choice($0)) })) {
                 ForEach(options, id: \.key) { option in Text(option.title).tag(option.key) }
             } label: {
                 label
             }
+            .accessibilityLabel(spoken)
         case .stepper(let value, let min, let max, let step, let unit):
             LabeledContent {
                 HStack(spacing: 6) {
@@ -443,6 +452,7 @@ private struct SlotControl: View {
                     Stepper("", value: Binding(get: { value }, set: { model.change(row.setting, account: slot.account, to: .number($0)) }),
                             in: min...max, step: Int(step))
                         .labelsHidden()
+                        .accessibilityLabel(spoken)
                 }
             } label: {
                 label

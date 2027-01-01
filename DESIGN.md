@@ -3528,8 +3528,10 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
      a menu button (`ellipsis.circle`) at the trailing end with Settings… and, in a group of its own, Quit Cera.
   Each row is one element for VoiceOver with the core's spoken words ("Up Next: Design review, 14:00 to 15:00, in 8
   min, Room 4"; "Anna Berg, Budget, 13:05, Work"), its Join a button of its own after it; Tab moves through the
-  controls. The icon, its states, Show in Menu Bar and Show Next Event in Menu Bar are as below. GNOME's and Plasma's
-  tray stay the menu below.
+  controls (the panel's content takes the first responder as it opens, so keyboard navigation reaches them). The icon,
+  its states, Show in Menu Bar and Show Next Event in Menu Bar are as below. GNOME's and Plasma's tray stay the menu
+  below. Seen on test VM 2 (2027-01-01): `review/cera/mac-ff-menu-bar-panel.png`, `mac-ff-menu-bar-focus.png`,
+  `mac-ff-menu-bar-more.png`.
 - **What it is for** (the maintainer, 2026-12-28; designed and built as package 6I, 2026-12-29): one click shows what
   matters, never a click, then a submenu, then a window; new mail is seen on the icon itself; the tray's jobs are
   unread mail, the next meeting to join, today's agenda and alerts. A StatusNotifierItem gives GNOME and Plasma a menu
@@ -4101,6 +4103,10 @@ the Mac's through the wire's `SettingsSearch` view; docs/design/mac-revamp.md, "
   lights it for two seconds, as Go To's); the results stay, so another result is one more click. On GNOME Down moves
   from the field into the results. Clearing the field brings the pages back; Escape in it clears it (GNOME's Escape in
   an empty field closes the window, as the window's Escape always has).
+- **VoiceOver:** each result is one element, its title and place; on the Mac every switch, choice and stepper in
+  Settings is named by its setting, and by the setting and the account where a row has one per account ("Undo Send,
+  Work"), since the account's row alone says only the account (checked on test VM 2, FF, 2027-01-01, with the focus
+  rings Tab moves).
 
 | Group | Settings |
 |---|---|

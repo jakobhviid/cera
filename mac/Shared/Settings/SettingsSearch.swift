@@ -105,8 +105,8 @@ struct SettingsResults: View {
                         PageTile(page: result.page)
                     }
                     .tag(result.key)
-                    .help(result.place.isEmpty ? result.title : "\(result.title), \(result.place)")
                     .accessibilityElement(children: .combine)
+                    .help(result.place.isEmpty ? result.title : "\(result.title), \(result.place)")
                 }
             }
             .listStyle(.sidebar)
