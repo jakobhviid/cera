@@ -1564,6 +1564,11 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   the item unchecked. Turning it on in a new message asks Proton nothing until the draft is saved, and the key alone is
   not something written: a new message with only the key still goes on closing. Checked with the lab accounts: the
   key sent from Jane arrived on John's side as `application/pgp-keys`, the same key.
+  **The key's chip, planned** (decided by the PO on the maintainer's word, 2027-01-01, D-0032: "I want a moden and
+  sleek feel. Reason on what is and make the decision."): a key icon and **Your public key**, the file's name in its
+  tooltip, instead of the file's name; a spinner while it uploads, a warning with Retry when it fails and × as every
+  chip has; no tick when uploaded, since a file is done when its spinner goes, as in the common mail apps. GNOME and
+  the Mac alike. Flatpak impact: none.
 - **Plain Text and Rich Text, built on GNOME (2026-12-27):** a radio pair in the "…" menu, Rich Text and Plain Text
   (GNOME's radio items: the mark is the draft's format; a menu, not a list on Go To's engine), and Ctrl+Shift+T
   switches to the other. A new message begins as the account's Proton setting says (Format for New Messages, in
