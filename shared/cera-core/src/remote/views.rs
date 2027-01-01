@@ -663,6 +663,16 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
             super::calendar::period(inner, view, super::calendar::Asked { view: kind, date, mini, hour, month, font }, out).await;
         }
         cera_wire::views::View::CalendarSearch { find } => super::calendar::search(inner, view, find, out).await,
+        cera_wire::views::View::SettingsSearch { find } => {
+            // The catalog and the open accounts' labels: read again only as the accounts change.
+            let served = inner.accounts.subscribe();
+            let rows = move |served: &Arc<Vec<super::Served>>| {
+                let accounts: Vec<(String, String)> =
+                    served.iter().filter(|one| one.open.is_some()).map(|one| (one.account.user_id.clone(), one.label.clone())).collect();
+                Some(crate::settings_rows::found_rows(&find, crate::commands::Platform::Mac, &accounts))
+            };
+            feed(view, served, rows, Rows::SettingsSearch, ViewChanges::SettingsSearch, out).await;
+        }
         cera_wire::views::View::Meeting { meeting } => super::meeting::subscribe(inner, view, meeting, out).await,
         cera_wire::views::View::Mailbox { place } => {
             let mailbox = inner.mailboxes.open(&inner, &place);

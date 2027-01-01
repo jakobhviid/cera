@@ -27,7 +27,10 @@ use tokio::sync::{Notify, mpsc};
 
 mod menu_bar;
 
-pub use menu_bar::{Chosen, MenuBadge, MenuBarListener, MenuBarView, MenuMark, MenuRow};
+pub use menu_bar::{
+    Chosen, MenuBadge, MenuBarListener, MenuBarView, MenuMark, MenuPanel, MenuRow, PanelAlert, PanelAlertKind, PanelButton, PanelDay, PanelEvent, PanelInbox,
+    PanelJoin, PanelLine, PanelMessage, PanelNext, PanelSymbol,
+};
 
 uniffi::setup_scaffolding!();
 

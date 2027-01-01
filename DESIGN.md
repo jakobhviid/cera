@@ -265,7 +265,7 @@ maximized if it was; a maximized window keeps the size it returns to, and a size
 window's minimum, or past 8192) is dropped. **The windows open at quit are open again at the next plain start**: quit
 with Calendar and Mail up and both come back, quit with only Calendar up and only Calendar comes back, a start with
 none open (the first run, or Cera quit with every window closed) opens Mail (a launcher that names its window, `cera
---calendar` say, opens that one; there is no setting for the window of a bare start, maintainer, 2027-01-01). A start at login opens none, as it always has, and what was kept is not what is open then. Closing the last
+--calendar` say, opens that one; there is no setting for the window of a bare start, maintainer, 2027-01-01). A start at login opens none, as it always has, and leaves what was kept as it was: the person's next plain start (the first app they open, on the Mac with the core already running from the login start) opens the windows open at the last quit (D-0061; the Mac cleared its list at a login start until FF, 2027-01-01). Closing the last
 window with Run in Background off quits Cera and counts as closing it. A viewer is never opened again: a message
 opened to be read is not what someone returns to. **On GNOME** the compositor places a window itself and GTK 4 cannot
 ask it where, so the size and the maximized state are what is kept; the Mac restores a window's place too, as its
@@ -335,10 +335,11 @@ beside the inbox, and each can be its platform's own app.
 
 ### The tray and the menu bar item
 
-One small flat menu, one click from the icon, for a glance and for reaching the windows with none open: an account
-that must sign in again, the Inbox's unread count and its three newest unread messages, the next event with Join, the
-rest of today and waiting invitations, New Message, New Event, New Contact, the three windows, Settings or
-Preferences, Quit; new mail is a red dot on the icon. Details under "The tray and the menu bar item" below.
+One small flat menu (on the Mac a panel), one click from the icon, for a glance and for reaching the windows with none
+open: an account that must sign in again, the Inbox's unread count and its three newest unread messages, the next
+event with Join, the rest of today and waiting invitations, New Message, New Event, New Contact, the three windows,
+Settings or Preferences, Quit; new mail is a red dot on the icon. Details under "The tray and the menu bar item"
+below.
 
 ### How the windows link
 
@@ -3492,14 +3493,43 @@ Berg, 28 December 2026 (Message-ID: <…>). The line is plain text the person ma
 
 ## The tray and the menu bar item
 
-A menu, not a popover (the family's decision: it answers the keyboard and screen readers as menus do), on by default.
+A menu, not a popover (the family's decision: it answers the keyboard and screen readers as menus do), on by default;
+on the Mac a panel since FF (below, D-0064).
 Neither the tray nor the menu bar item is a drop target: neither protocol has drops.
-- **The Mac's menu bar item, to be redesigned** (the maintainer, 2027-01-01, D-0064: "on the Mac specifically we need
-  to redesign the menu bar interaction in general. The Mac is not constrained here. This means that the idea of
-  showing next up and more functions here like modern calendar apps do is. Possible. Just as easy join buttons in a
-  modern interface. This should be explored and designed"): the Mac is not held to the tray's flat menu; the next
-  meeting up, easy Join buttons and more, as modern calendar apps show them, designed first on Apple's newest
-  guidelines (D-0047), a popover allowed. Until then the Mac keeps the menu below; GNOME's and Plasma's stay a menu.
+- **The Mac's menu bar item is a panel** (the maintainer, 2027-01-01, D-0064: "on the Mac specifically we need to
+  redesign the menu bar interaction in general. The Mac is not constrained here. This means that the idea of showing
+  next up and more functions here like modern calendar apps do is. Possible. Just as easy join buttons in a modern
+  interface. This should be explored and designed"; designed in docs/design/mac-revamp.md, "The menu bar item
+  redesigned", and built as package FF, 2027-01-01). Apple's Menu bar page allows a panel where the item's work is "too
+  complex for a menu": two acts on one event (open it, join its meeting) and a message's two lines are. One click on
+  the icon opens it under the icon (SwiftUI's `MenuBarExtra` in its window style, 340 points wide, the system's
+  material); a click outside, Escape or a choice closes it. Every word, row, order, colour and destination is the
+  core's (`cera_core::remote::menu_panel`, from the same `Summary` as the tray's menu). Top to bottom, a part only when
+  it has something:
+  1. **Alerts:** "Jane Doe must sign in again" with **Sign In…**, "Offline: Cera cannot reach Proton", and an update
+     found ("Cera 0.2.0 is available" with **Update…**, opening Sparkle's window in front as the menu's row did).
+  2. **Up Next,** a box: a bar of the calendar's colour along its leading edge, the heading ("Up Next", "Now" once
+     begun, "Tomorrow" when today holds no more), the title in bold, "14:00 to 15:00 · in 8 min", the place, and **Join**
+     named by its service ("Join Proton Meet"), on every event with a meeting link: the accent's filled button from ten
+     minutes before until it ends for a service Cera names, a bordered one otherwise. A click on the box opens the event
+     in Cera Calendar.
+  3. **Today and Tomorrow:** the rest of today (five at most) and tomorrow's (three at most), each row the calendar's
+     colour as a dot, the time ("14:00", "All Day") in a fixed column, the title and a small Join where the event has a
+     link; then "Invitations (2)…" and, dimmed, "Not updated since 14:05". The box and these rows are one list,
+     `cera_calendar::up_next` (which events are still to come, their order, the next, each Join), which the Calendar's
+     sidebar's Up Next (planned, D-0072) draws too.
+  4. **Inbox** with "12 Unread" at the trailing end, then the three newest unread messages over every open account,
+     each two lines: the sender in bold with the time at the trailing end ("14:05", "Yesterday", "28 Dec"), the subject
+     under it cut by the layout. **A row names its account (D-0038)** while two or more are open by the account's tint
+     as a dot before the sender and its label at the end of the second line, dim and cut in its middle, whole in the
+     tooltip and in what VoiceOver reads; with one account, neither.
+  5. **New Message, New Event, New Contact** as one row of three buttons, each its symbol over its words.
+  6. **The foot:** the three apps' icons at the leading end (Mail, Calendar, Contacts, each named in its tooltip), and
+     a menu button (`ellipsis.circle`) at the trailing end with Settings… and, in a group of its own, Quit Cera.
+  Each row is one element for VoiceOver with the core's spoken words ("Up Next: Design review, 14:00 to 15:00, in 8
+  min, Room 4"; "Anna Berg, Budget, 13:05, Work"), its Join a button of its own after it; Tab moves through the
+  controls. The icon, its states, Show in Menu Bar and Show Next Event in Menu Bar are as below. GNOME's and Plasma's
+  tray stay the menu below.
 - **What it is for** (the maintainer, 2026-12-28; designed and built as package 6I, 2026-12-29): one click shows what
   matters, never a click, then a submenu, then a window; new mail is seen on the icon itself; the tray's jobs are
   unread mail, the next meeting to join, today's agenda and alerts. A StatusNotifierItem gives GNOME and Plasma a menu
@@ -3558,8 +3588,8 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   Contacts); launching again raises the last window; the first close says once "Cera is still running" with Quit;
   Quit in the main menu, since otherwise there is none visible. Show in Top Bar in Preferences, General, beside Run in
   Background (the table below puts both there; Appearance holds Style and the app icon).
-  - **On the Mac** (built as package 9B, 2026-12-30): the same rows from the same `Summary`, in the core process's
-    `MenuBarExtra` (a menu), with "Settings…" for "Preferences…"; the icon is the template image of each state (the
+  - **On the Mac** (built as package 9B, 2026-12-30; a panel since FF, above): the same destinations from the same
+    `Summary`, in the core process's `MenuBarExtra`, with "Settings…" for "Preferences…"; the icon is the template image of each state (the
     plain letter, the dot, a key for sign-in, faded for offline), drawn in the menu bar's own colour; each row opens
     the app it belongs to at its place (Inbox and a message in Cera Mail, an event, Tomorrow and Invitations in Cera
     Calendar, New Message, New Event and New Contact in the app that makes it), Settings… and an account's sign-in in
@@ -4056,7 +4086,21 @@ the settings. A."). Built in the Mac revamp (D-0049).
 stays. They are complimentary for different purposes and scope."): as System Settings has on the Mac, it filters the
 pages and their rows by their words, the core's catalog of titles (`cera_core::settings_rows`), so both platforms find
 the same. Go To keeps its settings rows as they are: Settings' field searches the settings alone, Go To the whole app.
-Planned. Flatpak impact: none.
+Flatpak impact: none. **Built (FF, 2027-01-01), on both platforms from one filter** (`cera_core::settings_rows::find`;
+the Mac's through the wire's `SettingsSearch` view; docs/design/mac-revamp.md, "Settings"):
+- **The field** at the sidebar's top, "Search Settings" on the Mac (SwiftUI's sidebar search field, as System
+  Settings') and "Search Preferences" on GNOME (under the sidebar's header bar); ⌘F and Ctrl+F put the focus in it.
+- **What it finds:** a page whose title matches, first (its icon and title), then each setting by how well the words
+  match its title, its keywords, its group or its page's title (Go To's tiers; "reading" finds Reading's rows,
+  "privacy" the Privacy and Security page and its rows), the catalog's order among equals; each setting's row has its
+  page's icon, its title and where it is under it in the dim text, Go To's second line ("Mail · Reading"; an account's
+  own "Accounts · Work · Blocked Senders", one row per account, so two accounts' rows differ). **No Results** with "No
+  setting matches “…”." where nothing does. Every setting the field finds is one of Go To's rows.
+- **Choosing:** the first result is selected as the results come, so the list says what Return opens (Go To's test);
+  Return or a click opens its page beside the results and brings the row into view, as Go To's result does (GNOME
+  lights it for two seconds, as Go To's); the results stay, so another result is one more click. On GNOME Down moves
+  from the field into the results. Clearing the field brings the pages back; Escape in it clears it (GNOME's Escape in
+  an empty field closes the window, as the window's Escape always has).
 
 | Group | Settings |
 |---|---|
@@ -4751,7 +4795,8 @@ for it. Built on GNOME; tried on GNOME 50 and KDE Plasma 6.8 (2026-12-29, below)
 - **On the Mac** (MR2, 2027-01-01): a key the person records in Settings, General, Outside Cera, "Go To from Anywhere",
   **off until they do, and never a key of Cera's own** (the Mac has no desktop dialog to press it in, so this row has
   a recorder: Record, then the key, Clear; the core's words refuse a key without ⌘, ⌃ or ⌥, one the system keeps and one
-  of Cera's apps', `cera_core::hotkey`). The core process registers it with the system (Carbon's hot key, which asks for
+  of Cera's apps', `cera_core::hotkey`). A key is named as its keycap reads on the person's own keyboard layout with no
+  modifier (⌥⌘Æ and ⌃⌥< on a Danish keyboard, ⇧⌘7 rather than the / it types; FF, 2027-01-01). The core process registers it with the system (Carbon's hot key, which asks for
   no permission and sees no other key) and only says that it was pressed and which of Cera's apps was in front. **Go To
   opened from anywhere is the same Go To, under the same rules** (its test, "What Go To is for, and its rules"): one of
   Cera's apps in front shows that app's own Go To, the thing in view first; none in front shows the card alone in a

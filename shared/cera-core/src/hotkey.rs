@@ -17,8 +17,9 @@ const NAMED: &[&str] = &[
     "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20",
 ];
 
-/// The marks a key may be, beside letters and digits.
-const MARKS: &[char] = &['\'', '+', '-', ',', '.', '/', ';', '[', ']', '=', '\\', '`'];
+/// The marks a key may be, beside letters and digits: those of the keyboards' main blocks, a Danish, German or French
+/// layout's own among them (the ISO key's `<`, the `§` and `½` keys, the accents' keys).
+const MARKS: &[char] = &['\'', '+', '-', ',', '.', '/', ';', '[', ']', '=', '\\', '`', '<', '>', '§', '½', '´', '¨', '^', '°', '#', '$', '*', '!'];
 
 /// Keys the system keeps for itself, which a global key would fight (docs/shortcuts.md, section 3, "macOS").
 const SYSTEM: &[&str] = &[
@@ -81,8 +82,14 @@ pub fn canonical(key: &str) -> Option<String> {
             let (Some(one), None) = (letters.next(), letters.next()) else { return None };
             // The minus sign a menu draws is the hyphen's key.
             let one = if one == '−' { '-' } else { one };
-            if one.is_ascii_alphanumeric() {
-                one.to_ascii_uppercase().to_string()
+            // A letter of any layout's keys (Æ, Ø and Å on a Danish keyboard, É on a French one), in capitals as a Mac
+            // menu writes it; a letter with no one capital (ß) as it is.
+            if one.is_alphanumeric() {
+                let mut upper = one.to_uppercase();
+                match (upper.next(), upper.next()) {
+                    (Some(capital), None) => capital.to_string(),
+                    _ => one.to_string(),
+                }
             } else if MARKS.contains(&one) {
                 one.to_string()
             } else {
@@ -151,7 +158,13 @@ mod tests {
         assert_eq!(canonical(""), None);
         assert_eq!(canonical("⌘"), None);
         assert_eq!(canonical("⌘JK"), None);
-        assert_eq!(canonical("⌘é"), None);
+        assert_eq!(canonical("⌘é").as_deref(), Some("⌘É"), "a French keyboard's key");
+        assert_eq!(canonical("⌃⌥æ").as_deref(), Some("⌃⌥Æ"), "a Danish keyboard's keys");
+        assert_eq!(canonical("⌃⌥ø").as_deref(), Some("⌃⌥Ø"));
+        assert_eq!(canonical("⌃⌥å").as_deref(), Some("⌃⌥Å"));
+        assert_eq!(canonical("⌃⌥<").as_deref(), Some("⌃⌥<"), "the ISO key");
+        assert_eq!(canonical("⌃⌥½").as_deref(), Some("⌃⌥½"));
+        assert_eq!(canonical("⌘\u{1b}"), None, "a control character is no key");
     }
 
     #[test]

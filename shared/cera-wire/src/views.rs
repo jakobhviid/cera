@@ -69,6 +69,10 @@ pub enum View {
     /// Search Events' finds for the line `find` ([`crate::calendar::PeriodRow`]: notes, sections, days and events),
     /// from what the store holds of the shown calendars, as GNOME's search reads it: no request to Proton.
     CalendarSearch { find: String },
+    /// Settings' search field (DESIGN.md, "Settings and Preferences", D-0059): the pages and settings the words `find`
+    /// find ([`SettingsFound`]), by the one filter GNOME's Preferences uses too (`cera_core::settings_rows::find`), the
+    /// best match first. From the catalog and the open accounts' labels alone: no store, no request.
+    SettingsSearch { find: String },
     /// Every result of a search, as Mail's list draws a place's ([`MailRow`]): the head ("Search", and under it what
     /// was asked and where), the note on what was searched, and the messages this computer's content index and Proton
     /// found, each once and newest first, each saying where it was found (`cera_core::searching`). `scope` is the
@@ -245,6 +249,7 @@ pub enum Rows {
     CalendarSidebar(Vec<crate::calendar::CalendarRow>),
     CalendarPeriod(Vec<crate::calendar::PeriodRow>),
     CalendarSearch(Vec<crate::calendar::PeriodRow>),
+    SettingsSearch(Vec<SettingsFound>),
     Meeting(Vec<crate::meeting::MeetingRow>),
     Frame(Vec<FrameRow>),
 }
@@ -267,6 +272,7 @@ pub enum ViewChanges {
     CalendarSidebar(Changes<crate::calendar::CalendarRow>),
     CalendarPeriod(Changes<crate::calendar::PeriodRow>),
     CalendarSearch(Changes<crate::calendar::PeriodRow>),
+    SettingsSearch(Changes<SettingsFound>),
     Meeting(Changes<crate::meeting::MeetingRow>),
     Frame(Changes<FrameRow>),
 }
@@ -289,6 +295,7 @@ impl Rows {
             Self::Card(_) => View::Card { key: String::new() },
             Self::CalendarSidebar(_) => View::CalendarSidebar,
             Self::CalendarSearch(_) => View::CalendarSearch { find: String::new() },
+            Self::SettingsSearch(_) => View::SettingsSearch { find: String::new() },
             Self::Meeting(_) => View::Meeting { meeting: String::new() },
             Self::Frame(_) => View::Frame,
             Self::CalendarPeriod(_) => {
@@ -314,11 +321,50 @@ impl Rows {
             (Self::CalendarSidebar(rows), ViewChanges::CalendarSidebar(changes)) => apply(rows, changes),
             (Self::CalendarPeriod(rows), ViewChanges::CalendarPeriod(changes)) => apply(rows, changes),
             (Self::CalendarSearch(rows), ViewChanges::CalendarSearch(changes)) => apply(rows, changes),
+            (Self::SettingsSearch(rows), ViewChanges::SettingsSearch(changes)) => apply(rows, changes),
             (Self::Meeting(rows), ViewChanges::Meeting(changes)) => apply(rows, changes),
             (Self::Frame(rows), ViewChanges::Frame(changes)) => apply(rows, changes),
             _ => return false,
         }
         true
+    }
+}
+
+/// One result of Settings' search field (DESIGN.md, "Settings and Preferences"): a page whose title the words find, or
+/// a setting, in the order the core ranks them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsFound {
+    /// `page:<page>` for a page, else Go To's id of the setting (`set:<setting>`, `set:<setting>:<user id>`).
+    pub key: String,
+    /// The page it is on (`general`, `mail`…), whose tile the row draws.
+    pub page: String,
+    pub title: String,
+    /// The second line, where it is on the page ("Mail · Reading"; "Accounts · Work · Blocked Senders"); empty for a
+    /// page.
+    pub place: String,
+    /// Where choosing it goes, as Go To's setting rows say it: `page|setting|account` (the setting and the account empty
+    /// for a page).
+    pub target: String,
+}
+
+impl Keyed for SettingsFound {
+    fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+/// Settings' search field's words, the same on both platforms but for the window's name.
+pub mod settings_search {
+    /// The field's placeholder on the Mac, whose window is Settings.
+    pub const PLACEHOLDER_MAC: &str = "Search Settings";
+    /// The field's placeholder on GNOME, whose window is Preferences.
+    pub const PLACEHOLDER_LINUX: &str = "Search Preferences";
+    /// The empty state's title where nothing matches.
+    pub const NO_RESULTS: &str = "No Results";
+
+    /// The empty state's line where nothing matches the words typed.
+    pub fn no_results_words(typed: &str) -> String {
+        format!("No setting matches “{}”.", typed.trim())
     }
 }
 

@@ -5,6 +5,7 @@
 // kept here.
 #if !CERA_CORE
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 /// What a key press is, written as the core reads a key (`cera_core::hotkey::canonical`).
@@ -45,10 +46,30 @@ enum KeyChord {
         case 103: return "F11"
         case 111: return "F12"
         default:
-            // The key's own character, whatever Shift or Option did to it (Option-L is not a key for the core).
-            guard let characters = event.charactersIgnoringModifiers, characters.count == 1 else { return nil }
+            // The character the key types with nothing held, in the layout in use, whatever Shift or Option did to it:
+            // ⇧⌘7 on a Danish keyboard is the 7 key, not the "/" Shift gives it, and the core process registers the key
+            // that types the 7 (mac/Core/Hotkey/GoToHotkey.swift reads the same layout).
+            guard let characters = unmodified(event.keyCode) ?? event.charactersIgnoringModifiers, characters.count == 1 else { return nil }
             return characters.uppercased()
         }
+    }
+
+    /// What `code` types with no modifier in the keyboard layout in use; nil where the layout cannot say.
+    private static func unmodified(_ code: UInt16) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+        else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
+        var dead: UInt32 = 0
+        var length = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        let status = CFDataGetBytePtr(data).withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { layout in
+            UCKeyTranslate(
+                layout, code, UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()),
+                OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, characters.count, &length, &characters)
+        }
+        guard status == noErr, length == 1 else { return nil }
+        return String(utf16CodeUnits: characters, count: 1)
     }
 }
 

@@ -51,6 +51,8 @@ enum SettingsStep: Hashable {
 struct SettingsView: View {
     @Bindable var model: ClientModel
     @State private var path: [SettingsStep] = []
+    @State private var search = SettingsSearch()
+    @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -60,8 +62,19 @@ struct SettingsView: View {
                 Waiting(words: "").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 NavigationSplitView {
-                    SettingsSidebar(pages: pages, selection: shown)
-                        .navigationSplitViewColumnWidth(215)
+                    Group {
+                        if search.searching {
+                            SettingsResults(model: model, search: search)
+                        } else {
+                            SettingsSidebar(pages: pages, selection: shown)
+                        }
+                    }
+                    // The search field at the sidebar's top, as System Settings' (D-0059); Return opens the result
+                    // selected, the first as the results come.
+                    .searchable(text: $search.text, placement: .sidebar, prompt: search.words.placeholder)
+                    .searchFocused($searchFocused)
+                    .onSubmit(of: .search) { search.open(search.selected, model: model) }
+                    .navigationSplitViewColumnWidth(215)
                         // System Settings' sidebar is always there: no button hides it.
                         .toolbar(removing: .sidebarToggle)
                 } detail: {
@@ -79,10 +92,13 @@ struct SettingsView: View {
         }
         .frame(width: SettingsSize.width, height: SettingsSize.height)
         .background(SettingsSize())
-        // Back, as System Settings' and Finder's.
+        // Back, as System Settings' and Finder's; ⌘F, the search field, as System Settings'.
         .background {
             Button("") { if !path.isEmpty { path.removeLast() } }
                 .keyboardShortcut("[", modifiers: .command)
+                .hidden()
+            Button("") { searchFocused = true }
+                .keyboardShortcut("f", modifiers: .command)
                 .hidden()
         }
         // Go To's card, for the pickers a row opens (Secondary Time Zone).
@@ -102,7 +118,10 @@ struct SettingsView: View {
             path = [.account(account)]
         }
         .onAppear { model.settingsShown(true) }
-        .onDisappear { model.settingsShown(false) }
+        .onDisappear {
+            model.settingsShown(false)
+            search.text = ""
+        }
         .environment(\.settingsMotion, !reduceMotion)
     }
 

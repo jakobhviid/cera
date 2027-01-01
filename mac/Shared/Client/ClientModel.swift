@@ -76,12 +76,17 @@ final class ClientModel {
 
     /// Settings forward at the row Go To chose (`target`, as the core says it), or as it was where there is none.
     func showSettings(at target: String) {
-        let parts = target.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-        if parts.count == 3, !parts[0].isEmpty {
-            settingsPage = parts[0]
-            settingsTarget = SettingsTarget(setting: parts[1], account: parts[2].isEmpty ? nil : parts[2])
-        }
+        showSetting(at: target)
         showSettings()
+    }
+
+    /// The Settings window's page and row at `target`, the core's `page|setting|account` (a page alone where the setting
+    /// is empty): Go To's result, and the search field's.
+    func showSetting(at target: String) {
+        let parts = target.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, !parts[0].isEmpty else { return }
+        settingsPage = parts[0]
+        settingsTarget = parts[1].isEmpty ? nil : SettingsTarget(setting: parts[1], account: parts[2].isEmpty ? nil : parts[2])
     }
 
     /// The Settings window forward, each time it is asked: an open one is brought forward as it is, a closed one opened
@@ -157,6 +162,8 @@ final class ClientModel {
         case .calendarSidebar, .calendarPeriod, .calendarSearch: break
         // And a Proton Meet meeting's, by the meeting's window when one is built (MN5).
         case .meeting: break
+        // Settings' search field has its own listener (mac/Shared/Settings/SettingsSearch.swift).
+        case .settingsSearch: break
         }
     }
 

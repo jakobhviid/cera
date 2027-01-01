@@ -815,10 +815,115 @@ fn lowercase_first(value: &str) -> String {
     }
 }
 
+/// Settings' search field's words (its placeholders, No Results), the wire's, so the Mac's and GNOME's say the same.
+pub use cera_wire::views::settings_search as search_words;
+
+/// One result of Settings' search field (DESIGN.md, "Settings and Preferences", D-0059): a page whose title the words
+/// find, or a setting, with the second line that says where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// `page:<page>` for a page, else Go To's id of the setting (`set:<setting>`, `set:<setting>:<user id>`).
+    pub key: String,
+    pub page: Page,
+    pub title: String,
+    /// Where it is ("Mail · Reading", Go To's second line); empty for a page.
+    pub place: String,
+    /// The setting it opens at, and the account it is one account's own for, none for a page.
+    pub setting: Option<(SettingId, Option<String>)>,
+}
+
+impl Found {
+    /// Where choosing it goes, as Go To's setting rows say it to the Mac's Settings: `page|setting|account`.
+    pub fn target(&self) -> String {
+        match &self.setting {
+            Some((id, account)) => format!("{}|{}|{}", self.page.key(), id.key(), account.as_deref().unwrap_or_default()),
+            None => format!("{}||", self.page.key()),
+        }
+    }
+}
+
+/// What Settings' search field finds for `typed` on `platform`, with the open accounts (user id and label, in the core's
+/// order), the best first: the pages whose titles match, then the settings by how well the words match their title,
+/// their keywords, their group or their page's title (Go To's tiers, `quickpick`), the catalog's order among equals. The
+/// one filter both platforms draw (GNOME's Preferences, the Mac's Settings); Go To's settings rows are the same rows,
+/// so what the field finds Go To finds too. Nothing typed finds nothing: the sidebar shows its pages.
+pub fn find(typed: &str, platform: Platform, accounts: &[(String, String)]) -> Vec<Found> {
+    find_in(typed, platform, sandboxed(), accounts)
+}
+
+/// [`find`] in a Flatpak (`sandboxed`) or outside one.
+pub fn find_in(typed: &str, platform: Platform, sandboxed: bool, accounts: &[(String, String)]) -> Vec<Found> {
+    let pattern = quickpick::Pattern::new(typed);
+    if pattern.is_empty() {
+        return Vec::new();
+    }
+    let pages = Page::ALL.into_iter().filter(|page| platform == Platform::Mac || page.shown_on_linux_in(sandboxed));
+    let mut found: Vec<(u8, u8, std::cmp::Reverse<u32>, usize, Found)> = Vec::new();
+    for (at, page) in pages.enumerate() {
+        let candidate = quickpick::Candidate::new(quickpick::Entry::new(format!("page:{}", page.key()), quickpick::Kind::Place, page.title()));
+        if let Some(matched) = pattern.matches(&candidate) {
+            let page_found = Found { key: format!("page:{}", page.key()), page, title: page.title().to_owned(), place: String::new(), setting: None };
+            found.push((0, matched.tier.rank(), std::cmp::Reverse(matched.score), at, page_found));
+        }
+    }
+    for (at, row) in goto_rows_for_in(platform, sandboxed, accounts).into_iter().enumerate() {
+        let Some(id) = of_row(&row.id) else { continue };
+        let setting = SettingRow::of(id);
+        // Its group's and its page's words find it too ("reading", "privacy"), a step below its own title's.
+        let entry = row.entry().keywords([setting.group, setting.page.title()].into_iter().filter(|words| !words.is_empty()));
+        let Some(matched) = pattern.matches(&quickpick::Candidate::new(entry)) else { continue };
+        let account = account_of_row(&row.id).map(str::to_owned);
+        let place = row.detail.clone().unwrap_or_default();
+        found.push((1, matched.tier.rank(), std::cmp::Reverse(matched.score), at, Found { key: row.id, page: setting.page, title: row.title, place, setting: Some((id, account)) }));
+    }
+    found.sort_by_key(|one| (one.0, one.1, one.2, one.3));
+    found.into_iter().map(|(.., one)| one).collect()
+}
+
+/// [`find`]'s results as the wire carries them to the Mac's Settings.
+pub fn found_rows(typed: &str, platform: Platform, accounts: &[(String, String)]) -> Vec<cera_wire::views::SettingsFound> {
+    find(typed, platform, accounts)
+        .into_iter()
+        .map(|one| cera_wire::views::SettingsFound { target: one.target(), key: one.key, page: one.page.key().to_owned(), title: one.title, place: one.place })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::commands::COMMANDS;
+
+    #[test]
+    fn the_search_field_finds_pages_by_title_then_settings_by_their_words_the_best_first() {
+        assert!(find_in("", Platform::Mac, false, &[]).is_empty(), "nothing typed, the pages show");
+        assert!(find_in("   ", Platform::Linux, false, &[]).is_empty());
+        let found = find_in("privacy", Platform::Linux, false, &[]);
+        assert_eq!(found.first().map(|one| one.key.as_str()), Some("page:privacy"), "the page first");
+        assert_eq!(found[0].target(), "privacy||");
+        assert!(found.iter().skip(1).all(|one| one.page == Page::Privacy && one.setting.is_some()), "then its settings, by its page's words");
+        // A setting's own title before what only its group or page's words find.
+        let zoom = find_in("text size", Platform::Linux, false, &[]);
+        assert_eq!(zoom.first().map(|one| one.key.as_str()), Some("set:message-zoom"));
+        assert_eq!(zoom[0].place, "Mail · Reading");
+        assert_eq!(zoom[0].target(), "mail|message-zoom|");
+        assert!(find_in("zzzqx", Platform::Mac, false, &[]).is_empty(), "nothing matches: No Results");
+    }
+
+    #[test]
+    fn the_search_field_finds_what_go_to_finds_and_names_each_account_s_own_row() {
+        let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Private".to_owned())];
+        let found = find_in("blocked", Platform::Mac, false, &accounts);
+        let blocked: Vec<(&str, &str, String)> =
+            found.iter().filter(|one| one.setting.as_ref().is_some_and(|(id, _)| *id == SettingId::BlockedSenders)).map(|one| (one.key.as_str(), one.place.as_str(), one.target())).collect();
+        assert_eq!(blocked.len(), 2, "one row per account");
+        assert!(blocked[0].1.contains("Work") && blocked[1].1.contains("Private"), "each names its account: {blocked:?}");
+        assert_eq!(blocked[0].2, "accounts|blocked-senders|u1");
+        // Every setting the field can find is one of Go To's rows.
+        let goto: Vec<String> = goto_rows_for_in(Platform::Mac, false, &accounts).into_iter().map(|row| row.id).collect();
+        for one in find_in("e", Platform::Mac, false, &accounts).into_iter().chain(find_in("mail", Platform::Mac, false, &accounts)) {
+            assert!(one.key.starts_with("page:") || goto.contains(&one.key), "{}", one.key);
+        }
+    }
 
     #[test]
     fn every_id_has_one_row() {

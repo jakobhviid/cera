@@ -214,6 +214,7 @@ targets:
     sources:
       - DockTile
       - path: Shared/Frame/DockDateView.swift
+      - path: Shared/Frame/DateSymbols.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID).Calendar.DockTile

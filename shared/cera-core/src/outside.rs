@@ -142,6 +142,10 @@ pub fn share(title: &str, text_shared: &str, link: &str) -> Result<Mailto, Refus
     let body = text(text_shared);
     let body = body.trim_matches(|character: char| character == '\n' || character.is_whitespace());
     shared.subject = one_line(title);
+    // A title that is the address itself (what a page with no title of its own is named by) is no subject.
+    if !link.is_empty() && shared.subject.trim_end_matches('/') == link.trim_end_matches('/') {
+        shared.subject.clear();
+    }
     if shared.subject.is_empty() {
         // No title: the first line of the text is the subject when it is short enough to be one.
         let first = body.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
@@ -404,6 +408,8 @@ mod tests {
         assert_eq!(both.body, "Read this\nhttps://example.org/", "the link follows the text on a line of its own");
         let held = share("A page", "See https://example.org/ now", "https://example.org/").expect("held");
         assert_eq!(held.body, "See https://example.org/ now", "a link the text holds is not said twice");
+        let untitled = share("https://example.org/cera/", "", "https://example.org/cera").expect("an untitled page");
+        assert_eq!((untitled.subject.as_str(), untitled.body.as_str()), ("", "https://example.org/cera"), "a title that is the address is no subject");
     }
 
     #[test]

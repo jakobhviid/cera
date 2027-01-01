@@ -379,7 +379,12 @@ fn build(host: &Host, accounts: Accounts, asked: &Asked) {
 
     let sidebar_toolbar = adw::ToolbarView::new();
     sidebar_toolbar.add_top_bar(&adw::HeaderBar::new());
-    sidebar_toolbar.set_content(Some(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).build()));
+    // The search field at the sidebar's top (D-0059): the pages give way to what it finds as the person types.
+    let search = search_field(host);
+    sidebar_toolbar.add_top_bar(&search.bar);
+    search.stack.add_named(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).build(), Some(PAGES_SHOWN));
+    search.stack.set_visible_child_name(PAGES_SHOWN);
+    sidebar_toolbar.set_content(Some(&search.stack));
     let sidebar = adw::NavigationPage::builder().title("Preferences").child(&sidebar_toolbar).build();
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.add_top_bar(&adw::HeaderBar::new());
@@ -421,6 +426,18 @@ fn build(host: &Host, accounts: Accounts, asked: &Asked) {
         })),
     ));
     preferences.add_controller(escape);
+    // Ctrl+F: the search field, as GNOME Settings' (docs/shortcuts.md).
+    let find = gtk::ShortcutController::new();
+    find.set_scope(gtk::ShortcutScope::Managed);
+    let entry = search.entry.clone();
+    find.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("<Control>f"),
+        Some(gtk::CallbackAction::new(move |_, _| {
+            entry.grab_focus();
+            glib::Propagation::Stop
+        })),
+    ));
+    preferences.add_controller(find);
 
     list.connect_row_selected(glib::clone!(
         #[weak]
@@ -467,6 +484,140 @@ fn build(host: &Host, accounts: Accounts, asked: &Asked) {
     PAGES.with_borrow_mut(|open| open.set(Some(&list)));
     STACK.with_borrow_mut(|open| open.set(Some(&stack)));
     preferences.present();
+}
+
+/// The name of the sidebar's pages in its stack; the results' and No Results' beside it.
+const PAGES_SHOWN: &str = "pages";
+const RESULTS_SHOWN: &str = "results";
+const NONE_SHOWN: &str = "none";
+
+/// The sidebar's search field and the stack it switches between the pages, the results and No Results.
+struct Search {
+    bar: gtk::Box,
+    entry: gtk::SearchEntry,
+    stack: gtk::Stack,
+}
+
+/// Settings' search field (DESIGN.md, "Settings and Preferences", D-0059): what it finds is the core's
+/// (`cera_core::settings_rows::find`, the Mac's Settings draws the same), each result its page's icon, its title and where
+/// it is; the first is selected as the results come, Return or a click opens it (its page, the row lit as Go To lights
+/// it), Escape or an empty field brings the pages back.
+fn search_field(host: &Host) -> Search {
+    let entry = gtk::SearchEntry::builder().placeholder_text(cera_core::settings_rows::search_words::PLACEHOLDER_LINUX).hexpand(true).build();
+    entry.update_property(&[gtk::accessible::Property::Label(cera_core::settings_rows::search_words::PLACEHOLDER_LINUX)]);
+    let bar = gtk::Box::builder().margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build();
+    bar.append(&entry);
+    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
+    let results = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Browse).css_classes(["navigation-sidebar"]).build();
+    stack.add_named(&gtk::ScrolledWindow::builder().child(&results).hscrollbar_policy(gtk::PolicyType::Never).build(), Some(RESULTS_SHOWN));
+    let none = crate::states::page("system-search-symbolic", cera_core::settings_rows::search_words::NO_RESULTS, None);
+    none.add_css_class("compact");
+    stack.add_named(&none, Some(NONE_SHOWN));
+    let found: Rc<RefCell<Vec<cera_core::settings_rows::Found>>> = Rc::default();
+    let accounts: Vec<(String, String)> = host.opened().iter().map(|(account, _)| (account.user_id.clone(), crate::model::label(account))).collect();
+    entry.connect_search_changed(glib::clone!(
+        #[weak]
+        stack,
+        #[weak]
+        results,
+        #[weak]
+        none,
+        #[strong]
+        found,
+        move |entry| {
+            let typed = entry.text();
+            while let Some(row) = results.row_at_index(0) {
+                results.remove(&row);
+            }
+            let now = cera_core::settings_rows::find(&typed, cera_core::commands::Platform::Linux, &accounts);
+            if typed.trim().is_empty() {
+                stack.set_visible_child_name(PAGES_SHOWN);
+            } else if now.is_empty() {
+                none.set_description(Some(&cera_core::settings_rows::search_words::no_results_words(&typed)));
+                stack.set_visible_child_name(NONE_SHOWN);
+            } else {
+                for one in &now {
+                    results.append(&result_row(one));
+                }
+                results.select_row(results.row_at_index(0).as_ref());
+                stack.set_visible_child_name(RESULTS_SHOWN);
+            }
+            *found.borrow_mut() = now;
+        }
+    ));
+    results.connect_row_activated(glib::clone!(
+        #[strong]
+        found,
+        move |_, row| {
+            let chosen = usize::try_from(row.index()).ok().and_then(|at| found.borrow().get(at).cloned());
+            if let Some(chosen) = chosen {
+                open_found(&chosen);
+            }
+        }
+    ));
+    // Return in the field opens the result selected, the first as the results come.
+    entry.connect_activate(glib::clone!(
+        #[weak]
+        results,
+        move |_| {
+            if let Some(row) = results.selected_row() {
+                row.activate();
+            }
+        }
+    ));
+    // Down from the field goes to the results.
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(glib::clone!(
+        #[weak]
+        results,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
+        move |_, key, _, _| {
+            if key == gtk::gdk::Key::Down && results.is_mapped() {
+                if let Some(row) = results.selected_row().or_else(|| results.row_at_index(0)) {
+                    row.grab_focus();
+                }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        }
+    ));
+    entry.add_controller(keys);
+    // Escape with words in the field clears them, and the pages come back; in an empty field it closes the window.
+    entry.connect_stop_search(|entry| {
+        if entry.text().is_empty() {
+            if let Some(window) = entry.root().and_downcast::<gtk::Window>() {
+                window.close();
+            }
+        } else {
+            entry.set_text("");
+        }
+    });
+    Search { bar, entry, stack }
+}
+
+/// A result's row: its page's icon, its title and, for a setting, where it is in the dim text.
+fn result_row(one: &cera_core::settings_rows::Found) -> gtk::ListBoxRow {
+    let content = gtk::Box::builder().spacing(12).build();
+    content.append(&gtk::Image::from_icon_name(icon(one.page)));
+    let words = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+    words.append(&gtk::Label::builder().label(&one.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
+    if !one.place.is_empty() {
+        words.append(&gtk::Label::builder().label(&one.place).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["dim-label", "caption"]).build());
+    }
+    content.append(&words);
+    let row = gtk::ListBoxRow::builder().child(&content).name(&one.key).build();
+    let spoken = if one.place.is_empty() { one.title.clone() } else { format!("{}, {}", one.title, one.place) };
+    row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    row
+}
+
+/// A result chosen: its page, and the setting's row brought into view and lit, as Go To opens a setting.
+fn open_found(one: &cera_core::settings_rows::Found) {
+    match &one.setting {
+        Some((id, account)) => at_row(*id, account.as_deref()),
+        None => show_page(one.page),
+    }
 }
 
 /// Preferences on a page, the window open already.

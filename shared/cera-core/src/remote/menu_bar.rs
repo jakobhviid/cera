@@ -89,12 +89,28 @@ pub struct View {
     pub counted: u64,
     /// The invitations waiting over every open account: what Cera Calendar's Dock icon carries.
     pub invitations: u64,
+    /// The Mac's panel, what a click on the item shows (D-0064, `super::menu_panel`); `items` stay the flat menu's
+    /// rows, the same as GNOME's tray.
+    pub panel: super::menu_panel::Panel,
+    /// What each of the panel's keys does.
+    pub acts: Vec<(String, Act)>,
 }
 
 impl View {
     /// What there is to say where there is no menu bar item: nothing shown, no row.
     pub fn nothing() -> Self {
-        Self { shown: false, badge: Badge::None, title: None, tooltip: String::new(), items: Vec::new(), next_row: None, counted: 0, invitations: 0 }
+        Self {
+            shown: false,
+            badge: Badge::None,
+            title: None,
+            tooltip: String::new(),
+            items: Vec::new(),
+            next_row: None,
+            counted: 0,
+            invitations: 0,
+            panel: super::menu_panel::Panel::default(),
+            acts: Vec::new(),
+        }
     }
 
     /// What the item says with no account read: the three apps, Settings and Quit, as a first run's does.
@@ -106,6 +122,7 @@ impl View {
     pub fn of(summary: &Summary, settings: &Preferences, now: &Zoned, clock: TrayClock<'_>) -> Self {
         let summary = &Summary { count: settings.unread_count, ..summary.clone() };
         let items = summary.lines_on(Platform::Mac, now, clock).into_iter().map(|line| item_of(line, summary)).collect();
+        let made = super::menu_panel::panel(summary, now, clock, None);
         Self {
             shown: settings.show_in_top_bar,
             badge: summary.badge(),
@@ -115,6 +132,8 @@ impl View {
             next_row: summary.next_row(now, clock),
             counted: summary.counted(),
             invitations: summary.invitations as u64,
+            panel: made.panel,
+            acts: made.acts,
         }
     }
 
@@ -133,12 +152,21 @@ impl View {
             let line = Item { key: String::new(), kind: Kind::Separator, title: String::new(), mark: None, act: None };
             self.items.splice(0..0, [row, line]);
         }
+        if let Some(found) = found {
+            self.panel.alerts.insert(0, super::menu_panel::update_row(found));
+            self.acts.push(("update".to_owned(), Act::Update));
+        }
         self
     }
 
     /// The row `key` names.
     pub fn item(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.key == key && item.act.is_some())
+    }
+
+    /// What the row or the panel's part `key` names does, none where it has gone (the item changed under the click).
+    pub fn act(&self, key: &str) -> Option<Act> {
+        self.item(key).and_then(|item| item.act.clone()).or_else(|| self.acts.iter().find(|(known, _)| known == key).map(|(_, act)| act.clone()))
     }
 }
 
@@ -439,7 +467,9 @@ impl Task {
                 .collect(),
             open: open.iter().map(|(one, _)| (one.account.user_id.clone(), one.label.clone())).collect(),
         };
-        let summary = Summary::compose(&readings, &accounts);
+        let mut summary = Summary::compose(&readings, &accounts);
+        // Each open account's tint, the mark that names a message's account in the panel (D-0038).
+        summary.tints = open.iter().filter_map(|(one, _)| Some((one.account.user_id.clone(), one.tint?.hex().to_owned()))).collect();
         // A sender by the name on the person's card (`card_names`): one store query an account, no request.
         let names = CardNames::read(&open.iter().map(|(_, account)| Arc::clone(account)).collect::<Vec<_>>()).await;
         summary.named_by(&names)
@@ -480,6 +510,8 @@ mod tests {
             account: "u1".into(),
             calendar_id: "cal".into(),
             event_id: format!("e-{title}"),
+            colour: None,
+            place: None,
         }
     }
 

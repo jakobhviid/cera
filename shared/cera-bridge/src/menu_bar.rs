@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_core::remote::menu_bar::{Act, Item, Kind, View, in_front};
+use cera_core::remote::menu_panel as panel;
 use cera_core::tray::{Badge, Mark};
 use cera_wire::hello::App;
 use cera_wire::messages::Route;
@@ -50,7 +51,221 @@ pub struct MenuBarView {
     pub title: Option<String>,
     /// The status line: the item's tooltip and its accessibility label.
     pub tooltip: String,
+    /// The flat menu's rows, as GNOME's tray has them.
     pub rows: Vec<MenuRow>,
+    /// What a click on the item shows (D-0064): the panel's parts, each with the key it hands back.
+    pub panel: MenuPanel,
+}
+
+/// What an alert is about, for its symbol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PanelAlertKind {
+    SignIn,
+    Offline,
+    Update,
+}
+
+/// A row above everything: its words, and its button's words and key where something can be done.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanelAlert {
+    pub kind: PanelAlertKind,
+    pub words: String,
+    pub button: Option<String>,
+    pub key: Option<String>,
+}
+
+/// A meeting's Join.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanelJoin {
+    pub key: String,
+    pub title: String,
+    pub prominent: bool,
+}
+
+/// The next event's box.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanelNext {
+    pub key: String,
+    pub heading: String,
+    pub title: String,
+    pub when: String,
+    pub place: Option<String>,
+    /// `#rrggbb`.
+    pub colour: Option<String>,
+    pub join: Option<PanelJoin>,
+    pub spoken: String,
+}
+
+/// An event's row.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanelEvent {
+    pub key: String,
+    pub time: String,
+    pub title: String,
+    pub colour: Option<String>,
+    pub join: Option<PanelJoin>,
+    pub spoken: String,
+}
+
+/// A day's events under its heading.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanelDay {
+    pub heading: String,
+    pub events: Vec<PanelEvent>,
+}
+
+/// A row that does one thing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanelLine {
+    pub key: String,
+    pub words: String,
+}
+
+/// An unread message's two lines, and its account where two or more are open.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanelMessage {
+    pub key: String,
+    pub from: String,
+    pub subject: String,
+    pub time: String,
+    pub account: Option<String>,
+    /// The account's tint, `#rrggbb`.
+    pub tint: Option<String>,
+    pub spoken: String,
+}
+
+/// The Inbox's head and its newest unread messages.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanelInbox {
+    pub key: String,
+    pub heading: String,
+    pub count: String,
+    pub messages: Vec<PanelMessage>,
+}
+
+/// Which symbol a button is drawn with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PanelSymbol {
+    NewMessage,
+    NewEvent,
+    NewContact,
+    Mail,
+    Calendar,
+    Contacts,
+    Settings,
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PanelButton {
+    pub key: String,
+    pub title: String,
+    pub symbol: PanelSymbol,
+}
+
+/// The panel, top to bottom (`cera_core::remote::menu_panel::Panel`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MenuPanel {
+    pub alerts: Vec<PanelAlert>,
+    pub next: Option<PanelNext>,
+    pub days: Vec<PanelDay>,
+    pub invitations: Option<PanelLine>,
+    pub not_updated: Option<String>,
+    pub mail: Option<PanelInbox>,
+    pub new: Vec<PanelButton>,
+    pub apps: Vec<PanelButton>,
+    pub more: Vec<PanelButton>,
+}
+
+fn join_of(join: &panel::Join) -> PanelJoin {
+    PanelJoin { key: join.key.clone(), title: join.title.clone(), prominent: join.prominent }
+}
+
+fn button_of(button: &panel::Button) -> PanelButton {
+    let symbol = match button.symbol {
+        panel::Symbol::NewMessage => PanelSymbol::NewMessage,
+        panel::Symbol::NewEvent => PanelSymbol::NewEvent,
+        panel::Symbol::NewContact => PanelSymbol::NewContact,
+        panel::Symbol::Mail => PanelSymbol::Mail,
+        panel::Symbol::Calendar => PanelSymbol::Calendar,
+        panel::Symbol::Contacts => PanelSymbol::Contacts,
+        panel::Symbol::Settings => PanelSymbol::Settings,
+        panel::Symbol::Quit => PanelSymbol::Quit,
+    };
+    PanelButton { key: button.key.clone(), title: button.title.clone(), symbol }
+}
+
+impl From<&panel::Panel> for MenuPanel {
+    fn from(made: &panel::Panel) -> Self {
+        Self {
+            alerts: made
+                .alerts
+                .iter()
+                .map(|alert| PanelAlert {
+                    kind: match alert.kind {
+                        panel::AlertKind::SignIn => PanelAlertKind::SignIn,
+                        panel::AlertKind::Offline => PanelAlertKind::Offline,
+                        panel::AlertKind::Update => PanelAlertKind::Update,
+                    },
+                    words: alert.words.clone(),
+                    button: alert.button.as_ref().map(|(words, _)| words.clone()),
+                    key: alert.button.as_ref().map(|(_, key)| key.clone()),
+                })
+                .collect(),
+            next: made.next.as_ref().map(|next| PanelNext {
+                key: next.key.clone(),
+                heading: next.heading.clone(),
+                title: next.title.clone(),
+                when: next.when.clone(),
+                place: next.place.clone(),
+                colour: next.colour.clone(),
+                join: next.join.as_ref().map(join_of),
+                spoken: next.spoken.clone(),
+            }),
+            days: made
+                .days
+                .iter()
+                .map(|day| PanelDay {
+                    heading: day.heading.clone(),
+                    events: day
+                        .events
+                        .iter()
+                        .map(|event| PanelEvent {
+                            key: event.key.clone(),
+                            time: event.time.clone(),
+                            title: event.title.clone(),
+                            colour: event.colour.clone(),
+                            join: event.join.as_ref().map(join_of),
+                            spoken: event.spoken.clone(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            invitations: made.invitations.as_ref().map(|line| PanelLine { key: line.key.clone(), words: line.words.clone() }),
+            not_updated: made.not_updated.clone(),
+            mail: made.mail.as_ref().map(|inbox| PanelInbox {
+                key: inbox.key.clone(),
+                heading: inbox.heading.clone(),
+                count: inbox.count.clone(),
+                messages: inbox
+                    .messages
+                    .iter()
+                    .map(|message| PanelMessage {
+                        key: message.key.clone(),
+                        from: message.from.clone(),
+                        subject: message.subject.clone(),
+                        time: message.time.clone(),
+                        account: message.account.as_ref().map(|mark| mark.label.clone()),
+                        tint: message.account.as_ref().and_then(|mark| mark.tint.clone()),
+                        spoken: message.spoken.clone(),
+                    })
+                    .collect(),
+            }),
+            new: made.new.iter().map(button_of).collect(),
+            apps: made.apps.iter().map(button_of).collect(),
+            more: made.more.iter().map(button_of).collect(),
+        }
+    }
 }
 
 /// What Swift does for a row chosen.
@@ -113,6 +328,7 @@ impl From<&View> for MenuBarView {
             title: view.title.clone(),
             tooltip: view.tooltip.clone(),
             rows: view.items.iter().map(Into::into).collect(),
+            panel: (&view.panel).into(),
         }
     }
 }
@@ -168,7 +384,7 @@ impl Menu {
 
     /// The row `key`: what is carried to an app (and which), and what Swift does.
     pub fn choose(&self, key: &str) -> (Chosen, Option<(App, Route)>) {
-        let act = locked(&self.view).item(key).and_then(|item| item.act.clone());
+        let act = locked(&self.view).act(key);
         match act {
             None => (Chosen::Nothing, None),
             Some(Act::Open { app, route }) => (Chosen::Open { app: app.into() }, Some((app, route))),
@@ -219,5 +435,15 @@ mod tests {
         assert_eq!(menu.choose("message:u1:7"), (Chosen::Nothing, None));
         assert_eq!(menu.choose("quit"), (Chosen::Quit, None));
         assert!(matches!(menu.view().rows.first(), Some(MenuRow::Action { title, .. }) if title == "Mail"));
+    }
+
+    #[test]
+    fn the_panel_s_keys_choose_as_the_menu_s_rows_do() {
+        let menu = menu(&Summary { has_accounts: true, ..Summary::default() });
+        let view = menu.view();
+        assert_eq!(view.panel.new.iter().map(|button| button.title.as_str()).collect::<Vec<_>>(), ["New Message", "New Event", "New Contact"]);
+        assert_eq!(view.panel.more.last().map(|button| button.key.as_str()), Some("quit"));
+        assert_eq!(menu.choose("new-contact"), (Chosen::Open { app: AppKind::Contacts }, Some((App::Contacts, Route::NewContact))));
+        assert_eq!(menu.choose("inbox"), (Chosen::Open { app: AppKind::Mail }, Some((App::Mail, Route::Inbox))));
     }
 }

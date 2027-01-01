@@ -34,7 +34,7 @@ use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, 
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, ContactsFormWords, ContactsWords, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
 use cera_wire::reading::{BadgeShown, LockShown, ShieldGroup, ShieldRow, ShieldShown};
 use cera_wire::tree::Placement;
-use cera_wire::views::{MenuAct, BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
+use cera_wire::views::{MenuAct, BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsFound, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -1732,6 +1732,15 @@ pub struct SeveralSelected {
 }
 
 #[uniffi::remote(Record)]
+pub struct SettingsFound {
+    pub key: String,
+    pub page: String,
+    pub title: String,
+    pub place: String,
+    pub target: String,
+}
+
+#[uniffi::remote(Record)]
 pub struct SettingsRow {
     pub key: String,
     pub page: String,
@@ -2230,6 +2239,8 @@ pub enum ViewKind {
     CalendarPeriod { view: CalendarView, date: String, mini: String, hour: u32, month: MonthRoom, font: TileFont },
     /// Search Events' finds for the line `find`, from the store.
     CalendarSearch { find: String },
+    /// Settings' search field: the pages and settings `find` finds, the best first.
+    SettingsSearch { find: String },
 }
 
 impl From<ViewKind> for View {
@@ -2249,6 +2260,7 @@ impl From<ViewKind> for View {
             ViewKind::CalendarSidebar => Self::CalendarSidebar,
             ViewKind::CalendarPeriod { view, date, mini, hour, month, font } => Self::CalendarPeriod { view, date, mini, hour, month, font },
             ViewKind::CalendarSearch { find } => Self::CalendarSearch { find },
+            ViewKind::SettingsSearch { find } => Self::SettingsSearch { find },
         }
     }
 }
@@ -2271,6 +2283,7 @@ pub enum ViewRows {
     CalendarSidebar { rows: Vec<CalendarRow> },
     CalendarPeriod { rows: Vec<PeriodRow> },
     CalendarSearch { rows: Vec<PeriodRow> },
+    SettingsSearch { rows: Vec<SettingsFound> },
     Meeting { rows: Vec<MeetingRow> },
 }
 
@@ -2292,6 +2305,7 @@ impl From<Rows> for ViewRows {
             Rows::CalendarSidebar(rows) => Self::CalendarSidebar { rows },
             Rows::CalendarPeriod(rows) => Self::CalendarPeriod { rows },
             Rows::CalendarSearch(rows) => Self::CalendarSearch { rows },
+            Rows::SettingsSearch(rows) => Self::SettingsSearch { rows },
             Rows::Meeting(rows) => Self::Meeting { rows },
         }
     }
@@ -3094,6 +3108,25 @@ pub fn search_words() -> SearchWords {
         placeholder: search::PLACEHOLDER.to_owned(),
         message_mode_title: search::MESSAGE_MODE_TITLE.to_owned(),
         message_mode_words: search::MESSAGE_MODE_WORDS.to_owned(),
+    }
+}
+
+/// Settings' search field's words (`cera_wire::views::settings_search`): its placeholder, and the empty state's title and
+/// line where nothing matches `typed`.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SettingsSearchWords {
+    pub placeholder: String,
+    pub no_results: String,
+    pub no_results_words: String,
+}
+
+#[uniffi::export]
+pub fn settings_search_words(typed: String) -> SettingsSearchWords {
+    use cera_wire::views::settings_search;
+    SettingsSearchWords {
+        placeholder: settings_search::PLACEHOLDER_MAC.to_owned(),
+        no_results: settings_search::NO_RESULTS.to_owned(),
+        no_results_words: settings_search::no_results_words(&typed),
     }
 }
 

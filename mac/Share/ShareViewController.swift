@@ -27,6 +27,12 @@ final class ShareViewController: NSViewController {
             if shared.title.isEmpty { shared.title = item.attributedTitle?.string ?? "" }
             if shared.text.isEmpty { shared.text = item.attributedContentText?.string ?? "" }
             for provider in item.attachments ?? [] {
+                // Safari's page title: the item has no attributed title on the Mac, and its web address's provider names
+                // the page as its suggested name (the name a drag of it would give a file).
+                if provider.canLoadObject(ofClass: URL.self), let name = provider.suggestedName, !name.isEmpty {
+                    log.notice("a web address with a suggested name of \(name.count) characters")
+                    shared.suggest(title: name)
+                }
                 if provider.canLoadObject(ofClass: URL.self) {
                     group.enter()
                     _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -90,6 +96,8 @@ private final class Shared: @unchecked Sendable {
     }
 
     func set(link: String) { lock.withLock { words.link = link } }
+    /// A title where the item gave none.
+    func suggest(title: String) { lock.withLock { if words.title.isEmpty { words.title = title } } }
     func set(text: String) { lock.withLock { words.text = text } }
     var values: (String, String, String) { lock.withLock { (words.title, words.text, words.link) } }
 }

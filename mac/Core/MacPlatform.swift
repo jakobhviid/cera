@@ -29,19 +29,16 @@ final class MacPlatform: Platform, @unchecked Sendable {
     }
 
     /// The month and weekday names of the person's language, as the Mac's date formatter writes them (Monday first):
-    /// the Calendar's titles and spoken dates are made of them (`cera_calendar::view::DateNames`).
+    /// the Calendar's titles and spoken dates are made of them (`cera_calendar::view::DateNames`), and the Dock tile
+    /// plug-in's weekday with the app not running.
     func dateWords() -> DateWords {
-        let formatter = DateFormatter()
-        // The person's first language, not `Locale.current`: Cera's bundle is English alone, and the current locale
-        // resolves to the languages the bundle has, so a Danish Mac would be given English names.
-        formatter.locale = Locale.preferredLanguages.first.map { Locale(identifier: $0) } ?? .current
-        // Foundation's weekdays start on Sunday; the core's on Monday.
-        let monday = { (names: [String]) in Array(names.dropFirst()) + names.prefix(1) }
+        // The names' one source, which the Dock tile plug-in reads too (mac/Shared/Frame/DateSymbols.swift).
+        let formatter = DateSymbols.formatter()
         return DateWords(
             months: formatter.monthSymbols ?? [],
             shortMonths: formatter.shortMonthSymbols ?? [],
-            shortWeekdays: monday(formatter.shortWeekdaySymbols ?? []),
-            weekdays: monday(formatter.weekdaySymbols ?? []))
+            shortWeekdays: DateSymbols.mondayFirst(formatter.shortWeekdaySymbols ?? []),
+            weekdays: DateSymbols.mondayFirst(formatter.weekdaySymbols ?? []))
     }
 
     func checkPeer(fd: Int32) -> PeerAnswer {

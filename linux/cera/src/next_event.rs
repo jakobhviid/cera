@@ -88,7 +88,7 @@ mod tests {
         let zone = jiff::tz::TimeZone::system();
         let start = jiff::Timestamp::now().to_zoned(zone.clone()).start_of_day().unwrap().checked_add(jiff::Span::new().hours(hour)).unwrap();
         let end = start.checked_add(jiff::Span::new().hours(1)).unwrap();
-        Event { title: title.into(), start, end, all_day: false, link: None, account: "u1".into(), calendar_id: "c1".into(), event_id: "e1".into() }
+        Event { title: title.into(), start, end, all_day: false, link: None, account: "u1".into(), calendar_id: "c1".into(), event_id: "e1".into(), colour: None, place: None }
     }
 
     /// The row's click activates `app.notification-event` with the event as its parameter, and GTK never reports the

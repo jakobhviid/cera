@@ -16,7 +16,7 @@ use crate::mail::MailError;
 use crate::preferences::UnreadCount;
 
 /// How long before an event starts its Join is offered, and until it ends (DESIGN.md, "Join Meeting").
-pub const JOIN_BEFORE_MINUTES: i64 = 10;
+pub const JOIN_BEFORE_MINUTES: i64 = cera_calendar::links::JOIN_STRONG_BEFORE_MINUTES;
 
 /// How many events of the rest of today the menu lists after the next.
 pub const REST_OF_TODAY: usize = 3;
@@ -55,6 +55,10 @@ pub struct Event {
     pub account: String,
     pub calendar_id: String,
     pub event_id: String,
+    /// Its calendar's colour, `#rrggbb`, for the Mac's menu bar panel (GNOME's menu has no colour); none in a test's.
+    pub colour: Option<String>,
+    /// Where it is, as the event says it, for the panel's next event.
+    pub place: Option<String>,
 }
 
 /// One of the Inbox's newest unread messages, as the store holds it: a row of the menu that opens it in Mail.
@@ -128,6 +132,9 @@ pub struct Summary {
     /// Whether any account is signed in or waiting to sign in again; false on a first run, where the menu offers only
     /// the windows.
     pub has_accounts: bool,
+    /// Each open account's tint, `#rrggbb`, by its key, where it has one: the mark that names a message's account in
+    /// the Mac's panel (D-0038).
+    pub tints: Vec<(String, String)>,
 }
 
 /// What the menu asks of the app.
@@ -225,7 +232,9 @@ pub type Clock<'a> = &'a dyn Fn(&Zoned) -> String;
 
 /// Whether Join is on offer for an event at `now`: from ten minutes before it starts until it ends.
 pub fn join_open(event: &Event, now: &Zoned) -> bool {
-    event.link.is_some() && !event.all_day && now.timestamp().as_second() + JOIN_BEFORE_MINUTES * 60 >= event.start.timestamp().as_second() && now.timestamp() < event.end.timestamp()
+    // Up Next's one rule of a meeting's Join time (`cera_calendar::up_next`).
+    let when = cera_calendar::up_next::When { start: event.start.clone(), end: event.end.clone(), all_day: event.all_day, link: event.link.clone() };
+    event.link.is_some() && cera_calendar::up_next::join_time(&when, now)
 }
 
 /// "in 12 min", "in 2 h", "in 1 h 30 min", or "now" once it has begun.
@@ -648,7 +657,8 @@ impl OpenAccount {
             if calendar::waiting(&found, now) {
                 invitations.insert((found.calendar_id.clone(), found.event_id.clone()));
             }
-            if let Some(event) = event_of(&found, now, &end, &self.user_id) {
+            if let Some(mut event) = event_of(&found, now, &end, &self.user_id) {
+                event.colour = own.iter().find(|calendar| calendar.id == event.calendar_id).map(|calendar| calendar.color.clone()).filter(|colour| !colour.is_empty());
                 events.push(event);
             }
         }
@@ -729,6 +739,8 @@ fn event_of(found: &EventOccurrence, now: &Zoned, end: &Zoned, account: &str) ->
         account: account.to_owned(),
         calendar_id: found.calendar_id.clone(),
         event_id: found.event_id.clone(),
+        colour: None,
+        place: found.location.clone().map(|place| place.trim().to_owned()).filter(|place| !place.is_empty()),
     })
 }
 
@@ -760,7 +772,18 @@ mod tests {
     }
 
     fn event(title: &str, start: &str, end: &str) -> Event {
-        Event { title: title.into(), start: at(start), end: at(end), all_day: false, link: None, account: String::new(), calendar_id: String::new(), event_id: String::new() }
+        Event {
+            title: title.into(),
+            start: at(start),
+            end: at(end),
+            all_day: false,
+            link: None,
+            account: String::new(),
+            calendar_id: String::new(),
+            event_id: String::new(),
+            colour: None,
+            place: None,
+        }
     }
 
     fn summary() -> Summary {

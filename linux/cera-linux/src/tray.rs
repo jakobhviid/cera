@@ -480,6 +480,8 @@ mod tests {
             account: String::new(),
             calendar_id: String::new(),
             event_id: String::new(),
+            colour: None,
+            place: None,
         };
         let tomorrow = Event { start: "2027-01-13T09:00[Europe/Copenhagen]".parse().unwrap(), end: "2027-01-13T10:00[Europe/Copenhagen]".parse().unwrap(), ..event("Standup", "09:00", "10:00") };
         Summary {

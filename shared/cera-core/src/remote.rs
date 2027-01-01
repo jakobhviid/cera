@@ -42,6 +42,7 @@ mod mailbox;
 mod meet;
 mod meeting;
 pub mod menu_bar;
+pub mod menu_panel;
 pub mod notices;
 mod open_again;
 mod refresh;
@@ -1049,10 +1050,11 @@ impl Process {
         }
     }
 
-    /// The core was started at login, with no app: no window is open, and what is kept says so, as GNOME's start with
-    /// none asked for does (`windows::Windows::none_open`).
+    /// The core was started at login, with no app: it opens no window, and the windows kept as open at the last quit
+    /// stay as they were, so the person's first app of the run is a plain start that opens them again (DESIGN.md,
+    /// "Where the windows were is kept"; D-0061, `open_again`).
     pub fn started_at_login(&self) {
-        self.service.inner.none_open();
+        tracing::info!("a start at login: no app opened, the windows kept for the next plain start");
     }
 
     /// The system is powering off or logging out: the apps going are not the person closing their windows, so the

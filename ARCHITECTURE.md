@@ -2908,6 +2908,16 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   Open at Login are Settings' alone (the check-only rows of 8A and 8C went in FM3, and the test notification with
   them; a check sends one with the core's launch argument `-postTestNotification YES`). `the_menu_bar_item_with_two_accounts_asks_nothing` (`tests/core/guard.rs`) holds the
   whole of it, over two accounts and several ticks, a refresh and a setting changed, to no request.
+  **Since FF (D-0064) the item is a panel** (`MenuBarExtra`'s window style): the same `View` carries a `Panel`
+  (`cera_core::remote::menu_panel::panel`, made from the same `Summary` and clock), its parts in order (alerts with an
+  optional button, the Up Next box, Today and Tomorrow, invitations, not updated, the Inbox and three message lines, the
+  New buttons, the apps, the foot's menu), each with its words, its colour and its spoken words, and every control a
+  key whose `Act` the same `choose_menu_item` finds (`View::act`, the menu's rows then the panel's own keys), so the
+  panel is one more drawing of what the menu says, deciding nothing in Swift. Which events are still to come today and
+  tomorrow, their order, the next and each Join are one list, `cera_calendar::up_next` (D-0072), which the tray's Join
+  row also follows (`join_time`) and the Calendar's sidebar's Up Next is to draw. A message line names its account
+  (D-0038) by the account's tint (`Summary::tints`, from the served accounts) and label only while two or more are
+  open. The bridge carries it as plain records (`MenuPanel`), in process, so the wire is unchanged by it.
   **Flatpak impact:** none (the Mac's).
 - **The tray reads the store and asks Proton nothing** (`cera_core::tray`; `OpenAccount::tray_reading`). Its menu's
   lines, its icon's state and its status line are the core's, made from a `Summary`, so the Mac's menu bar item has
@@ -3621,6 +3631,15 @@ and drag and drop between the apps and out to others.
   and while Open at Login's offer is due (`login::offer_due`, with a login item to offer) it holds the offer as a row
   of its own (`open-at-login-offer`, the words `login`'s), which the app that has just signed an account in asks and
   answers.
+- **Settings' search field** (FF, D-0059; wire protocol 56, `View::SettingsSearch { find }` with `SettingsFound`
+  rows): one filter in the core, `settings_rows::find`, over the catalog's words, the same Go To finds a setting by
+  (`goto_rows_for_in`, its tiers, the group and the page's title added as keywords), pages matching by title first, then
+  settings by tier and score, each with its page, its place ("Mail · Reading") and a target the window opens
+  ("page|setting|account", Go To's). GNOME's Preferences calls it in process; the Mac's Settings opens the view, which
+  the core serves again when the accounts change (an account's own rows carry its label). It reads the catalog and the
+  open accounts' labels only, so a search asks Proton nothing. The words ("Search Settings", "Search Preferences", "No
+  Results") are the wire's (`views::settings_search`), so both platforms and the Mac's client share them.
+  **Flatpak impact:** none.
 - **Settings, the rest of it** (MG2, wire protocol 40). The Mac's Settings window carries what GNOME's Preferences does,
   every decision in the core. Secondary Time Zone is `Control::Zone` (the zone as Proton keeps it and its words
   `zone_picker::label` says; the button opens Go To's zone picker, `GoTo::OpenZones`, whose act `zone` comes back with

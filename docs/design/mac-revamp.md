@@ -92,9 +92,29 @@ the tab's name; the sidebar's symbols were plain.
 **Left as they are:** a Settings window in each app over the same settings (the process model, decision 6); the
 core's words and order, untouched by the layout; Go To finding every setting by name.
 
-**To decide (not built):** a search field at the top of the sidebar, as System Settings has, listing the core's
-setting rows by Go To's rules with each row's place as its second line ("Mail · Reading", the path System Settings
-shows). GNOME's Preferences has none today, so it is a feature for both platforms, not a look for one.
+**The search field at the top of the sidebar** (FF, D-0059, the maintainer, 2027-01-01: "Yes. Go to also stays. They
+are complimentary for different purposes and scope"), written 2027-01-01 before the build. What System Settings does
+on macOS 27.2.1: a search field above the account and the pages, "Search" its placeholder; typing replaces the sidebar's
+pages with the results, each a row with its page's tile, the setting's name and its place under it ("General →
+Sharing"), the best first; a click opens that page with the setting in view; clearing the field brings the pages back.
+The HIG's Search fields page (2026-06-08): the placeholder says what is searched; search as the person types; the most
+relevant results first. Cera's, on both platforms, from one filter in the core (`cera_core::settings_rows::find`, over
+the same words Go To finds a setting by: its title, its keywords, its group and its page's title):
+
+- **The field** at the sidebar's top, above the first run of pages, its placeholder "Search Settings" (GNOME:
+  "Search Preferences"); ⌘F on the Mac and Ctrl+F on GNOME put the focus in it, as in System Settings and GNOME
+  Settings.
+- **As the person types** the pages give way to the results in the sidebar's place: a page whose title matches first (its
+  tile and its title, opening the page), then each setting found, its page's tile, its title, and its place under it in
+  the dim text ("Mail · Reading"; "Accounts · Work · Blocked Senders" for an account's own, so two accounts' rows differ),
+  in the order of how well the words match (Go To's tiers), then the catalog's order. **No Results** with the words
+  typed where nothing matches (the shared empty state).
+- **Choosing a result** (a click, or Return on the one selected; the first is selected as the results come, so from the
+  list alone a person can tell what Return opens, Go To's test) opens its page beside the results and brings the row
+  into view, lit for two seconds as Go To's result lights it; the results stay, so a second result is one more click.
+  Escape in the field, or clearing it, brings the pages back with the page shown selected.
+- **Go To's settings rows stay** as they are: Go To finds a setting from any window and opens Settings at it; the field
+  filters within the Settings window.
 
 ## The menus
 
@@ -119,6 +139,84 @@ Open at Login and Show Next Event in Menu Bar.
 
 **What changes:** the group goes; Settings, General has Open at Login and Show Next Event in Menu Bar, and the test
 notification stays a launch argument for the checks on the test VMs (`-postTestNotification YES`).
+
+## The menu bar item redesigned (FF, D-0064)
+
+The maintainer, 2027-01-01 (D-0064): "on the Mac specifically we need to redesign the menu bar interaction in general.
+The Mac is not constrained here. This means that the idea of showing next up and more functions here like modern
+calendar apps do is. Possible. Just as easy join buttons in a modern interface." Written 2027-01-01 (FF), before the
+build; DESIGN.md holds what was built. GNOME's and Plasma's tray stay the flat menu (a StatusNotifierItem gives them
+nothing else).
+
+**What was read** (developer.apple.com/design/human-interface-guidelines, 2027-01-01, through the pages' own data):
+
+| Page | Last changed | What it settles here |
+|---|---|---|
+| [The menu bar](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar), Menu bar extras | 2025-06-09 | "Display a menu, not a popover, when people click your menu bar extra. **Unless the app functionality you want to expose is too complex for a menu**, avoid presenting it in a popover"; a symbol in black and clear, which the system colours; the menu bar is 24 points tall; the person decides whether it shows; never rely on it being there (the Dock menu as another way) |
+| [Popovers](https://developer.apple.com/design/human-interface-guidelines/popovers) | | a small amount of information or functionality, a few related tasks; closes on a click outside or once an item is chosen; only as big as its content; one at a time; never a warning in one; "avoid using the word popover" in what people read |
+| [Materials](https://developer.apple.com/design/human-interface-guidelines/materials) | | Liquid Glass's regular variant for "components [that] have a significant amount of text, such as alerts, sidebars, or popovers", which the system's own components take by themselves: nothing of Cera's draws glass |
+
+**How modern calendar apps do it** (their own help pages, 2027-01-01): Fantastical's menu bar item opens its Mini
+Window, today's and the coming days' events with the next one first, and can show the upcoming call's Join button in the
+bar itself; Notion Calendar's lists the upcoming events with a Join on each meeting and can show the next event's title
+or time beside its icon, with how far ahead it warns as a setting; MeetingBar's whole purpose is the next meeting and its
+Join. What they share: **the next meeting first, with its Join one click away, never behind a submenu; the rest of the day
+under it; the event's own colour; the app a click away.**
+
+**Why a popover, against the Menu bar page's default.** Cera's flat menu (9B) had to split what a glance needs into rows
+that each do one thing: the next event, then a row of its own for Join; three messages as one line each, cut at 48
+characters, the account's full address after them (D-0038). Two acts on one thing (open the event, join its meeting) and
+two lines of one message are "too complex for a menu", the exception the page names; every modern calendar app's item
+is a panel for the same reason. It is still a menu bar extra's panel: it opens under the icon on one click, closes on a
+click outside, Escape or a choice, and is only as tall as what it holds.
+
+**The panel** (SwiftUI's `MenuBarExtra` in its window style, 340 points wide, the system's material; every word, row,
+order, colour and destination the core's, `cera_core::remote::menu_bar::Panel`, from the same reading as the tray's):
+
+1. **Alerts**, only while there are any, each a row with its symbol, its words and, where something can be done, a
+   button at the trailing end: an account to sign in again ("Jane Doe must sign in again", **Sign In…**); Proton out of
+   reach ("Offline: Cera cannot reach Proton", no button); an update found ("Cera 0.2.0 is available", **Update…**).
+2. **Up Next:** the next timed event not over, today's, else tomorrow's first, as a box of its own: a bar of its calendar's
+   colour along its leading edge, the title in bold, the times and how soon under it ("14:00 to 15:00 · in 8 min",
+   "until 15:00 · now", "Tomorrow 09:00 to 09:30"), its place on a third line where it has one, and **Join** at the
+   trailing end, named by its service as the Calendar names it ("Join Proton Meet", "Join Zoom Meeting"). Join is there
+   whenever the event has a meeting link, prominent (the accent's filled button) from ten minutes before it starts until
+   it ends, as the tray's Join row is offered, and a plain bordered button before that, so an early join is one click
+   too. A click on the box opens the event in Cera Calendar, its popover open. With no event left today or tomorrow, the
+   box is not there. Prominent only for a service Cera names (an unknown link's Join stays plain, since Cera cannot tell
+   it is a meeting's). **The Up Next box and the Today and Tomorrow rows are one list in the core,
+   `cera_calendar::up_next`** (D-0072, the maintainer, 2027-01-01: the Calendar's sidebar's Up Next, planned, is "the
+   same list"): which events are still to come today and tomorrow, in what order, which is next, and each one's Join;
+   the panel and the sidebar draw it, neither decides it.
+3. **Today and Tomorrow:** the rest of today after the next, then tomorrow's, each under its heading, timed first and
+   all-day after (at most five today and three tomorrow, as the store holds the two days); a row is the calendar's colour
+   as a dot, the time ("14:00", "All Day") in a fixed column, the title, and a small Join where the event has a link.
+   Under them, the invitations waiting ("Invitations (2)…", opening Cera Calendar's Invitations) and, dimmed, "Not
+   updated since 14:05" while the calendar's poll is held back.
+4. **Mail:** the Inbox's head, "Inbox" with the count at the trailing end ("12 Unread"), opening the Inbox; then the three
+   newest unread messages over every open account, each two lines: the sender (by their card's name) in bold and the time
+   at the trailing end ("14:05", "Yesterday", "28 Dec"), the subject under it, one line, cut at its end by the layout
+   rather than at 48 characters. **How a row names its account (D-0038):** with two accounts or more open, the row leads
+   with the account's tint as a small dot (the mark that stands for the account everywhere, "Account names") and ends
+   its second line with the account's label, its name else its address, in the dim text, cut in its middle where it is
+   long ("jane.doe…@proton.me"), whole in the row's tooltip and in what VoiceOver reads. Two accounts never look the same
+   (their tints and labels differ), and a long address no longer widens the panel. With one account, no dot and no label.
+5. **New:** New Message, New Event and New Contact as one row of three buttons of one width, each its symbol over its
+   words, as Control Center's buttons.
+6. **The foot:** Mail, Calendar and Contacts at the leading end, each the app's icon as a button with its name as its
+   tooltip and label; at the trailing end a menu button (`ellipsis.circle`) holding Settings… and, apart, Quit Cera (the
+   menus' rule: what ends the app last, in a group of its own).
+
+**Keyboard and VoiceOver:** the panel takes the keyboard focus when it opens; Tab and Shift+Tab move through its
+controls in the order above, Return or Space presses the one with the focus ring, Escape closes it. Each row is one
+element with the core's spoken words (the event "Design review, 14:00 to 15:00, in 8 min, Work"; a message "Anna Berg,
+Re: Budget, 14:05, Work"), its Join a button of its own after it.
+
+**Left as they are:** the icon and its four states; Show in Menu Bar and Show Next Event in Menu Bar (the next event's
+title beside the icon) in Settings, General; what the reading asks of Proton (nothing: the store alone,
+`tests/core/guard.rs`); each row's destination (the app it belongs to, at its place). **Left out:** a right click's other
+menu (a menu bar extra has one click); a mini month (Cera Calendar is a click away); Mark All as Read or any change to
+mail from a panel that shows three messages of many, as the tray leaves it out.
 
 ## The windows' common parts
 

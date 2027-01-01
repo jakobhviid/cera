@@ -8,7 +8,7 @@
 //! an update's restart and the system's power off hold the list as it was (the apps going is not the person closing
 //! them); one app quit alone with ⌘Q leaves it. A plain start is the first app to connect with none connected and no
 //! place carried to it (a notification's click, a menu bar row, a Spotlight result open only what they carry), after
-//! no restart for an update (which opens its own apps) and no login start (which opens none and keeps none). Nothing
+//! no restart for an update (which opens its own apps); a login start opens none and leaves the list as it was. Nothing
 //! here asks Proton anything: it reads and writes `windows.json` alone.
 
 use std::sync::PoisonError;
@@ -114,11 +114,6 @@ impl Inner {
         }
         super::kept::keeping(self, |windows| windows.set_open_to(&wanted));
     }
-
-    /// A login start opens no window, and what is kept says so (GNOME's `none_open`).
-    pub(super) fn none_open(&self) {
-        super::kept::keeping(self, crate::windows::Windows::none_open);
-    }
 }
 
 #[cfg(test)]
@@ -179,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn a_place_carried_a_restart_and_a_login_start_open_only_what_they_carry() {
+    fn a_place_carried_and_a_restart_open_only_what_they_carry() {
         let folder = tempfile::tempdir().expect("folder");
         let kept = folder.path().join(crate::windows::FILE);
         let mut windows = Windows::default();
@@ -200,12 +195,21 @@ mod tests {
         connect(&inner, 1, App::Calendar, false);
         assert!(asked.try_recv().is_err());
 
-        // A login start opens none and keeps none: the next plain start opens only the app started.
+    }
+
+    /// A login start opens no window and leaves what was kept as it was (DESIGN.md, "Where the windows were is kept";
+    /// D-0061): the next plain start, the person's first app of the run, opens the others open at the last quit.
+    #[test]
+    fn a_plain_start_after_a_login_start_opens_what_was_open_at_the_last_quit() {
+        let folder = tempfile::tempdir().expect("folder");
+        let mut windows = Windows::default();
+        windows.set_open_to(&[Kind::Mail, Kind::Calendar]);
+        windows.save(&folder.path().join(crate::windows::FILE)).expect("kept");
+        // The core started at login, with no app: nothing of the list is touched (`Server::started_at_login`).
         let (inner, mut asked) = inner_in(folder.path());
-        inner.none_open();
-        assert!(kept_open(folder.path()).is_empty());
-        connect(&inner, 1, App::Contacts, false);
-        assert!(asked.try_recv().is_err());
+        assert_eq!(kept_open(folder.path()), [Kind::Mail, Kind::Calendar], "a login start keeps the list");
+        connect(&inner, 1, App::Mail, false);
+        assert_eq!(asked.try_recv().ok(), Some(Asked::OpenApps(vec![App::Calendar])), "Calendar, open at the last quit, opens too");
     }
 
     #[test]

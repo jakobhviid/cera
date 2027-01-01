@@ -17,5 +17,6 @@ pub mod recurrence;
 pub mod rules;
 pub mod search;
 pub mod typed;
+pub mod up_next;
 pub mod view;
 pub mod zones;
