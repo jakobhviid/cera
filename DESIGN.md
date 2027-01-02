@@ -2666,7 +2666,7 @@ dragging mail in.
   request more, by one function of the core (`cera_calendar::busy::find_a_time`, its words `find_words`): the
   invitees whose times are known, the event's length (as the time box has it now, a held change of the time included),
   the days shown, the working hours (Preferences' Day Starts and Day Ends, 8 to 18 until the person chooses), and no
-  sooner than now, a start a whole five minutes; each day in order, the first gap all known invitees are free for the
+  sooner than now, a start a whole five minutes; each day in order, the first gap the organiser and all known invitees are free for the
   event's length, an all-day busy time taking its day, the event's own slot (an invitee who already accepted) counting
   as busy like any other. **When it says no time:** "No time in the days shown is free for everyone" (the line is
   dimmed, pressing does nothing), "Longer than the working day", or, where no invitee's times are known,
@@ -2674,8 +2674,9 @@ dragging mail in.
   sharing, past the ten asked) the time found says so after it, "Tue 09:00 to 10:30 · Availability unknown for 2
   people": they are counted, never taken for free or busy. **Pressing it** sets the event's times to the time
   shown, as the time box would (the event's zones kept, the change held and told as any time change, with Undo where
-  it tells people); it says what it does, and Enter does exactly that. The organiser's own calendar is not among the
-  slots (the grid shows their events beside). Not on the new event's card, whose time is its sentence: More… takes it to
+  it tells people); it says what it does, and Enter does exactly that. **The organiser's own events count too:** their
+  own calendars' events that make them busy, read from the store with no request more, are busy like an invitee's, so
+  the time found is free for the person as well (the maintainer, 2027-01-02, D-0132: "Approved."). Not on the new event's card, whose time is its sentence: More… takes it to
   the pane, which has the line (the maintainer, 2027-01-02, D-0131: "Approved."). Asks Proton nothing: the list and the
   line are made from the same read (`tests/core/requests.rs`, "busy times from the calendar app"). The lab accounts
   are free plans, so it is checked on the fake; on a paid plan with the beta (ROADMAP.md, "For the maintainer to
