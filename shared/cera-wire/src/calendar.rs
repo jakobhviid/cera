@@ -292,6 +292,17 @@ pub struct Tint {
     /// text colour until it has 4.5:1 on the fill hovered (`cera_core::colours::Soft::ink`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ink: String,
+    /// What `fill` and `hover` are mixed into (`#rrggbb`), the window's own ground where empty; an ended event's parts
+    /// are always in the window's ground (`cera_core::colours::AppleTile`: the Mac's dark tiles, a deep shade on black,
+    /// as Apple's Calendar draws them, D-0144).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ground: String,
+    /// The event selected, as Apple's Calendar draws it: filled with this (`#rrggbb`, the colour whole) and its words
+    /// in `selected_ink`; empty where the platform draws its own selection.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub selected: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub selected_ink: String,
 }
 
 /// The height of one line of a tile's title and of its time in the app's fonts, in tenths of a point, as the grid draws
@@ -319,7 +330,8 @@ impl Keyed for PeriodRow {
 }
 
 /// A day of the mini month or of a Year's month: its date, its number, and how it shows (`states`: `today`,
-/// `other-month`, `blank` (a Year's day of another month, drawn empty), `ring` (the day shown in Day); the mini month
+/// `other-month` (numbered and dimmed, in Year too, as Apple's, D-0144), `weekend` (a Year's Saturday and Sunday,
+/// dimmer), `ring` (the day shown in Day); the mini month
 /// marks no band over the week shown and no dots, as Apple's, D-0081); `heat` the Year's shade (0 to 3,
 /// `cera_calendar::view::heat`); what a screen reader says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

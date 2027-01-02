@@ -16,7 +16,7 @@ use jiff::tz::TimeZone;
 
 use crate::calendar::found::{title_words, when_text};
 use crate::calendar::{CalendarInfo, CalendarKind, EventOccurrence};
-use crate::calendar_sidebar::{Mark, day_name as mini_day_name, kind_headings, kind_title, marks};
+use crate::calendar_sidebar::{Mark, day_name as mini_day_name, kind_title, marks};
 use crate::invitations::Answer;
 
 /// How long the store's rings must be quiet before a window reads its period again, and how long after a burst's
@@ -189,24 +189,21 @@ pub struct Listed {
     pub calendars: Result<Vec<CalendarInfo>, String>,
 }
 
-/// The sidebar's rows: each account under its heading where there are two or more, else its kinds' headings where they
-/// tell groups apart (`calendar_sidebar::kind_headings`), one level of headers as Apple's Calendar has; each calendar
-/// with its check as `shows` says; an account whose calendars could not be read a note in words.
+/// The sidebar's rows: each account under its heading, one or several, one level of headers as Apple's Calendar has
+/// (its iCloud), the calendars in their kinds' order with each kind told by its mark; each calendar with its check as
+/// `shows` says; an account whose calendars could not be read a note in words.
 pub fn sidebar_rows(accounts: &[Listed], shows: &dyn Fn(&str, &CalendarInfo) -> bool) -> Vec<CalendarRow> {
-    let several = accounts.len() > 1;
     let mut rows = Vec::new();
     for listed in accounts {
         let user = &listed.user_id;
-        if several {
-            rows.push(CalendarRow {
-                key: format!("account:{user}"),
-                kind: "account".into(),
-                name: listed.label.clone(),
-                account: Some(user.clone()),
-                spoken: listed.label.clone(),
-                ..CalendarRow::default()
-            });
-        }
+        rows.push(CalendarRow {
+            key: format!("account:{user}"),
+            kind: "account".into(),
+            name: listed.label.clone(),
+            account: Some(user.clone()),
+            spoken: listed.label.clone(),
+            ..CalendarRow::default()
+        });
         let calendars = match &listed.calendars {
             Ok(calendars) => calendars,
             Err(why) => {
@@ -215,24 +212,13 @@ pub fn sidebar_rows(accounts: &[Listed], shows: &dyn Fn(&str, &CalendarInfo) -> 
                 continue;
             }
         };
-        let kinds: Vec<CalendarKind> = calendars.iter().map(|calendar| calendar.kind).collect();
-        // One level of group headers, as Apple's Calendar's sidebar (D-0081): the accounts' where there are several (each
-        // calendar's kind told by its mark), else the kinds' where they tell groups apart.
-        let headed = !several && kind_headings(&kinds, several);
+        // One level of group headers, as Apple's Calendar's sidebar (D-0081, D-0144): the account's, even alone (as
+        // Apple's iCloud), each calendar's kind told by its mark at the row's end and by the kinds' order, never by a
+        // heading of its own (GNOME's sidebar heads kinds itself, `calendar_sidebar::kind_headings`).
         for kind in [CalendarKind::Mine, CalendarKind::Shared, CalendarKind::Subscribed, CalendarKind::Holidays] {
             let of_kind: Vec<&CalendarInfo> = calendars.iter().filter(|calendar| calendar.kind == kind).collect();
             if of_kind.is_empty() {
                 continue;
-            }
-            if headed {
-                rows.push(CalendarRow {
-                    key: format!("heading:{user}:{}", kind_key(kind)),
-                    kind: "heading".into(),
-                    name: kind_title(kind).into(),
-                    account: Some(user.clone()),
-                    spoken: kind_title(kind).into(),
-                    ..CalendarRow::default()
-                });
             }
             for calendar in of_kind {
                 let shown = shows(user, calendar);
@@ -297,15 +283,6 @@ pub fn reminder_rows(row: &crate::reminders::Row) -> Vec<CalendarRow> {
         rows.push(CalendarRow { key: format!("note:{REMINDERS_ROW}"), kind: "note".into(), name: said.clone(), spoken: said.clone(), ..CalendarRow::default() });
     }
     rows
-}
-
-fn kind_key(kind: CalendarKind) -> &'static str {
-    match kind {
-        CalendarKind::Mine => "mine",
-        CalendarKind::Shared => "shared",
-        CalendarKind::Subscribed => "subscribed",
-        CalendarKind::Holidays => "holidays",
-    }
 }
 
 // ---- a period ----
@@ -624,8 +601,6 @@ pub fn vivid_fills(colour: &str) -> Vec<cera_wire::calendar::VividFill> {
         .collect()
 }
 
-/// How Soft draws `colour` in the light style and then the dark (`colours::Soft::of`), for the wire.
-#[must_use]
 /// The occurrence's key (`Item::key`) a period row's key names: `e:grid:<day>:<key>`, `e:all-day:<day>:<key>`,
 /// `e:month:<week>:<day>:<key>` and `e:dot:<week>:<day>:<key>`; a key that is no row's is taken as it is.
 pub fn item_key(row: &str) -> &str {
@@ -634,22 +609,27 @@ pub fn item_key(row: &str) -> &str {
     rest.splitn(skip + 1, ':').nth(skip).unwrap_or(row)
 }
 
+/// How the Mac draws an event in `colour`, the light style's and then the dark's (`colours::AppleTile`), for the wire.
+#[must_use]
 pub fn soft_tints(colour: &str) -> Vec<cera_wire::calendar::Tint> {
     let thousandths = |part: f64| (part * 1000.0).round() as u32;
+    let hex = crate::colours::hex;
     [false, true]
         .into_iter()
         .map(|dark| {
-            let soft = crate::colours::Soft::of(colour, dark);
+            // The Mac's tile as Apple's Calendar draws it (D-0144); GNOME draws `colours::Soft` itself.
+            let tile = crate::colours::AppleTile::of(colour, dark);
+            let soft = tile.soft;
             cera_wire::calendar::Tint {
-                edge: format!("#{:02x}{:02x}{:02x}", soft.edge[0], soft.edge[1], soft.edge[2]),
+                edge: hex(soft.edge),
                 fill: thousandths(soft.fill),
                 hover: thousandths(soft.hover),
                 past_fill: thousandths(soft.past_fill),
                 past_hover: thousandths(soft.past_hover),
-                ink: {
-                    let ink = soft.ink(dark);
-                    format!("#{:02x}{:02x}{:02x}", ink[0], ink[1], ink[2])
-                },
+                ink: hex(tile.ink),
+                ground: if dark { hex(tile.ground) } else { String::new() },
+                selected: hex(tile.selected.fill),
+                selected_ink: hex(tile.selected.text.rgb()),
             }
         })
         .collect()
@@ -1136,21 +1116,31 @@ fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::
     }
 }
 
+/// Year as Apple's Calendar draws it (D-0144): twelve months of six weeks each, so the months' rows line up; the days of
+/// the months around each in their places, numbered and dimmed (`other-month`), never shaded; the weekend's days
+/// dimmer (`weekend`); each week's number where the person shows them; one letter for each weekday. The activity
+/// shading (`heat`) is Cera's own, kept (the maintainer: "i like we show activity").
 fn year_rows(look: &Look<'_>, events: &[cera_calendar::layout::Event], rows: &mut Vec<PeriodRow>) {
+    /// Every month shows six weeks, as Apple's Year does.
+    const WEEKS: i64 = 6;
     let period = look.period;
     let counts = view::day_counts(events, &period);
     let week_start = look.mini.first.weekday();
     for (at, month) in view::year_months(&period, week_start).into_iter().enumerate() {
-        let cells = (0..month.days)
+        let cells = (0..WEEKS * 7)
             .map(|index| {
                 let date = month.day(index);
+                let mut states = Vec::new();
+                if matches!(date.weekday(), jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday) {
+                    states.push("weekend".to_owned());
+                }
                 if date.month() != month.anchor.month() {
-                    return DayCell { date: iso(date), number: String::new(), states: vec!["blank".to_owned()], heat: 0, spoken: String::new() };
+                    states.insert(0, "other-month".to_owned());
+                    return DayCell { date: iso(date), number: date.day().to_string(), states, heat: 0, spoken: String::new() };
                 }
                 let count = usize::try_from(view::day_number(date) - view::day_number(period.first)).ok().and_then(|at| counts.get(at)).copied().unwrap_or(0);
-                let mut states = Vec::new();
                 if date == look.today {
-                    states.push("today".to_owned());
+                    states.insert(0, "today".to_owned());
                 }
                 let events = match count {
                     0 => "no events".to_owned(),
@@ -1164,7 +1154,7 @@ fn year_rows(look: &Look<'_>, events: &[cera_calendar::layout::Event], rows: &mu
         if (look.today.year(), look.today.month()) == (month.anchor.year(), month.anchor.month()) {
             states.push("today".to_owned());
         }
-        let weeks: Vec<String> = if look.week_numbers { (0..month.weeks()).map(|week| cera_calendar::editing::week_number(month.day(week * 7), 7).to_string()).collect() } else { Vec::new() };
+        let weeks: Vec<String> = if look.week_numbers { (0..WEEKS).map(|week| cera_calendar::editing::week_number(month.day(week * 7), 7).to_string()).collect() } else { Vec::new() };
         rows.push(PeriodRow {
             key: format!("month:{at}"),
             kind: "month".into(),
@@ -1172,7 +1162,7 @@ fn year_rows(look: &Look<'_>, events: &[cera_calendar::layout::Event], rows: &mu
             date: Some(iso(month.anchor)),
             states,
             row: u32::try_from(at).unwrap_or(0),
-            labels: (0..7).map(|day| look.names.short_weekdays[usize::from(month.day(day).weekday().to_monday_zero_offset().unsigned_abs())].chars().take(2).collect()).collect(),
+            labels: (0..7).map(|day| look.names.short_weekdays[usize::from(month.day(day).weekday().to_monday_zero_offset().unsigned_abs())].chars().take(1).collect()).collect(),
             secondary: weeks,
             cells,
             ..PeriodRow::default()
@@ -1437,15 +1427,26 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_heads_accounts_or_kinds_in_one_level_where_they_tell_groups_apart() {
+    fn the_sidebar_heads_each_account_in_one_level_and_never_a_kind() {
         let one = vec![Listed { user_id: "u".into(), label: "Jane".into(), calendars: Ok(vec![calendar("a", CalendarKind::Mine), calendar("b", CalendarKind::Mine)]) }];
         let rows = sidebar_rows(&one, &|_, calendar| calendar.id == "a");
         let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
-        assert_eq!(kinds, ["heading", "calendar", "calendar"], "one account: its kind heads the list");
+        assert_eq!(kinds, ["account", "calendar", "calendar"], "one account: the account heads the list, as Apple's iCloud");
+        assert_eq!(rows[0].name, "Jane");
         assert!(rows[1].shown && !rows[2].shown);
         assert_eq!(rows[2].spoken, "b, hidden, My Calendars");
         assert_eq!(rows[1].menu[0].title, "Show Only This Calendar");
         assert!(rows[1].menu[0].served);
+        let kinds_of_one = vec![Listed {
+            user_id: "u".into(),
+            label: "Jane".into(),
+            calendars: Ok(vec![calendar("s", CalendarKind::Shared), calendar("a", CalendarKind::Mine), calendar("h", CalendarKind::Holidays)]),
+        }];
+        let rows = sidebar_rows(&kinds_of_one, &|_, _| true);
+        let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
+        assert_eq!(kinds, ["account", "calendar", "calendar", "calendar"], "no kind headings on the Mac (D-0144), the kinds told by their marks");
+        let names: Vec<&str> = rows.iter().skip(1).map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["a", "s", "h"], "in the kinds' order");
         let two = vec![
             one[0].clone(),
             Listed { user_id: "v".into(), label: "Work".into(), calendars: Ok(vec![calendar("c", CalendarKind::Mine), calendar("d", CalendarKind::Shared)]) },
@@ -1671,6 +1672,18 @@ mod tests {
         let fourteenth = december.cells.iter().find(|cell| cell.date == "2026-12-14").expect("the 14th");
         assert_eq!(fourteenth.heat, 3);
         assert_eq!(fourteenth.spoken, "Monday 14 December 2026, 5 events");
+        // Apple's Year (D-0144): six weeks in every month, the days around numbered and dimmed, never shaded.
+        assert!(months.iter().all(|month| month.cells.len() == 42), "every month six weeks, so the rows line up");
+        let around = &december.cells[0];
+        assert_eq!((around.date.as_str(), around.number.as_str(), around.heat), ("2026-11-30", "30", 0));
+        assert!(around.states.contains(&"other-month".to_owned()));
+        assert!(december.cells.iter().find(|cell| cell.date == "2026-12-19").expect("a Saturday").states.contains(&"weekend".to_owned()));
+        assert_eq!(december.labels, ["M", "T", "W", "T", "F", "S", "S"], "one letter, as Apple's");
+        let mut numbered = look(View::Year, day, &zone, &names);
+        numbered.week_numbers = true;
+        let rows = period_rows(&numbered, &items);
+        let january = rows.iter().find(|row| row.kind == "month").expect("January");
+        assert_eq!(january.secondary, ["1", "2", "3", "4", "5", "6"], "a week number for each of the six rows");
     }
 
     /// Month (C3, `view::lay_out_month`): a several-day event is a bar, a timed event a dot row under its day's bars,

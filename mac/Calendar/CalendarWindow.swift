@@ -354,11 +354,11 @@ func shownItems(_ items: [CalendarAct]) -> [CalendarAct] {
 private struct CalendarSidebar: View {
     @Bindable var calendar: CalendarModel
 
-    /// The lines under each group's header: one level, the accounts' or the kinds' (the core's rows).
+    /// The lines under each group's header: one level, the accounts' (the core's rows, D-0144).
     private var sections: [(header: CalendarRow?, lines: [CalendarRow])] {
         var found: [(header: CalendarRow?, lines: [CalendarRow])] = []
         for line in calendar.sidebar {
-            if line.kind == "account" || line.kind == "heading" {
+            if line.kind == "account" {
                 found.append((line, []))
             } else {
                 if found.isEmpty { found.append((nil, [])) }

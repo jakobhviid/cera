@@ -414,8 +414,8 @@ strip; Search Events' "No Results" its own drawing; a context menu dimmed what d
   Today › at the trailing end of the same line, as Calendar.app draws them; the window's title stays the period (the
   Window menu reads it) but is not drawn again in the toolbar.
 - **A click selects, a double click opens** (Calendar.app's; docs/design/mac.md, 3.3: "double click, Return, or
-  ⌘E"): a click on an event selects it, ringed in the accent (DESIGN.md, "Grid": 2 points, a point outside its edge,
-  whatever its colour, so its words keep AA), and what acts on "the
+  ⌘E"): a click on an event selects it, filled with its colour whole and its words white or black as Calendar.app
+  selects (the design pass, D-0157; the accent's ring, DESIGN.md's "Grid", where no fill is given), and what acts on "the
   event" (Delete, the move keys, Copy, Duplicate, Join, the answers, Get Info) acts on it; a double click, Return, ⌘E
   (Edit Event) or ⌘I (Get Info) opens its popover. A click elsewhere lets the selection go.
 - **One popover, no inspector** (D-0040, the maintainer, 2027-01-01): the popover holds everything the inspector held,

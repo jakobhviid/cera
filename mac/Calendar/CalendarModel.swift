@@ -185,8 +185,13 @@ final class CalendarModel {
     static let tileFont: TileFont = {
         let layout = NSLayoutManager()
         let line = { (font: NSFont) in UInt32((layout.defaultLineHeight(for: font) * 10).rounded()) }
-        return TileFont(title: line(NSFont.systemFont(ofSize: 11, weight: .bold)), time: line(NSFont.systemFont(ofSize: 10)))
+        return TileFont(title: line(tileTitleFont), time: line(tileLineFont))
     }()
+
+    /// A tile's title and its lines (place, time), as Apple's Calendar's Week draws them, measured beside it (D-0144):
+    /// 12 points semibold and 12 regular.
+    static let tileTitleFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    static let tileLineFont = NSFont.systemFont(ofSize: 12)
 
     private func openSearch() {
         searchView?.close()

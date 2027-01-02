@@ -237,11 +237,16 @@ struct EventBar: View {
         let past = row.states.contains("past")
         let fill = Double((past ? tint?.pastFill : tint?.fill) ?? 220) / 1000
         let selected = EventModel.shared.isSelected(row.key)
+        // Selected, filled with the colour whole as Apple's Calendar does, its words the core's white or black (D-0157).
+        let solid = selected ? tint.flatMap { $0.selected.isEmpty ? nil : $0 } : nil
         // The words in the calendar's colour, as the core makes it read on the tint; Vivid's in its text colour.
-        let ink: Color = vivid.map { Color(nsColor: vividInk($0.text)) } ?? (tint.map { calendarColour($0.ink.isEmpty ? $0.edge : $0.ink) } ?? .primary)
+        let ink: Color = solid.map { calendarColour($0.selectedInk) }
+            ?? vivid.map { Color(nsColor: vividInk($0.text)) } ?? (tint.map { calendarColour($0.ink.isEmpty ? $0.edge : $0.ink) } ?? .primary)
+        // What the tint's part is mixed into: the core's ground (black in the dark, as Apple's), else the window's.
+        let ground: Color? = past ? nil : tint.flatMap { $0.ground.isEmpty ? nil : calendarColour($0.ground) }
         HStack(spacing: 4) {
             // The calendar's glyph, as Apple's all-day capsules carry theirs.
-            Image(systemName: calendarGlyph(row.states)).font(.caption2).foregroundStyle(colour)
+            Image(systemName: calendarGlyph(row.states)).font(.caption2).foregroundStyle(solid == nil ? colour : ink)
             Text(row.title).strikethrough(row.states.contains("cancelled") || row.states.contains("declined")).lineLimit(1)
             Spacer(minLength: 0)
             if row.states.contains("waiting") { Image(systemName: "clock") }
@@ -254,18 +259,21 @@ struct EventBar: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background {
             let shape = RoundedRectangle(cornerRadius: 5)
-            if row.states.contains("invitation") {
+            if let solid {
+                shape.fill(calendarColour(solid.selected))
+            } else if row.states.contains("invitation") {
                 shape.stroke(colour, lineWidth: 1)
             } else if let vivid {
                 shape.fill(calendarColour(vivid.fill))
             } else {
+                if let ground { shape.fill(ground) }
                 shape.fill(colour.opacity(fill))
             }
             if row.states.contains("sending") {
                 shape.stroke(vivid == nil ? colour : ink, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
             }
         }
-        .overlay { if selected { SelectedRing() } }
+        .overlay { if selected && solid == nil { SelectedRing() } }
         .contentShape(Rectangle())
         .background(CardAnchor(key: row.key))
         .modifier(EventClicks(key: row.key))
@@ -1054,7 +1062,13 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         let shape = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
         // The words in the calendar's colour, the core's ink that reads on the tint (Apple's Calendar's, D-0081).
         var ink = tint.map { calendarNSColour($0.ink.isEmpty ? $0.edge : $0.ink) } ?? NSColor.labelColor
-        if let vivid, !row.states.contains("declined"), !row.states.contains("invitation") {
+        // Selected, filled with the colour whole as Apple's Calendar does, its words the core's white or black (D-0157).
+        let solid = isSelected(row) ? tint.flatMap { $0.selected.isEmpty ? nil : $0 } : nil
+        if let solid {
+            calendarNSColour(solid.selected).setFill()
+            shape.fill()
+            ink = calendarNSColour(solid.selectedInk)
+        } else if let vivid, !row.states.contains("declined"), !row.states.contains("invitation") {
             calendarNSColour(vivid.fill).setFill()
             shape.fill()
             ink = vividInk(vivid.text)
@@ -1090,7 +1104,9 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
             colour.setFill()
             NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.minY, width: 4, height: rect.height), xRadius: 2, yRadius: 2).fill()
         } else {
-            NSColor.windowBackgroundColor.setFill()
+            // The tint's part in the core's ground (black in the dark, a deep shade as Apple's, D-0144), else the window's;
+            // an ended event's always in the window's.
+            (tint.flatMap { past || $0.ground.isEmpty ? nil : calendarNSColour($0.ground) } ?? NSColor.windowBackgroundColor).setFill()
             shape.fill()
             colour.withAlphaComponent(fill).setFill()
             shape.fill()
@@ -1107,7 +1123,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         // Its title bold in the calendar's colour, wrapping, then its place with a pin and its time with a clock, where the
         // core says there is room; one line has the start after the title. The words are never faded: an ended event is
         // quieter by its fill alone.
-        let titleFont = NSFont.systemFont(ofSize: 11, weight: .bold)
+        let titleFont = CalendarModel.tileTitleFont
         var titleAttributes: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: ink]
         if row.states.contains("cancelled") || row.states.contains("declined") { titleAttributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         // The glyphs at the top right (the repeat's, the people's, a wait's or a refusal's) keep the title clear of them.
@@ -1119,7 +1135,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         // (`cera_wire::zoom::tile_lines`).
         let oneLine = row.line == 0
         let title = NSMutableAttributedString(string: row.title, attributes: titleAttributes)
-        let lineAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: ink.withAlphaComponent(0.85)]
+        let lineAttributes: [NSAttributedString.Key: Any] = [.font: CalendarModel.tileLineFont, .foregroundColor: ink]
         if oneLine {
             if let start = row.startWords { title.append(NSAttributedString(string: " · \(start)", attributes: lineAttributes)) }
             title.draw(with: inner, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
@@ -1137,18 +1153,18 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
             let glyphLine = { (symbol: String, words: String) in
                 let box = NSRect(x: inner.minX, y: lineY, width: rect.maxX - 4 - inner.minX, height: timeLine)
                 if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: 8, weight: .regular).applying(.init(paletteColors: [ink.withAlphaComponent(0.85)]))) {
-                    image.draw(in: NSRect(x: box.minX, y: box.minY + (timeLine - 9) / 2, width: 9, height: 9))
+                    .withSymbolConfiguration(.init(pointSize: 10, weight: .regular).applying(.init(paletteColors: [ink]))) {
+                    image.draw(in: NSRect(x: box.minX, y: box.minY + (timeLine - 11) / 2, width: 11, height: 11))
                 }
                 NSAttributedString(string: words, attributes: lineAttributes)
-                    .draw(with: NSRect(x: box.minX + 12, y: box.minY, width: box.width - 12, height: timeLine), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                    .draw(with: NSRect(x: box.minX + 14, y: box.minY, width: box.width - 14, height: timeLine), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
                 lineY += timeLine
             }
             if placed, let place = row.place { glyphLine("mappin.circle", place) }
             if let detail = row.detail, lineY + timeLine <= rect.maxY - 1 { glyphLine("clock", detail) }
         }
-        // The event selected: the accent's ring, 2 points, a point outside its edge.
-        if isSelected(row) {
+        // The event selected with no fill of its own to show it (a platform drawing its own): the accent's ring.
+        if isSelected(row), solid == nil {
             NSColor.controlAccentColor.setStroke()
             let ring = NSBezierPath(roundedRect: rect.insetBy(dx: -2, dy: -2), xRadius: 6, yRadius: 6)
             ring.lineWidth = 2
@@ -1433,41 +1449,106 @@ struct YearView: View {
 
     private var months: [PeriodRow] { calendar.rows.filter { $0.kind == "month" }.sorted { $0.row < $1.row } }
 
+    /// Apple's Year (D-0144): four months across and three down, filling the window, each month six weeks (the core's
+    /// cells), so the months' rows line up; scrolled only where the window is too short for them.
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: 4), spacing: 18) {
-                ForEach(months, id: \.key) { month in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Button { if let date = month.date { calendar.show(day: date, in: .month) } } label: {
-                            Text(month.title).font(.headline).foregroundStyle(month.states.contains("today") ? Color.red : Color.primary)
+        GeometryReader { room in
+            let gap: CGFloat = 24
+            let across = 4
+            let width = max(150, (room.size.width - gap * CGFloat(across + 1)) / CGFloat(across))
+            let height = max(190, (room.size.height - gap * 4) / 3)
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: gap), count: across), spacing: gap) {
+                    ForEach(months, id: \.key) { month in
+                        YearMonth(calendar: calendar, month: month).frame(width: width, height: height)
+                    }
+                }
+                .padding(gap)
+            }
+        }
+    }
+}
+
+/// One month of Year: its name in red as Apple's, the weekdays' letters, a week-number column where the person shows
+/// week numbers (the core's `secondary`), and six weeks of days.
+private struct YearMonth: View {
+    let calendar: CalendarModel
+    let month: PeriodRow
+
+    var body: some View {
+        GeometryReader { room in
+            let numbered = !month.secondary.isEmpty
+            let head: CGFloat = min(34, room.size.height * 0.16)
+            let line = (room.size.height - head) / 7
+            let size = min(max(line * 0.45, 10), 16)
+            let column = room.size.width / CGFloat(numbered ? 8 : 7)
+            VStack(alignment: .leading, spacing: 0) {
+                Button { if let date = month.date { calendar.show(day: date, in: .month) } } label: {
+                    Text(month.title).font(.system(size: size + 4)).foregroundStyle(Color.red)
+                }
+                .buttonStyle(.plain)
+                .frame(height: head, alignment: .topLeading)
+                .padding(.leading, numbered ? column : 0)
+                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                    GridRow {
+                        if numbered { Color.clear.frame(width: column, height: line) }
+                        ForEach(Array(month.labels.enumerated()), id: \.offset) { _, label in
+                            Text(label).font(.system(size: size * 0.8, weight: .medium)).foregroundStyle(.secondary)
+                                .frame(width: column, height: line)
+                                .accessibilityHidden(true)
                         }
-                        .buttonStyle(.plain)
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 1) {
-                            ForEach(Array(month.labels.enumerated()), id: \.offset) { _, label in
-                                Text(label).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    ForEach(0..<6, id: \.self) { week in
+                        GridRow {
+                            if numbered {
+                                Text(week < month.secondary.count ? month.secondary[week] : "")
+                                    .font(.system(size: size * 0.75).monospacedDigit()).foregroundStyle(.tertiary)
+                                    .frame(width: column, height: line)
+                                    .accessibilityHidden(true)
                             }
-                            ForEach(month.cells, id: \.date) { cell in
-                                if cell.states.contains("blank") {
-                                    Color.clear.frame(height: 18)
+                            ForEach(0..<7, id: \.self) { day in
+                                let at = week * 7 + day
+                                if at < month.cells.count {
+                                    YearDay(calendar: calendar, cell: month.cells[at], size: size, round: min(column, line) * 0.9)
+                                        .frame(width: column, height: line)
                                 } else {
-                                    Button { calendar.show(day: cell.date, in: .day) } label: {
-                                        Text(cell.number).font(.caption2.monospacedDigit())
-                                            .foregroundStyle(cell.states.contains("today") ? Color.white : Color.primary)
-                                            .frame(maxWidth: .infinity, minHeight: 18)
-                                            .background {
-                                                RoundedRectangle(cornerRadius: 3).fill(cell.states.contains("today") ? Color.red : Color.accentColor.opacity(Double(cell.heat) * 0.18))
-                                            }
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(cell.spoken)
+                                    Color.clear.frame(width: column, height: line)
                                 }
                             }
                         }
                     }
                 }
             }
-            .padding(18)
         }
+    }
+}
+
+/// A day of Year: today in a red circle, as Apple's; the days with events shaded by how many (Cera's own, kept by the
+/// maintainer); the weekend's numbers dimmer and the months around dimmer still, as Apple's.
+private struct YearDay: View {
+    let calendar: CalendarModel
+    let cell: DayCell
+    let size: CGFloat
+    let round: CGFloat
+
+    var body: some View {
+        let today = cell.states.contains("today")
+        let around = cell.states.contains("other-month")
+        let ink: AnyShapeStyle = today ? AnyShapeStyle(Color.white)
+            : around ? AnyShapeStyle(.quaternary)
+            : cell.states.contains("weekend") ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+        Button { calendar.show(day: cell.date, in: .day) } label: {
+            Text(cell.number).font(.system(size: size, weight: .medium).monospacedDigit())
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    Circle().fill(today ? Color.red : Color.accentColor.opacity(Double(cell.heat) * 0.2)).frame(width: round, height: round)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(cell.spoken)
+        .accessibilityHidden(around)
     }
 }
 

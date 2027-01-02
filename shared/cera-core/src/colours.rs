@@ -192,6 +192,46 @@ impl Soft {
     }
 }
 
+/// The Mac's tile, as Apple's Calendar draws it (D-0144, measured beside it on the same VM, 2027-01-02): in the dark
+/// style the colour's part is mixed into black, not into the window's grey, so the tile is a deep shade of the colour
+/// (Apple's blue calendar: 31 per cent of the colour on black) and its words are in the colour, lifted only as far as
+/// [`TEXT_FLOOR`] needs on the fill hovered; in the light style Soft's own. An ended event keeps Soft's parts in the
+/// window's ground, so it is quieter, never a dark hole in the grid. GNOME's tiles stay [`Soft`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppleTile {
+    pub soft: Soft,
+    /// What [`Soft::fill`] and [`Soft::hover`] are mixed into.
+    pub ground: [u8; 3],
+    /// The words on the fill.
+    pub ink: [u8; 3],
+    /// The tile selected, as Apple's: the colour whole ([`Fill::styled`]), its words white or black.
+    pub selected: Fill,
+}
+
+/// The dark Mac tile's parts of the colour in black, and hovered.
+pub const APPLE_DARK_FILL: f64 = 0.31;
+pub const APPLE_DARK_HOVER: f64 = 0.38;
+
+impl AppleTile {
+    pub fn of(colour: &str, dark: bool) -> AppleTile {
+        let mut soft = Soft::of(colour, dark);
+        let ground = if dark {
+            soft.fill = APPLE_DARK_FILL;
+            soft.hover = APPLE_DARK_HOVER;
+            [0, 0, 0]
+        } else {
+            LIGHT_GROUND
+        };
+        let toward = if dark { [255, 255, 255] } else { [0, 0, 0] };
+        let worst = [soft.over(ground, soft.hover), soft.over(if dark { DARK_GROUND } else { LIGHT_GROUND }, soft.past_hover)];
+        let ink = (0..=100)
+            .map(|percent| mix(soft.edge, toward, f64::from(percent) / 100.0))
+            .find(|ink| worst.iter().all(|fill| contrast_of(*ink, *fill) >= TEXT_FLOOR))
+            .unwrap_or(toward);
+        AppleTile { soft, ground, ink, selected: Fill::styled(colour, dark) }
+    }
+}
+
 /// `rgb` moved toward white by the least whole percent that gives it [`GRAPHIC_FLOOR`] against [`DARK_GROUND`]; itself
 /// when it has that already.
 pub fn lifted(rgb: [u8; 3]) -> [u8; 3] {
@@ -240,6 +280,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The Mac's tile (D-0144): in the dark a deep shade of the colour on black with the colour's own words, which read at
+    /// 4.5:1 on it hovered and on an ended event's fill, for every Proton colour; in the light Soft's.
+    #[test]
+    fn the_macs_tile_is_apples_deep_shade_with_words_that_read() {
+        for colour in crate::calendar::CALENDAR_COLOURS {
+            for dark in [false, true] {
+                let tile = AppleTile::of(colour, dark);
+                let window = if dark { DARK_GROUND } else { LIGHT_GROUND };
+                for fill in [tile.soft.over(tile.ground, tile.soft.fill), tile.soft.over(tile.ground, tile.soft.hover), tile.soft.over(window, tile.soft.past_fill)] {
+                    assert!(contrast_of(tile.ink, fill) >= TEXT_FLOOR, "{colour} dark {dark}");
+                }
+                assert!(tile.selected.contrast() >= TEXT_FLOOR);
+            }
+        }
+        let blue = AppleTile::of("#273eb2", true);
+        assert_eq!(blue.ground, [0, 0, 0]);
+        assert_eq!(blue.soft.over(blue.ground, blue.soft.fill), [25, 31, 60], "a deep blue, not a grey");
+        let soft = Soft::of("#273eb2", true);
+        assert!(contrast_of(blue.ink, [0, 0, 0]) < contrast_of(soft.ink(true), [0, 0, 0]), "nearer the colour than Soft's ink");
     }
 
     /// No fill in the whole sRGB cube (every 5th value of each channel, and the edges at 255) leaves its text under

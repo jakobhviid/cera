@@ -2263,11 +2263,23 @@ dragging mail in.
   weekend's secondary (a day row's `weekend`); the all-day row labelled "all-day" (`words`), each event a capsule in
   its calendar's tint with its text in the tint's ink (`Tint::ink`: the edge darkened or lightened until it reads at
   4.5:1 on the tile) and its calendar's glyph, a 1.5-point rule under the row; the hours "06.00" on a 24-hour clock
-  (`padded`), 11 points, no shading, the lines faint; a tile's title bold in the ink, a place line with a pin where the
+  (`padded`), 11 points, no shading, the lines faint; a tile's title semibold in the ink, a place line with a pin where the
   core gives it one (`place-line`: a tile with two title lines or more gives one to its place), a time line with a
   clock, "09.30–11.25" (the row's `detail`), the repeat glyph (`repeats`) and the people glyph (`invitees`) at its top;
-  the sidebar's calendars under one level of headers (the accounts where several are open, else the kinds), the row
-  chosen highlighted, a shared calendar's and a subscribed one's glyph at the row's end. **Week scrolls sideways:** a
+  the sidebar's calendars under one level of headers, the row chosen highlighted, a shared calendar's and a subscribed
+  one's glyph at the row's end. **Built on the Mac (W30P1, the design pass, 2027-01-02, wire protocol 93; measured
+  beside Apple's Calendar on the same VM with the same events, docs/design/mac-design-audit.md, C1 to C3):** the
+  sidebar's one level of headers is the account's, one account or several (`calendar_window::sidebar_rows`), the
+  calendars in their kinds' order under it with no kind headings; Year fills the window, four months across and three
+  down, each month six weeks so the rows line up (`year_rows`: 42 cells, the days of the months around numbered and
+  dimmed, `other-month`, never shaded; `weekend` dimmer), the month's name in red, one-letter weekdays, a week-number
+  column where week numbers are shown, today a red circle, the days with events shaded in the accent by how many
+  (Cera's, kept); a tile's title 12 points semibold and its place and time 12 regular, as Apple's Week
+  (`CalendarModel.tileFont`), and in the dark style its fill a deep shade of the colour, 31 per cent of it on black
+  (38 hovered), its words in the colour lifted only as far as 4.5:1 needs (`colours::AppleTile`, `Tint::ground`); an
+  ended event's fill stays Soft's in the window's ground. **The event selected is filled with its colour whole, its
+  words white or black** (`Tint::selected`, Vivid's rule), as Apple's Calendar selects, in place of the accent's ring
+  (decided by the designer, to confirm with the maintainer, D-0157); the ring stays where no fill is given. **Week scrolls sideways:** a
   touchpad's swipe moves the days with the fingers and settles on the nearest day, a mouse wheel's notch moves one
   day; the core lays out seven days either side of the seven shown (`View::CalendarPeriod`'s `first` and `lead`, at
   most `MOST_LEAD`) and reads the weeks around them whole (`calendar_window::read_days`), so a week scrolled through

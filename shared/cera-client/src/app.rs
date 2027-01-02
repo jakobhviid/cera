@@ -756,6 +756,9 @@ pub struct Tint {
     pub past_fill: u32,
     pub past_hover: u32,
     pub ink: String,
+    pub ground: String,
+    pub selected: String,
+    pub selected_ink: String,
 }
 
 #[uniffi::remote(Record)]

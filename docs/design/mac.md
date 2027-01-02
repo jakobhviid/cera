@@ -406,7 +406,8 @@ barely changed for years (its only macOS 26 change was the look). The others add
 | Amie | Drag mail into the calendar | Dropping a message on the grid makes an event linked to it |
 
 **Layout.** Sidebar and grid, as Calendar.app.
-- **Sidebar:** per account, under its label: My Calendars, Shared with Me, Subscribed, Holidays. Each row a checkbox
+- **Sidebar:** per account, under its label as the one level of headers (Apple's iCloud, D-0144), the calendars in
+  their kinds' order (the person's own, shared with them, subscribed, holidays) with no kind headings. Each row a checkbox
   in the calendar's colour and its name; a shared calendar shows a person symbol, a subscribed one an antenna. Below,
   Calendar.app's mini month. Right-click: Get Info, Share Calendar…, Show Only This Calendar, Export…, Delete
   Calendar… (password-scoped, below).
@@ -414,10 +415,14 @@ barely changed for years (its only macOS 26 change was the look). The others add
   (`plus`, which opens the Quick Event field); in the centre the Day | Week | Month | Year segmented control; at the
   trailing end ‹ Today › and the search field. Title: "December 2026".
 - **Views:** Day, Week (7 or 5 days, Settings), Month (scrolling continuously), Year, as Calendar.app. No separate
-  list view in M3; search results are a list, as Calendar.app's.
+  list view in M3; search results are a list, as Calendar.app's. Year as Calendar.app's (D-0144): twelve months of six
+  weeks filling the window, the months' names in red, the days around each month dimmed, a week-number column where
+  week numbers are shown, today a red circle, with Cera's shading of the days that have events.
 - **Secondary time zone:** a second time ruler beside the first in Day and Week, labelled with both zones' short
   names, as Proton's web shows it and Notion Calendar shows several.
-- **Event look:** filled in the calendar's colour at Calendar.app's strength, title and time; an unanswered invitation
+- **Event look:** filled in the calendar's colour at Calendar.app's strength (in the dark a deep shade of the colour,
+  its words in the colour, 12 points: measured beside Calendar.app, D-0144), title and time; the event selected filled
+  with its colour whole and its words white or black, as Calendar.app's (D-0157, to confirm); an unanswered invitation
   hatched with the colour as an outline until answered; a declined one hidden (View > Show Declined Events); an event
   waiting in the outbox (offline) with a small clock badge; one Proton refused with an exclamation and its reason in
   the popover (ARCHITECTURE.md: `refused_calendar_changes`).
