@@ -646,6 +646,10 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    clock) is left, off by default, per calendar (ARCHITECTURE.md, "The system's calendars and contacts").
 3. **The rest of syncing with the system's own:** contacts and calendars out from Proton, two-way designed before it
    is built.
+4. **Spike: Vox Nubis as a provider of the event card's Add Video Call menu** (D-0139, approved 2027-01-02): one
+   provider interface, Proton Meet first, on the family's channel (docs/design/goto-apps.md); Vox Nubis making a
+   Nextcloud Talk conversation with its own login and returning its link to Cera's card, on GNOME and the Mac, with
+   the Flatpak cost; a report for the maintainer before anything is built. Work in Cera and Vox Nubis both.
 
 ## M3: the Mac
 
