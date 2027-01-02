@@ -1765,3 +1765,27 @@ async fn the_persons_own_picture_is_their_own_contacts() {
     assert_eq!(account.own_picture().await.as_deref(), Some(&[0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00][..]), "the account's own contact's, its case aside");
     assert_eq!(fake.server().received_requests().await.expect("recorded").len(), before, "read from the store");
 }
+
+/// A contact whose own `IsProton` is 0 (Proton's autosaved contacts often are) but whose address has written to the
+/// account between Proton's users is a Proton address in the card's Encryption section: never "No key: messages to
+/// this address are not end-to-end encrypted", which would be wrong of an address Proton holds the keys of. Asks
+/// Proton nothing more: the mail is the store's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_whose_address_wrote_between_proton_users_is_not_said_to_have_no_key() {
+    use cera_core::contacts::ContactFields;
+    use mail_api::services::proton::response_data::MessageFlags;
+    let mut message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    message.metadata.sender.address = "carla@proton.example".into();
+    message.metadata.flags = MessageFlags::RECEIVED | MessageFlags::DMARC_PASS | MessageFlags::INTERNAL;
+    let fake = crate::mail::one_in_the_inbox(&message).await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    account.inbox(10, WAIT).await.expect("the inbox");
+    let fields = |name: &str, address: &str| ContactFields { name: name.to_owned(), emails: vec![address.to_owned()], ..ContactFields::default() };
+    let carla = account.create_contact(&fields("Carla", "carla@proton.example")).await.expect("made");
+    let read = account.contact_encryption(carla).await.expect("read").expect("whole");
+    assert!(read.addresses[0].proton, "the mail says Proton's");
+    assert_eq!(read.addresses[0].summary(), "Uses Proton's keys");
+}

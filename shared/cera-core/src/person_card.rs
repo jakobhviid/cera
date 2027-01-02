@@ -205,6 +205,32 @@ impl OpenAccount {
         Ok(card)
     }
 
+    /// Whether the mail the store holds shows `address` to be a Proton address, asking Proton nothing: Proton marked it
+    /// so on a recipient of a message (`IsProton`), or a message from it passed its check and came between Proton's own
+    /// users (`INTERNAL`). A contact's own `IsProton` is often 0 where the address is Proton's (a contact Proton saved
+    /// by itself when a message was sent), so the card's Encryption section asks this too, and never says "No key" of
+    /// an address Proton holds the keys of.
+    pub(crate) async fn proton_by_mail(&self, address: &str) -> bool {
+        let address = address.trim().to_lowercase();
+        let tether = self.context().user_stash().connection();
+        let query = "WHERE messages.deleted = 0 AND (instr(lower(messages.sender), ?) > 0 \
+                     OR instr(lower(messages.to_list), ?) > 0 OR instr(lower(messages.cc_list), ?) > 0 \
+                     OR instr(lower(messages.bcc_list), ?) > 0) ORDER BY messages.time DESC LIMIT 50";
+        let quoted = format!("\"{address}\"");
+        let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(quoted.clone()), Box::new(quoted.clone()), Box::new(quoted.clone()), Box::new(quoted)];
+        let Ok(found) = Message::find(query, params, &tether).await else { return false };
+        let same = |other: &str| other.trim().eq_ignore_ascii_case(&address);
+        found.iter().any(|message| {
+            let to = message.to_list.value.iter().chain(&message.cc_list.value).chain(&message.bcc_list.value);
+            let told = to.into_iter().any(|to| to.is_proton && same(to.address.as_clear_text_str()));
+            let mailed = same(message.sender.address.as_clear_text_str())
+                && !message.flags.contains(MessageFlags::SENT)
+                && message.flags.contains(MessageFlags::INTERNAL)
+                && authenticated(message.flags, message.sender.is_proton, &message.label_ids);
+            told || mailed
+        })
+    }
+
     /// The newest message the store holds from `address` (lowercased), not one the person sent.
     async fn latest_from(&self, address: &str) -> Result<Option<Message>, MailError> {
         let tether = self.context().user_stash().connection();

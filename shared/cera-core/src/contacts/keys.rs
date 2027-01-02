@@ -306,7 +306,19 @@ impl OpenAccount {
             }
         }
         let emails = ContactEmail::find("WHERE local_contact_id = ?", params![id], &tether).await.map_err(sdk)?;
-        let proton = |address: &str| emails.iter().any(|email| email.is_proton && email.email.as_clear_text_str().eq_ignore_ascii_case(address));
+        // The contact's own flag first; where it is 0 (Proton's autosaved contacts often are), the mail the store holds.
+        let mut by_mail = Vec::new();
+        for property in properties.iter().filter(|property| property.name == "EMAIL") {
+            let address = property.unescaped().trim().to_owned();
+            let flagged = emails.iter().any(|email| email.is_proton && email.email.as_clear_text_str().eq_ignore_ascii_case(&address));
+            if !flagged && self.proton_by_mail(&address).await {
+                by_mail.push(address.to_lowercase());
+            }
+        }
+        let proton = |address: &str| {
+            emails.iter().any(|email| email.is_proton && email.email.as_clear_text_str().eq_ignore_ascii_case(address))
+                || by_mail.iter().any(|known| known.eq_ignore_ascii_case(address))
+        };
         Ok(Some(ContactEncryption { signed, addresses: encryption_of(&pgp, &properties, &proton) }))
     }
 

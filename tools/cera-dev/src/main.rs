@@ -193,6 +193,9 @@ usage:
   cera-dev contact-cards <account> <id>
                                 the contact's cards as Proton keeps them, each decrypted, with its kind
                                 (signed, encrypted and signed, clear): which card holds which property
+  cera-dev contact-encryption <account> <id>
+                                each address of a contact as the card's Encryption section says it: Proton's or not, the keys
+                                pinned, and the words shown (from the store alone)
   cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD | photo:<jpeg> | photo-url:<url> | card:<file> ...]
                                 makes a contact; card: adds the file's vCard lines as written (a vCard 3
                                 PHOTO, as another client writes one); nophoto takes a change's picture away;
@@ -518,6 +521,10 @@ fn command(args: &[&str]) -> ExitCode {
         },
         ["contact-cards", account, id] => match id.parse() {
             Ok(id) => run(contact_cards(account, id)),
+            Err(_) => fail(format!("not a contact ID: {id}")),
+        },
+        ["contact-encryption", account, id] => match id.parse() {
+            Ok(id) => run(contact_encryption(account, id)),
             Err(_) => fail(format!("not a contact ID: {id}")),
         },
         ["create-contact", account, name, ref emails @ ..] => run(save_contact(account, None, name, emails)),
@@ -2227,6 +2234,26 @@ async fn contact_cards(which: &str, id: u64) -> Result<(), String> {
     for (kind, text) in account.contact_vcards(id).await.map_err(|error| error.to_string())? {
         println!("-- {kind}");
         println!("{}", text.trim_end());
+    }
+    Ok(())
+}
+
+/// The contact `id`'s encryption as the card's section says it, from the store alone: whether each address is Proton's
+/// (the store's `IsProton`), its pinned keys, and the words the card shows.
+async fn contact_encryption(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    account.read_contact(id).await.map_err(|error| error.to_string())?;
+    match account.contact_encryption(id).await.map_err(|error| error.to_string())? {
+        None => println!("no encryption to show (the cards are not here, or one does not verify)"),
+        Some(encryption) => {
+            println!("signed: {}", encryption.signed);
+            for (n, address) in encryption.addresses.iter().enumerate() {
+                println!("address {}: proton={} keys={} encrypt={:?} sign={:?}", n + 1, address.proton, address.keys.len(), address.encrypt, address.sign);
+                println!("  {}", address.summary());
+            }
+        }
     }
     Ok(())
 }
