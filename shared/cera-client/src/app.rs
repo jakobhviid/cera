@@ -2592,8 +2592,8 @@ struct State {
     flights: Vec<Flight>,
     flights_listener: Option<Arc<dyn FlightsListener>>,
     events_listener: Option<Arc<dyn EventsListener>>,
-    /// The search field's listener, told the suggestions that grow after an answer.
-    find_listener: Option<Arc<dyn FindListener>>,
+    /// Each search field's listener (a window's), by the field's number, told the suggestions that grow after an answer.
+    find_listeners: HashMap<u64, Arc<dyn FindListener>>,
     /// The conversation in Mail's front window, as it last said: said again on each connection.
     front: Option<String>,
     /// An event or a contact being edited, as it last said: said again on each connection where it is.
@@ -3095,9 +3095,11 @@ impl AppClient {
     /// Mail's search field (and Go To's message mode): what the core answers, and the suggestions that grow after an
     /// answer, come to `listener`, in the order asked.
     pub fn find(&self, listener: Arc<dyn FindListener>) -> Arc<FindCard> {
-        locked(&self.inner.state).find_listener = Some(Arc::clone(&listener));
+        // Each card is a search field of its own in the core, a window's: numbered from 1 (0 is a test's own field).
+        let field = self.inner.next.fetch_add(1, Ordering::SeqCst);
+        locked(&self.inner.state).find_listeners.insert(field, Arc::clone(&listener));
         let (asks, mut asked) = tokio::sync::mpsc::unbounded_channel::<Find>();
-        let card = Arc::new(FindCard { asks });
+        let card = Arc::new(FindCard { asks, field, inner: Arc::downgrade(&self.inner) });
         let inner = Arc::downgrade(&self.inner);
         self.runtime.spawn(async move {
             while let Some(mut next) = asked.recv().await {
@@ -3112,7 +3114,7 @@ impl AppClient {
                     listener.closed();
                     continue;
                 };
-                match client.find(next).await {
+                match client.find_in(field, next).await {
                     Ok(FindAnswer::Suggested(suggestions)) => listener.suggested(suggestions),
                     Ok(FindAnswer::Listing(listing)) => listener.listing(listing),
                     Ok(FindAnswer::Open { key }) => listener.opened(key),
@@ -3513,6 +3515,18 @@ pub trait FindListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct FindCard {
     asks: tokio::sync::mpsc::UnboundedSender<Find>,
+    /// Its field's number among the app's (`ToCore::Find`).
+    field: u64,
+    inner: std::sync::Weak<Inner>,
+}
+
+impl Drop for FindCard {
+    /// The window gone: its listener let go.
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.upgrade() {
+            locked(&inner.state).find_listeners.remove(&self.field);
+        }
+    }
 }
 
 #[uniffi::export]
@@ -3911,8 +3925,8 @@ impl Inner {
                             listener.flights(flights);
                         }
                     }
-                    Event::Suggested(suggestions) => {
-                        let listener = locked(&inner.state).find_listener.clone();
+                    Event::Suggested { field, suggestions } => {
+                        let listener = locked(&inner.state).find_listeners.get(&field).cloned();
                         if let Some(listener) = listener {
                             listener.suggested(suggestions);
                         }

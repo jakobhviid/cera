@@ -6194,7 +6194,7 @@ async fn the_macs_search_field_asks_what_gnomes_asks() {
     let mut shown = |answered: Option<Suggestions>| {
         let mut last = answered;
         while let Ok(event) = events.try_recv() {
-            if let Event::Suggested(suggestions) = event {
+            if let Event::Suggested { suggestions, .. } = event {
                 last = Some(suggestions);
             }
         }

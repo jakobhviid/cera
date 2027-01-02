@@ -59,7 +59,7 @@ struct MailWindow: View {
         } content: {
             VStack(spacing: 0) {
                 if let said = model.said { SaidLine(model: model, words: said) }
-                if let bar = mail.searching?.bar { SearchScopeBar(bar: bar) }
+                if let bar = mail.searching?.bar { SearchScopeBar(bar: bar, model: mail.find) }
                 MailList(mail: mail)
                     // The list's states over its empty table: the system's empty view, the spinner after a moment
                     // (mac/Shared/States/).
@@ -97,15 +97,15 @@ struct MailWindow: View {
             .toolbar(id: "cera.mail.window") {
                 ConversationToolbar(model: model)
                 ToolbarSpacer(.fixed)
-                SearchToolbarItem()
+                SearchToolbarItem(model: mail.find)
                 ToolbarItem(id: "cera.mail.inspector", placement: .automatic, showsByDefault: true) {
                     PersonPaneButton(pane: mail.pane)
                 }
             }
         }
-        // The search field's suggestions, under it at the window's trailing end: in the window in front, the field being
-        // one for the app.
-        .overlay(alignment: .topTrailing) { if active == .key { SearchSuggestions(model: FindModel.shared) } }
+        // The search field's suggestions, under it at the window's trailing end: the window's own field's, shown while the
+        // window is in front (a click elsewhere closes them).
+        .overlay(alignment: .topTrailing) { if active == .key { SearchSuggestions(model: mail.find) } }
         .onAppear { mail.open() }
         // The person pane (mac/Mail/Conversation/PersonPane.swift): where four panes fit, beside the conversation.
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mail.pane.width = $0 }
@@ -131,7 +131,8 @@ struct MailWindow: View {
 private struct Sidebar: View {
     let mail: MailModel
     let accounts: [AccountRow]
-    @State private var actions = PlaceActions.shared
+    /// The window's own sidebar acts (`MailModel.placeActions`).
+    private var actions: PlaceActions { mail.placeActions }
     @State private var dragging = PlaceDragging.shared
     /// Which sections and folders are open, by key: a section open until closed, a folder closed until opened.
     @State private var open: [String: Bool] = [:]
@@ -213,11 +214,11 @@ private struct Sidebar: View {
         .task(id: "\(mail.place)|\(mail.places.first { $0.key == mail.place }?.count ?? 0)|\(actions.generation)") {
             for key in actions.keysForMenu(in: mail) { await actions.load(key) }
         }
-        // The sheets are the app's one (`PlaceActions`): the window in front shows them.
-        .sheet(item: Binding(get: { MailWindows.front === mail ? actions.naming : nil }, set: { actions.naming = $0 })) { sheet in
+        // The sheets are the window's own (`MailModel.placeActions`): shown in the window whose row's menu asked.
+        .sheet(item: Binding(get: { actions.naming }, set: { actions.naming = $0 })) { sheet in
             NameSheetView(sheet: sheet, actions: actions)
         }
-        .sheet(item: Binding(get: { MailWindows.front === mail ? actions.picking : nil }, set: { actions.picking = $0 })) { sheet in
+        .sheet(item: Binding(get: { actions.picking }, set: { actions.picking = $0 })) { sheet in
             ParentSheetView(sheet: sheet, actions: actions)
         }
     }
@@ -250,7 +251,7 @@ private struct Sidebar: View {
         guard let key, let row = mail.places.first(where: { $0.key == key }),
               row.kind != favorites, row.kind != more, row.kind != "account" else { return }
         if mail.searching?.narrows == true {
-            FindModel.shared.scope(place: row.opens ?? key, narrow: true)
+            mail.find.scope(place: row.opens ?? key, narrow: true)
             return
         }
         mail.show(row.opens ?? key)

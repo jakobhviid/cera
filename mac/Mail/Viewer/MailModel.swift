@@ -51,7 +51,21 @@ final class MailModel {
     @ObservationIgnored private(set) weak var window: NSWindow?
     @ObservationIgnored private var keyObserver: NSObjectProtocol?
 
-    init(primary: Bool = true) { self.primary = primary }
+    /// The window's own search field (mac/Mail/Viewer/SearchField.swift): what it searches, lists and opens stays in
+    /// this window, whichever window is in front when the core answers (MV).
+    @ObservationIgnored let find = FindModel()
+    /// The window's own sidebar acts: its row menus' dialogs show in this window, and what was done at its foot (MV).
+    @ObservationIgnored let placeActions = PlaceActions()
+
+    init(primary: Bool = true) {
+        self.primary = primary
+        find.hooks = MailSearchHooks(
+            place: { [weak self] in self?.place },
+            show: { [weak self] in self?.showSearch($0) },
+            open: { [weak self] in self?.openFound($0) },
+            end: { [weak self] in self?.endSearch(at: $0) },
+            focusList: { [weak self] in SearchField.focusList(in: self?.window) })
+    }
 
     /// The sidebar's rows, in the core's order: merged places, each account's row under them, the accounts'
     /// sections with their folders and labels.
@@ -105,7 +119,7 @@ final class MailModel {
     /// window's own), else the core's.
     func choose(_ offer: Offer) {
         if offer.act == "search-all-mailboxes" {
-            FindModel.shared.scope(place: nil, narrow: false)
+            find.scope(place: nil, narrow: false)
         } else {
             ClientModel.shared.choose(offer)
         }
@@ -191,7 +205,7 @@ final class MailModel {
         // A place chosen ends a search (Go To's "Go to Inbox", a place a token named).
         if searching != nil {
             searching = nil
-            FindModel.shared.ended()
+            find.ended()
         }
         list?.close()
         place = key
@@ -212,7 +226,7 @@ final class MailModel {
         case .inbox:
             show("all:inbox")
         case .search(let query):
-            FindModel.shared.search(query)
+            find.search(query)
         case .found(let key):
             openFound(key)
         case .showRow(let key):
@@ -474,7 +488,7 @@ final class MailModel {
         guard let command = item.command else { return nil }
         // A second whole Mail window: the window's own, on as soon as the app can open one.
         if command == "new-viewer-window" { return (true, ClientModel.shared.client != nil) }
-        if let own = PlaceActions.shared.stands(item, in: self) { return own }
+        if let own = placeActions.stands(item, in: self) { return own }
         guard let selection else { return named.contains(command) ? (true, false) : nil }
         if selection.hidden.contains(command) { return (false, false) }
         if selection.on.contains(command) { return (true, item.served) }
@@ -488,7 +502,7 @@ final class MailModel {
             ClientModel.shared.openWindow?(MailWindows.viewerID)
             return true
         }
-        if PlaceActions.shared.choose(command, in: self) { return true }
+        if placeActions.choose(command, in: self) { return true }
         guard let selection, selection.on.contains(command) else { return false }
         run(command, on: selected)
         return true

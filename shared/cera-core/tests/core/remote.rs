@@ -2012,3 +2012,29 @@ async fn a_meeting_is_opened_joined_and_left_over_the_wire_its_rows_the_cores() 
     );
     assert_eq!(acts.lock().expect("acts").len(), 3, "Join, Say and Leave reached the meeting");
 }
+
+/// Each Mail window has a search field of its own (`ToCore::Find`'s `field`; MV): what one window's field holds is not
+/// changed by another's, so a chip taken off in one takes it off that window's search, whatever the other typed since.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_windows_search_fields_are_each_their_own() {
+    use cera_wire::messages::{Find, FindAnswer};
+    use cera_wire::views::SearchToken;
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    drop((account, core));
+    let process = process(&fake).await;
+    let (mail, _events) = app(&process, App::Mail).await;
+    let ask = async |field: u64, find: Find| match tokio::time::timeout(WAIT, mail.find_in(field, find)).await.expect("in time").expect("answered") {
+        FindAnswer::Suggested(suggestions) => suggestions.query,
+        other => panic!("not suggestions: {other:?}"),
+    };
+    let first = SearchQuery { words: "budget".into(), tokens: vec![SearchToken::Attachments, SearchToken::Subject { words: "plan".into() }] };
+    let open = |query: SearchQuery| Find::Open { query, place: Some("all:inbox".into()), narrow: false, here: "mail".into() };
+    assert_eq!(ask(1, open(first.clone())).await, first);
+    let second = SearchQuery { words: "holiday".into(), tokens: Vec::new() };
+    assert_eq!(ask(2, open(second.clone())).await, second);
+    let untokened = ask(1, Find::Untoken { at: 0 }).await;
+    assert_eq!(untokened, SearchQuery { words: "budget".into(), tokens: vec![SearchToken::Subject { words: "plan".into() }] }, "the first window's own");
+    assert_eq!(ask(2, Find::Type { words: "holidays".into() }).await, SearchQuery { words: "holidays".into(), tokens: Vec::new() });
+    process.quit();
+}

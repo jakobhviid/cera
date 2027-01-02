@@ -73,8 +73,8 @@ pub enum Event {
     CalendarSaid { words: String, undo: bool, retry: bool },
     /// Where the move keys put an event until they rest (a Calendar app's), none once made.
     CalendarGhost { key: String, ghost: Option<cera_wire::calendar::EventGhost> },
-    /// The search field's suggestions grown since its last answer (the content index's, Proton's).
-    Suggested(cera_wire::messages::Suggestions),
+    /// The suggestions of the search field `field` grown since its last answer (the content index's, Proton's).
+    Suggested { field: u64, suggestions: cera_wire::messages::Suggestions },
     /// The connection ended: the app says "Reconnecting…" and connects again.
     Ended,
 }
@@ -301,6 +301,11 @@ impl Client {
     /// Asks the search field (`cera_wire::messages::Find`), and gives the core's answer; what grows later comes as
     /// [`Event::Suggested`].
     pub async fn find(&self, find: Find) -> Result<FindAnswer, Lost> {
+        self.find_in(0, find).await
+    }
+
+    /// [`Self::find`] of the search field `field`, one of the app's (each window's own, `ToCore::Find`).
+    pub async fn find_in(&self, field: u64, find: Find) -> Result<FindAnswer, Lost> {
         let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
         let (answer, answered) = oneshot::channel();
         {
@@ -310,7 +315,7 @@ impl Client {
             }
             state.finds.insert(ask, answer);
         }
-        self.shared.send(&ToCore::Find { ask, find }).await?;
+        self.shared.send(&ToCore::Find { ask, field, find }).await?;
         answered.await.map_err(|_| Lost)
     }
 
@@ -678,8 +683,8 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     let _ = answered.send(answer);
                 }
             }
-            FromCore::Suggested { suggestions } => {
-                let _ = events.send(Event::Suggested(suggestions));
+            FromCore::Suggested { field, suggestions } => {
+                let _ = events.send(Event::Suggested { field, suggestions });
             }
             FromCore::Link { ask, opening } => {
                 if let Some(answered) = shared.state().links.remove(&ask) {

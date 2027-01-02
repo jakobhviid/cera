@@ -47,8 +47,14 @@ pub enum ToCore {
     GoTo { ask: Ask, go: GoTo },
     /// Mail's search field, or Go To's message mode from another app's window (DESIGN.md, "Search"): served by the
     /// core, one [`FromCore::Find`] answering each, in the order asked, and the rows found later (the content index's,
-    /// Proton's) told as [`FromCore::Suggested`]. One search field per connection.
-    Find { ask: Ask, find: Find },
+    /// Proton's) told as [`FromCore::Suggested`]. One search field per window: `field` names it among the app's (each
+    /// Mail window's field and Go To's message mode are their own), each served on its own (DESIGN.md, "Search").
+    Find {
+        ask: Ask,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        field: u64,
+        find: Find,
+    },
     /// A change to the contacts, asked by the Contacts app (`cera_core::remote::contacts_write`): one
     /// [`FromCore::Contacts`] answers it.
     Contacts { ask: Ask, request: ContactsRequest },
@@ -435,8 +441,13 @@ pub enum FromCore {
     Find { ask: Ask, answer: FindAnswer },
     /// The search field's suggestions grown since its last answer: the content index's matches and Proton's appended
     /// below the rows shown (never between them), a row shown already now saying it was found by both, and the line
-    /// under them. For the text `suggestions.shown_for`; an app whose field says something else since drops it.
-    Suggested { suggestions: Suggestions },
+    /// under them. For the text `suggestions.shown_for`; an app whose field says something else since drops it. For
+    /// the field `field` ([`ToCore::Find`]).
+    Suggested {
+        #[serde(default, skip_serializing_if = "is_zero")]
+        field: u64,
+        suggestions: Suggestions,
+    },
     /// The answer to [`ToCore::Link`] `ask`.
     Link { ask: Ask, opening: LinkOpening },
     /// The answer to [`ToCore::Drag`] `ask`, a file's bytes the frame's tail.
@@ -2035,4 +2046,8 @@ pub enum CalendarAnswer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copy: Option<String>,
     },
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }

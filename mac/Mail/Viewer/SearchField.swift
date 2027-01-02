@@ -11,8 +11,11 @@ import SwiftUI
 
 /// The field, in the window's toolbar.
 struct SearchToolbarItem: CustomizableToolbarContent {
+    /// The window's own field (`MailModel.find`).
+    let model: FindModel
+
     var body: some CustomizableToolbarContent {
-        ToolbarItem(id: "cera.mail.search", placement: .automatic, showsByDefault: true) { SearchFieldView(model: FindModel.shared) }
+        ToolbarItem(id: "cera.mail.search", placement: .automatic, showsByDefault: true) { SearchFieldView(model: model) }
     }
 }
 
@@ -74,19 +77,15 @@ struct SearchSuggestions: View {
 /// What Mail's window does for the search: registered as the window opens.
 @MainActor
 enum SearchField {
-    /// Mail's search field is one for the app (one session with the core): what it does lands in the Mail window in
-    /// front.
+    /// Each Mail window has a search field of its own (`MailModel.find`, its own session with the core): what it does
+    /// lands in that window. The menus' Search Messages and Go to the Search Field go to the field of the window in front.
     static func register() {
-        MailPlace.current = { MailWindows.front?.place }
-        MailSearchHooks.show = { MailWindows.front?.showSearch($0) }
-        MailSearchHooks.open = { MailWindows.front?.openFound($0) }
-        MailSearchHooks.end = { MailWindows.front?.endSearch(at: $0) }
-        MailSearchHooks.focusList = { focusList() }
+        FindModel.current = { MailWindows.front?.find ?? .shared }
     }
 
-    /// The focus to the list: the window's first table, Mail's list.
-    private static func focusList() {
-        guard let window = NSApp.keyWindow, let content = window.contentView else { return }
+    /// The focus to the list of `window`: its first table, Mail's list.
+    static func focusList(in window: NSWindow?) {
+        guard let window, let content = window.contentView else { return }
         func table(in view: NSView) -> NSTableView? {
             if let table = view as? NSTableView { return table }
             for sub in view.subviews { if let found = table(in: sub) { return found } }

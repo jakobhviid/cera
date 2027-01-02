@@ -14,7 +14,17 @@ import SwiftUI
 @MainActor
 @Observable
 final class FindModel {
+    /// Go To's message mode over Calendar's and Contacts' windows. Each Mail window has a field of its own
+    /// (`MailModel.find`), a search field of its own in the core too (`ToCore::Find`'s `field`), so what one window
+    /// searches, lists and opens stays in it (MV).
     static let shared = FindModel()
+
+    /// The field the menus' Search Messages and Go to the Search Field go to: the front Mail window's in Cera Mail (set
+    /// by mac/Mail/Viewer/SearchField.swift), else message mode's.
+    static var current: () -> FindModel = { shared }
+
+    /// What the window this field is in does with the search: set by Mail's window for its own field.
+    @ObservationIgnored var hooks = MailSearchHooks()
 
     /// The words in the field, the chips apart.
     private(set) var words = ""
@@ -55,7 +65,7 @@ final class FindModel {
     }
 
     private var session: FindCard? {
-        if card == nil, let client = ClientModel.shared.client { card = client.find(listener: FindReceiver()) }
+        if card == nil, let client = ClientModel.shared.client { card = client.find(listener: FindReceiver(model: self)) }
         return card
     }
 
@@ -113,7 +123,7 @@ final class FindModel {
 
     private func open(_ query: SearchQuery) {
         suggesting = true
-        if here == "mail" && listing == nil { place = MailPlace.current?() }
+        if here == "mail" && listing == nil { place = hooks.place?() }
         session?.open(query: query, place: place, narrow: narrow, here: here)
     }
 
@@ -174,8 +184,8 @@ final class FindModel {
             carded = false
             return
         }
-        if wasListing { MailSearchHooks.end?(place) }
-        MailSearchHooks.focusList?()
+        if wasListing { hooks.end?(place) }
+        hooks.focusList?()
     }
 
     /// The search ended from elsewhere (a place chosen, Go To's "Go to Inbox"): the field empties, nothing more.
@@ -213,7 +223,7 @@ final class FindModel {
         self.query = query
         chips = []
         suggesting = false
-        if listing == nil { place = MailPlace.current?() }
+        if listing == nil { place = hooks.place?() }
         session?.list(query: query, place: place, narrow: narrow)
     }
 
@@ -248,7 +258,7 @@ final class FindModel {
         placeholder = listing.placeholder
         self.listing = listing
         if !listing.narrows { narrow = false }
-        MailSearchHooks.show?(listing)
+        hooks.show?(listing)
     }
 
     fileprivate func opened(_ key: String) {
@@ -256,7 +266,7 @@ final class FindModel {
         suggesting = false
         rows = []
         selected = nil
-        MailSearchHooks.open?(key)
+        hooks.open?(key)
     }
 
     fileprivate func shown(_ route: Route) {
@@ -279,30 +289,30 @@ final class FindModel {
     }
 }
 
-/// What Mail's window does for the search (set by mac/Mail/Viewer/SearchField.swift): the place it shows, the results
-/// shown in its list, a found message opened in its pane, the search ended and the focus given to the list.
-@MainActor
-enum MailSearchHooks {
-    static var show: ((SearchListing) -> Void)?
-    static var open: ((String) -> Void)?
+/// What Mail's window does for its own field's search (set by mac/Mail/Viewer/SearchField.swift): the place it shows,
+/// the results shown in its list, a found message opened in its pane, the search ended and the focus given to the list.
+struct MailSearchHooks {
+    /// The sidebar row the window shows.
+    var place: (@MainActor () -> String?)?
+    var show: (@MainActor (SearchListing) -> Void)?
+    var open: (@MainActor (String) -> Void)?
     /// The search ended, the last place chosen shown.
-    static var end: ((String?) -> Void)?
-    static var focusList: (() -> Void)?
+    var end: (@MainActor (String?) -> Void)?
+    var focusList: (@MainActor () -> Void)?
 }
 
-/// The sidebar row Mail's window shows, set by Mail's window.
-@MainActor
-enum MailPlace {
-    static var current: (() -> String?)?
-}
-
-/// What cera-client tells the search, taken to the main actor in the order it came.
+/// What cera-client tells one field's search, taken to the main actor in the order it came.
 final class FindReceiver: FindListener {
-    func suggested(suggestions: Suggestions) { onMain { FindModel.shared.suggested(suggestions) } }
-    func listing(listing: SearchListing) { onMain { FindModel.shared.listed(listing) } }
-    func opened(key: String) { onMain { FindModel.shared.opened(key) } }
-    func show(route: Route) { onMain { FindModel.shared.shown(route) } }
-    func refused(words: String) { onMain { FindModel.shared.refused(words) } }
-    func closed() { onMain { FindModel.shared.closed() } }
+    /// Set once, as the field makes its session.
+    nonisolated(unsafe) private weak var model: FindModel?
+
+    init(model: FindModel) { self.model = model }
+
+    func suggested(suggestions: Suggestions) { onMain { [weak model] in model?.suggested(suggestions) } }
+    func listing(listing: SearchListing) { onMain { [weak model] in model?.listed(listing) } }
+    func opened(key: String) { onMain { [weak model] in model?.opened(key) } }
+    func show(route: Route) { onMain { [weak model] in model?.shown(route) } }
+    func refused(words: String) { onMain { [weak model] in model?.refused(words) } }
+    func closed() { onMain { [weak model] in model?.closed() } }
 }
 #endif

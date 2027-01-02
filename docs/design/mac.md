@@ -343,6 +343,12 @@ under the field and never by the system's completion. **Unverified** that the to
 Go To's card opens under it. Proton's server searches sender, subject and
 dates; bodies only with the local index on (Settings, Privacy). Without it the first result row says so: "Searching
 subjects and senders. Search message content in Settings, Privacy." Results open the conversation at the message.
+**Each Mail window has its own field** (a New Viewer Window too): its words, chips, suggestions, scope and results are
+the window's (`MailModel.find`), a search field of its own in the core (`ToCore::Find`'s `field`), so a search started
+in one window lists and opens in that window, whichever is in front when the core answers. The menus' Search Messages
+and Go to the Search Field go to the front window's field. The sidebar's row menus are the window's too
+(`MailModel.placeActions`): Rename…'s and Move to Folder…'s sheets show in the window whose row was asked, and what was
+done shows at that window's foot.
 
 **Keys.** The menus' (section 2). In the list: ↑ ↓ move, Space pages the message, Return opens it in a window,
 ⌫ deletes, ⌘Z undoes the last move, archive, label or delete (Mail's).

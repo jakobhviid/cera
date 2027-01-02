@@ -14,7 +14,8 @@
 //! account searched (`finding::Pacer`, `searching::ask`), and an answer had is given again rather than asked for, as
 //! GNOME's field asks (`tests/core/guard.rs`, `the_macs_search_field_asks_what_gnomes_asks`). Enter on a message
 //! Proton found that the store lacks fetches that one message. The results list asks what GNOME's asks (one page per
-//! account, more as the person scrolls). One search field per connection, its asks answered in the order they came.
+//! account, more as the person scrolls). One search field per window of a connection (`ToCore::Find`'s `field`), each
+//! field's asks answered in the order they came.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -314,7 +315,7 @@ enum Brought {
     Proton { number: u64, answer: Answer },
 }
 
-/// One connection's search field.
+/// One search field of a connection: a window's.
 struct Field {
     inner: Arc<Inner>,
     /// The window the field is in: `mail`, or another app's for Go To's message mode.
@@ -343,8 +344,9 @@ struct Field {
     brought: mpsc::UnboundedSender<Brought>,
 }
 
-/// Serves the search field's asks of one connection, in the order they come, until the connection closes.
-pub(super) async fn session(inner: Arc<Inner>, mut asked: mpsc::UnboundedReceiver<(u64, Find)>, out: mpsc::Sender<Frame>) {
+/// Serves the asks of one search field `id` of a connection (a window's), in the order they come, until the connection
+/// closes.
+pub(super) async fn session(inner: Arc<Inner>, id: u64, mut asked: mpsc::UnboundedReceiver<(u64, Find)>, out: mpsc::Sender<Frame>) {
     let (brought, mut bringing) = mpsc::unbounded_channel();
     let mut field = Field {
         inner,
@@ -383,7 +385,7 @@ pub(super) async fn session(inner: Arc<Inner>, mut asked: mpsc::UnboundedReceive
             }
             Some(brought) = bringing.recv() => {
                 if field.take(brought)
-                    && let Ok(frame) = Frame::of(&FromCore::Suggested { suggestions: field.suggestions() })
+                    && let Ok(frame) = Frame::of(&FromCore::Suggested { field: id, suggestions: field.suggestions() })
                     && out.send(frame).await.is_err()
                 {
                     return;

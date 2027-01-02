@@ -92,9 +92,9 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
     // Go To's asks, answered in the order they come on a task of their own, so the app's other frames go on meanwhile.
     let (go_to, going) = mpsc::unbounded_channel();
     open.go_to = Some(tokio::spawn(super::goto::session(Arc::clone(&inner), hello.app, Arc::clone(&open.lists), going, out.clone())).abort_handle());
-    // The search field's the same way: its suggestions grow from the background while the app types on.
-    let (find, finding) = mpsc::unbounded_channel();
-    open.find = Some(tokio::spawn(super::search::session(Arc::clone(&inner), finding, out.clone())).abort_handle());
+    // Each search field's the same way, on a task of its own begun with its first ask: its suggestions grow from the
+    // background while the app types on. One field per window (`ToCore::Find`'s `field`).
+    let mut find: HashMap<u64, mpsc::UnboundedSender<(u64, cera_wire::messages::Find)>> = HashMap::new();
     if let Some(page) = inner.serving.page.clone()
         && let Ok(frame) = Frame::of(&FromCore::Holding { page })
     {
@@ -365,8 +365,13 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             ToCore::GoTo { ask, go } => {
                 let _ = go_to.send((ask, go));
             }
-            ToCore::Find { ask, find: asked } => {
-                let _ = find.send((ask, asked));
+            ToCore::Find { ask, field, find: asked } => {
+                let session = find.entry(field).or_insert_with(|| {
+                    let (session, finding) = mpsc::unbounded_channel();
+                    open.find.push(tokio::spawn(super::search::session(Arc::clone(&inner), field, finding, out.clone())).abort_handle());
+                    session
+                });
+                let _ = session.send((ask, asked));
             }
             ToCore::Composer { ask, request } => {
                 // The request's kind alone: what is written is the person's.
@@ -429,8 +434,8 @@ struct Open {
     reads: super::conversation::Reads,
     /// Its Go To.
     go_to: Option<tokio::task::AbortHandle>,
-    /// Its search field.
-    find: Option<tokio::task::AbortHandle>,
+    /// Its search fields, one a window.
+    find: Vec<tokio::task::AbortHandle>,
     /// Its composers: closed with it, each as its window would close.
     composers: Arc<super::composer::Sessions>,
     /// The Proton Meet meetings it opened, left when it goes: a meeting no one sees stops sending the camera and
@@ -454,7 +459,7 @@ impl Open {
             conversations: HashMap::new(),
             reads: super::conversation::Reads::default(),
             go_to: None,
-            find: None,
+            find: Vec::new(),
             composers,
             meetings: Vec::new(),
             pictures: HashMap::new(),

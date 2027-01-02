@@ -321,7 +321,7 @@ final class GoToModel {
             ClientModel.shared.openLink(value)
         case "command":
             // One of the window's own commands, as its menu does it; Search Messages and the field, the search's.
-            if FindModel.shared.command(value) { break }
+            if FindModel.current().command(value) { break }
             if ClientModel.shared.windowCommand?(value) != true {
                 ClientModel.shared.note("Go To: a command this window does not do: \(value)")
             }

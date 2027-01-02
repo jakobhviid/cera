@@ -13,7 +13,6 @@ import UniformTypeIdentifiers
 @MainActor
 @Observable
 final class PlaceActions {
-    static let shared = PlaceActions()
 
     /// Each row's menu as the core last said it, by the row's key: asked as a row shows, and again after each act.
     private(set) var menus: [String: [[PlaceItem]]] = [:]

@@ -8,6 +8,8 @@ import SwiftUI
 
 struct SearchScopeBar: View {
     let bar: ScopeBar
+    /// The window's own search field.
+    let model: FindModel
 
     var body: some View {
         HStack {
@@ -27,7 +29,7 @@ struct SearchScopeBar: View {
 
     private func choose(_ narrow: Bool) {
         guard narrow != bar.narrow else { return }
-        FindModel.shared.scope(place: bar.placeKey.isEmpty ? nil : bar.placeKey, narrow: narrow)
+        model.scope(place: bar.placeKey.isEmpty ? nil : bar.placeKey, narrow: narrow)
     }
 }
 #endif
