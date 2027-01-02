@@ -266,8 +266,8 @@ release (maintainer, 2027-01-01, D-0042).
 - **Mailboxes,** merged across accounts as Mail merges them, in the core's one order, GNOME's too (DESIGN.md, "The
   sidebar"): Inbox, Snoozed, Scheduled, Drafts, Outbox, Sent, Starred, Archive, Spam, Trash, and All Mail or Almost
   All Mail as the account's Proton setting names it; Snoozed, Scheduled and Outbox show while an account holds mail in
-  them. With two or more accounts each has a disclosure triangle opening to one row per account ("Inbox ▸ Personal,
-  Work"). With one account, no triangles.
+  them. No triangles: an account is the list's filter, not a row under a mailbox (DESIGN.md, "The sidebar",
+  D-0166).
 - **Favorites:** any mailbox or label dragged up, first nine on ⌘1 to ⌘9 (Mail's).
 - **Per account,** a section titled by the account's label: **Folders** (nested, disclosure triangles, at most two
   levels shown before the triangle, per HIG Sidebars) and **Labels** (a dot in the label's colour, then its name).

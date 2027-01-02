@@ -194,8 +194,11 @@ contact list) are views over each account's state, never copies.
   end (in merged lists only), in a message's head, in the composer's title and From, in notifications, as the
   sidebar's section title. It is the account's primary address until the person names the account ("Work",
   "Private"; Settings, Accounts), as Mail's account Description; a display name does not do, since one person's
-  accounts often share it (maintainer, 2026-12-26). The name is kept on this computer, never at Proton. An optional tint per account, off by
-  default, so it never competes with label colours. **Built on GNOME (2026-12-28):** the name and the tint (blue,
+  accounts often share it (maintainer, 2026-12-26). The name is kept on this computer, never at Proton. A tint per account, on by default with two
+  or more accounts, with one switch that turns every tint off (maintainer, 2027-01-02, D-0166: "account color must be
+  on if more than one account is added yes. but they should be able to just not care and just disable it, but it
+  should be on by default."); the bar at the row's edge is told from labels by its shape, labels being dots and chips,
+  and the account's name stays beside the time, so colour is never the only cue. **Built on GNOME (2026-12-28):** the name and the tint (blue,
   teal, green, orange, red, purple) are set on the account's page in Preferences, Accounts; a name is trimmed, at most
   24 characters, and no two accounts share one (compared without case); the tint is **never text's colour**
   (maintainer, 2026-12-29: it read as one more coloured folder or label, and was low in contrast on the dark
@@ -464,11 +467,13 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   account's. Drafts and Sent are always Proton's Drafts and Sent folders, never All Drafts or All Sent: under Proton's
   "Keep messages in Drafts/Sent" a draft moved to Trash stayed listed in Drafts, so Move to Trash (the Delete key)
   seemed to do nothing (2.2.0). A draft or a sent message moved to Trash, Spam, Archive or a folder leaves Drafts or
-  Sent, Trash lists it, and Undo puts it back (2026-12-29). With two or more accounts each opens to one row per account ("Inbox" to "Work" and "Personal"); the
-  disclosure shows on hover and focus and while open, so the icons never shift (maintainer, 2026-12-26). Inbox ▸
-  Work lists Work's Inbox, titled "Inbox" with "Work" under it. With one account, no disclosure.
-- **Pinned:** folders, labels and an account's own places (`all:<kind>:<account>`, a merged place's row for one
-  account) pinned under the merged places; the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in the Mail window). A
+  Sent, Trash lists it, and Undo puts it back (2026-12-29). A merged place has no rows per account and no
+  disclosure (maintainer, 2027-01-02, D-0166: "it's unified, we make a small color at the edge of each email that
+  tell us where it's from, and the filter can allow us to see which account we want to filter it to."): an account
+  is a filter of the list (the header's filter, below), not a place. Each account's own folders and labels stay in
+  its section, since they belong to one account at Proton.
+- **Pinned:** folders and labels pinned under the merged places, never an account's own place (maintainer,
+  2027-01-02, D-0166: "i would say drop it. this is the workflow."; the pins of one made before are dropped); the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in the Mail window). A
   view kept on this computer, never state. Which places, their order and the nine keys are the core's
   (`cera_core::favorites`, the commands `go-to-favorite-1` to `-9`), which both windows draw and neither decides
   again (the Mac, MA and MB2; GNOME, GF). **Move to Pinned 1 to 9** (`move-to-favorite-1` to `-9`, ⌃⌘1 to ⌃⌘9 on the
@@ -611,14 +616,25 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 
 ### The list
 
-- **Header:** the place as title, whose it is under it ("All Accounts" when merged, the account's label for one
-  account's place); New Message; the search
-  button at the window's top left, which shows the field ("Search"); a **filter** (Unread, Starred, With Attachments, To Me: mail where one of the
+- **Header:** the place as title, whose it is under it ("All Accounts" when merged, the account named while the
+  filter shows one); New Message; the search
+  button at the window's top left, which shows the field ("Search"); a **filter** (with two or more accounts an Accounts section, All Accounts and each account; Unread, Starred, With Attachments, To Me: mail where one of the
   account's own addresses is in To or Cc, a conversation where one is among its messages' recipients, each account by
   its own in a merged mailbox; one account) and **Sort
   By** (Date, Sender, Subject, Size, Unread First; ascending or descending), shown as active while either differs
   from Date, newest first, nothing hidden: the button highlighted and the subtitle saying so ("Inbox · Unread"),
-  with Clear. Both remembered per mailbox, as Apple Mail does. **The subtitle** (`cera_core::mail_window::list_subtitle`,
+  with Clear, said as information, not a warning. **Both last until the place is left** (maintainer, 2027-01-02,
+  D-0166: "filters revert when they are re-visited. and we add a clear filter option somewhere so the user is warned
+  they are seeing a filtered list (it's not a warning, but you know, information)."; "sort should always revert to
+  newest first, if not, we end up with a whole mess of problems. the filter is temporary. Defaults should be what help
+  the user with what they do the most there. Newst mail is simply most useful."): a place visited again shows newest
+  first, nothing hidden, every account. A notification opens the Inbox unfiltered ("new in work should just open the
+  inbox i guess, no need to filter thats just confusing."). Go To's "Go to Inbox" goes to the Inbox, and filters have
+  rows of their own, under Go To's rules ("goto should just to go the inbox, and have new entries for filters i
+  think."). A filter kept on purpose, with a name, is a **View** ("saved filters could be moving unread up to the top,
+  and then going newest first, or stared, or pinned up top, that works well in filters, and can be saved."; named
+  View, since Filters are Proton's rules), a feature whose details wait for the maintainer (D-0166). Nothing here asks
+  Proton anything: the filter and Views read the store. **The subtitle** (`cera_core::mail_window::list_subtitle`,
   built on GNOME 2026-12-31) says whose and how many are unread, then the filter and the order: "All Accounts, 21
   unread", "21 unread · Unread", the count dropped at none, and following the sidebar's own counts as they change (the
   store's, so it asks Proton nothing); Drafts and Scheduled count all ("2 drafts", "1 scheduled").

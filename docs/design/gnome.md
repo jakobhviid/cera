@@ -663,7 +663,7 @@ and one click goes home.
 6. **A Year view?** Calendar.app has it, GNOME Calendar dropped it. **Recommend later**, after Day, Week, Month and
    Agenda; the mini-month covers navigation meanwhile.
 7. **Account colour as well as the account label?** **Recommend the text label only** (built, Vox Nubis's design),
-   with an optional tint per account in Preferences, off by default, so it never competes with label colours.
+   with a tint per account in Preferences, on by default with two or more accounts, one switch turning every tint off (D-0166).
 8. **A split or screened inbox** (HEY's Screener, Superhuman's and Spark's split inbox)? It would sort mail by rules
    Proton does not know, a second truth. **Recommend no**; Proton's own filters and labels, made easy to create
    from a message ("Always Move Mail From Anna to…"), give the same.
