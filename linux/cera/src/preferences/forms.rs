@@ -88,6 +88,8 @@ type Change = Rc<dyn Fn(&str, Value)>;
 /// What a page adds to a row that opens another form: the row, its widget, and how many folders it is inside.
 pub(super) type Decorate = Rc<dyn Fn(&SettingsRow, &adw::ActionRow, usize)>;
 type Opens = Box<dyn Fn(&Rc<Page>, &str)>;
+/// What a button asks at the moment it is pressed, by its key.
+type Asks = Rc<dyn Fn(&str) -> Option<Question>>;
 
 /// What a page does for the controls it draws.
 #[derive(Clone)]
@@ -97,7 +99,7 @@ struct Hooks {
     /// A row that opens another form: its act, `open:<what>[:<id>]`.
     open: Rc<dyn Fn(&str)>,
     /// What the button `key` asks now, in the form's words as they are when it is pressed.
-    asks: Rc<dyn Fn(&str) -> Option<Question>>,
+    asks: Asks,
     /// A row that opens another form is drawn: the page may add to it (`level` the em spaces its title began with).
     decorate: Option<Decorate>,
 }
@@ -326,7 +328,7 @@ impl Page {
                 }
             })
         };
-        let asks: Rc<dyn Fn(&str) -> Option<Question>> = {
+        let asks: Asks = {
             let weak = Weak::clone(&weak);
             Rc::new(move |key| {
                 let page = weak.upgrade()?;
