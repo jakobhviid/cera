@@ -1,13 +1,14 @@
 //! Recent Mail and Upcoming Events drawn (DESIGN.md, "The Contacts window", the card, and "The person pane"): the core's
 //! two lists (`cera_core::person_lists`, its rule and its words) as two boxed lists of rows, one module for the contact
-//! card and the person pane, so they cannot differ. Nothing here decides which mail or which events: it reads the lists
+//! card and the person pane, so they cannot differ; and the card's history after them (Recent Events, Files From Them as
+//! the same lists, Often Interacting With and Also at Their Organisation as a line each). Nothing here decides which mail or which events: it reads the lists
 //! from the open accounts' stores (no request to Proton), and opens a line in its window as a notification's click does.
 
 use std::rc::Rc;
 
 use adw::prelude::*;
 use cera_core::one_list::people::Labelled;
-use cera_core::person_lists::{Lists, Route, Section};
+use cera_core::person_lists::{ALSO_AT, Lists, OFTEN_WITH, Route, Section};
 
 /// The open accounts whose stores the lists are read from, each with its label where several are open: the model's, so
 /// a Contacts window reads them with no Mail window open.
@@ -27,6 +28,18 @@ pub fn read(seeds: Vec<String>, then: impl FnOnce(Lists) + 'static) {
         let accounts = accounts(&model);
         crate::tasks::run(
             async move { cera_core::person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::clock::clock_of_zoned, crate::calendar::date_names()).await },
+            then,
+        );
+    });
+}
+
+/// Reads the lists and the person's history, for the contact card (`cera_core::person_lists::read_card`), then tells
+/// `then`.
+pub fn read_card(seeds: Vec<String>, then: impl FnOnce(Lists) + 'static) {
+    crate::application::with_model(move |model| {
+        let accounts = accounts(&model);
+        crate::tasks::run(
+            async move { cera_core::person_lists::read_card(&accounts, &seeds, &jiff::Zoned::now(), &crate::clock::clock_of_zoned, crate::calendar::date_names()).await },
             then,
         );
     });
@@ -63,6 +76,11 @@ pub fn open(route: &Route) {
         Route::Event { account, calendar, event, start, all_day } => {
             crate::application::in_calendar(move |window| crate::notifications::open_event(window, (account, calendar, event, start, all_day)));
         }
+        // Someone in Often Interacting With who is no contact: Mail's search for their address, as Show Mail.
+        Route::Search { query } => crate::application::in_mail(move |mail| {
+            mail.search_for(&query.words);
+            mail.present();
+        }),
         _ => {}
     }
 }
@@ -100,4 +118,49 @@ pub fn section(section: &Section, show_all: Option<&Rc<dyn Fn()>>) -> gtk::Widge
     block.append(&gtk::Label::builder().label(section.title).xalign(0.0).css_classes(["heading"]).build());
     block.append(&list);
     block.upcast()
+}
+
+/// A heading over a boxed list holding `row`.
+fn boxed(title: &str, row: &gtk::Widget) -> gtk::Widget {
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+    list.update_property(&[gtk::accessible::Property::Label(title)]);
+    list.append(row);
+    let block = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+    block.append(&gtk::Label::builder().label(title).xalign(0.0).css_classes(["heading"]).build());
+    block.append(&list);
+    block.upcast()
+}
+
+/// Often Interacting With: one line of the people the core named, each a link (a contact to their card through
+/// `show_contact`, anyone else to Mail's search for them); none where the core named nobody.
+pub fn often(lists: &Lists, show_contact: &Rc<dyn Fn(&str)>) -> Option<gtk::Widget> {
+    if lists.often.is_empty() {
+        return None;
+    }
+    let markup: String = lists.often.iter().enumerate().map(|(at, person)| format!("<a href=\"{at}\">{}</a>{}", escape(&person.name), escape(person.after))).collect();
+    let label = gtk::Label::builder().label(markup).use_markup(true).wrap(true).xalign(0.0).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
+    label.update_property(&[gtk::accessible::Property::Label(&lists.often_spoken())]);
+    let (people, show_contact) = (lists.often.clone(), Rc::clone(show_contact));
+    label.connect_activate_link(move |_, uri| {
+        if let Some(person) = uri.parse::<usize>().ok().and_then(|at| people.get(at)) {
+            match &person.route {
+                Route::ShowContact { card, .. } => show_contact(card),
+                route => open(route),
+            }
+        }
+        gtk::glib::Propagation::Stop
+    });
+    let row = gtk::ListBoxRow::builder().activatable(false).child(&label).build();
+    Some(boxed(OFTEN_WITH, row.upcast_ref()))
+}
+
+/// Also at Their Organisation: one row with the core's words, opening Contacts' list searched for the domain through
+/// `find`; none where the core has no one there.
+pub fn organisation(lists: &Lists, find: &Rc<dyn Fn(&str)>) -> Option<gtk::Widget> {
+    let organisation = lists.organisation.as_ref()?;
+    let row = adw::ActionRow::builder().title(escape(&organisation.words)).activatable(true).build();
+    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    let (words, find) = (organisation.find.clone(), Rc::clone(find));
+    row.connect_activated(move |_| find(&words));
+    Some(boxed(ALSO_AT, row.upcast_ref()))
 }

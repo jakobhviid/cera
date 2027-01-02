@@ -161,6 +161,8 @@ struct Held {
     follows: Option<String>,
     /// Its first copy is under way (the foot says "Copying to Work…").
     copying: bool,
+    /// The account's own addresses, as Proton compares them: a contact holding one is My Card.
+    own: Vec<String>,
 }
 
 /// The contact the window follows across the store's changes: the one selected, by Proton's ID as well as the local
@@ -1215,7 +1217,8 @@ impl ContactsWindow {
                                 cera_core::contacts::bond::standing(&open).await,
                                 Ok(cera_core::contacts::bond::Standing::Follows { phase, .. }) if phase != cera_core::contacts::bond::Phase::Following
                             );
-                        (Held { account, open, rows, groups, paid, follows, copying }, members, standing)
+                        let own = open.own_addresses().await.unwrap_or_default();
+                        (Held { account, open, rows, groups, paid, follows, copying, own }, members, standing)
                     }
                 });
                 let mut held = Vec::new();
@@ -1229,7 +1232,9 @@ impl ContactsWindow {
                     .iter()
                     .map(|held| Source { user_id: held.account.user_id.clone(), label: label(&held.account), rows: held.rows.clone(), follows: held.follows.clone() })
                     .collect();
-                let book = Book::new(cera_core::contacts::merge(&sources));
+                // The person's own card, a contact holding an address of an open account, first under "My Card".
+                let own: HashSet<String> = held.iter().flat_map(|held| held.own.iter().cloned()).collect();
+                let book = Book::new(cera_core::contacts::merge(&sources)).with_own(&own);
                 (held, book, members, standing)
             },
             move |(held, book, members, standing)| this.loaded(held, book, members, standing),
@@ -2003,7 +2008,7 @@ impl ContactsWindow {
     /// drawn under the card's keys when they differ from what was drawn.
     fn read_lists(&self, entry: &Entry) {
         let (this, key) = (self.clone(), entry.key());
-        crate::person_lists::read(entry.emails.clone(), move |lists| {
+        crate::person_lists::read_card(entry.emails.clone(), move |lists| {
             let inner = this.inner();
             if inner.selected.borrow().as_deref() != Some(key.as_str()) {
                 return;
@@ -2046,6 +2051,14 @@ impl ContactsWindow {
             show_mail: {
                 let this = self.clone();
                 Rc::new(move || this.show_mail(None))
+            },
+            show_contact: {
+                let this = self.clone();
+                Rc::new(move |key| this.show_key(key))
+            },
+            find_contacts: {
+                let this = self.clone();
+                Rc::new(move |words| this.find_contacts(words))
             },
         }
     }
@@ -2124,6 +2137,23 @@ impl ContactsWindow {
             Some(mail) => run(&mail),
             None => self.toast("The Mail window is not open yet"),
         }
+    }
+
+    /// Lists every contact `words` finds (Also at Their Organisation: "@acme.example"): the search shown with them in it,
+    /// over All Contacts, the card shown left as it is.
+    fn find_contacts(&self, words: &str) {
+        let inner = self.inner();
+        if !matches!(*inner.filter.borrow(), Filter::All) {
+            inner.filter.replace(Filter::All);
+            self.update_groups();
+        }
+        if let Some(toggle) = inner.search_toggle.get() {
+            toggle.show();
+        }
+        inner.search.set_text(words);
+        self.refresh();
+        // Narrow, the list is a page of its own: it comes forward.
+        inner.nav.set_show_content(false);
     }
 
     /// Selects the contact `key`, showing the list if a group or the search hides it.

@@ -28,6 +28,10 @@ pub struct Actions {
     pub try_again: Rc<dyn Fn()>,
     /// Show All Mail under Recent Mail: the Mail window's search for the person (one server search, on the click).
     pub show_mail: Rc<dyn Fn()>,
+    /// Shows the contact with this key (someone in Often Interacting With who is a contact).
+    pub show_contact: Rc<dyn Fn(&str)>,
+    /// Puts these words in the list's search field (Also at Their Organisation: "@acme.example").
+    pub find_contacts: Rc<dyn Fn(&str)>,
 }
 
 /// What a card lacks, in a line at its top (DESIGN.md, "The Contacts window": a card that is not whole says why).
@@ -44,10 +48,35 @@ pub type ChangeEncryption = Rc<dyn Fn(&str, EncryptionChange)>;
 
 pub use cera_core::contacts::page::Extras;
 
+/// The width of the card's own pane from which it is two columns, the fields left and the history right
+/// (docs/design/contact-card.md), and how wide it grows then.
+const TWO_COLUMNS: f64 = 720.0;
+const WIDE: i32 = 1040;
+/// How wide the card is in one column.
+const NARROW: i32 = 520;
+
+/// Where a block of the card goes: across the top (the notice, the head, the actions), in the left column (the fields),
+/// the right (the history), or at the foot ("Signed").
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Top,
+    Left,
+    Right,
+    Foot,
+}
+
 /// The card's page: an empty state, or one card.
 pub struct Card {
     stack: gtk::Stack,
-    body: gtk::Box,
+    /// The card is `top`, then `columns` (`left` and `right`), then `foot`.
+    top: gtk::Box,
+    columns: gtk::Box,
+    left: gtk::Box,
+    right: gtk::Box,
+    foot: gtk::Box,
+    clamp: adw::Clamp,
+    /// The card's pane is wide enough for two columns (the breakpoint's).
+    wide: Rc<std::cell::Cell<bool>>,
     status: adw::StatusPage,
     scrolled: gtk::ScrolledWindow,
     /// The form's page, which holds whatever form it is given.
@@ -66,13 +95,41 @@ pub struct Card {
 impl Card {
     pub fn new() -> Self {
         let status = crate::states::page("avatar-default-symbolic", "No Contact Selected", None);
+        let column = || gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+        let (top, left, right, foot) = (column(), column(), column(), column());
+        left.set_valign(gtk::Align::Start);
+        right.set_valign(gtk::Align::Start);
+        let columns = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+        columns.append(&left);
+        columns.append(&right);
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).margin_top(24).margin_bottom(24).build();
-        let clamp = adw::Clamp::builder().maximum_size(520).tightening_threshold(400).margin_start(12).margin_end(12).child(&body).build();
+        body.append(&top);
+        body.append(&columns);
+        body.append(&foot);
+        let clamp = adw::Clamp::builder().maximum_size(NARROW).tightening_threshold(400).margin_start(12).margin_end(12).child(&body).build();
         // The card is an area of the window (`areas`): focused, it carries the ring and its arrows scroll it.
         let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).focusable(true).css_classes(["cera-focus-ring"]).child(&clamp).build();
+        // Two columns when the card's own pane is wide, whatever the window (the list's edge dragged, the groups shown):
+        // libadwaita's breakpoint on the pane, not the window's.
+        let bin = adw::BreakpointBin::builder().width_request(280).height_request(200).child(&scrolled).build();
+        let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MinWidth, TWO_COLUMNS, adw::LengthUnit::Sp));
+        let wide: Rc<std::cell::Cell<bool>> = Rc::default();
+        for applied in [true, false] {
+            let (wide, columns, clamp, right) = (Rc::clone(&wide), columns.clone(), clamp.clone(), right.clone());
+            let lay = move |_: &adw::Breakpoint| {
+                wide.set(applied);
+                lay_out(&columns, &clamp, &right, applied);
+            };
+            if applied {
+                breakpoint.connect_apply(lay);
+            } else {
+                breakpoint.connect_unapply(lay);
+            }
+        }
+        bin.add_breakpoint(breakpoint);
         let stack = gtk::Stack::new();
         stack.add_named(&status, Some("none"));
-        stack.add_named(&scrolled, Some("card"));
+        stack.add_named(&bin, Some("card"));
         // Tab is the form's own while it shows (`areas`).
         let editing = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).css_classes([crate::areas::KEEPS_TAB]).build();
         stack.add_named(&editing, Some("edit"));
@@ -80,7 +137,34 @@ impl Card {
         stack.add_named(&many, Some("many"));
         let gone = crate::states::page("user-trash-symbolic", "", None);
         stack.add_named(&gone, Some("gone"));
-        Self { stack, body, status, scrolled, editing, many, gone, drawn: RefCell::default(), opened: Rc::default(), lists: RefCell::default() }
+        Self {
+            stack,
+            top,
+            columns,
+            left,
+            right,
+            foot,
+            clamp,
+            wide,
+            status,
+            scrolled,
+            editing,
+            many,
+            gone,
+            drawn: RefCell::default(),
+            opened: Rc::default(),
+            lists: RefCell::default(),
+        }
+    }
+
+    /// The container of a block's place.
+    fn container(&self, place: Place) -> &gtk::Box {
+        match place {
+            Place::Top => &self.top,
+            Place::Left => &self.left,
+            Place::Right => &self.right,
+            Place::Foot => &self.foot,
+        }
     }
 
     /// The form, in place of the card.
@@ -182,17 +266,17 @@ impl Card {
         }
         let mut old = std::mem::take(&mut self.drawn.borrow_mut().blocks);
         let mut next: Vec<Block> = Vec::new();
-        // A block of `id` showing `sig`: the one drawn already, else made by `make` (none: nothing to show).
-        let mut block = |id: &'static str, sig: String, make: &dyn Fn() -> Option<gtk::Widget>| {
+        // A block of `id` showing `sig` in its place: the one drawn already, else made by `make` (none: nothing to show).
+        let mut block = |at: Place, id: &'static str, sig: String, make: &dyn Fn() -> Option<gtk::Widget>| {
             match old.iter().position(|kept| kept.id == id && kept.sig == sig) {
-                Some(at) => next.push(old.remove(at)),
-                None => next.extend(make().map(|widget| Block { id, sig, widget })),
+                Some(found) => next.push(old.remove(found)),
+                None => next.extend(make().map(|widget| Block { id, sig, widget, place: at })),
             }
         };
 
         // What the card lacks and why comes first, above the name.
         if let Some(notice) = notice {
-            block("notice", format!("{}\n{}", notice.line, notice.retry), &|| {
+            block(Place::Top, "notice", format!("{}\n{}", notice.line, notice.retry), &|| {
                 let notice_box = gtk::Box::builder()
                     .orientation(gtk::Orientation::Vertical)
                     .spacing(8)
@@ -213,7 +297,7 @@ impl Card {
 
         // Under the name: the job title and the organisation ("Associate Professor, University of Southern Denmark").
         let organization = card.and_then(cera_core::contacts::page::subtitle);
-        block("head", format!("{name}\n{organization:?}\n{:?}\n{}", entry.whose, picture_sig(picture)), &|| {
+        block(Place::Top, "head", format!("{name}\n{organization:?}\n{:?}\n{}", entry.whose, picture_sig(picture)), &|| {
             let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
             let avatar = adw::Avatar::builder().size(96).text(cera_core::initials::avatar_name(&name)).show_initials(true).halign(gtk::Align::Center).build();
             if let Some(texture) = picture.and_then(crate::pictures::texture_of) {
@@ -233,7 +317,7 @@ impl Card {
         });
 
         // The card's own actions, which are the window's (`win.…`, the commands' places beside Go To).
-        block("actions", String::new(), &|| {
+        block(Place::Top, "actions", String::new(), &|| {
             let buttons = adw::WrapBox::builder().child_spacing(8).line_spacing(8).align(0.5).justify_last_line(false).build();
             for (action, label, icon, suggested) in [
                 // A person's actions in the one list's order and titles (`cera_core::one_list::person_actions`).
@@ -252,13 +336,13 @@ impl Card {
         // The sections of lines are the core's (`contacts::page`): Email, from the list's addresses until the card is read,
         // then Phone, Address, Work, Birthday and Other.
         for section in cera_core::contacts::page::sections(entry, card) {
-            block(section.title, format!("{:?}", section.lines), &|| group(section.title, section.lines.iter().map(|line| line_row(line, actions)).collect()));
+            block(Place::Left, section.title, format!("{:?}", section.lines), &|| group(section.title, section.lines.iter().map(|line| line_row(line, actions)).collect()));
         }
         if let Some(card) = card {
             if !card.emails.is_empty() {
-                block("Groups", format!("{groups:?}"), &|| groups_section(groups, actions));
+                block(Place::Left, "Groups", format!("{groups:?}"), &|| groups_section(groups, actions));
             }
-            block("Notes", format!("{:?}", card.notes), &|| {
+            block(Place::Left, "Notes", format!("{:?}", card.notes), &|| {
                 let text = cera_core::contacts::page::notes(card)?;
                 let notes = gtk::Label::builder().label(text).wrap(true).xalign(0.0).selectable(true).margin_top(8).margin_bottom(8).margin_start(12).margin_end(12).build();
                 let frame = gtk::Box::builder().css_classes(["card"]).build();
@@ -272,15 +356,19 @@ impl Card {
 
         // Cera's sections: each address's encryption, then "Signed" at the foot for a card that verified.
         if let Some(encryption) = card.and(groups.encryption.as_ref()) {
-            block("Encryption", format!("{:?}", encryption.addresses), &|| encryption_section(&encryption.addresses, actions, &self.opened));
-            // Recent Mail and Upcoming Events (`cera_core::person_lists`), between the keys and the foot, once read.
-            if let Some(lists) = self.lists.borrow().as_ref() {
-                for section in lists.sections(true) {
+            block(Place::Left, "Encryption", format!("{:?}", encryption.addresses), &|| encryption_section(&encryption.addresses, actions, &self.opened));
+            // The person's history (`cera_core::person_lists`), once read, in the right column when wide and after the
+            // fields when narrow (docs/design/contact-card.md): Recent Mail, Upcoming Events, Recent Events and Files From
+            // Them, then Often Interacting With and Also at Their Organisation where they have someone. None on My Card.
+            if let Some(lists) = self.lists.borrow().as_ref().filter(|lists| !lists.mine) {
+                for section in lists.sections(true).into_iter().chain(lists.more()) {
                     let id = section.title;
-                    block(id, format!("{section:?}"), &|| Some(crate::person_lists::section(&section, Some(&actions.show_mail))));
+                    block(Place::Right, id, format!("{section:?}"), &|| Some(crate::person_lists::section(&section, Some(&actions.show_mail))));
                 }
+                block(Place::Right, cera_core::person_lists::OFTEN_WITH, format!("{:?}", lists.often), &|| crate::person_lists::often(lists, &actions.show_contact));
+                block(Place::Right, cera_core::person_lists::ALSO_AT, format!("{:?}", lists.organisation), &|| crate::person_lists::organisation(lists, &actions.find_contacts));
             }
-            block("Signed", encryption.signed.to_string(), &|| {
+            block(Place::Foot, "Signed", encryption.signed.to_string(), &|| {
                 encryption.signed.then(|| {
                     let signed = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).css_classes(["dimmed"]).build();
                     signed.append(&gtk::Image::from_icon_name("emblem-ok-symbolic"));
@@ -291,17 +379,22 @@ impl Card {
             });
         }
 
-        // What is no longer drawn goes, and what is new is put in after the block before it.
+        // What is no longer drawn goes, and what is new is put in after the block before it in its place.
         for gone in old {
-            self.body.remove(&gone.widget);
+            self.container(gone.place).remove(&gone.widget);
         }
-        let mut before: Option<gtk::Widget> = None;
-        for block in &next {
-            if block.widget.parent().is_none() {
-                self.body.insert_child_after(&block.widget, before.as_ref());
+        for place in [Place::Top, Place::Left, Place::Right, Place::Foot] {
+            let mut before: Option<gtk::Widget> = None;
+            for block in next.iter().filter(|block| block.place == place) {
+                if block.widget.parent().is_none() {
+                    self.container(place).insert_child_after(&block.widget, before.as_ref());
+                }
+                before = Some(block.widget.clone());
             }
-            before = Some(block.widget.clone());
         }
+        // No history (not read yet, or My Card): one column at any width.
+        self.right.set_visible(self.right.first_child().is_some());
+        lay_out(&self.columns, &self.clamp, &self.right, self.wide.get());
         let mut drawn = self.drawn.borrow_mut();
         drawn.blocks = next;
         if drawn.key.as_deref() != Some(key.as_str()) {
@@ -316,6 +409,17 @@ struct Block {
     id: &'static str,
     sig: String,
     widget: gtk::Widget,
+    place: Place,
+}
+
+/// The card in two columns side by side, as wide as [`WIDE`], where its pane is `wide` and it has a history; else one
+/// column, the history under the fields, as wide as [`NARROW`].
+fn lay_out(columns: &gtk::Box, clamp: &adw::Clamp, right: &gtk::Box, wide: bool) {
+    let two = wide && right.is_visible();
+    columns.set_orientation(if two { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
+    columns.set_homogeneous(two);
+    columns.set_spacing(if two { 24 } else { 18 });
+    clamp.set_maximum_size(if two { WIDE } else { NARROW });
 }
 
 /// What is drawn on the card page: the contact's key, and the blocks.
@@ -589,11 +693,14 @@ mod tests {
             import_key: Rc::new(|_| {}),
             try_again: Rc::new(|| {}),
             show_mail: Rc::new(|| {}),
+            show_contact: Rc::new(|_| {}),
+            find_contacts: Rc::new(|_| {}),
         }
     }
 
+    /// The card's blocks in the order drawn: across the top, the left column, the right, the foot.
     fn children(card: &Card) -> Vec<gtk::Widget> {
-        std::iter::successors(card.body.first_child(), |child| child.next_sibling()).collect()
+        [&card.top, &card.left, &card.right, &card.foot].into_iter().flat_map(|place| std::iter::successors(place.first_child(), |child| child.next_sibling())).collect()
     }
 
     /// A card drawn again after a change touches only the blocks that changed: the actions (and the focus on them),
@@ -651,7 +758,7 @@ mod tests {
             let groups = Extras::default();
             let notice = Notice { line: "This contact's details could not be fetched: Proton could not be reached.".to_owned(), retry: true };
             card.show(&entry, None, None, Some(&notice), &groups, &actions());
-            let first = card.body.first_child().expect("a first block");
+            let first = card.top.first_child().expect("a first block");
             assert!(first.has_css_class("card"), "the notice is the first block");
             let label = |widget: &gtk::Widget| -> Vec<String> {
                 let mut found = Vec::new();
@@ -671,9 +778,9 @@ mod tests {
             assert!(shown.iter().any(|text| text.contains("could not be fetched")) && shown.iter().any(|text| text == "Try Again"), "{shown:?}");
             let sure = Notice { retry: false, ..notice };
             card.show(&entry, None, None, Some(&sure), &groups, &actions());
-            assert!(!label(&card.body.first_child().expect("the notice")).iter().any(|text| text == "Try Again"), "no Try Again for what asking again does not mend");
+            assert!(!label(&card.top.first_child().expect("the notice")).iter().any(|text| text == "Try Again"), "no Try Again for what asking again does not mend");
             card.show(&entry, None, None, None, &groups, &actions());
-            assert!(!card.body.first_child().expect("the head").has_css_class("card"), "the line goes with the problem");
+            assert!(!card.top.first_child().expect("the head").has_css_class("card"), "the line goes with the problem");
         });
     }
 
@@ -710,7 +817,7 @@ mod tests {
                 }
                 found
             };
-            let widgets = all(card.body.upcast_ref());
+            let widgets = all(&card.columns.parent().expect("the card"));
             let expanders: Vec<adw::ExpanderRow> = widgets.iter().filter_map(|widget| widget.downcast_ref::<adw::ExpanderRow>().cloned()).collect();
             assert_eq!(expanders.len(), 2, "a row for each address");
             let proton = expanders.iter().find(|row| row.title() == "anna@proton.me").expect("the Proton address");
@@ -762,13 +869,13 @@ mod tests {
             }
             let titles = |card: &Card| -> Vec<String> {
                 let mut found = Vec::new();
-                walk(card.body.upcast_ref(), &mut found);
+                walk(&card.columns.parent().expect("the card"), &mut found);
                 found
             };
             assert!(!titles(&card).iter().any(|title| title == RECENT_MAIL), "no lists before they are read");
 
             let line = Line::new("Budget", "Anna \u{b7} Yesterday", "Budget, Anna, Yesterday", true, Route::Message { account: "u".to_owned(), id: 7 });
-            card.set_lists(Some(Lists { mail: vec![line], events: Vec::new() }));
+            card.set_lists(Some(Lists { mail: vec![line], ..Lists::default() }));
             card.show(&entry, Some(&read), None, None, &extras, &acts);
             let drawn = titles(&card);
             let at = |words: &str| drawn.iter().position(|title| title == words).unwrap_or_else(|| panic!("{words:?} in {drawn:?}"));
@@ -777,6 +884,72 @@ mod tests {
             assert!(drawn.contains(&NO_EVENTS.to_owned()), "an empty list says so: {drawn:?}");
             assert!(drawn.contains(&SHOW_ALL_MAIL.to_owned()));
             assert_eq!(drawn.iter().filter(|title| *title == SHOW_ALL_MAIL).count(), 1, "under the mail alone");
+        });
+    }
+
+    /// The person's history: Recent Events and Files From Them always, saying when empty; Often Interacting With a line of
+    /// links and Also at Their Organisation a row, only where they have someone, the row putting its search in the
+    /// list's field; all in the right column, which sits beside the fields when the card is wide and under them when
+    /// narrow; and none of it on My Card, which is one column at any width.
+    #[test]
+    fn the_history_is_the_right_column_beside_the_fields_when_wide() {
+        use cera_core::person_lists::{ALSO_AT, FILES_FROM_THEM, Lists, NO_PAST, OFTEN_WITH, Organisation, Person, RECENT_EVENTS, Route};
+        crate::gtk_test::run("the_history_is_the_right_column_beside_the_fields_when_wide", || {
+            let card = Card::new();
+            let entry = Entry { user_id: "u".to_owned(), id: 1, name: "Anna".to_owned(), emails: vec!["anna@acme.example".to_owned()], whose: None };
+            let read = ContactCard { id: 1, name: "Anna".to_owned(), emails: vec!["anna@acme.example".to_owned()], ..ContactCard::default() };
+            let proton = AddressEncryption { email: "anna@acme.example".to_owned(), proton: true, keys: Vec::new(), encrypt: None, sign: None, scheme: None };
+            let extras = Extras { encryption: Some(ContactEncryption { signed: false, addresses: vec![proton] }), ..Extras::default() };
+            let found: Rc<RefCell<Vec<String>>> = Rc::default();
+            let mut acts = actions();
+            let kept = Rc::clone(&found);
+            acts.find_contacts = Rc::new(move |words| kept.borrow_mut().push(words.to_owned()));
+            let lists = Lists {
+                often: vec![Person { name: "Bob".into(), after: "", route: Route::ShowContact { card: "u/2".into(), edit: false } }, ],
+                organisation: Some(Organisation { words: "2 other contacts at acme.example".into(), find: "@acme.example".into() }),
+                ..Lists::default()
+            };
+            card.set_lists(Some(lists));
+            card.show(&entry, Some(&read), None, None, &extras, &acts);
+            fn words(widget: &gtk::Widget, found: &mut Vec<String>) {
+                if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
+                    found.push(row.title().to_string());
+                }
+                if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                    found.push(label.label().to_string());
+                }
+                for child in std::iter::successors(widget.first_child(), |child| child.next_sibling()) {
+                    words(&child, found);
+                }
+            }
+            let mut right = Vec::new();
+            words(card.right.upcast_ref(), &mut right);
+            for wanted in [RECENT_EVENTS, NO_PAST, FILES_FROM_THEM, OFTEN_WITH, ALSO_AT] {
+                assert!(right.iter().any(|said| said == wanted), "{wanted:?} in {right:?}");
+            }
+            assert!(right.iter().any(|said| said.contains("<a href=\"0\">Bob</a>")), "a contact is a link: {right:?}");
+            let mut left = Vec::new();
+            words(card.left.upcast_ref(), &mut left);
+            assert!(left.iter().any(|said| said == "Encryption") && !left.iter().any(|said| said == RECENT_EVENTS), "the fields left: {left:?}");
+
+            let mut stack = vec![card.right.clone().upcast::<gtk::Widget>()];
+            while let Some(next) = stack.pop() {
+                if let Some(row) = next.downcast_ref::<adw::ActionRow>().filter(|row| row.title().contains("acme.example")) {
+                    row.emit_by_name::<()>("activated", &[]);
+                }
+                stack.extend(std::iter::successors(next.first_child(), |child| child.next_sibling()));
+            }
+            assert_eq!(found.borrow().as_slice(), ["@acme.example".to_owned()], "the row puts its search in the list's field");
+
+            assert_eq!(card.columns.orientation(), gtk::Orientation::Vertical, "narrow: one column");
+            lay_out(&card.columns, &card.clamp, &card.right, true);
+            assert_eq!((card.columns.orientation(), card.clamp.maximum_size()), (gtk::Orientation::Horizontal, WIDE), "wide: side by side");
+
+            card.set_lists(Some(Lists { mine: true, ..Lists::default() }));
+            card.wide.set(true);
+            card.show(&entry, Some(&read), None, None, &extras, &acts);
+            assert!(card.right.first_child().is_none() && !card.right.is_visible(), "My Card: no history");
+            assert_eq!((card.columns.orientation(), card.clamp.maximum_size()), (gtk::Orientation::Vertical, NARROW), "one column, wide or not");
         });
     }
 }
