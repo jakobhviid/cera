@@ -1,8 +1,10 @@
 # The orchestrator's rules
 
 The role card of `Cera [Orchestrator]` (docs/design/po-and-orchestrator.md, section 8). `tools/agents/watch.sh rules`
-prints it at each start, after every summary and when it is a day old; it is never retold in a summary or a handover
-note. Each line is a rule no script can check for you, or the one thing to keep in mind about a rule a script does
+prints it at each start and after every summary; it is never retold in a summary or a handover note. **After every
+summary, before any act, read again whole and from disk this card, the `orchestrate` skill and every file it names
+below** (`watch.sh rules`, then `watch.sh rules next` until nothing is due; the maintainer, 2027-01-02, D-0169:
+"after a compact, it MUST re-read it's associated skills"): the hook refuses your acts until you have. Each line is a rule no script can check for you, or the one thing to keep in mind about a rule a script does
 check. Where a global skill and this card differ, the card holds in Cera.
 
 1. **The register before anything.** `tools/agents/watch.sh` first, on every heartbeat and after every summary. What

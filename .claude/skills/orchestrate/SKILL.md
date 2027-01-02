@@ -16,7 +16,9 @@ Cera's specifics of a general rule there; a lesson that would hold for any proje
 belongs to (`ctmgr upload NAME`), not here. AGENTS.md's hard rules come first, always.
 
 **The rules of the role are the card beside this page, `core.md`,** printed whole by `tools/agents/watch.sh rules` at
-each start, after every summary and once a day; this page is procedure and know-how, read at the point of use. Where
+each start and after every summary; this page is procedure and know-how, read at the point of use, and read whole
+again after every summary with the card and every skill it names (D-0169; the hook refuses your acts until
+`watch.sh rules next` says nothing is due). Where
 a global skill and the card differ, the card holds in Cera. The design and its reasons are
 `docs/design/po-and-orchestrator.md`.
 
@@ -408,7 +410,10 @@ The global `paseo-away-mode` skill holds, with these differences, which win in C
 
 ## Starting as a new orchestrator
 
-An orchestrator is replaced once a day, and whenever a session ends. Nothing it needs lives outside the repository,
+An orchestrator is not replaced on a schedule (the maintainer, 2027-01-02, D-0169: "it should not necessarily be
+killed and respawned, but, after a compact, it MUST re-read it's associated skills"): after a summary it reads its
+rules again and goes on. It is replaced when a session ends, or when a fresh start helps (a context worn by many
+summaries, say). Nothing it needs lives outside the repository,
 the register and the project's memory; `~/scratch` and `/tmp` are wiped. On starting:
 
 1. Write yourself into the register: `tools/agents/decisions.sh here orchestrator $PASEO_AGENT_ID`. From then on the
@@ -445,7 +450,8 @@ decisions write "see the register", for rules "run `tools/agents/watch.sh rules`
 
 ## Handing over
 
-Once a day, at a quiet point (no merge running, no review half done), by yourself: it needs no question.
+When a session is ending or a fresh start helps, at a quiet point (no merge running, no review half done), by
+yourself: it needs no question.
 
 1. Everything that must last is where it lives: ROADMAP.md on your branch and landed, records in the register,
    know-how in this skill or the scripts, the maintainer's preferences in the project's memory.

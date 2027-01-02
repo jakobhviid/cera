@@ -567,7 +567,7 @@ in memory, which the maintainer has had to invoke by hand several times.
 | Text the harness delivers after a summary (a `SessionStart` hook) | The rules' own words, at the newest end of the context, at the moment they were lost | Rules that are present and not applied; a hook's output is cut above about 10,000 characters | **Yes:** it prints the role card and orders the due skills read |
 | The heartbeat's text | Certain delivery every thirty minutes | The same words forty-eight times a day become wallpaper; it is long-running rules' worst carrier and facts' best | **A trigger, not a carrier:** it orders one command whose output is today's facts, and carries the two sentences that cost most when forgotten |
 | A short core file always in context, against long skills on demand | The dozen rules no script can check, with their reasons | A long file is skimmed; a rule far up a long context is outweighed by what is recent | **Yes, as a role card of about fifteen lines,** printed at known moments, with the skills read whole at the point of use |
-| Restarting fresh from written state | Everything: the new instance reads every rule verbatim and has no habits and no chain of summaries | Warm knowledge of work in flight, unless it is written; the maintainer's chat thread restarts | **Yes, daily for the orchestrator, at its first summary for the PO** |
+| Restarting fresh from written state | Everything: the new instance reads every rule verbatim and has no habits and no chain of summaries | Warm knowledge of work in flight, unless it is written; the maintainer's chat thread restarts | **Yes, when a session ends or a fresh start helps for the orchestrator (D-0169), at its first summary for the PO** |
 | The harness showing skills again after a summary | What it happens to choose | The choice is the harness's, and it has left out the project's own skill | Not relied on |
 | The instance remembering to reread | Nothing, on the record | It is the rule that failed | Not relied on |
 
@@ -598,8 +598,11 @@ in memory, which the maintainer has had to invoke by hand several times.
 3. **One command, run by what does not forget.** `tools/agents/watch.sh` prints what is true now: the open records
    and their blocks, the settled and unapplied, the main checkout clean or not, `develop` against `origin/develop`,
    the free disk, the heartbeats that exist, workspaces whose title and state disagree, and **which rule files are
-   due**: changed on disk since this instance read them (by their hash), or not read since the last summary or for
-   more than a day. `watch.sh rules` prints the role card whole and lists the files that are due; `watch.sh rules
+   due**: changed on disk since this instance read them (by their hash), or not read since the last summary (never by
+   age: D-0169); a point-of-use file when it changed, and for the orchestrator after every summary. While any is due,
+   the `PreToolUse` hook refuses the role's acts (a Bash command that is not read-only or `watch.sh`, an edit, a
+   Paseo call), naming the files and `watch.sh rules next`; reading and `watch.sh` stay open, so the way out is never
+   blocked. `watch.sh rules` prints the role card whole and lists the files that are due; `watch.sh rules
    next` prints the next due file whole, a long one in parts, and records that it did: the only way to clear the
    notice is to have the text put into the context. (One file at a time because a command's output is cut above
    30,000 characters, and a hook's above about 10,000: a rule cut short would be the failure again.) A summary is

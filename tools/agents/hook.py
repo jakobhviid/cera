@@ -293,8 +293,73 @@ def pre_update(role, data):
                      "moves it to another model.")
 
 
+# Rules due: no act before they are read (the maintainer, 2027-01-02, D-0169: "after a compact, it MUST re-read it's
+# associated skills"). Reading, the Skill tool and watch.sh itself stay open, so the way out is never blocked.
+
+READ_ONLY = {"cat", "head", "tail", "less", "grep", "rg", "ls", "wc", "echo", "printf", "pwd", "date", "true",
+             "diff", "stat", "file", "which", "sort", "uniq", "cut", "tr", "column", "jq", "awk", "realpath",
+             "basename", "dirname", "test", "[", "sha256sum"}
+READ_GIT = {"log", "show", "status", "diff", "rev-parse", "ls-files", "blame", "grep", "shortlog", "describe",
+            "rev-list", "merge-base", "cat-file", "for-each-ref", "branch", "tag", "worktree", "remote"}
+READ_DECISIONS = {"open", "show", "ask", "receipt", "blocked", "granted", "who", "check", "to-confirm", "roadmap",
+                  "audit", "trial"}
+
+
+def read_only(command):
+    if re.search(r"(^|[^0-9&>])>(?!\s*/dev/null|&)", command.replace("2>&1", "")):
+        return False
+    for words, _ in segments(command):
+        name = os.path.basename(words[0])
+        if name in ("watch.sh", "progress.sh"):
+            continue
+        if name == "decisions.sh":
+            if len(words) > 1 and words[1] in READ_DECISIONS:
+                continue
+            return False
+        if name == "git":
+            call = git_call(words)
+            sub, _, rest = call if call else ("", None, [])
+            if sub in READ_GIT and not (sub in ("branch", "tag", "worktree", "remote")
+                                        and any(w in rest for w in ("-d", "-D", "-m", "-M", "-f", "add", "remove",
+                                                                    "prune", "move", "rename", "set-url", "-s",
+                                                                    "-a", "--delete"))):
+                continue
+            return False
+        if name == "sed" and not any(w.startswith("-i") or w == "--in-place" for w in words[1:]):
+            continue
+        if name == "find" and not any(w in ("-delete", "-exec", "-execdir", "-ok") for w in words[1:]):
+            continue
+        if name in READ_ONLY:
+            continue
+        return False
+    return True
+
+
+def acts(tool, data):
+    if tool == "Bash":
+        return not read_only(data.get("tool_input", {}).get("command", "") or "")
+    return tool in ("Edit", "Write", "NotebookEdit") or tool.startswith("mcp__paseo__")
+
+
+def pre_due(role, data):
+    env = dict(os.environ)
+    if data.get("transcript_path"):
+        env["CERA_TRANSCRIPT"] = data["transcript_path"]
+    r = subprocess.run([os.path.join(HERE, "watch.sh"), "due"], capture_output=True, text=True, env=env, timeout=8)
+    if r.returncode != 1 or not r.stdout.strip():
+        return
+    names = ["%s (%s)" % tuple((line.split("\t") + [""])[:2]) for line in r.stdout.strip().splitlines()]
+    raise Refuse("due", "Rule files are due, so nothing is done until they are read whole: %s. Run "
+                 "tools/agents/watch.sh rules next until it says nothing is due (tools/agents/watch.sh rules for "
+                 "the card). Why: after a summary the rules are read again before any act (the maintainer, "
+                 "2027-01-02, D-0169: \"after a compact, it MUST re-read it's associated skills\"). Reading files "
+                 "and watch.sh stay open." % "; ".join(names))
+
+
 def pre(role, data):
     tool = data.get("tool_name", "")
+    if acts(tool, data):
+        pre_due(role, data)
     if tool == "Bash":
         pre_bash(role, data)
     elif tool in ("Edit", "Write", "NotebookEdit"):

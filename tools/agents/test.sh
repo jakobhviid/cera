@@ -31,6 +31,13 @@ hook() {
     else printf '%s' "$json" | "$HERE/hook.sh" "$event" >"$T/out" 2>&1; got=$?; fi
     if [ "$got" = "$want" ]; then PASS=$((PASS + 1)); else FAILED+=("$n: exit $got, not $want: $(head -c 300 "$T/out" | tr '\n' ' ')"); fi
 }
+# Prints every due rule file for agent $1, as the role would after a start or a summary.
+read_rules() {
+    PASEO_AGENT_ID=$1 "$W" rules >/dev/null 2>&1
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+        PASEO_AGENT_ID=$1 "$W" rules next >"$T/rules-out" 2>&1; grep -q "Nothing else is due\|Nothing is due" "$T/rules-out" && break
+    done
+}
 bash_json() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$1" "$2"; }
 tool_json() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":sys.argv[1],"cwd":sys.argv[2],"tool_input":json.loads(sys.argv[3])}))' "$1" "$2" "$3"; }
 
@@ -192,6 +199,16 @@ hook "a builder's push passes" 0 "$BUILDER" pre "$(bash_json "$T/roadmap" "git p
 hook "a builder's prompt prints nothing" 0 "$BUILDER" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"x"}'; hasnt "a builder's prompt prints nothing" "."
 hook "a builder's summary prints nothing" 0 "$BUILDER" start '{"hook_event_name":"SessionStart","source":"compact"}'; hasnt "a builder's summary prints nothing" "."
 
+# 11b. Rules due: no act until they are read, and the way out never blocked (D-0169).
+hook "a due rule file refuses an act" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "git commit -am 'docs: roadmap'")"; has "the refusal names the file" "orchestrate (never printed"; has "the refusal names the way out" "watch.sh rules next"
+hook "and an agent's start" 2 "$ORCH" pre "$(tool_json mcp__paseo__create_agent "$T/main" '{"title":"Cera [Sonnet] C8 week"}')"
+hook "and an edit" 2 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/roadmap/ROADMAP.md\"}")"
+hook "a write by redirection is an act" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "cat a > ROADMAP.md")"
+hook "watch.sh is never refused" 0 "$ORCH" pre "$(bash_json "$T/main" "tools/agents/watch.sh rules next")"
+hook "reading is never refused" 0 "$ORCH" pre "$(bash_json "$T/main" "cat AGENTS.md | head -n 5 && git log --oneline -3 2>/dev/null; tools/agents/decisions.sh open")"
+read_rules "$ORCH"
+hook "printing them lifts the refusal" 0 "$ORCH" pre "$(bash_json "$T/roadmap" "git commit -am 'docs: roadmap'")"
+
 # 12. The orchestrator: the acts that pass through no script of Cera's.
 hook "a hand commit in the main checkout" 2 "$ORCH" pre "$in_main_commit"; has "the refusal says the rule and why" "merge.sh"
 hook "the same with git -C" 2 "$ORCH" pre "$(bash_json "$T" "git -C $T/main commit -m x")"
@@ -246,29 +263,40 @@ ok "a record changes" "$D" note D-0002 --by orchestrator "a fact"
 hook "a changed register is printed again" 0 "$ORCH" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"again"}'; has "printed again" "Open records"
 hook "a summary prints the card" 0 "$ORCH" start '{"hook_event_name":"SessionStart","source":"compact"}'; has "the card" "The orchestrator's rules"; has "the order to read the rest" "watch.sh rules next"
 ok "the hook's output fits" test "$(wc -c < "$T/out")" -lt 9500
+hook "after a summary an act waits for the rules" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "git commit -am 'docs: roadmap'")"; has "the skill is due again" "orchestrate (not read since the last summary"; has "and a point-of-use file too" "mac-brief (not read since the last summary"
+read_rules "$ORCH"
+hook "read again, the act goes on" 0 "$ORCH" pre "$(bash_json "$T/roadmap" "git commit -am 'docs: roadmap'")"
 
-# 14. watch.sh: the rule files are due until printed, and again once changed or after a summary.
+# 14. watch.sh: the rule files are due until printed, and again once changed or after a summary, never by age.
+rm -f "$T/state/rules-read/$ORCH"
 export PASEO_AGENT_ID=$ORCH
 ok "the facts" "$W"; has "the facts name the role" "role: orchestrator"; has "the facts list the decisions" "Open records"; has "the main checkout is read" "main checkout: on develop, clean"
 ok "rules" "$W" rules; has "the skill is due" "rules orchestrate"
-for _ in 1 2 3 4 5 6 7 8; do "$W" rules next >"$T/out" 2>&1; grep -q "Nothing else is due\|Nothing is due" "$T/out" && break; done
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do "$W" rules next >"$T/out" 2>&1; grep -q "Nothing else is due\|Nothing is due" "$T/out" && break; done
 has "everything printed" "Nothing"
 ok "nothing is due" "$W" brief; hasnt "nothing is due" "Rule files due"
 echo "changed" >> "$T/skills/paseo-away-mode/SKILL.md"
 ok "a changed file" "$W" brief; has "a changed file is due" "away (changed on disk"
 ok "read again" "$W" rules away; has "printed whole" "changed"
 mkdir -p "$T/claude/projects/p"; printf '%s\n' '{"type":"system","subtype":"compact_boundary"}' '{"type":"system","subtype":"compact_boundary"}' > "$T/claude/projects/p/s1.jsonl"
-ok "after a summary" env CLAUDE_CODE_SESSION_ID=s1 "$W" brief; has "a summary makes them due" "not read since the last summary"
+ok "after a summary" env CLAUDE_CODE_SESSION_ID=s1 "$W" brief; has "a summary makes them due" "not read since the last summary"; has "a point-of-use file is due after a summary" "release (not read since the last summary"
+no "due says so" env CLAUDE_CODE_SESSION_ID=s1 "$W" due
+sed -i "s/^\(card [0-9a-f]* \)[0-9]*/\11/" "$T/state/rules-read/$ORCH"
+ok "a card read long ago is not due by age" "$W" brief; hasnt "not due by age" "the role card"
 python3 -c 'print("\n".join("line %d of a long rule file, with some words to fill it" % i for i in range(1200)))' > "$T/skills/paseo-orchestrator/SKILL.md"
 ok "a long file, first part" "$W" rules paseo-orchestrator; has "a long file comes in parts" "part 1 of"; has "the first part says how to go on" "rules paseo-orchestrator 2"
 ok "the first part fits a command's output" test "$(wc -c < "$T/out")" -lt 29000
 ok "not read until the last part" "$W" brief; has "not read until the last part" "paseo-orchestrator"
 ok "the rest" "$W" rules paseo-orchestrator 2; "$W" rules paseo-orchestrator 3 >>"$T/out" 2>&1; has "the end" "end of paseo-orchestrator"
 unset PASEO_AGENT_ID
+read_rules "$ORCH"
 ok "a builder's rules" env PASEO_AGENT_ID="$BUILDER" "$W" rules; has "a builder is told it has no role" "no long-running role"
 
 # 15. A PO for the maintainer's own conversation (D-0162): the orchestrator's moves go on, refused nothing.
 ok "the PO is written" "$D" here po "$PO"; has "the PO is told what it holds" "here po none"
+hook "the PO acts only once its card is read" 2 "$PO" pre "$(bash_json "$T/po" "git commit -am x")"; has "the PO's card is named" "card (never printed"
+read_rules "$PO"
+hook "its card read, it acts" 0 "$PO" pre "$(bash_json "$T/po" "git commit -am x")"
 ok "a record to settle" "$D" new --by orchestrator --kind decision --title "Smart mailboxes" --blocks none --file "$T/draft.md"
 ok "the orchestrator still moves records" env PASEO_AGENT_ID="$ORCH" "$D" move D-0009 queued --by orchestrator
 no "nor says it is the PO" env PASEO_AGENT_ID="$ORCH" "$D" move D-0009 asked --by po

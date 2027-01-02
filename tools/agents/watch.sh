@@ -12,10 +12,14 @@
 #   tools/agents/watch.sh rules next  # the next due file, whole; run until it says nothing is due
 #   tools/agents/watch.sh rules NAME [PART]   # one file, whole (a long one in parts), due or not
 #   tools/agents/watch.sh who         # this agent's role, from the register's who.md
+#   tools/agents/watch.sh due         # exit 1 and "name<TAB>why" for each due file (the hook's check before an act)
 #
-# A rule file is due when this instance has never had it printed, when it changed on disk since (by its hash), when
-# a summary was written since, or when a day has passed. Printing it here is the only thing that clears the notice:
-# a rule is read from its file, never taken from a summary or a handover note.
+# A rule file is due when this instance has never had it printed, when it changed on disk since (by its hash), or
+# when a summary was written since (the maintainer, 2027-01-02, D-0169: "after a compact, it MUST re-read it's
+# associated skills"). A point-of-use file (use_files) is due when it changed on disk since it was printed, and for
+# the orchestrator after every summary. Printing it here is the only thing that clears the notice: a rule is read
+# from its file, never taken from a summary or a handover note. While anything is due, the hook refuses the role's
+# acts (hook.py, "due"); reading and this script stay open, so the way out is never blocked.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -30,7 +34,8 @@ PART=24000   # characters a part holds at most: a command's output past 30,000 i
 mkdir -p "$STATE/rules-read"
 
 # The rule files of a role, "name<TAB>path", the card first. The rest of a role's reading is at the point of use
-# (the card's "before this, read that"): those are printed by name and watched for changes only.
+# (the card's "before this, read that"): those are printed by name, watched for changes, and for the orchestrator
+# read again after every summary.
 rule_files() {
     case $ROLE in
     orchestrator)
@@ -71,17 +76,22 @@ summaries() {
     echo "$n"
 }
 
-# Why file $1 (path $2) is due, or nothing when it is not. $3: "use" for a point-of-use file, due only once changed.
+# Why file $1 (path $2) is due, or nothing when it is not. $3: "use" for a point-of-use file: due once changed, and
+# for the orchestrator after a summary (never before the first one, since it is read at the point of use).
 due() {
-    local name=$1 path=$2 kind=${3:-} line sha at sums
+    local name=$1 path=$2 kind=${3:-} line sha sums n
     [ -f "$path" ] || { [ "$kind" = use ] || echo "missing on disk ($path)"; return; }
     line=$(grep -s "^$name " "$READ" | tail -n 1)
-    if [ -z "$line" ]; then [ "$kind" = use ] || echo "never printed for this instance"; return; fi
-    read -r _ sha at sums <<<"$line"
+    n=$(summaries)
+    if [ -z "$line" ]; then
+        if [ "$kind" != use ]; then echo "never printed for this instance"
+        elif [ "$ROLE" = orchestrator ] && [ "$n" -gt 0 ]; then echo "not read since the last summary"; fi
+        return
+    fi
+    read -r _ sha _ sums <<<"$line"
     if [ "$sha" != "$(hash_of "$path")" ]; then echo "changed on disk since you read it"; return; fi
-    [ "$kind" = use ] && return
-    if [ "$sums" != "$(summaries)" ]; then echo "not read since the last summary"; return; fi
-    [ $(($(date +%s) - at)) -gt 86400 ] && echo "read more than a day ago"
+    [ "$kind" = use ] && [ "$ROLE" != orchestrator ] && return
+    [ "$sums" != "$n" ] && echo "not read since the last summary"
 }
 mark() { # $1 name, $2 path: printed whole, now
     grep -sv "^$1 " "$READ" > "$READ.tmp"; mv "$READ.tmp" "$READ"
@@ -139,6 +149,12 @@ who)
     [ -n "$ROLE" ] && { echo "$ROLE"; exit 0; }
     echo "no role: the register's who.md does not name this agent (${PASEO_AGENT_ID:-no PASEO_AGENT_ID})" >&2; exit 1
     ;;
+due)
+    [ -n "$ROLE" ] || exit 0
+    list=$(due_list | grep -v 'missing on disk')
+    [ -z "$list" ] && exit 0
+    echo "$list"; exit 1
+    ;;
 brief)
     decisions --brief
     if due_list | grep -q .; then echo "== Rule files due: read each whole, now, before anything else"; due_lines; fi
@@ -179,7 +195,7 @@ rules)
     exit 0
     ;;
 "") ;;
-*) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 # The facts.
