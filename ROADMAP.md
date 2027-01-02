@@ -87,7 +87,10 @@ either (a design question for the maintainer before it is built).
   Flagged comes out of the core (cera_calendar::reminders' flagged state and reminder_text's X-CERA-FLAGGED, D-0110).
   On the Mac, + makes a new event alone, its New Event | New Reminder menu gone, a reminder made through the new
   card's Event | Reminder switch (D-0130). The core's reminder rules stay for the Mac.
-- **From MN5 (the Mac's Meet window, merged 2027-01-02, wire protocol 69):** the Dev links' `__eh_frame` note waits on D-0108.
+- **From MN5 (the Mac's Meet window, merged 2027-01-02, wire protocol 69):** dev builds optimise every dependency (Cargo.toml's
+  [profile.dev.package."*"] opt-level, both platforms), so the Mac's Dev links stop warning that `__eh_frame` is too
+  large; mac/build-rust.sh's "Left, with its reason" comment goes; each worktree rebuilds once (D-0108, approved
+  2027-01-02).
 - **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** whether Cera's move keys give way to
   VoiceOver's (D-0102); `ci/mac.sh audit --clean` cannot keep a Dev build's records away, macOS registering them again
   from `build.noindex` within a minute. On a VM: the organiser's contact picture in Invitations and the invitation copy
