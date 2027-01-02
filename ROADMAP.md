@@ -22,7 +22,7 @@ the standard tables.
 
 **Next, in order:**
 1. Meet's native packages (D-0095) are merged, MN8 last (2027-01-02); left of them: the checks in "Proton Meet inside Cera".
-2. W22 (under M3's waves): the found work on both platforms, side by side.
+2. W22 and W23 (under M3's waves): the found work on both platforms, side by side, and the core's unsteady tests.
 3. The found work's next waves ("The found work's next waves"): FM1b, the Mac revamp's rest on
    FM3's frame, Settings and shared states (merged 2027-01-01) (high priority: in before the Mac's first stable release, D-0049), with FF and FE in
    the slots beside it.
