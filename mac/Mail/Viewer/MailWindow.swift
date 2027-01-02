@@ -335,7 +335,7 @@ private struct AccountHeading: View {
         }
         .contentShape(Rectangle())
         .overlay { PlaceMenuCatcher(key: place.key, actions: actions) }
-        .modifier(RowsDrop(key: place.key, actions: actions, spring: spring, pinned: pinned))
+        .modifier(RowsDrop(key: place.key, actions: actions, spring: spring))
         .task(id: "\(place.key)|\(place.count)|\(actions.generation)") { await actions.load(place.key) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
