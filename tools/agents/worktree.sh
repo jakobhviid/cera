@@ -6,9 +6,7 @@
 #   tools/agents/worktree.sh take <branch> "<Model>" "<task>"
 #                                                       # a spare one, on a new branch from develop, renamed; prints
 #                                                       # the path, the workspace id and the gate's command. The
-#                                                       # task begins with the package's ID ("MR2 the frame"): a
-#                                                       # package an open decision blocks is refused, with the
-#                                                       # record's line (tools/agents/decisions.sh)
+#                                                       # task begins with the package's ID ("MR2 the frame")
 #   tools/agents/worktree.sh release <worktree>         # after its merge: develop detached, its build KEPT (a warm
 #                                                       # cache: the next branch rebuilds only what changed), renamed
 #                                                       # spare; its checkout on the build Mac and that build kept too
@@ -86,10 +84,6 @@ list)
 take)
     [ $# -eq 4 ] || { echo "usage: $0 take <branch> <Model> <task>" >&2; exit 2; }
     branch=$2 model=$3 task=$4
-    # An open decision blocks what it names and nothing else: a blocked package is not started.
-    if ! why=$("$HERE/decisions.sh" blocked "package:${task%% *}" 2>&1); then
-        echo "refused: package ${task%% *} waits." >&2; echo "$why" >&2; exit 1
-    fi
     for w in "$ROOT"/*/; do
         w=${w%/}
         case "$(title_of "$w")" in "$PROJECT [spare]"*) ;; *) continue ;; esac

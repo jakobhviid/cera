@@ -1,11 +1,11 @@
 #!/bin/bash
 # The hooks in .claude/settings.json call this: hook.sh pre|post|start|prompt, the hook's JSON on stdin.
-# It does nothing, at once, for an agent that holds no long-running role: a builder's commits, gates and reports
-# pass untouched. The role is looked up by PASEO_AGENT_ID in the register's who.md (tools/agents/decisions.sh here);
-# the rules themselves are in hook.py (docs/design/po-and-orchestrator.md, section 8).
+# It acts for the orchestrator only, the agent named in ~/.local/state/cera-agents/orchestrator (tools/agents/watch.sh
+# here); for any other agent it does nothing, at once, so a builder's commits, gates and reports pass untouched. The
+# rules themselves are in hook.py (docs/design/workflow.md, section 5).
 ID=${PASEO_AGENT_ID:-}
 [ -n "$ID" ] || exit 0
-WHO=${CERA_DECISIONS_DIR:-${CERA_AGENTS_STATE:-$HOME/.local/state/cera-agents}/decisions}/who.md
-[ -f "$WHO" ] || exit 0
-grep -q -F -- ": $ID" "$WHO" 2>/dev/null || exit 0
+F=${CERA_AGENTS_STATE:-$HOME/.local/state/cera-agents}/orchestrator
+[ -f "$F" ] || exit 0
+[ "$(tr -d '[:space:]' < "$F" 2>/dev/null)" = "$ID" ] || exit 0
 exec python3 "$(dirname "$0")/hook.py" "$@"

@@ -1,21 +1,21 @@
 #!/bin/bash
-# The decision register, its three checks, watch.sh and the hooks, tried against a scratch repository with a state
-# folder of its own: nothing here reads or writes the real register, the main checkout or Paseo. The gate runs it
-# (tools/agents/gate.sh), and so does the merge train's docs-only gate, since these scripts count as docs there.
+# The grants, watch.sh, the hooks, worktree.sh's disk rule and the progress tables, tried against a scratch repository
+# with a state folder of its own: nothing here reads or writes the real state, the main checkout or Paseo. The gate
+# runs it (tools/agents/gate.sh), and so does the merge train's docs-only gate, since these scripts count as docs
+# there.
 #
 #   tools/agents/test.sh        # ends "agents-test: N passed", or lists what failed and exits 1
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/cera-agents-test.XXXXXX")
 trap 'rm -rf "$T"' EXIT
-export CERA_MAIN=$T/main CERA_AGENTS_STATE=$T/state CERA_DECISIONS_DIR=$T/state/decisions CERA_GLOBAL_SKILLS=$T/skills
+export CERA_MAIN=$T/main CERA_AGENTS_STATE=$T/state CERA_GLOBAL_SKILLS=$T/skills CERA_ARCHIVE=$T/archive
 export CERA_WATCH_NO_PASEO=1 CERA_WORKTREES=$T/worktrees CLAUDE_CONFIG_DIR=$T/claude
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
-unset PASEO_AGENT_ID CERA_ROLE CLAUDE_CODE_SESSION_ID CERA_TRANSCRIPT CERA_DECISIONS_NOW CLAUDECODE
-D=$HERE/decisions.sh
+unset PASEO_AGENT_ID CERA_ROLE CLAUDE_CODE_SESSION_ID CERA_TRANSCRIPT CLAUDECODE CERA_ROADMAP CERA_DECISIONS_DIR
+G=$HERE/grants.sh
 W=$HERE/watch.sh
 ORCH=11111111-aaaa-4aaa-8aaa-111111111111
-PO=22222222-bbbb-4bbb-8bbb-222222222222
 BUILDER=33333333-cccc-4ccc-8ccc-333333333333
 PASS=0; FAILED=()
 
@@ -45,171 +45,68 @@ tool_json() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"
 mkdir -p "$T/main" "$T/skills/paseo-orchestrator" "$T/skills/paseo-subagents" "$T/skills/paseo-usage" "$T/skills/paseo-wave-work-planning" "$T/skills/paseo-away-mode" "$T/worktrees"
 git init -q -b develop "$T/main"
 printf '# Design\n\nMonth pages: nothing is cut.\n' > "$T/main/DESIGN.md"
-printf '# Roadmap\n\n- an old line (approved 2026-12-30)\n' > "$T/main/ROADMAP.md"
+cat > "$T/main/ROADMAP.md" <<'EOF'
+# Roadmap
+
+## Now
+
+- W9P1 builds the week view.
+
+## Open questions for the maintainer
+
+- Should Month scroll continuously? Recommendation: keep paging, as DESIGN.md's Month says.
+  A second line of the same question.
+
+## Grants
+
+- `publish-beta`: one beta of develop with the week view (the maintainer, 2027-01-02: "a beta can go out.")
+
+## Live checks
+EOF
 git -C "$T/main" add -A && git -C "$T/main" -c commit.gpgsign=false commit -q -m init
 git init -q --bare "$T/remote.git" && git -C "$T/main" remote add origin "$T/remote.git" && git -C "$T/main" push -q origin develop
 for s in paseo-orchestrator paseo-subagents paseo-usage paseo-wave-work-planning paseo-away-mode; do echo "the $s skill" > "$T/skills/$s/SKILL.md"; done
 
-# 1. Before the register exists: nothing is blocked, and nothing outward is granted.
-ok "open with no register" "$D" open; has "open with no register" "No register yet"
-ok "nothing blocked with no register" "$D" blocked package:C7
-no "nothing granted with no register" "$D" granted action:publish-beta
-hook "no register: a role-less hook passes" 0 "$ORCH" pre "$(bash_json "$T/main" "git commit -m x")"
 
-# 2. A record: what it must say. A decision's draft is in the fixed form (D-0162), each heading with text.
-form_draft() { # the draft, leaving out the section named by $1 (or none)
-    local name
-    for name in "Question|Should Month scroll continuously?" \
-        "What the design and the register say|DESIGN.md, Month: nothing is cut. No record bears on it." \
-        "What the reference app does|Apple's Calendar scrolls by weeks." \
-        "What Proton supports|Nothing applies: the events are fetched the same either way." \
-        "Options|A. Keep paging: nothing to build.
-B. Scroll: one package (M)." \
-        "Recommendation|A: paging keeps today's week in view."; do
-        [ "${name%%|*}" = "${1:-}" ] || printf '## %s\n%s\n\n' "${name%%|*}" "${name#*|}"
-    done
-}
-form_draft > "$T/draft.md"
-for left in "What the design and the register say" "What the reference app does" "What Proton supports" "Options" "Recommendation"; do
-    form_draft "$left" > "$T/thin.md"
-    no "a draft with no \"## $left\" is refused" "$D" new --by orchestrator --kind decision --title "Thin" --blocks none --file "$T/thin.md"
-    has "the refusal names \"## $left\"" "no \"## $left\""
-done
-form_draft | sed 's/^B\. Scroll: one package (M)\./B. Scroll./' > "$T/thin.md"
-no "an option with no cost is refused" "$D" new --by orchestrator --kind decision --title "Thin" --blocks none --file "$T/thin.md"; has "the refusal names the option" "has no cost"
-form_draft | sed '/^B\. /d' > "$T/thin.md"
-no "one option is no choice" "$D" new --by orchestrator --kind decision --title "Thin" --blocks none --file "$T/thin.md"; has "the refusal asks for two" "fewer than two options"
-no "a decision with no draft is refused" "$D" new --by orchestrator --kind decision --title "Thin" --blocks none; has "a decision with no draft names the form" "## What Proton supports"
-no "blocks must be written out" "$D" new --by orchestrator --kind decision --title "Month scrolling" --file "$T/draft.md"
-no "a confirm blocks nothing" "$D" new --by orchestrator --kind confirm --title "A chip" --blocks package:C7
-no "a grant names its act" "$D" new --by orchestrator --kind grant --title "A beta" --blocks none
-ok "a new record" "$D" new --by orchestrator --kind decision --title "Month scrolling" --blocks package:C7,path:linux/month.rs --file "$T/draft.md" --from "from C3's leftovers"
-has "a new record" "D-0001"
-ok "the branch is made" git -C "$T/main" rev-parse --verify -q refs/heads/decisions
-ok "the worktree is on it" test "$(git -C "$T/state/decisions" branch --show-current)" = decisions
-ok "the main checkout stays on develop" test "$(git -C "$T/main" branch --show-current)" = develop
-ok "the main checkout stays clean" test -z "$(git -C "$T/main" status --porcelain)"
-ok "the register is sound" "$D" check
+# 1. Grants: one line each under ROADMAP.md's "## Grants", each for one act, once.
+ok "a grant is found" "$G" check publish-beta; has "the grant's line is printed" "one beta of develop"
+no "no grant for stable" "$G" check publish-stable; has "the refusal says where a grant goes" "## Grants"
+no "no grant for a tag" "$G" check tag
+ok "the list" "$G" list; has "the list says unspent" "unspent"
+ok "spent" "$G" spend publish-beta "3.0.1 on beta"; has "spending says to take the line out" "Take its line out"
+no "a spent grant is not used twice" "$G" check publish-beta
+ok "the list says spent" "$G" list; has "spent in the list" "^spent"
+no "nothing left to spend" "$G" spend publish-beta "again"
+printf -- '- `publish-beta`: a second beta, after the fix (the maintainer, 2027-01-03: "another one.")\n' >> "$T/main/ROADMAP.md"
+sed -i 's/^## Live checks$//' "$T/main/ROADMAP.md"
+ok "a new grant's line is a new grant" "$G" check publish-beta; has "the new one is found" "a second beta"
+git -C "$T/main" -c commit.gpgsign=false commit -qam "roadmap: grants"
+git -C "$T/main" push -q origin develop
+ok "a grant in the main checkout, read elsewhere too" env CERA_ROADMAP="$T/main/ROADMAP.md" "$G" check publish-beta
 
-# 3. An open record blocks what it names and nothing else.
-no "the package is blocked" "$D" blocked package:C7; has "the package is blocked" "blocked by D-0001"
-no "the path is blocked" "$D" blocked path:linux/month.rs
-ok "another package goes on" "$D" blocked package:C8
-ok "another path goes on" "$D" blocked path:linux/week.rs
-ok "the listing" "$D" open; has "the listing ends with what goes on" "do not name goes on"
-ok "widened" "$D" widen D-0001 --by orchestrator path:mac/Month
-no "the folder's files are blocked" "$D" blocked path:mac/Month/View.swift
-no "take refuses a blocked package" "$HERE/worktree.sh" take feat/c7 Sonnet "C7 month"; has "take names the record" "D-0001"
-"$HERE/worktree.sh" take feat/c8 Sonnet "C8 week" >"$T/out" 2>&1; has "take goes on for another package" "no spare worktree"
-
-# 4. The orchestrator asks and records (D-0162). One question at a time, a recommendation first.
-ok "a recommendation" "$D" recommend D-0001 --by orchestrator "A: paging keeps today's week in view"
-no "a recommendation does not bend" "$D" recommend D-0001 --by orchestrator "B: on second thought"
-ok "it changes with a new fact" "$D" recommend D-0001 --by orchestrator "B: the weeks can keep their height" --fact "the Mac's view scrolls by weeks"
-ok "asked" "$D" move D-0001 asked --by orchestrator
-ok "a second record" "$D" new --by orchestrator --kind decision --title "A preview line" --blocks none --file "$T/draft.md"
-ok "its recommendation" "$D" recommend D-0002 --by orchestrator "A: as built"
-no "one question at a time" "$D" move D-0002 asked --by orchestrator; has "one question at a time" "D-0001 is asked"
-no "a builder moves nothing" "$D" move D-0002 queued --by MR2
-
-# 5. The maintainer's words, and only they, settle it.
-no "an answer is words" "$D" answer D-0001 --by orchestrator --read-as approves --said "2027-01-02 11:52 UTC, the chat" --outcome "x"
-ok "consider is not a yes" "$D" answer D-0001 --by orchestrator --read-as consider --said "2027-01-02 11:40 UTC, the chat" --words "consider if it's right"
-has "consider moves nothing" "stays asked"
-no "still blocked after consider" "$D" blocked package:C7
-no "a settlement says what is now so" "$D" answer D-0001 --by orchestrator --read-as approves --said "2027-01-02 11:52 UTC, the chat" --words "B, but keep today's week in view"
-ok "approved with a change" "$D" answer D-0001 --by orchestrator --read-as changes --said "2027-01-02 11:52 UTC, the chat" --words "B, but keep today's week in view" --outcome "Month scrolls; today's week stays in view." --rules-out "paging"
-has "the receipt is asked for" "receipt"
-ok "the package is free" "$D" blocked package:C7
-ok "shown" "$D" show D-0001; has "the words are quoted whole" "> B, but keep today's week in view"; has "the earlier words stay" "consider if it's right"
-ok "the register is sound after a settlement" "$D" check
-no "an unsettled record is not applied" "$D" applied D-0002 --by orchestrator --commit abc1234
-ok "applied" "$D" applied D-0001 --by orchestrator --commit abc1234
-ok "closed records are kept" test -n "$(ls "$T"/state/decisions/closed/*/D-0001-*.md)"
-ok "a second may now be asked" "$D" move D-0002 asked --by orchestrator
-
-# 6. A hold is released by their words alone.
-no "never asked, so not settled without saying when it was put" "$D" new --by orchestrator --kind decision --title "x" --blocks none --file "$T/draft.md" --state settled
-ok "a third record" "$D" new --by orchestrator --kind decision --title "Fetch ahead" --blocks action:fetch-ahead --file "$T/draft.md"
-no "words settle a question that was put" "$D" answer D-0003 --by orchestrator --read-as approves --said "t, the chat" --words "yes" --outcome "built"
-ok "approved and held" "$D" answer D-0003 --by orchestrator --read-as holds --said "t, the chat" --words "yes, but what about the count?" --outcome "Fetch ahead, once the count is answered." --asked "put in the chat that morning"
-no "a held record blocks" "$D" blocked action:fetch-ahead; has "a held record blocks" "(held)"
-no "reconsidering is no release" "$D" move D-0003 queued --by orchestrator
-no "applied is not for a held record" "$D" applied D-0003 --by orchestrator --commit abc
-ok "their words release it" "$D" answer D-0003 --by orchestrator --read-as releases --said "t2, the chat" --words "go ahead"
-ok "released" "$D" blocked action:fetch-ahead
-
-# 7. A grant is for one act, once.
-ok "a grant raised" "$D" new --by orchestrator --kind grant --title "Publish build 202701021800 to beta" --blocks none --releases action:publish-beta
-no "a grant not settled grants nothing" "$D" granted action:publish-beta
-RELEASE=$HERE/../../ci/release.sh
-no "release.sh asks an agent for its grant" env PASEO_AGENT_ID="$BUILDER" "$RELEASE" publish no-such-build-of-the-test beta
-has "release.sh asks an agent for its grant" "no unspent grant for action:publish-beta"
-no "the maintainer's own shell needs none" "$RELEASE" publish no-such-build-of-the-test beta
-has "the maintainer's own shell needs none" "no build no-such-build-of-the-test"
-no "a dry run needs none" env PASEO_AGENT_ID="$BUILDER" "$RELEASE" publish no-such-build-of-the-test beta --dry-run
-has "a dry run needs none" "no build no-such-build-of-the-test"
-ok "granted by their words" "$D" answer D-0004 --by orchestrator --read-as approves --said "t, the chat" --words "publish it to beta" --outcome "Build 202701021800 goes to beta." --asked "put in the chat"
-ok "the grant is found" "$D" granted action:publish-beta; has "the grant is found" "granted by D-0004"
-no "a grant for beta is none for stable" "$D" granted action:publish-stable
-no "with its grant release.sh goes on to the build" env PASEO_AGENT_ID="$BUILDER" "$RELEASE" publish no-such-build-of-the-test beta
-has "with its grant release.sh goes on to the build" "no build no-such-build-of-the-test"
-no "and stable still asks for its own" env PASEO_AGENT_ID="$BUILDER" "$RELEASE" publish no-such-build-of-the-test stable
-has "and stable still asks for its own" "no unspent grant for action:publish-stable"
-ok "spent" "$D" applied D-0004 --by release --commit "Cera 0.2.0 (build 202701021800) on beta"
-no "a spent grant is not used twice" "$D" granted action:publish-beta
-
-# 8. Answered from the record: only word for word.
-ok "a fourth record" "$D" new --by orchestrator --kind decision --title "Month cut short" --blocks none --file "$T/draft.md"
-no "a quote that is not there" "$D" from-the-record D-0005 --by orchestrator --file DESIGN.md --quote "Month may be cut" --outcome "x"
-ok "a quote that is there" "$D" from-the-record D-0005 --by orchestrator --file DESIGN.md --quote "Month pages: nothing is cut." --outcome "Nothing is cut."
-
-# 9. The orchestrator's own commit: no blocked path, no approval without a settled record.
-git -C "$T/main" worktree add -q -b orchestrator/try "$T/roadmap" develop
-ok "a sixth record, blocking a file" "$D" new --by orchestrator --kind decision --title "The tray" --blocks path:tray.md --file "$T/draft.md"
-commit_line() { git -C "$T/roadmap" reset -q --hard develop; printf '%s\n' "$1" >> "$T/roadmap/${2:-ROADMAP.md}"; git -C "$T/roadmap" add -A; git -C "$T/roadmap" -c commit.gpgsign=false commit -q -m edit; }
-commit_line "- Month scrolling (approved 2099-01-02)"
-no "approved with no record" "$D" check-commit develop...orchestrator/try --repo "$T/roadmap"; has "approved with no record" "names no record"
-commit_line "- The preview line (D-0002, approved 2099-01-02)"
-no "approved citing an open record" "$D" check-commit develop...orchestrator/try --repo "$T/roadmap"; has "approved citing an open record" "not settled"
-commit_line "- Month scrolling (D-0001, approved 2027-01-02)"
-ok "approved citing a settled record" "$D" check-commit develop...orchestrator/try --repo "$T/roadmap"
-commit_line "- a suggestion, not approved, no package"
-ok "not approved is no approval" "$D" check-commit develop...orchestrator/try --repo "$T/roadmap"
-commit_line "- an old plan moved (approved 2026-12-30)"
-ok "an approval from before the register keeps its date" "$D" check-commit develop...orchestrator/try --repo "$T/roadmap"
-commit_line "the tray, changed" tray.md
-no "a blocked path" "$D" check-commit develop...orchestrator/try --repo "$T/roadmap"; has "a blocked path" "blocked by D-0006"
-ok "the orchestrator's worktree" env CERA_AGENTS_STATE="$T/state2" "$HERE/worktree.sh" roadmap; has "the orchestrator's worktree" "orchestrator/roadmap"
-
-# 10. The register never leaves the workstation; everything else is pushed as before.
-no "the register is not pushed" git -C "$T/main" push -q origin decisions
-no "nor with --all" git -C "$T/main" push -q --all origin
-ok "develop is pushed as before" git -C "$T/main" push -q origin develop
-ok "nothing of it is on the remote" test -z "$(git -C "$T/remote.git" for-each-ref refs/heads/decisions)"
-
-# 11. Who is who: a builder is never touched.
-ok "the orchestrator is written" "$D" here orchestrator "$ORCH"
-ok "who" env PASEO_AGENT_ID="$ORCH" "$D" who; has "who" "orchestrator"
-no "a builder has no role" env PASEO_AGENT_ID="$BUILDER" "$D" who
+# 2. Who the orchestrator is: named by watch.sh here; a builder is never touched.
+ok "the orchestrator is named" "$W" here "$ORCH"
+ok "who" env PASEO_AGENT_ID="$ORCH" "$W" who; has "who" "orchestrator"
+no "a builder has no role" env PASEO_AGENT_ID="$BUILDER" "$W" who
 in_main_commit=$(bash_json "$T/main" "git commit -am 'docs: x'")
 hook "a builder's commit passes, even in the main checkout" 0 "$BUILDER" pre "$in_main_commit"; hasnt "a builder hears nothing" "."
 hook "no agent ID: nothing" 0 "" pre "$in_main_commit"
 hook "a builder's push passes" 0 "$BUILDER" pre "$(bash_json "$T/roadmap" "git push origin main --tags")"
 hook "a builder's prompt prints nothing" 0 "$BUILDER" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"x"}'; hasnt "a builder's prompt prints nothing" "."
 hook "a builder's summary prints nothing" 0 "$BUILDER" start '{"hook_event_name":"SessionStart","source":"compact"}'; hasnt "a builder's summary prints nothing" "."
+mkdir -p "$T/roadmap"
 
-# 11b. Rules due: no act until they are read, and the way out never blocked (D-0169).
+# 3. Rules due: no act until they are read, and the way out never blocked.
 hook "a due rule file refuses an act" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "git commit -am 'docs: roadmap'")"; has "the refusal names the file" "orchestrate (never printed"; has "the refusal names the way out" "watch.sh rules next"
 hook "and an agent's start" 2 "$ORCH" pre "$(tool_json mcp__paseo__create_agent "$T/main" '{"title":"Cera [Sonnet] C8 week"}')"
 hook "and an edit" 2 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/roadmap/ROADMAP.md\"}")"
 hook "a write by redirection is an act" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "cat a > ROADMAP.md")"
 hook "watch.sh is never refused" 0 "$ORCH" pre "$(bash_json "$T/main" "tools/agents/watch.sh rules next")"
-hook "reading is never refused" 0 "$ORCH" pre "$(bash_json "$T/main" "cat AGENTS.md | head -n 5 && git log --oneline -3 2>/dev/null; tools/agents/decisions.sh open")"
+hook "reading is never refused" 0 "$ORCH" pre "$(bash_json "$T/main" "cat AGENTS.md | head -n 5 && git log --oneline -3 2>/dev/null; tools/agents/grants.sh list")"
 read_rules "$ORCH"
 hook "printing them lifts the refusal" 0 "$ORCH" pre "$(bash_json "$T/roadmap" "git commit -am 'docs: roadmap'")"
 
-# 12. The orchestrator: the acts that pass through no script of Cera's.
+# 4. The orchestrator: the acts that pass through no script of Cera's.
 hook "a hand commit in the main checkout" 2 "$ORCH" pre "$in_main_commit"; has "the refusal says the rule and why" "merge.sh"
 hook "the same with git -C" 2 "$ORCH" pre "$(bash_json "$T" "git -C $T/main commit -m x")"
 hook "the same after cd" 2 "$ORCH" pre "$(bash_json "$T" "cd $T/main && git add -A && git commit -m x")"
@@ -219,58 +116,59 @@ hook "a commit in its own worktree passes" 0 "$ORCH" pre "$(bash_json "$T/roadma
 hook "reading the main checkout passes" 0 "$ORCH" pre "$(bash_json "$T/main" "git status && git log --oneline -3")"
 hook "talking about a commit passes" 0 "$ORCH" pre "$(bash_json "$T/main" "echo git commit is refused here")"
 hook "the merge train passes" 0 "$ORCH" pre "$(bash_json "$T/main" "setsid nohup tools/agents/merge.sh $T/roadmap > log 2>&1 &")"
-hook "publishing with no grant" 2 "$ORCH" pre "$(bash_json "$T/main" "ci/release.sh publish 202701021800 beta")"; has "publishing names the grant" "action:publish-beta"
-hook "a dry run needs none" 0 "$ORCH" pre "$(bash_json "$T/main" "ci/release.sh publish 202701021800 beta --dry-run")"
+hook "publishing beta on its grant" 0 "$ORCH" pre "$(bash_json "$T/main" "ci/release.sh publish 202701021800 beta")"
+hook "publishing stable with no grant" 2 "$ORCH" pre "$(bash_json "$T/main" "ci/release.sh publish 202701021800 stable")"; has "publishing names the grant" "publish-stable"
+hook "a dry run needs none" 0 "$ORCH" pre "$(bash_json "$T/main" "ci/release.sh publish 202701021800 stable --dry-run")"
 hook "a build needs none" 0 "$ORCH" pre "$(bash_json "$T/main" "ci/release.sh build")"
 hook "a tag with no grant" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "git tag -s v0.2.0 -m x")"
 hook "listing tags passes" 0 "$ORCH" pre "$(bash_json "$T/roadmap" "git tag -l 'v*'")"
 hook "main with no grant" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "git push origin abc123:main")"
-hook "the register is never pushed" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "git push origin decisions")"
-hook "a record is not edited by hand" 2 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/state/decisions/open/x.md\"}")"
+hook "the branch decisions is never pushed" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "git push origin decisions")"
+hook "nor with --all" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "git push --all origin")"
+hook "develop is pushed from a worktree" 0 "$ORCH" pre "$(bash_json "$T/roadmap" "git push origin orchestrator/roadmap")"
 hook "its own files are its own" 0 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/roadmap/ROADMAP.md\"}")"
+hook "the design docs are its to write" 0 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/roadmap/DESIGN.md\"}")"
 agent() { tool_json mcp__paseo__create_agent "$T/main" "$1"; }
+send() { tool_json mcp__paseo__send_agent_prompt "$T/main" "$1"; }
 hook "an agent with no title form" 2 "$ORCH" pre "$(agent '{"title":"fix the tray","provider":"claude/claude-sonnet-5-5","workspaceId":"w1","settings":{"thinkingOptionId":"medium"},"initialPrompt":"x"}')"
 hook "an agent with no model named" 2 "$ORCH" pre "$(agent '{"title":"Cera [Sonnet] C8 week","provider":"claude","workspaceId":"w1","settings":{"thinkingOptionId":"medium"},"initialPrompt":"x"}')"
 hook "an agent with no effort" 2 "$ORCH" pre "$(agent '{"title":"Cera [Sonnet] C8 week","provider":"claude/claude-sonnet-5-5","workspaceId":"w1","initialPrompt":"x"}')"
 hook "an agent with no worktree" 2 "$ORCH" pre "$(agent '{"title":"Cera [Sonnet] C8 week","provider":"claude/claude-sonnet-5-5","settings":{"thinkingOptionId":"medium"},"initialPrompt":"x"}')"
 hook "an agent as it should be" 0 "$ORCH" pre "$(agent '{"title":"Cera [Sonnet] C8 week","provider":"claude-work/claude-sonnet-5-5","workspaceId":"w1","settings":{"thinkingOptionId":"medium"},"initialPrompt":"x"}')"
 hook "the local model needs no effort" 0 "$ORCH" pre "$(agent '{"title":"Cera [Nano] C8 tests","provider":"opencode/cawl/nano","workspaceId":"w1","initialPrompt":"x"}')"
-ok "a package blocked again" "$D" new --by orchestrator --kind decision --title "Week numbers" --blocks package:C9 --file "$T/draft.md"
-hook "an agent on a blocked package" 2 "$ORCH" pre "$(agent '{"title":"Cera [Sonnet] C9 week numbers","provider":"claude/claude-sonnet-5-5","workspaceId":"w1","settings":{"thinkingOptionId":"medium"},"initialPrompt":"x"}')"; has "the record is named" "D-0007"
-fable='{"title":"Cera [Fable] C8 review","provider":"claude/claude-fable-5-2","workspaceId":"w1","settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}'
-hook "Fable with no grant" 2 "$ORCH" pre "$(agent "$fable")"; has "Fable names the grant" "action:start-fable"
-ok "a Fable grant" "$D" new --by orchestrator --kind grant --title "One Fable instance for the C8 review" --blocks none --releases action:start-fable
-ok "granted" "$D" answer D-0008 --by orchestrator --read-as approves --said "t, the chat" --words "yes, use fable for that one" --outcome "One Fable instance reviews C8." --asked "put in the chat"
+fable='{"title":"Cera [Fable] C8 week","provider":"claude-work/claude-fable-5-2","workspaceId":"w1","settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}'
+hook "Fable with no grant" 2 "$ORCH" pre "$(agent "$fable")"; has "Fable names the grant" "start-fable"
+sed -i '/^## Grants$/a - `start-fable`: one Fable agent for the week view (the maintainer, 2027-01-02: "yes, fable for that one.")' "$T/main/ROADMAP.md"
 hook "Fable on its grant" 0 "$ORCH" pre "$(agent "$fable")"
-hook "the grant is spent once the agent is started" 0 "$ORCH" post "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PostToolUse","tool_name":"mcp__paseo__create_agent","tool_input":json.loads(sys.argv[1]),"tool_response":{"agentId":"44444444-dddd-4ddd-8ddd-444444444444"}}))' "$fable")"
+hook "the grant is spent once the agent is started" 0 "$ORCH" post "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PostToolUse","tool_name":"mcp__paseo__create_agent","tool_input":json.loads(sys.argv[1]),"tool_response":"agent 44444444-dddd-4ddd-8ddd-444444444444 started"}))' "$fable")"; has "the spending is said" "Fable grant is spent"
 hook "a second Fable needs a new grant" 2 "$ORCH" pre "$(agent "$fable")"
-send() { tool_json mcp__paseo__send_agent_prompt "$T/main" "$1"; }
 hook "an interrupt to a builder" 2 "$ORCH" pre "$(send "{\"agentId\":\"$BUILDER\",\"prompt\":\"new idea\",\"activeTurnBehavior\":\"interrupt\"}")"; has "the interrupt's reason" "wasted tokens"
 hook "a queued message to a builder" 0 "$ORCH" pre "$(send "{\"agentId\":\"$BUILDER\",\"prompt\":\"MERGED\",\"activeTurnBehavior\":\"queue\"}")"
+hook "a steer to a builder" 0 "$ORCH" pre "$(send "{\"agentId\":\"$BUILDER\",\"prompt\":\"one more thing\"}")"
 hook "a builder's model is not changed" 2 "$ORCH" pre "$(tool_json mcp__paseo__update_agent "$T/main" "{\"agentId\":\"$BUILDER\",\"settings\":{\"model\":\"claude-haiku-5-5\"}}")"
 hook "a builder is renamed freely" 0 "$ORCH" pre "$(tool_json mcp__paseo__update_agent "$T/main" "{\"agentId\":\"$BUILDER\",\"name\":\"Cera [merge] C8\"}")"
 hook "a successor is detached" 2 "$ORCH" pre "$(agent '{"title":"Cera [Orchestrator] away mode","provider":"claude-work/claude-opus-5-5","settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}')"
 hook "a successor, detached, in its own workspace" 0 "$ORCH" pre "$(agent '{"title":"Cera [Orchestrator] away mode","provider":"claude-work/claude-opus-5-5","detached":true,"settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}')"
-po_agent='{"title":"Cera [PO]","provider":"claude-work/claude-opus-5-5","workspaceId":"w9","detached":true,"settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}'
-hook "a PO is started on \"start a PO\", with no record" 0 "$ORCH" pre "$(agent "$po_agent")"
-hook "a PO is detached" 2 "$ORCH" pre "$(agent '{"title":"Cera [PO]","provider":"claude-work/claude-opus-5-5","workspaceId":"w9","settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}')"
-hook "a PO has a worktree of its own" 2 "$ORCH" pre "$(agent '{"title":"Cera [PO]","provider":"claude-work/claude-opus-5-5","detached":true,"settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}')"
+discussion='{"title":"Cera [Opus] new feature discussion","provider":"claude-work/claude-opus-5-5","detached":true,"workspaceId":"w9","settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}'
+hook "a new feature discussion, on the maintainer's word" 0 "$ORCH" pre "$(agent "$discussion")"
+hook "a new feature discussion is detached" 2 "$ORCH" pre "$(agent "$(echo "$discussion" | sed 's/"detached":true,//')")"
+hook "and has a worktree of its own" 2 "$ORCH" pre "$(agent "$(echo "$discussion" | sed 's/"workspaceId":"w9",//')")"
 
-# 13. What the hooks print: the decisions on a prompt, the card after a summary, and not twice in a row.
-hook "a prompt prints the decisions" 0 "$ORCH" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"heartbeat"}'; has "a prompt prints the decisions" "Open records"
-hook "and is quiet the next time" 0 "$ORCH" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"again"}'; hasnt "quiet the next time" "Open records"
-ok "a record changes" "$D" note D-0002 --by orchestrator "a fact"
-hook "a changed register is printed again" 0 "$ORCH" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"again"}'; has "printed again" "Open records"
+# 5. What the hooks print: the brief on a prompt, the card after a summary, and not twice in a row.
+hook "a prompt prints the brief" 0 "$ORCH" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"heartbeat"}'; has "the brief holds the open questions" "Open questions for the maintainer (ROADMAP.md): 1"; has "and the grants" "Grants (ROADMAP.md"
+hook "and is quiet the next time" 0 "$ORCH" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"again"}'; hasnt "quiet the next time" "Open questions"
+sed -i '/^## Open questions for the maintainer$/a - Should Week start on Sunday? Recommendation: no, the Calendar setting decides.' "$T/main/ROADMAP.md"
+hook "a changed brief is printed again" 0 "$ORCH" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"again"}'; has "printed again" "Open questions for the maintainer (ROADMAP.md): 2"
 hook "a summary prints the card" 0 "$ORCH" start '{"hook_event_name":"SessionStart","source":"compact"}'; has "the card" "The orchestrator's rules"; has "the order to read the rest" "watch.sh rules next"
 ok "the hook's output fits" test "$(wc -c < "$T/out")" -lt 9500
 hook "after a summary an act waits for the rules" 2 "$ORCH" pre "$(bash_json "$T/roadmap" "git commit -am 'docs: roadmap'")"; has "the skill is due again" "orchestrate (not read since the last summary"; has "and a point-of-use file too" "mac-brief (not read since the last summary"
 read_rules "$ORCH"
 hook "read again, the act goes on" 0 "$ORCH" pre "$(bash_json "$T/roadmap" "git commit -am 'docs: roadmap'")"
 
-# 14. watch.sh: the rule files are due until printed, and again once changed or after a summary, never by age.
+# 6. watch.sh: the rule files are due until printed, and again once changed or after a summary, never by age.
 rm -f "$T/state/rules-read/$ORCH"
 export PASEO_AGENT_ID=$ORCH
-ok "the facts" "$W"; has "the facts name the role" "role: orchestrator"; has "the facts list the decisions" "Open records"; has "the main checkout is read" "main checkout: on develop, clean"
+ok "the facts" "$W"; has "the facts name the role" "role: orchestrator"; has "the facts list the open questions" "Should Month scroll"; has "the main checkout is read" "main checkout: on develop"
 ok "rules" "$W" rules; has "the skill is due" "rules orchestrate"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do "$W" rules next >"$T/out" 2>&1; grep -q "Nothing else is due\|Nothing is due" "$T/out" && break; done
 has "everything printed" "Nothing"
@@ -290,86 +188,22 @@ ok "not read until the last part" "$W" brief; has "not read until the last part"
 ok "the rest" "$W" rules paseo-orchestrator 2; "$W" rules paseo-orchestrator 3 >>"$T/out" 2>&1; has "the end" "end of paseo-orchestrator"
 unset PASEO_AGENT_ID
 read_rules "$ORCH"
-ok "a builder's rules" env PASEO_AGENT_ID="$BUILDER" "$W" rules; has "a builder is told it has no role" "no long-running role"
+ok "a builder's rules" env PASEO_AGENT_ID="$BUILDER" "$W" rules; has "a builder is told it is not the orchestrator" "not the orchestrator"
+ok "none named" "$W" here none
+hook "with none named the hooks do nothing" 0 "$ORCH" pre "$in_main_commit"
+ok "named again" "$W" here "$ORCH"
 
-# 15. A PO for the maintainer's own conversation (D-0162): the orchestrator's moves go on, refused nothing.
-ok "the PO is written" "$D" here po "$PO"; has "the PO is told what it holds" "here po none"
-hook "the PO acts only once its card is read" 2 "$PO" pre "$(bash_json "$T/po" "git commit -am x")"; has "the PO's card is named" "card (never printed"
-read_rules "$PO"
-hook "its card read, it acts" 0 "$PO" pre "$(bash_json "$T/po" "git commit -am x")"
-ok "a record to settle" "$D" new --by orchestrator --kind decision --title "Smart mailboxes" --blocks none --file "$T/draft.md"
-ok "the orchestrator still moves records" env PASEO_AGENT_ID="$ORCH" "$D" move D-0009 queued --by orchestrator
-no "nor says it is the PO" env PASEO_AGENT_ID="$ORCH" "$D" move D-0009 asked --by po
-no "one question at a time in its chat" env PASEO_AGENT_ID="$ORCH" "$D" move D-0009 asked --by orchestrator; has "one question at a time in its chat" "D-0002 is asked"
-ok "the orchestrator still settles" env PASEO_AGENT_ID="$ORCH" "$D" answer D-0009 --by orchestrator --read-as approves --said "t, the orchestrator's chat" --words "yes" --outcome "Smart mailboxes are built." --asked "put in the orchestrator's chat"
-ok "a record the design answers" "$D" new --by orchestrator --kind decision --title "Month cut short again" --blocks none --file "$T/draft.md"
-ok "the orchestrator still answers from the record" env PASEO_AGENT_ID="$ORCH" "$D" from-the-record D-0010 --by orchestrator --file DESIGN.md --quote "Month pages: nothing is cut." --outcome "Nothing is cut."
-ok "the PO raises one in the maintainer's talk" env PASEO_AGENT_ID="$PO" "$D" new --by po --kind decision --title "Snooze" --blocks none --file "$T/draft.md"
-ok "and asks it in its own chat" env PASEO_AGENT_ID="$PO" "$D" move D-0011 asked --by po
-ok "one asked in each chat is sound" "$D" check
-ok "and settles it on their words" env PASEO_AGENT_ID="$PO" "$D" answer D-0011 --by po --read-as approves --said "t, the PO's chat" --words "yes" --outcome "Snooze is built."
-ok "the orchestrator disputes the reading" "$D" note D-0011 --by orchestrator --dispute "the yes answered another question"
-ok "a dispute shows" "$D" open; has "a dispute shows" "DISPUTED"
-no "a disputed record is not applied" "$D" applied D-0011 --by orchestrator --commit abc; has "a disputed record is not applied" "disputed"
-hook "a message to the PO is queued" 2 "$ORCH" pre "$(send "{\"agentId\":\"$PO\",\"prompt\":\"D-0010 new.\"}")"
-hook "a queued message" 0 "$ORCH" pre "$(send "{\"agentId\":\"$PO\",\"prompt\":\"done?\",\"activeTurnBehavior\":\"queue\"}")"
-hook "the orchestrator writes the rule files, with a PO named" 0 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/main/DESIGN.md\"}")"
-hook "a builder's DESIGN.md in its own worktree is merged as before" 0 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/worktrees/claude-x/DESIGN.md\"}")"
+# 7. The archive: a dated copy of the state, never a move.
+mkdir -p "$T/state/drafts"; echo "a brief" > "$T/state/drafts/brief-w9p1.md"; echo "log" > "$T/state/away-log.md"; : > "$T/state/merge.lock"
+ok "the archive" "$HERE/archive.sh"
+ok "the briefs are copied" test -f "$T/archive/$(date -u +%F)/state/drafts/brief-w9p1.md"
+ok "the logs are copied" test -f "$T/archive/$(date -u +%F)/state/away-log.md"
+no "locks are not copied" test -e "$T/archive/$(date -u +%F)/state/merge.lock"
+ok "nothing is moved" test -f "$T/state/drafts/brief-w9p1.md"
+ok "the archive says what is where" grep -q "register/" "$T/archive/README.md"
+ok "no script moved develop" test "$(git -C "$T/main" rev-list --count develop)" = 2
 
-# 16. The PO: it records, asks and recommends, and runs nothing.
-hook "the PO edits no ROADMAP" 2 "$PO" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/po/ROADMAP.md\"}")"
-hook "the PO writes design text in its worktree" 0 "$PO" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/po/DESIGN.md\"}")"
-hook "the PO stays out of the main checkout" 2 "$PO" pre "$(tool_json Write "$T" "{\"file_path\":\"$T/main/DESIGN.md\"}")"
-hook "the PO runs no merge" 2 "$PO" pre "$(bash_json "$T/po" "tools/agents/merge.sh .")"
-hook "the PO publishes nothing" 2 "$PO" pre "$(bash_json "$T/po" "ci/release.sh publish 202701021800 beta")"
-hook "the PO commits on its own branch" 0 "$PO" pre "$(bash_json "$T/po" "git commit -am 'docs: month scrolls (maintainer, 2027-01-02, D-0001)'")"
-hook "the PO writes records" 0 "$PO" pre "$(bash_json "$T/po" "tools/agents/decisions.sh open")"
-hook "the PO starts no builder" 2 "$PO" pre "$(agent '{"title":"Cera [Sonnet] C8 week","provider":"claude/claude-sonnet-5-5","workspaceId":"w1","settings":{"thinkingOptionId":"medium"},"initialPrompt":"x"}')"
-hook "the PO starts its successor" 0 "$PO" pre "$(agent "$po_agent")"
-hook "the PO messages no builder" 2 "$PO" pre "$(send "{\"agentId\":\"$BUILDER\",\"prompt\":\"x\",\"activeTurnBehavior\":\"queue\"}")"
-hook "the PO rings the orchestrator, queued" 0 "$PO" pre "$(send "{\"agentId\":\"$ORCH\",\"prompt\":\"D-0010 approved.\",\"activeTurnBehavior\":\"queue\"}")"
-hook "a steer is not a doorbell" 2 "$PO" pre "$(send "{\"agentId\":\"$ORCH\",\"prompt\":\"D-0010 approved.\"}")"
-hook "every wake of the PO begins with the records" 0 "$PO" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"x"}'; has "the PO sees the records" "Open records"
-hook "and the next one too" 0 "$PO" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"y"}'; has "the PO sees them each time" "Open records"
-hook "a summary tells the PO to hand over" 0 "$PO" start '{"hook_event_name":"SessionStart","source":"compact"}'; has "the PO hands over" "successor"
-
-# 16b. The trial report and the tally for measures a script cannot see.
-ok "a trial note" "$D" trial note 2 "the trial note is visible" --by orchestrator
-no "a trial measure out of range" "$D" trial note 12 "not a measure" --by orchestrator
-ok "the trial report" "$D" trial
-has "the trial report names measure 2" "2. questions about what was granted or answered"
-has "the trial report holds the note" "the trial note is visible"
-has "the trial report names measure 9" "9. packages merged per day"
-
-# 17. The way back, the audit, and the whole still sound; the stand-in main checkout was never written to.
-ok "the PO leaves when the maintainer is done" "$D" here po none
-ok "the orchestrator puts its question back" "$D" move D-0002 queued --by orchestrator
-ok "and asks the next" "$D" move D-0007 asked --by orchestrator
-no "one asked at a time, still" "$D" move D-0002 asked --by orchestrator
-ok "what it asks is printed in the form" "$D" ask D-0007; has "the form's blocks are printed" "What the reference app does:"; has "and the options with their costs" "| Scroll | one package (M) |"
-# A record made before the form: not asked until it is completed, a section written once.
-legacy="$T/state/decisions/open/D-0012-legacy.md"
-printf -- '---\nid: D-0012\ntitle: Legacy\nkind: decision\nstate: new\nraised: t\nblocks: []\nreleases: []\n---\n## Question\nOld?\n\n## Options\nA. Yes: x.\nB. No: y.\n\n## Recommendation\nA: as before.\n' > "$legacy"
-git -C "$T/state/decisions" add -A && git -C "$T/state/decisions" -c commit.gpgsign=false commit -q -m "D-0012 legacy (test)"
-ok "a PO queues a record in the maintainer's talk" env PASEO_AGENT_ID="$PO" "$D" move D-0012 queued --by po
-no "a record from before the form is not asked" "$D" move D-0012 asked --by po; has "the refusal names the heading" "no \"## What the reference app does\""
-no "nor printed as a question" "$D" ask D-0012; has "nor printed: the heading named" "no \"## What Proton supports\""
-form_draft | awk '/^## What the design/{p=1} /^## Options/{p=0} p' > "$T/form.md"
-ok "form completes it" "$D" form D-0012 --by orchestrator --file "$T/form.md"; has "form says it is whole" "in the fixed form"
-no "form writes a section once" "$D" form D-0012 --by orchestrator --file "$T/form.md"; has "form names what is there" "holds ## What the design"
-ok "now it prints" "$D" ask D-0012
-# The builder's details settled against the design: the list the maintainer can overturn.
-printf '## Question\nThe chip is blue, as DESIGN.md gives the account colour.\n' > "$T/confirm.md"
-ok "a detail settled against the design" "$D" new --by orchestrator --kind confirm --title "W33P9: the chip's colour" --blocks none --file "$T/confirm.md"
-ok "the list" "$D" to-confirm; has "the list names it" "W33P9: the chip's colour"; has "the list says how to overturn" "yours to overturn"
-ok "the open records as ROADMAP entries" "$D" roadmap; has "the way back lists them" "Week numbers"
-ok "the audit" "$D" audit; has "the audit" "Grants spent"
-ok "the register is sound at the end" "$D" check
-ok "the main checkout is still clean" test -z "$(git -C "$T/main" status --porcelain)"
-ok "and still on develop" test "$(git -C "$T/main" branch --show-current)" = develop
-ok "develop never moved" test "$(git -C "$T/main" rev-list --count develop)" = 1
-
-# 13. Spare worktrees keep their builds (D-0018): take and release never delete target/, and only below the free-space
+# 8. Spare worktrees keep their builds (D-0018): take and release never delete target/, and only below the free-space
 # floor does the disk rule drop the oldest spare's incremental folder, then, with none left, its whole target/.
 mkdir -p "$T/bin"
 printf 'target/\n' >> "$T/main/.git/info/exclude"
@@ -437,7 +271,7 @@ ok "the Mac's cache rule holds at 1 TB by default" grep -q 'CERA_MAC_CACHE_GB:-1
 ok "sync brings the signing files on the Mac" grep -q '^  signing_files$' "$HERE/../../ci/mac.sh"
 ok "neither script deletes a build by hand" test -z "$(grep -n 'rm -rf "\$w/target"' "$HERE/worktree.sh")"
 
-# 18. Progress tables: waves, old packages, the register, and usage errors.
+# 9. Progress tables: waves, old packages, the open questions, and usage errors.
 cat > "$T/progress-roadmap.md" <<'EOF'
 # Progress fixture
 
@@ -488,51 +322,18 @@ git -C "$T/main" worktree remove --force "$T/progress-w3"
 git -C "$T/main" worktree remove --force "$T/progress-old"
 ok "progress wave without old names running" "$HERE/progress.sh" wave W21 --roadmap "$T/progress-roadmap.md"
 hasnt "progress shows no old section when none runs" "Also building"
-old_id=$(env CERA_DECISIONS_NOW="2026-12-31 23:00 UTC" "$D" new --by orchestrator --kind decision --title "Old progress record" --blocks none --file "$T/draft.md")
-ok "an old progress record is made" test -n "$old_id"
-ok "the old progress record is settled" env CERA_DECISIONS_NOW="2026-12-31 23:01 UTC" "$D" answer "$old_id" --by orchestrator --read-as approves --said "2026-12-31 23:01 UTC, the chat" --words "yes" --outcome "Settled." --asked "put in the chat"
-ok "the old progress record is closed" env CERA_DECISIONS_NOW="2026-12-31 23:02 UTC" "$D" applied "$old_id" --by orchestrator --commit old123
-ok "progress register" "$HERE/progress.sh" register
-has "progress register open record" "D-0010"
-has "progress register open title" "Smart mailboxes"
-has "progress register says what it shows" "the last"
-closed_rows=$(grep -c "| applied\|| withdrawn\|| superseded" "$T/out")
-ok "progress register shows at most ten closed" test "$closed_rows" -le 10
-ok "progress register all" "$HERE/progress.sh" register --all
-has "progress register all closed" "D-0001"
-has "progress register all open" "D-0010"
-has "progress register all old record" "$old_id"
-expected_ids=$(grep -h '^id: D-' "$CERA_DECISIONS_DIR"/open/*.md "$CERA_DECISIONS_DIR"/closed/*/*.md | awk '{print $2}' | sort -u)
-actual_ids=$(awk -F'|' '/^\| D-/{gsub(/ /, "", $2); print $2}' "$T/out" | sort -u)
-ok "progress register all lists every record" test "$expected_ids" = "$actual_ids"
+ok "progress questions" "$HERE/progress.sh" questions --roadmap "$T/main/ROADMAP.md"
+has "progress questions heading" "## Open questions for the maintainer: 2"
+has "progress questions joins a question's lines" "| Should Month scroll continuously? Recommendation: keep paging, as DESIGN.md's Month says. A second line of the same question. |"
 ok "progress all tables" "$HERE/progress.sh" --roadmap "$T/progress-roadmap.md"
 has "progress all tables have a wave" "## W22:"
 has "progress all tables have packages" "| FM1b | Old package |"
-has "progress all tables have register" "## The register:"
+has "progress all tables have the questions" "## Open questions for the maintainer:"
 "$HERE/progress.sh" unknown >"$T/out" 2>&1; progress_status=$?
 has "unknown progress command usage" "usage:"
 ok "unknown progress command exits 2" test "$progress_status" -eq 2
 
-# 19. Receipts and questions are printed from records in the PO's layout.
-ok "ask prints a question" "$D" ask D-0002
-has "ask names the record" "### D-"
-has "ask quotes the question" "> **"
-has "ask prints the options table" "| | Option | Cost |"
-has "ask prints the recommendation" "**I recommend"
-has "ask says nothing waits" "Nothing waits on it"
-ok "ask names a block" "$D" ask D-0006
-has "ask uses the last path part" "tray.md"
-has "ask says the block waits" "tray.md waits"
-ok "ask omits an absent options table" "$D" ask D-0013
-hasnt "ask has no table without options" "| | Option | Cost |"
-ok "receipt prints a settlement" "$D" receipt D-0001
-has "receipt has the recorded heading" "#### Recorded"
-has "receipt names the record" "**D-"
-hasnt "receipt has no next without effects" "*Next:"
-no "ask refuses a settled record" "$D" ask D-0001
-no "receipt refuses an open record" "$D" receipt D-0002
-
-# 20. The disk guard: no build starts that would fill /var (2027-01-02: 371 MB free, a write failed).
+# 10. The disk guard: no build starts that would fill /var (2027-01-02: 371 MB free, a write failed).
 cat > "$T/bin/free-gb" <<'FREE'
 #!/bin/bash
 # Prints the next line of $FAKE_FREE (the free GB, one a call), the last one again once all are used.

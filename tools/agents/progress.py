@@ -5,15 +5,11 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 
 STATE = os.environ.get("CERA_AGENTS_STATE") or os.path.expanduser("~/.local/state/cera-agents")
-DIR = os.environ.get("CERA_DECISIONS_DIR") or os.path.join(STATE, "decisions")
 MAIN = os.environ.get("CERA_MAIN") or "/var/home/jakob/developer/Private/cera"
-LAST_CLOSED = 10
-USAGE = "usage: progress.sh [wave [W21] | packages | register [--all]] [--roadmap FILE]"
+USAGE = "usage: progress.sh [wave [W21] | packages | questions] [--roadmap FILE]"
 W_ID = re.compile(r"^W(\d+)P(\d+)$", re.I)
-WAITING = {"approved", "changed", "refused", "from-the-record"}
 
 
 class Usage(Exception):
@@ -178,8 +174,8 @@ def titles():
         return {}
 
 
-# Branches that are never a package's: the main line, the orchestrator's and the PO's own, the register.
-NOT_WORK = re.compile(r"^(develop|main|decisions|orchestrator/.*|po/.*)$")
+# Branches that are never a package's: the main line, the orchestrator's own, the old register's.
+NOT_WORK = re.compile(r"^(develop|main|decisions|orchestrator/.*)$")
 
 
 def other_work(trees, shown_ids, names):
@@ -194,7 +190,7 @@ def other_work(trees, shown_ids, names):
         title = names.get(path, "")
         match = re.match(r"^\S+ \[([^\]]+)\] (.*)$", title)
         role, task = (match.group(1), match.group(2)) if match else ("", "")
-        if role in ("spare", "PO"):
+        if role == "spare":
             continue
         state = "waiting to merge" if role == "merge" else "building"
         package = task.split(" ", 1)[0] if task else branch
@@ -297,69 +293,32 @@ def packages_table(rows, trees):
     return "\n".join(lines)
 
 
-def record_meta(path):
-    lines = read_text(path).splitlines()
-    if not lines or lines[0].strip() != "---":
-        return None
-    meta = {}
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        key, separator, value = line.partition(":")
-        if separator:
-            meta[key.strip()] = value.strip()
-    if not meta.get("id"):
-        return None
-    return meta
-
-
-def register_records():
-    records = []
-    base = Path(DIR)
-    paths = list(base.glob("open/*.md")) + list(base.glob("closed/*/*.md"))
-    for path in paths:
-        meta = record_meta(path)
-        if meta is None:
+def section_lines(path, heading):
+    """The list lines under ROADMAP.md's "## heading", each with its continuation lines joined."""
+    out, inside = [], False
+    for line in read_text(path).splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == "## " + heading
             continue
-        where = "open" if path.parent == base / "open" else "closed"
-        records.append({
-            "id": meta.get("id", ""),
-            "title": meta.get("title", ""),
-            "kind": meta.get("kind", ""),
-            "state": meta.get("state", ""),
-            "settled": meta.get("settled", ""),
-            "raised": meta.get("raised", ""),
-            "where": where,
-        })
-    return sorted(records, key=lambda record: record["id"])
+        if not inside:
+            continue
+        if line.startswith("- "):
+            out.append(line[2:].strip())
+        elif out and line.startswith("  ") and line.strip():
+            out[-1] += " " + line.strip()
+    return out
 
 
-def register_table(show_all):
-    records = register_records()
-    open_count = sum(r["where"] == "open" for r in records)
-    waiting = sum(r["state"] in WAITING for r in records)
-    closed = [r for r in records if r["where"] == "closed"]
-    if show_all:
-        shown = "every record"
-    else:
-        # The open ones and the last LAST_CLOSED closed, by ID: the register may hold many closed in one day.
-        keep = {r["id"] for r in closed[-LAST_CLOSED:]}
-        records = [r for r in records if r["where"] == "open" or r["id"] in keep]
-        shown = "the last %d closed (register --all for every record)" % min(LAST_CLOSED, len(closed))
+def questions_table(path):
+    rows = section_lines(path, "Open questions for the maintainer")
     lines = [
-        "## The register: %d open, %d waiting to be applied; %s" % (open_count, waiting, shown),
+        "## Open questions for the maintainer: %d" % len(rows),
         "",
-        "| Record | What it asks | Kind | State | Applied |",
-        "|---|---|---|---|---|",
+        "| # | The question |",
+        "|---|---|",
     ]
-    for record in records:
-        state = record["state"] or "-"
-        if record["settled"]:
-            state += " (%s)" % record["settled"]
-        lines.append(table_row([
-            record["id"], record["title"] or "-", record["kind"] or "-", state,
-            "yes" if record["state"] == "applied" else "-",
-        ]))
+    for n, text in enumerate(rows, 1):
+        lines.append(table_row([str(n), text]))
     return "\n".join(lines)
 
 
@@ -396,11 +355,8 @@ def parse_args(argv):
         return "wave", wave, False, roadmap
     if command == "packages" and len(args) == 1:
         return "packages", None, False, roadmap
-    if command == "register":
-        if len(args) == 1:
-            return "register", None, False, roadmap
-        if len(args) == 2 and args[1] == "--all":
-            return "register", None, True, roadmap
+    if command == "questions" and len(args) == 1:
+        return "questions", None, False, roadmap
     raise Usage()
 
 
@@ -426,12 +382,12 @@ def main(argv):
         wave_output = wave_table(wave, waves, merged, trees, old)
     if command == "packages":
         print(packages_table(old, worktrees()))
-    elif command == "register":
-        print(register_table(show_all))
+    elif command == "questions":
+        print(questions_table(roadmap_path))
     elif command == "wave":
         print(wave_output)
     else:
-        print("\n\n".join([wave_output, packages_table(old, trees), register_table(False)]))
+        print("\n\n".join([wave_output, packages_table(old, trees), questions_table(roadmap_path)]))
     return 0
 
 
