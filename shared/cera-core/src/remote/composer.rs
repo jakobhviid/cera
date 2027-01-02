@@ -1946,7 +1946,7 @@ mod drawn_tests {
         for at in 0..Drawn::MOST + 10 {
             drawn.remember(&format!("p{at}@example.com"), &[0]);
         }
-        assert!(locked(&drawn.0).len() <= Drawn::MOST, "a full memory forgets and fills again");
+        assert!(drawn.0.lock().expect("the memory").len() <= Drawn::MOST, "a full memory forgets and fills again");
         assert_eq!(drawn.of(&format!("p{}@example.com", Drawn::MOST + 9)), Some(vec![0]));
     }
 }
