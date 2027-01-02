@@ -12,7 +12,8 @@
 //                                     held button from where the pointer is to the point, in steps, without releasing
 //   vmdrag move X,Y                   the pointer alone, no button
 //   vmdrag key CODE [--mods ...]      a key by its virtual code: Return 36, Escape 53, Tab 48, Space 49, arrows 123 to 126
-//   vmdrag scroll X,Y DY              the wheel over a point, DY lines (negative scrolls down)
+//   vmdrag scroll X,Y DY [--dx DX]    the wheel over a point, DY lines (negative scrolls down), and with --dx the sideways
+//                                     wheel DX lines (negative scrolls right), as a trackpad's sideways swipe sends
 //   vmdrag pos                        where the pointer is
 //
 // `drag`: the pointer moves to the start, the button goes down, waits --hold ms (a drag from a table row or a
@@ -97,7 +98,7 @@ func mods() -> [String] {
     guard let at = arguments.firstIndex(of: "--mods"), at + 1 < arguments.count else { return [] }
     return arguments[at + 1].split(separator: ",").map(String.init)
 }
-let valued: Set<String> = ["--mods", "--steps", "--hold", "--settle", "--count", "--delay"]
+let valued: Set<String> = ["--mods", "--steps", "--hold", "--settle", "--count", "--delay", "--dx"]
 let plain: [String] = {
     var values: [String] = []
     var skip = false
@@ -184,7 +185,7 @@ case "scroll":
     let at = point(positional(0))
     post(.mouseMoved, at, held); pause(80)
     guard let lines = Int32(positional(1)),
-          let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)
+          let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: lines, wheel2: Int32(option("dx", 0)), wheel3: 0)
     else { fail("a scroll is a point and a number of lines") }
     event.post(tap: .cghidEventTap)
 default:
