@@ -30,6 +30,11 @@ tempfile = "3"
 [patch.proton]
 mail-muon = { path = "../../third_party/proton-sdk/project/mail/rust/forks/muon" }
 
+# The root's one copy of email_address, Proton's fork, for every crates.io reference: the Meet core's copy
+# (meet-identifiers) is patched to build on it.
+[patch.crates-io]
+email_address = { git = "https://github.com/ProtonMail/rust-email_address.git", branch = "fix/parse-display-format-without-whitespace" }
+
 # Proton's Meet core names its dependencies by git (branches and revisions); each is copied into third_party at the
 # revision Proton's Cargo.lock pins (third_party/README.md, "proton-meet"), and these send every reference there.
 [patch."https://github.com/ProtonMeet/meet-type.git"]
