@@ -1159,6 +1159,7 @@ dependencies = [
  "rustls",
  "secrecy",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "zeroize",

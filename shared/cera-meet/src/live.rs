@@ -297,6 +297,18 @@ impl Control for Acts {
     }
 }
 
+/// An empty folder for a meeting's store. One left by an app that was killed or crashed mid-meeting is removed first:
+/// its key was random and is gone, and SQLCipher opening it under this meeting's fails ("out of memory" was what the
+/// core reported, on the lab's VM: every second open after a kill, MN6), where a fresh folder opens.
+fn fresh_store(stores: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(stores) {
+        Ok(()) => {}
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+        Err(why) => return Err(why),
+    }
+    std::fs::create_dir_all(stores)
+}
+
 impl Host for MeetHost {
     fn open(&self, meetings: &Meetings, account: &str, link: Link) -> String {
         let (acts, taken) = mpsc::unbounded_channel();
@@ -316,7 +328,7 @@ impl Host for MeetHost {
                 Err(why) => return fail(&publisher, cera_core::sending::flights::words(&why)),
             };
             let mut key = [0u8; 32];
-            if getrandom::fill(&mut key).is_err() || std::fs::create_dir_all(&stores).is_err() {
+            if getrandom::fill(&mut key).is_err() || fresh_store(&stores).is_err() {
                 return fail(&publisher, "Cera could not make the meeting's store".to_owned());
             }
             let requests = Requests::new(Limits::MEETING);
@@ -341,6 +353,18 @@ impl Host for MeetHost {
 #[cfg(test)]
 mod tests {
     use proton_meet_core::infra::dto::access_token::AccessTokenRequest;
+
+    /// A store left by an app that was killed in a meeting is gone before the next meeting's is made.
+    #[test]
+    fn a_store_left_by_a_killed_app_is_removed_before_the_next_is_made() {
+        let root = tempfile::tempdir().expect("a folder");
+        let stores = root.path().join("meeting-1");
+        super::fresh_store(&stores).expect("made where there was none");
+        std::fs::write(stores.join("store.db"), b"sealed under a key that is gone").expect("a leftover");
+        super::fresh_store(&stores).expect("made where one was left");
+        assert!(stores.is_dir());
+        assert_eq!(std::fs::read_dir(&stores).expect("readable").count(), 0, "the leftover is gone");
+    }
 
     /// Proton's web client asks for the call's token with the sealed name alone (`requestAccessToken`), and Cera's copy
     /// of Meet's core, patch `meet/0007`, does the same: no clear `DisplayName` goes beside `EncryptedDisplayName`.

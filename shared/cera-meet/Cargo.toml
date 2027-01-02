@@ -40,3 +40,4 @@ media = ["meet", "cera-call/video"]
 [dev-dependencies]
 # The budget tests' clock, paused for a minute in a meeting (`tests/budget.rs`).
 tokio = { workspace = true, features = ["test-util"] }
+tempfile = { workspace = true }
