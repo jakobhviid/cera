@@ -82,10 +82,9 @@ either (a design question for the maintainer before it is built).
   a Proton address has keys (not looked into).
 - **From W21P8 (this computer's reminders, merged 2027-01-02):** Flagged and GNOME's + wait on D-0110 and D-0111.
 - **From MN5 (the Mac's Meet window, merged 2027-01-02, wire protocol 69):** the Dev links' `__eh_frame` note waits on D-0108.
-- **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** Invitations'
-  Replied list beside New (the core keeps only waiting invitations: it needs a store query for the events the person
-  answered, and a window chosen: D-0122) and a count of changes on a shared calendar's sidebar row (it needs a "seen"
-  state for a shared calendar's changes: D-0123), neither asking another request; whether Cera's move keys give way to
+- **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** a count of
+  changes on a shared calendar's sidebar row (it needs a "seen" state for a shared calendar's changes: D-0123), not
+  asking another request; whether Cera's move keys give way to
   VoiceOver's (D-0102); `ci/mac.sh audit --clean` cannot keep a Dev build's records away, macOS registering them again
   from `build.noindex` within a minute. On a VM: the organiser's contact picture in Invitations and the invitation copy
   dragged onto a calendar (lab B inviting lab A, a photo on lab A's contact for lab B, all removed after). With the
