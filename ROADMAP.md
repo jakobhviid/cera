@@ -80,10 +80,13 @@ either (a design question for the maintainer before it is built).
 - **From W22P5 (a person's history on the contact card, merged 2027-01-02, wire unchanged):** John Smith's card says
   "No key: messages to this address are not end-to-end encrypted" for his proton.me address, on both platforms, where
   a Proton address has keys (not looked into).
-- **From W21P8 (this computer's reminders, merged 2027-01-02):** GNOME's + waits on D-0111. Flagged comes out of GNOME's reminder
-  popover and the core (cera_calendar::reminders' flagged state and reminder_text's X-CERA-FLAGGED no longer read or
-  written; a flag already written is left in the person's list untouched), as each platform's store keeps no flag
-  Cera can use (D-0110, approved 2027-01-02).
+- **From W21P8 (this computer's reminders, merged 2027-01-02):** reminders come out of GNOME, whose own Calendar shows
+  no tasks (PRINCIPLES.md, 14; D-0130, approved 2027-01-02): cera_linux::eds_tasks,
+  linux/cera/src/calendar/reminders.rs, the sidebar's On This Computer group, GNOME's main-menu New Reminder, the new
+  card's Event | Reminder switch and Go To's reminder rows on GNOME, and ARCHITECTURE.md's GNOME task-list paragraph;
+  Flagged comes out of the core (cera_calendar::reminders' flagged state and reminder_text's X-CERA-FLAGGED, D-0110).
+  On the Mac, + makes a new event alone, its New Event | New Reminder menu gone, a reminder made through the new
+  card's Event | Reminder switch (D-0130). The core's reminder rules stay for the Mac.
 - **From MN5 (the Mac's Meet window, merged 2027-01-02, wire protocol 69):** the Dev links' `__eh_frame` note waits on D-0108.
 - **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** whether Cera's move keys give way to
   VoiceOver's (D-0102); `ci/mac.sh audit --clean` cannot keep a Dev build's records away, macOS registering them again
