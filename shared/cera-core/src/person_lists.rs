@@ -124,6 +124,8 @@ pub struct Upcoming {
     /// The start, Unix seconds, and whether it lasts all day: what Calendar opens an event at.
     pub start: i64,
     pub all_day: bool,
+    /// The event's UID: the same event in two accounts' calendars (the organiser's and a guest's copy) is one line.
+    pub uid: Option<String>,
 }
 
 /// The newest message of each of the newest conversations in `messages` (newest first) that involve one of
@@ -227,6 +229,7 @@ fn upcoming_of(calendars: &[CalendarInfo], found: Vec<EventOccurrence>, addresse
                 when: event.occurrence.when.clone(),
                 start,
                 all_day,
+                uid: event.uid.clone(),
             },
         ));
     }
@@ -241,6 +244,9 @@ fn upcoming_of(calendars: &[CalendarInfo], found: Vec<EventOccurrence>, addresse
 pub struct Met {
     pub time: i64,
     pub people: Vec<String>,
+    /// What makes it the same thread or event in another account's store (an event's UID, a thread's newest Message-ID):
+    /// counted once however many of the open accounts hold it.
+    pub key: Option<String>,
 }
 
 /// A file the person sent, as one account's store holds its message.
@@ -308,7 +314,7 @@ pub fn past_of(calendars: &[CalendarInfo], found: Vec<EventOccurrence>, addresse
         event.attendees.iter().for_each(|attendee| add(&attendee.person.email));
         if everyone.len() <= MOST_PEOPLE {
             let declined: Vec<String> = event.attendees.iter().filter(|attendee| attendee.answer == no).map(|attendee| attendee.person.email.trim().to_lowercase()).collect();
-            met.push(Met { time: start, people: everyone.into_iter().filter(|address| !declined.contains(address)).collect() });
+            met.push(Met { time: start, people: everyone.into_iter().filter(|address| !declined.contains(address)).collect(), key: event.uid.clone() });
         }
         if past.len() < PAST_SHOWN {
             let Some(calendar) = calendars.iter().find(|calendar| calendar.id == event.calendar_id) else { continue };
@@ -321,6 +327,7 @@ pub fn past_of(calendars: &[CalendarInfo], found: Vec<EventOccurrence>, addresse
                 when: event.occurrence.when.clone(),
                 start,
                 all_day,
+                uid: event.uid.clone(),
             });
         }
     }
@@ -346,7 +353,8 @@ pub fn threads_of(messages: &[Message], addresses: &[String]) -> Vec<Met> {
         let at = match threads.iter().position(|(id, _)| *id == conversation) {
             Some(at) => at,
             None => {
-                threads.push((conversation, Met { time: i64::try_from(message.time.as_u64()).unwrap_or(i64::MAX), people: Vec::new() }));
+                let key = message.external_id.as_ref().map(|id| format!("message:{}", id.as_str()));
+                threads.push((conversation, Met { time: i64::try_from(message.time.as_u64()).unwrap_or(i64::MAX), people: Vec::new(), key }));
                 threads.len() - 1
             }
         };
@@ -398,7 +406,11 @@ enum Who {
 pub fn often_of(met: &[Met], person: &[String], own: &HashSet<String>, entries: &[Entry]) -> Vec<Person> {
     let contact_of = |address: &str| entries.iter().find(|entry| entry.emails.iter().any(|email| email.trim().eq_ignore_ascii_case(address)));
     let mut counts: HashMap<Who, (usize, i64, String, Route)> = HashMap::new();
+    let mut known: HashSet<&str> = HashSet::new();
     for one in met {
+        if one.key.as_deref().is_some_and(|key| !known.insert(key)) {
+            continue;
+        }
         let mut seen: HashSet<Who> = HashSet::new();
         for address in &one.people {
             if among(person, address) || own.contains(&crate::mail::canonical(address)) {
@@ -604,12 +616,14 @@ pub struct Line {
     pub route: Route,
     /// Where it came from, for ordering lines of different accounts alike: seconds, and the account's place.
     order: (i64, usize),
+    /// An event's UID: the same event held by two accounts is drawn once.
+    same: Option<String>,
 }
 
 impl Line {
     /// A line made of its words and where it opens; its place among lines of other accounts is [`read`]'s to decide.
     pub fn new(title: impl Into<String>, detail: impl Into<String>, spoken: impl Into<String>, unread: bool, route: Route) -> Self {
-        Self { title: title.into(), detail: detail.into(), spoken: spoken.into(), unread, route, order: (0, 0) }
+        Self { title: title.into(), detail: detail.into(), spoken: spoken.into(), unread, route, order: (0, 0), same: None }
     }
 }
 
@@ -692,6 +706,7 @@ fn mail_line(user_id: &str, place: usize, recent: &Recent, now: &Zoned, clock: &
         unread: recent.unread,
         route: Route::Message { account: user_id.to_owned(), id: recent.id },
         order: (i64::try_from(recent.time).unwrap_or(i64::MAX), place),
+        same: None,
     }
 }
 
@@ -714,7 +729,14 @@ fn event_line(user_id: &str, label: Option<&str>, place: usize, event: &Upcoming
             all_day: event.all_day,
         },
         order: (event.start, place),
+        same: event.uid.clone(),
     }
+}
+
+/// An event in two accounts' calendars (the organiser's and a guest's copy) is one line: the first of `lines` with its UID.
+fn once_each(lines: &mut Vec<Line>) {
+    let mut seen = HashSet::new();
+    lines.retain(|line| line.same.as_ref().is_none_or(|uid| seen.insert(uid.clone())));
 }
 
 /// A file's line: its name, then the message's subject and when it came.
@@ -728,6 +750,7 @@ fn file_line(user_id: &str, place: usize, file: &File, now: &Zoned, clock: &dyn 
         unread: false,
         route: Route::Message { account: user_id.to_owned(), id: file.id },
         order: (i64::try_from(file.time).unwrap_or(i64::MAX), place),
+        same: None,
     }
 }
 
@@ -799,6 +822,8 @@ async fn read_lists(accounts: &[Labelled], seeds: &[String], now: &Zoned, clock:
     lists.past.sort_by(newest);
     lists.files.sort_by(newest);
     lists.events.sort_by_key(|line| line.order);
+    once_each(&mut lists.events);
+    once_each(&mut lists.past);
     lists.mail.truncate(MAIL_SHOWN);
     lists.events.truncate(EVENTS_SHOWN);
     lists.past.truncate(PAST_SHOWN);
@@ -1099,7 +1124,7 @@ mod tests {
         let found = vec![event("big", &ago(2, 9), "ann@example.org", &crowd), small];
         let (past, met) = past_of(&[calendar("cal", "Work")], found, &ann(), &now);
         assert_eq!(ids(&past), ["big", "small"], "both are recent events");
-        assert_eq!(met, [Met { time: zoned(&ago(3, 9)).timestamp().as_second(), people: vec!["ann@example.org".into(), "bob@example.org".into()] }]);
+        assert_eq!(met, [Met { time: zoned(&ago(3, 9)).timestamp().as_second(), people: vec!["ann@example.org".into(), "bob@example.org".into()], key: None }]);
     }
 
     fn entry(id: u64, name: &str, emails: &[&str]) -> Entry {
@@ -1107,7 +1132,7 @@ mod tests {
     }
 
     fn met(time: i64, people: &[&str]) -> Met {
-        Met { time, people: people.iter().map(|person| (*person).to_owned()).collect() }
+        Met { time, people: people.iter().map(|person| (*person).to_owned()).collect(), key: None }
     }
 
     /// Often Interacting With: two or more shared, the most first, then the most recent; a contact's addresses are one
@@ -1134,6 +1159,9 @@ mod tests {
         assert_eq!(two.iter().map(|person| (person.name.as_str(), person.after)).collect::<Vec<_>>(), [("Bob Smith", " and "), ("carl@example.org", "")]);
         let lists = Lists { often: two, ..Lists::default() };
         assert_eq!(lists.often_spoken(), "Bob Smith and carl@example.org");
+        // The same event in two accounts' calendars (the organiser's and a guest's copy) is counted once.
+        let copy = |time| Met { key: Some("event-uid".into()), ..met(time, &["ann@example.org", "gus@example.org"]) };
+        assert!(often_of(&[copy(1), copy(1)], &ann(), &own, &entries).is_empty(), "one event held twice is not two");
     }
 
     /// Also at Their Organisation: the others with an address at the person's company domain; a free-mail domain never.
@@ -1150,6 +1178,30 @@ mod tests {
         assert_eq!(organisation_of(&["di@gmail.com".to_owned()], &entries), None, "free mail is no organisation");
         assert_eq!(organisation_of(&["zed@nowhere.example".to_owned()], &entries), None, "nobody else there");
         assert_eq!(organisation_words(3, "acme.example"), "3 other contacts at acme.example");
+    }
+
+    /// The same event held by two accounts is one line, the first account's; events with no UID are each their own.
+    #[test]
+    fn an_event_two_accounts_hold_is_one_line() {
+        let now = zoned(NOW);
+        let clock = |at: &Zoned| at.strftime("%H:%M").to_string();
+        let mut with_uid = event("a", &ago(2, 9), "ann@example.org", &[]);
+        with_uid.uid = Some("uid-1".into());
+        let (past, _) = past_of(&[calendar("cal", "Work")], vec![with_uid, event("b", &ago(3, 9), "ann@example.org", &[])], &ann(), &now);
+        let mut lines: Vec<Line> = Vec::new();
+        for (place, user) in ["u1", "u2"].into_iter().enumerate() {
+            lines.extend(past.iter().map(|event| event_line(user, None, place, event, &now, &clock, &DateNames::default())));
+        }
+        lines.sort_by(|a, b| b.order.0.cmp(&a.order.0).then(a.order.1.cmp(&b.order.1)));
+        once_each(&mut lines);
+        let owners: Vec<(&str, &str)> = lines
+            .iter()
+            .map(|line| match &line.route {
+                Route::Event { account, .. } => (line.title.as_str(), account.as_str()),
+                _ => (line.title.as_str(), ""),
+            })
+            .collect();
+        assert_eq!(owners, [("Event a", "u1"), ("Event b", "u1"), ("Event b", "u2")]);
     }
 
     /// The card's lists after Recent Mail and Upcoming Events are always both, saying when they are empty.

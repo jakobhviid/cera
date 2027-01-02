@@ -41,6 +41,8 @@ pub(super) struct Held {
     follows: Option<String>,
     /// The follower's first copy is under way.
     copying: bool,
+    /// The account's own addresses, as Proton compares them: a contact holding one is My Card.
+    own: Vec<String>,
 }
 
 /// Every open account's contacts, merged, and each group's members.
@@ -53,7 +55,9 @@ pub(super) struct Data {
 impl Data {
     fn new(held: Vec<Held>) -> Self {
         let sources: Vec<Source> = held.iter().map(|held| Source { user_id: held.user_id.clone(), label: held.label.clone(), rows: held.rows.clone(), follows: held.follows.clone() }).collect();
-        Self { book: Book::new(crate::contacts::merge(&sources)), held }
+        // The person's own card, a contact holding an address of an open account, first under "My Card".
+        let own: HashSet<String> = held.iter().flat_map(|held| held.own.iter().cloned()).collect();
+        Self { book: Book::new(crate::contacts::merge(&sources)).with_own(&own), held }
     }
 
     /// No account's contacts are read yet.
@@ -209,7 +213,8 @@ async fn read_account(user_id: &str, label: &str, open: &OpenAccount) -> Held {
     let follows = open.in_area_of();
     let copying = follows.is_some()
         && matches!(crate::contacts::bond::standing(open).await, Ok(crate::contacts::bond::Standing::Follows { phase, .. }) if phase != crate::contacts::bond::Phase::Following);
-    Held { user_id: user_id.to_owned(), label: label.to_owned(), paid, groups, rows, members, follows, copying }
+    let own = open.own_addresses().await.unwrap_or_default();
+    Held { user_id: user_id.to_owned(), label: label.to_owned(), paid, groups, rows, members, follows, copying, own }
 }
 
 /// Keeps the contacts current from the stores: read when an account comes or goes, and, for the account whose store
@@ -287,6 +292,7 @@ async fn keep(mut accounts: watch::Receiver<Arc<Vec<Served>>>, sender: watch::Se
                             members: old.members.clone(),
                             follows: old.follows.clone(),
                             copying: old.copying,
+                            own: old.own.clone(),
                         });
                     }
                     held.push(now);
@@ -980,6 +986,7 @@ mod tests {
             members: members.into_iter().map(|(group, ids)| (sidebar::group_key(user, group), ids.into_iter().collect())).collect(),
             follows: None,
             copying: false,
+            own: Vec::new(),
         }
     }
 
