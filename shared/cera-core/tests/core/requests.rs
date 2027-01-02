@@ -2268,10 +2268,14 @@ async fn the_frames_rest_asks_nothing() {
         let request = ComposerRequest::Open { how: ComposerOpening::Share { title: "A page".into(), text: "Read this".into(), link: "https://example.org/".into() } };
         let (opened, _heard) = mail.composer(request, Vec::new()).await.expect("answered");
         let cera_wire::composer::ComposerAnswer::Opened { composer, .. } = opened else { panic!("{time}: not opened: {opened:?}") };
-        // An @mention's rows (each with the contact's photo or what the lists drew, from the stores and memory) and what
-        // Backspace leaves of a mention (the core's rule) ask Proton nothing.
+        // An @mention's rows and a recipient field's (each with the contact's photo or what the sender pictures keep for
+        // the address, read from the stores and what is kept) and what Backspace leaves of a mention (the core's rule)
+        // ask Proton nothing (D-0115, D-0147).
         let (rows, _) = mail.composer(ComposerRequest::Mention { composer, query: "a".into() }, Vec::new()).await.expect("answered");
         assert!(matches!(rows, cera_wire::composer::ComposerAnswer::Mentioning { .. }), "{time}: {rows:?}");
+        let typed = ComposerRequest::Type { composer, field: cera_wire::composer::RecipientField::To, text: "a@example.com".into() };
+        let (rows, _) = mail.composer(typed, Vec::new()).await.expect("answered");
+        assert!(matches!(rows, cera_wire::composer::ComposerAnswer::Typed { .. }), "{time}: {rows:?}");
         let backspace = ComposerRequest::Backspace { text: "@Anna Berg".into(), link: Some("mailto:anna@example.com".into()) };
         let (kept, _) = mail.composer(backspace, Vec::new()).await.expect("answered");
         assert_eq!(kept, cera_wire::composer::ComposerAnswer::Kept { units: Some(5) }, "{time}");

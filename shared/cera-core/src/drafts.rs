@@ -326,7 +326,8 @@ pub(crate) async fn written(draft: &Draft, body: &Document) -> Result<String, Ma
 
 async fn read_body(context: &MailUserContext, draft: &Draft) -> Result<Document, MailError> {
     let body = draft.body().await.map_err(sdk)?;
-    Ok(if writes_plain(draft).await? { plain_document(&body) } else { Document::from_html_footed(&body, &footer(context).await) })
+    let footer = footer(context).await;
+    Ok(if writes_plain(draft).await? { plain_document(&body, &footer) } else { Document::from_html_footed(&body, &footer) })
 }
 
 /// Proton's footer as the person's settings make it ([`crate::composer::proton_footer`]), read from the store with no
@@ -348,12 +349,17 @@ pub(crate) async fn footer(context: &MailUserContext) -> String {
 /// (`compose::ORIGINAL_MESSAGE_BLOCK`), so read as lines the original would become paragraphs of one's own, to be
 /// edited and written back as the person's (ARCHITECTURE.md, "Using the SDK"). Kept as `<pre>`, its text comes back
 /// exactly as it was ([`Document::to_text`]).
-pub(crate) fn plain_document(body: &str) -> Document {
+pub(crate) fn plain_document(body: &str, footer: &str) -> Document {
     let marker = mail_common::draft::compose::ORIGINAL_MESSAGE_BLOCK;
     let at = body.match_indices(marker).map(|(at, _)| at).find(|&at| at == 0 || body[..at].ends_with('\n'));
-    let Some(at) = at else { return Document::from_text(body) };
+    let Some(at) = at else {
+        let mut document = Document::from_text(body);
+        crate::composer::footer_of_plain(&mut document.blocks, footer);
+        return document;
+    };
     let (written, quoted) = body.split_at(at);
     let mut document = Document::from_text(written);
+    crate::composer::footer_of_plain(&mut document.blocks, footer);
     let mut html = String::from("<pre class=\"protonmail_quote\">");
     for character in quoted.chars() {
         match character {
@@ -969,11 +975,11 @@ mod tests {
     #[test]
     fn a_plain_reply_keeps_its_quote_as_it_was() {
         let body = "Thanks!\n\nSent with Proton Mail.\n\n-------- Original Message --------\nOn Monday, Anna wrote:\n  two  spaces <kept> & so\n\nthe end";
-        let document = plain_document(body);
+        let document = plain_document(body, crate::composer::PROTON_FOOTER);
         assert!(matches!(document.blocks.last(), Some(Block::Kept(kept)) if kept.kind == KeptKind::Quote));
         assert!(!document.is_blank());
         assert_eq!(document.to_text(), body);
         // A body with no quote reads as lines.
-        assert_eq!(plain_document("Hello\nthere").to_text(), "Hello\nthere");
+        assert_eq!(plain_document("Hello\nthere", crate::composer::PROTON_FOOTER).to_text(), "Hello\nthere");
     }
 }

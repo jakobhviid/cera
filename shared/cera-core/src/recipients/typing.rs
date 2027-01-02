@@ -133,15 +133,9 @@ impl Completion {
     /// The rows for `text`: the contacts and groups it matches, ranked by the engine, those the field holds already
     /// (`held` addresses, `held_groups` by name) left out; then, last, the address typed if no row is it.
     pub fn choices(&self, text: &str, held: &[String], held_groups: &[String]) -> Vec<Choice> {
-        let query = Query::parse(text);
-        if text.trim().is_empty() || query.commands_only {
-            return Vec::new();
-        }
-        let store = quickpick::Store::new();
-        let hits = Ranker::new(&store, SystemTime::now()).rank(&query, &self.candidates);
-        let mut rows: Vec<Choice> = hits
-            .iter()
-            .filter_map(|hit| hit.entry.id.parse::<usize>().ok().and_then(|at| self.suggestions.get(at)))
+        let mut rows: Vec<Choice> = self
+            .ranked(text)
+            .into_iter()
             .filter(|suggestion| match &suggestion.kind {
                 SuggestionKind::Person { email, .. } => !held.iter().any(|known| known.eq_ignore_ascii_case(email)),
                 SuggestionKind::Group { .. } => !held_groups.contains(&suggestion.name),
@@ -168,17 +162,42 @@ impl Completion {
     /// ranks them, at most `most`, recipients or not: the suggestions of an @mention in the text
     /// (`crate::mentions`).
     pub fn people(&self, text: &str, most: usize) -> Vec<&Suggestion> {
+        self.ranked(text).into_iter().filter(|suggestion| matches!(suggestion.kind, SuggestionKind::Person { .. })).take(most).collect()
+    }
+
+    /// The suggestions `text` matches, best first: the engine's order (the name, then an address's words), except that
+    /// what is typed as an address ("@" in it) puts the contacts' addresses it is, then those it begins, ahead of the
+    /// rest. The engine folds "@" and "." to spaces, so "jakob@hviid" is "jakob hviid", the whole name of a contact
+    /// "Jakob Hviid" with all of their addresses, and the first of them would be highlighted, not the one typed
+    /// (the maintainer, 2027-01-02, D-0147). What Enter takes is then the address on the screen, where one was typed.
+    fn ranked(&self, text: &str) -> Vec<&Suggestion> {
         let query = Query::parse(text);
         if text.trim().is_empty() || query.commands_only {
             return Vec::new();
         }
         let store = quickpick::Store::new();
         let hits = Ranker::new(&store, SystemTime::now()).rank(&query, &self.candidates);
-        hits.iter()
-            .filter_map(|hit| hit.entry.id.parse::<usize>().ok().and_then(|at| self.suggestions.get(at)))
-            .filter(|suggestion| matches!(suggestion.kind, SuggestionKind::Person { .. }))
-            .take(most)
-            .collect()
+        let mut found: Vec<&Suggestion> =
+            hits.iter().filter_map(|hit| hit.entry.id.parse::<usize>().ok().and_then(|at| self.suggestions.get(at))).collect();
+        let typed = text.trim().trim_matches(['<', '>']).to_lowercase();
+        if typed.contains('@') {
+            let step = |suggestion: &Suggestion| match &suggestion.kind {
+                SuggestionKind::Person { email, .. } => {
+                    let email = email.to_lowercase();
+                    if email == typed {
+                        0
+                    } else if email.starts_with(&typed) {
+                        1
+                    } else {
+                        2
+                    }
+                }
+                SuggestionKind::Group { .. } => 2,
+            };
+            // A stable sort: within a step the engine's order stays.
+            found.sort_by_key(|suggestion| step(suggestion));
+        }
+        found
     }
 }
 
@@ -364,6 +383,32 @@ mod tests {
         assert_eq!(typed.last().map(Choice::words).map(|words| words.kind), Some("Address"));
         assert_eq!(rows[0].words().spoken, "Anna Berg, anna@example.com, Person");
         assert!(completion.choices("  ", &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_typed_address_finds_its_own_row_first() {
+        // The contact's name, folded ("jakob hviid phd"), is the very text an address typed folds to.
+        let completion = Completion::new(vec![
+            person("Jakob Hviid, PhD", "jakob.hviid@work.example"),
+            person("Jakob Hviid, PhD", "jakob@hviid.dk"),
+            person("Jakob Hviid, PhD", "jakob@hviid.phd"),
+            person("Jakob Hansen", "jakob@hansen.example"),
+        ]);
+        let emails = |text: &str| -> Vec<String> {
+            completion
+                .choices(text, &[], &[])
+                .iter()
+                .filter_map(|row| match row {
+                    Choice::Suggestion(Suggestion { kind: SuggestionKind::Person { email, .. }, .. }) => Some(email.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(emails("jakob@hviid.phd").first().map(String::as_str), Some("jakob@hviid.phd"));
+        let begun = emails("jakob@hviid");
+        assert!(begun[..2].iter().all(|email| email.starts_with("jakob@hviid.")), "the addresses it begins first: {begun:?}");
+        assert_eq!(emails("jakob@hviid.d").first().map(String::as_str), Some("jakob@hviid.dk"), "a start of the address");
+        assert_eq!(emails("JAKOB@hviid.phd").first().map(String::as_str), Some("jakob@hviid.phd"), "case is no matter");
     }
 
     #[test]

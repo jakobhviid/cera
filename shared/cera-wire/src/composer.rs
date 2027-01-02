@@ -264,6 +264,13 @@ pub struct RecipientRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     pub kind: String,
+    /// A person's initials, for the picture their row shows (none for a group).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initials: Option<String>,
+    /// A person's picture as every list draws it (the contact's photo, else what the sender pictures keep for the
+    /// address), base64 of its bytes, read from the stores alone; none for the initials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     pub spoken: String,
 }
 

@@ -298,7 +298,7 @@ impl PlainLoss {
 
 impl Document {
     /// What it loses written as plain text: the person's formatting and pictures, and kept blocks but the
-    /// signature (which is text with at most a link, and is the account's own).
+    /// signature and Proton's footer (text with at most a link, the account's own).
     pub fn plain_loss(&self) -> PlainLoss {
         let mut loss = PlainLoss::default();
         loss_in(&self.blocks, &mut loss);
@@ -336,7 +336,8 @@ fn loss_in(blocks: &[Block], loss: &mut PlainLoss) {
                 loss_in(&quote.blocks, loss);
             }
             Block::Kept(kept) => {
-                if kept.kind != KeptKind::Signature && !kept.html.starts_with("<pre") {
+                // The signature and Proton's footer are the account's and are written in plain text as their lines.
+                if !matches!(kept.kind, KeptKind::Signature | KeptKind::Footer) && !kept.html.starts_with("<pre") {
                     loss.kept = true;
                 }
             }
@@ -477,6 +478,8 @@ fn text_lines(blocks: &[Block], lines: &mut Vec<String>) {
                 let text = kuchikiki::parse_html().one(kept.html.as_str()).text_contents();
                 lines.extend(text.trim_matches('\n').lines().map(str::to_owned));
             }
+            // Proton's footer in a plain message: its words and its link written out after them.
+            Block::Kept(kept) if kept.kind == KeptKind::Footer => lines.extend(plain_footer(kept).split('\n').map(str::to_owned)),
             Block::Kept(kept) => {
                 let text = kept.text();
                 if !text.is_empty() {
@@ -484,6 +487,24 @@ fn text_lines(blocks: &[Block], lines: &mut Vec<String>) {
                 }
             }
         }
+    }
+}
+
+/// Proton's footer as a plain-text message carries it (Proton's desktop words, "Sent with Proton Mail secure email.",
+/// the link its HTML has written out after them in angle brackets as every plain-text mail writes an address; the
+/// maintainer, 2027-01-01, D-0092): one line, or none when the block says nothing.
+fn plain_footer(kept: &Kept) -> String {
+    let text = kept.text();
+    let document = kuchikiki::parse_html().one(kept.html.as_str());
+    let link = document
+        .select("a")
+        .ok()
+        .and_then(|mut anchors| anchors.next())
+        .and_then(|anchor| anchor.attributes.borrow().get("href").map(str::to_owned))
+        .filter(|link| link.starts_with("https://") && !text.contains(link.as_str()));
+    match link {
+        Some(link) if !text.is_empty() => format!("{text} <{link}>"),
+        _ => text,
     }
 }
 
@@ -540,6 +561,44 @@ fn attributes_within(node: &NodeRef, allowed: &[&str]) -> bool {
 fn attribute(node: &NodeRef, name: &str) -> Option<String> {
     node.as_element().and_then(|element| element.attributes.borrow().get(name).map(str::to_owned))
 }
+
+/// The plain-text footer of a draft read as Proton's footer: the last line of `blocks` that says anything is the
+/// SDK's "Sent from Proton Mail." (with its Android and iOS forms), or the words a plain message carries Proton's
+/// desktop footer in ([`plain_footer`]: "Sent with Proton Mail secure email.", its link after it in angle brackets),
+/// and becomes the kept footer block: the SDK's line as `footer` (Proton's footer as the person's settings make it,
+/// [`proton_footer`]), the person's own earlier words as they stand, with the link they carry. So a plain draft
+/// begins with the desktop's words, and a plain message with nothing else written is a message with nothing written.
+pub fn footer_of_plain(blocks: &mut [Block], footer: &str) {
+    let words = |block: &Block| -> Option<String> {
+        let Block::Paragraph(paragraph) = block else { return Some("?".to_owned()) };
+        let mut words = String::new();
+        for inline in &paragraph.content {
+            let Inline::Text(text) = inline else { return Some("?".to_owned()) };
+            words.push_str(&text.text);
+        }
+        let words = words.trim();
+        (!words.is_empty()).then(|| words.to_owned())
+    };
+    let Some((at, said)) = blocks.iter().enumerate().rev().find_map(|(at, block)| words(block).map(|said| (at, said))) else { return };
+    let html = if matches!(said.as_str(), "Sent from Proton Mail." | "Sent from Proton Mail for Android." | "Sent from Proton Mail for iOS.") {
+        footer.to_owned()
+    } else if let Some(rest) = said.strip_prefix(PLAIN_FOOTER_WORDS) {
+        let rest = rest.trim();
+        if rest.is_empty() {
+            footer.to_owned()
+        } else if let Some(link) = rest.strip_prefix('<').and_then(|rest| rest.strip_suffix('>')).filter(|link| link.starts_with("https://") && !link.contains([' ', '<', '>'])) {
+            proton_footer(Some(link), None)
+        } else {
+            return;
+        }
+    } else {
+        return;
+    };
+    blocks[at] = Block::Kept(Kept { kind: KeptKind::Footer, html });
+}
+
+/// Proton's desktop footer's words, which a plain-text message starts its footer line with.
+const PLAIN_FOOTER_WORDS: &str = "Sent with Proton Mail secure email.";
 
 /// The line the SDK writes under the address's signature where Proton's footer goes ("Sent from Proton Mail.", with a
 /// link to Proton's site, after the signature's block and its blank lines), read as Proton's footer in the web app's
@@ -1040,7 +1099,7 @@ mod tests {
         let reply = Document::from_html("<div>Yes.</div><div class=\"protonmail_quote\">On Monday:<blockquote>Hello</blockquote></div>");
         assert_eq!(reply.plain_loss().words(), "The quoted message becomes plain text.");
         // A plain draft's own quote stays as it was.
-        assert!(crate::drafts::plain_document("Yes.\n\n-------- Original Message --------\nHello").plain_loss().is_none());
+        assert!(crate::drafts::plain_document("Yes.\n\n-------- Original Message --------\nHello", PROTON_FOOTER).plain_loss().is_none());
     }
 
     /// An HTML reply's quote written as plain text keeps its lines, with the SDK's line first, so it reads back as a
@@ -1051,9 +1110,37 @@ mod tests {
                     On Monday, Anna wrote:<br><blockquote class=\"protonmail_quote\">Hello<br>there</blockquote></div>";
         let text = Document::from_html(html).to_text();
         assert_eq!(text, "Yes.\n-------- Original Message --------\nOn Monday, Anna wrote:\nHello\nthere");
-        let back = crate::drafts::plain_document(&text);
+        let back = crate::drafts::plain_document(&text, PROTON_FOOTER);
         assert!(matches!(back.blocks.last(), Some(Block::Kept(kept)) if kept.kind == KeptKind::Quote));
         assert_eq!(back.to_text(), text);
+    }
+
+    /// A plain-text message carries Proton's desktop footer, its link written out after it (D-0092), in place of the
+    /// SDK's "Sent from Proton Mail.", and reads back as the footer.
+    #[test]
+    fn a_plain_message_carries_the_desktop_footer_with_its_link_written_out() {
+        let referral = proton_footer(Some("https://pr.tn/ref/ABC"), None);
+        let begun = crate::drafts::plain_document("\n\n\ncheers, jerry\n\nSent from Proton Mail.", &referral);
+        assert!(matches!(begun.blocks.last(), Some(Block::Kept(kept)) if kept.kind == KeptKind::Footer && kept.html == referral));
+        assert_eq!(begun.to_text(), "\n\n\ncheers, jerry\n\nSent with Proton Mail secure email. <https://pr.tn/ref/ABC>");
+        // Nothing else written: nothing written.
+        assert!(crate::drafts::plain_document("\n\n\nSent from Proton Mail.", PROTON_FOOTER).is_blank());
+        // As saved, it reads back the same; the person's words between stay.
+        let saved = "Hi\n\nSent with Proton Mail secure email. <https://proton.me/mail/home>";
+        let back = crate::drafts::plain_document(saved, &referral);
+        assert_eq!(back.to_text(), saved, "a footer already written is kept as it was");
+        assert!(matches!(back.blocks.last(), Some(Block::Kept(kept)) if kept.html == PROTON_FOOTER));
+        assert!(!back.is_blank());
+        // The home page's link, the web app's own words, no referral.
+        assert_eq!(crate::drafts::plain_document("\nSent from Proton Mail.", PROTON_FOOTER).to_text(), "\nSent with Proton Mail secure email. <https://proton.me/mail/home>");
+        // Only the last line of what is written counts, and only these words.
+        let own = "Sent from Proton Mail.\nSee you";
+        assert_eq!(crate::drafts::plain_document(own, PROTON_FOOTER).to_text(), own);
+        assert_eq!(crate::drafts::plain_document("Sent with Proton Mail secure email. and more", PROTON_FOOTER).to_text(), "Sent with Proton Mail secure email. and more");
+        // Rich to plain: the footer loses nothing and is the same line.
+        let rich = Document::from_html_footed("<div>Hi</div><div><br></div><div class=\"protonmail_signature_block-proton\">Sent with <a href=\"https://proton.me/mail/home\">Proton Mail</a> secure email.</div>", PROTON_FOOTER);
+        assert!(rich.plain_loss().is_none());
+        assert_eq!(rich.to_text(), "Hi\n\nSent with Proton Mail secure email. <https://proton.me/mail/home>");
     }
 
     const FONT: &str = "font-family: Arial, sans-serif; font-size: 14px;";

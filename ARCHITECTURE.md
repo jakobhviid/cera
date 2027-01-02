@@ -4316,9 +4316,10 @@ and drag and drop between the apps and out to others.
   (`Backspace { text, link }`, answered `Kept { units }` from `mentions::kept_units`: no loose address check of
   Swift's; W22P2, protocol 72); the text view queues key repeats while the answer comes and drops them if the text moved. The people offered are `Mention { query }`,
   answered `Mentioning { rows }` (each row the core's words, its initials, its picture and what Enter writes, the
-  link included), read from the store with nothing asked of Proton: a row's `picture` is the contact's photo where the
-  store holds one, else the picture the Mail list drew for that address (`Inner::drawn`, a bounded memory that
-  `sender_pictures` fills), else none and the app draws the initials; To follows the mentions through `Mentions { written }`, sent when
+  link included), read from the store with nothing asked of Proton: a row's `picture` is read by address from what the sender pictures keep, by the list's own rules (the
+  contact's photo, else the kept logo, website icon or Gravatar picture), asking nothing, so a person looks the same in
+  the list and in a mention whether or not the list drew them since the start, else none and the app draws the initials
+  (the maintainer, 2027-01-02, D-0115: "Approved."); To follows the mentions through `Mentions { written }`, sent when
   the text's links change, which runs `mentions::Added::follow` on the session and puts the person in To as typing their
   address there does (the one lookup of a recipient, counted in `tests/core/requests.rs`). Escape is `Escape {
   in_window, written }`, answered `Escaped { how }` (`close`, `close-reply`, `leave`) from `window::escape`; the app

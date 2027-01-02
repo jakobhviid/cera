@@ -14,7 +14,9 @@
 //! - **Its rows** ([`choices`]): the people of every open account (the recipients' suggestions, read from the store,
 //!   nothing asked of Proton), ranked by Go To's engine on what follows the "@", one row per address, at most
 //!   [`ROWS`]; a row of someone already a recipient says where ("In Cc"), since Enter then adds nobody.
-//! - **What Enter writes** ([`written`]): "@" and the contact's name (the address where it has none), linked.
+//! - **What Enter writes** ([`written`]): "@" and the contact's name (the address where it has none), linked. In a
+//!   plain-text draft ([`written_plain`], D-0093) the clean name alone, with no "@" and no link; the composer knows the
+//!   run while it is open, so To follows it and Backspace ([`shortened_name`]) shortens it by words as in a rich draft.
 //! - **Backspace** at a mention's end ([`shortened`]) takes its last word while it has two or more, the rest still
 //!   linked to the person; with one word left it takes the whole mention.
 //! - **To follows the mentions** ([`Added::follow`]): a person mentioned who is no recipient is put in To; the last
@@ -26,7 +28,7 @@ use crate::recipients::typing::Completion;
 use crate::recipients::{Address, Field, SuggestionKind};
 
 // The text rules need no contact and no store, so the Mac's app reads them too (`cera_wire::mention`).
-pub use cera_wire::mention::{SIGN, Typing, shortened, space_follows, typing};
+pub use cera_wire::mention::{SIGN, Typing, shortened, shortened_name, space_follows, typing};
 
 /// At most this many rows show in the list.
 pub const ROWS: usize = 8;
@@ -93,6 +95,12 @@ pub fn choices(completion: &Completion, query: &str, fields: &[(Field, Vec<Strin
 pub fn written(choice: &Choice) -> (String, String) {
     let name = if choice.name.trim().is_empty() { choice.email.as_str() } else { choice.name.trim() };
     (format!("{SIGN}{name}"), format!("mailto:{}", choice.email))
+}
+
+/// What choosing `choice` writes in a plain-text draft (D-0093): the clean name, no "@" and no link, the address where the
+/// contact has no name. The composer knows the run while it is open; the text is plain words.
+pub fn written_plain(choice: &Choice) -> String {
+    if choice.name.trim().is_empty() { choice.email.clone() } else { choice.name.trim().to_owned() }
 }
 
 /// The address a run of text mentions: its words begin with "@" and it is linked to `mailto:` an address (Proton's
@@ -227,6 +235,14 @@ mod tests {
         assert!(choices(&completion, "lind", &fields).iter().all(|row| row.email != "anna@example.com"));
         let row = rows[1].row();
         assert_eq!((row.title.as_str(), row.opens), ("Anders Lind", false), "Go To's person row, opening nothing");
+    }
+
+    #[test]
+    fn a_plain_draft_writes_the_clean_name() {
+        let anna = Choice { name: " Anna Berg ".into(), email: "anna@example.com".into(), already: None };
+        assert_eq!(written_plain(&anna), "Anna Berg");
+        let nameless = Choice { name: String::new(), email: "bo@example.com".into(), already: None };
+        assert_eq!(written_plain(&nameless), "bo@example.com");
     }
 
     #[test]

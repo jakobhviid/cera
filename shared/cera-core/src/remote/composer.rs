@@ -938,7 +938,9 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
                 session.typed();
                 held = session.held.lock().await;
             }
-            let rows = choices(&held, field, left.as_deref().unwrap_or(&text));
+            let listed = choices(&held, field, left.as_deref().unwrap_or(&text));
+            drop(held);
+            let rows = with_pictures(inner, listed).await;
             ComposerAnswer::Typed { text: left, rows }
         }
         R::Mention { query, .. } => {
@@ -1439,13 +1441,35 @@ fn groups(held: &Held, field: Field) -> Vec<String> {
         .collect()
 }
 
-fn choices(held: &Held, field: Field, text: &str) -> Vec<RecipientRow> {
+/// The rows under a recipient field for `text`, each with the address it is for (a group has none), their pictures
+/// still to come ([`with_pictures`]).
+fn choices(held: &Held, field: Field, text: &str) -> Vec<(RecipientRow, Option<String>)> {
     held.completion
         .choices(text, &held.addresses(field), &groups(held, field))
         .iter()
         .map(|choice| {
             let words = choice.words();
-            RecipientRow { title: words.title, detail: words.detail, kind: words.kind.to_owned(), spoken: words.spoken }
+            let email = match choice.wanted() {
+                Wanted::Person(address) => Some(address.email),
+                Wanted::Group { .. } => None,
+            };
+            let initials = email.as_ref().and_then(|_| Some(crate::initials::initials(&words.title)).filter(|initials| !initials.is_empty()));
+            (RecipientRow { title: words.title, detail: words.detail, kind: words.kind.to_owned(), initials, picture: None, spoken: words.spoken }, email)
+        })
+        .collect()
+}
+
+/// The rows with each person's picture, read by address from what the sender pictures keep ([`mention_pictures`]),
+/// nothing asked of Proton.
+async fn with_pictures(inner: &Arc<Inner>, rows: Vec<(RecipientRow, Option<String>)>) -> Vec<RecipientRow> {
+    let emails: Vec<String> = rows.iter().filter_map(|(_, email)| email.clone()).collect();
+    let mut pictures = mention_pictures(inner, &emails).await.into_iter();
+    rows.into_iter()
+        .map(|(mut row, email)| {
+            if email.is_some() {
+                row.picture = pictures.next().flatten();
+            }
+            row
         })
         .collect()
 }
@@ -1619,53 +1643,17 @@ pub(super) struct Flying {
     drafts: Mutex<HashMap<u64, (String, u64)>>,
 }
 
-/// The pictures Mail's lists drew for senders, by address, kept in memory as they are answered (`contacts_files::
-/// sender_pictures`) so an @mention's rows can draw what the lists drew (DESIGN.md: the contact's photo, else what the
-/// lists drew for the address, else initials) without asking Proton for anything. Bounded.
-#[derive(Default)]
-pub(super) struct Drawn(Mutex<HashMap<String, Vec<u8>>>);
-
-impl Drawn {
-    /// The most addresses kept; a full memory forgets all and fills again, since a list draws its rows anew.
-    const MOST: usize = 500;
-
-    pub(super) fn remember(&self, address: &str, picture: &[u8]) {
-        let mut held = locked(&self.0);
-        if held.len() >= Self::MOST {
-            held.clear();
-        }
-        held.insert(address.trim().to_lowercase(), picture.to_vec());
-    }
-
-    fn of(&self, address: &str) -> Option<Vec<u8>> {
-        locked(&self.0).get(&address.trim().to_lowercase()).cloned()
-    }
-}
-
-/// The pictures of `emails` for an @mention's rows, in order: the contact's photo from the card that holds the address
-/// in any open account (the account chosen in Save Contacts In first), else what the lists drew for it, else none (the
-/// initials). The stores and memory only: nothing is asked of Proton.
+/// The pictures of `emails` for an @mention's rows, in order, read by address from what the sender pictures keep
+/// (`senders::kept_picture`, D-0115): the contact's photo from the card that holds the address in any open account (the
+/// account chosen in Save Contacts In first), else by the Mail list's own rules the kept logo, website icon or Gravatar
+/// picture, else none (the initials). The stores and what is kept only: nothing is asked of Proton.
 async fn mention_pictures(inner: &Arc<Inner>, emails: &[String]) -> Vec<Option<String>> {
     use base64::Engine as _;
-    let mut accounts: Vec<Arc<OpenAccount>> = inner.accounts.borrow().iter().filter_map(|served| served.open.clone()).collect();
+    let accounts: Vec<Arc<OpenAccount>> = inner.accounts.borrow().iter().filter_map(|served| served.open.clone()).collect();
     let save_in = inner.serving.data.as_ref().and_then(|data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE)).save_contacts_in);
-    crate::save_in::lookup_order(&mut accounts, |account| account.user_id.as_str(), None, save_in.as_deref());
-    let mut contacts = Vec::new();
-    for account in &accounts {
-        contacts.push(account.contacts().await.unwrap_or_default());
-    }
     let mut found = Vec::new();
     for email in emails {
-        let mut bytes = None;
-        for (account, rows) in accounts.iter().zip(&contacts) {
-            if let Some(row) = rows.iter().find(|row| row.emails.iter().any(|known| known.trim().eq_ignore_ascii_case(email)))
-                && let Some(photo) = account.stored_contact_picture(row.id).await
-            {
-                bytes = Some(photo);
-                break;
-            }
-        }
-        let bytes = bytes.or_else(|| inner.drawn.of(email));
+        let bytes = crate::senders::kept_picture(&accounts, email, false, save_in.as_deref()).await;
         found.push(bytes.map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes)));
     }
     found
@@ -1927,26 +1915,5 @@ impl Flying {
             }
             _ => refused("Cera has no such act."),
         }
-    }
-}
-
-#[cfg(test)]
-mod drawn_tests {
-    use super::Drawn;
-
-    #[test]
-    fn what_a_list_drew_is_found_by_the_address_however_it_is_written_and_the_memory_is_bounded() {
-        let drawn = Drawn::default();
-        assert_eq!(drawn.of("anna@example.com"), None, "nothing drawn yet: the initials");
-        drawn.remember("Anna@Example.com ", &[1, 2, 3]);
-        assert_eq!(drawn.of("anna@example.com"), Some(vec![1, 2, 3]));
-        assert_eq!(drawn.of(" ANNA@EXAMPLE.COM"), Some(vec![1, 2, 3]));
-        drawn.remember("anna@example.com", &[4]);
-        assert_eq!(drawn.of("anna@example.com"), Some(vec![4]), "the list's latest");
-        for at in 0..Drawn::MOST + 10 {
-            drawn.remember(&format!("p{at}@example.com"), &[0]);
-        }
-        assert!(drawn.0.lock().expect("the memory").len() <= Drawn::MOST, "a full memory forgets and fills again");
-        assert_eq!(drawn.of(&format!("p{}@example.com", Drawn::MOST + 9)), Some(vec![0]));
     }
 }

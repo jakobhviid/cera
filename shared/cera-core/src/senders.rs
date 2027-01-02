@@ -646,6 +646,37 @@ fn org_of(message: &Message) -> Option<String> {
     domain_of(message.sender.address.as_clear_text_str()).as_deref().and_then(org_domain)
 }
 
+/// The picture of the person at `address` read from what the sender pictures keep, asking nothing (D-0115): the
+/// contact's photo from the card that names them in any of `accounts` (the account chosen in Save Contacts In first,
+/// then the others in their order), else by the list's own rules the kept logo, website icon or Gravatar picture, judged
+/// by the newest mail from the address the stores hold; none where there is none, for the initials. A person looks the
+/// same here as in the Mail list, whether or not the list drew them this run.
+pub async fn kept_picture(accounts: &[Arc<OpenAccount>], address: &str, dark: bool, save_in: Option<&str>) -> Option<Vec<u8>> {
+    let address = address.trim().to_lowercase();
+    let mut order: Vec<&OpenAccount> = accounts.iter().map(Arc::as_ref).collect();
+    crate::save_in::lookup_order(&mut order, |account| account.user_id.as_str(), None, save_in);
+    for account in &order {
+        match account.contact_photo(&address).await {
+            Some(Some(photo)) => return Some(photo),
+            // A card with no photo gives none, whatever another account's card has; the rules below go on.
+            Some(None) => break,
+            None => {}
+        }
+    }
+    let newest = {
+        let mut newest: Option<(u64, &OpenAccount)> = None;
+        for account in &order {
+            if let Some(message) = account.message_from(&address).await
+                && newest.is_none_or(|(time, _)| message.time.as_u64() > time)
+            {
+                newest = Some((message.time.as_u64(), account));
+            }
+        }
+        newest
+    };
+    newest?.1.kept_picture_of_mail(&address, dark, &order, save_in).await
+}
+
 // What is kept.
 
 /// Which rules a "not known" in `known.json` was found by. One found by earlier rules is dropped as the file is read,
@@ -841,6 +872,21 @@ impl OpenAccount {
         accounts: &[A],
         save_in: Option<&str>,
     ) -> Result<(SenderPicture, Why), MailError> {
+        self.picture_by(message, dark, accounts, save_in, true).await
+    }
+
+    /// [`Self::picture_for`], which with `asks` off asks Proton nothing: Proton's logo is the one the list's look-ups
+    /// kept for the process (none before one did), and a domain is known only by what this computer keeps (a contact
+    /// at it, or found known before). The rules and their order are the same, so a person's picture is the same
+    /// wherever it is read (a mention's row, D-0115).
+    async fn picture_by<A: Borrow<OpenAccount> + Sync>(
+        &self,
+        message: &Message,
+        dark: bool,
+        accounts: &[A],
+        save_in: Option<&str>,
+        asks: bool,
+    ) -> Result<(SenderPicture, Why), MailError> {
         let sender = &message.sender;
         let address = sender.address.as_clear_text_str().to_lowercase();
         if let Some(why) = unchecked(message.flags, sender.is_proton, &message.label_ids) {
@@ -875,7 +921,8 @@ impl OpenAccount {
         }
 
         // 2. Proton's logo.
-        if let Some(logo) = self.proton_logo(message, dark).await {
+        let logo = if asks { self.proton_logo(message, dark).await } else { self.kept_logo(&address, dark) };
+        if let Some(logo) = logo {
             self.change_known(|known| known.verified.insert(org.clone())).await;
             return Ok((SenderPicture { image: Some(logo), source: Source::Certified, lookalike: None }, Why::ProtonLogo));
         }
@@ -896,7 +943,13 @@ impl OpenAccount {
             Arc::clone(domains.entry(org.clone()).or_default())
         };
         let _one = lock.lock().await;
-        let known = self.knowing(&org, message.time.as_u64()).await;
+        let known = if asks {
+            self.knowing(&org, message.time.as_u64()).await
+        } else if self.domain_known_here(&org).await {
+            Knowing::Store
+        } else {
+            Knowing::Unanswered
+        };
         if !known.known() {
             let against = self.lookalike_targets().await;
             let lookalike = lookalike(&domain, against.iter().map(String::as_str));
@@ -1005,6 +1058,31 @@ impl OpenAccount {
         let photo = self.stored_contact_picture(id).await;
         self.senders().photos.lock().expect("the photos").insert(id, (Instant::now(), photo.clone()));
         photo
+    }
+
+    /// [`kept_picture`]'s second half in this account: the picture the rules give the sender of the newest mail from
+    /// `address` in its store, asking nothing; none when it holds none.
+    async fn kept_picture_of_mail(&self, address: &str, dark: bool, accounts: &[&OpenAccount], save_in: Option<&str>) -> Option<Vec<u8>> {
+        let message = self.message_from(address).await?;
+        let (picture, _) = self.picture_by(&message, dark, accounts, save_in, false).await.ok()?;
+        picture.image
+    }
+
+    /// The logo the list's look-ups kept for `address` for this run, none before one did: never a request.
+    fn kept_logo(&self, address: &str, dark: bool) -> Option<Vec<u8>> {
+        self.senders().logos.lock().expect("the logos").get(&(address.to_lowercase(), dark)).cloned().flatten()
+    }
+
+    /// The newest message in the store from `address`, not one the person sent: what the rules of a sender's picture
+    /// judge it by. The store only.
+    async fn message_from(&self, address: &str) -> Option<Message> {
+        let tether = self.context().user_stash().connection();
+        // The addresses are kept quoted in the store's columns: `"news@info.ewii.dk"`.
+        let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(format!("\"{}\"", address.to_lowercase()))];
+        let found = Message::find("WHERE messages.deleted = 0 AND instr(lower(messages.sender), ?) > 0 ORDER BY messages.time DESC LIMIT 20", params, &tether).await.ok()?;
+        found
+            .into_iter()
+            .find(|message| !message.flags.contains(MessageFlags::SENT) && message.sender.address.as_clear_text_str().eq_ignore_ascii_case(address))
     }
 
     /// Proton's logo for the message's sender, as the SDK keeps it; none when Proton has none, the person hides

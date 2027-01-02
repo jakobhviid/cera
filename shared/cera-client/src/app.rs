@@ -2200,6 +2200,8 @@ pub struct RecipientRow {
     pub title: String,
     pub detail: Option<String>,
     pub kind: String,
+    pub initials: Option<String>,
+    pub picture: Option<String>,
     pub spoken: String,
 }
 

@@ -20,8 +20,8 @@ pub struct Typing {
 }
 
 /// The mention being typed at the end of `before`, the caret's line up to the caret, if one is: an "@" at a word's
-/// start, a letter after it, and no more than a name after that. A platform asks only outside a link and a kept block,
-/// with nothing selected, and in a rich draft (a plain-text draft has no links, so no mentions: Outlook's way too).
+/// start, a letter after it, and no more than a name after that. A platform asks only outside a mention's own run and a
+/// kept block, with nothing selected, in a rich draft and a plain-text one alike (D-0093).
 pub fn typing(before: &str) -> Option<Typing> {
     let at = before.rfind(SIGN)?;
     let opens = before[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || "([{\"'“‘«".contains(c));
@@ -53,6 +53,16 @@ pub fn shortened(text: &str) -> Option<&str> {
     let cut = text.rfind(char::is_whitespace)?;
     let kept = text[..cut].trim_end();
     (kept.len() > SIGN.len_utf8()).then_some(kept)
+}
+
+/// What Backspace at the end of the name `text` (a mention as a plain-text draft has it, the name alone) leaves of it:
+/// the name without its last word and the spaces before it, while it has two words or more; none when one word is
+/// left, and the whole name goes.
+pub fn shortened_name(text: &str) -> Option<&str> {
+    let text = text.trim_end();
+    let cut = text.rfind(char::is_whitespace)?;
+    let kept = text[..cut].trim_end();
+    (!kept.is_empty()).then_some(kept)
 }
 
 /// Whether a space is written after a chosen mention, `next` the character that follows the caret: none before a space
@@ -103,6 +113,14 @@ mod tests {
         assert_eq!(shortened("@Anna"), None, "one word left: the whole mention goes");
         assert_eq!(shortened("@Anne-Marie Holm"), Some("@Anne-Marie"), "a hyphen keeps a word whole");
         assert_eq!(shortened("@Anna  Berg "), Some("@Anna"));
+    }
+
+    #[test]
+    fn a_plain_names_backspace_is_the_same_by_words() {
+        assert_eq!(shortened_name("Anna Maria Berg"), Some("Anna Maria"));
+        assert_eq!(shortened_name("Anna Maria"), Some("Anna"));
+        assert_eq!(shortened_name("Anna"), None);
+        assert_eq!(shortened_name("A B"), Some("A"), "a one-letter word is still a word");
     }
 
     #[test]
