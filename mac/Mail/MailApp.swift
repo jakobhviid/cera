@@ -15,7 +15,9 @@ struct MailApp: App {
         // The conversation in the key window answers first (its tools, the text size, the person pane), then a composer,
         // then the list's window.
         MenuServing.stands = {
-            ConversationCommands.stands($0) ?? Composers.shared.stands($0) ?? MailWindows.front?.stands($0)
+            // Drawn again when the Mail window in front changes, or the first one opens.
+            _ = MailWindows.Seen.shared.changes
+            return ConversationCommands.stands($0) ?? Composers.shared.stands($0) ?? MailWindows.front?.stands($0)
         }
         ClientModel.shared.windowCommand = {
             ConversationCommands.choose($0) || Composers.shared.choose($0) || MailWindows.front?.choose($0) == true

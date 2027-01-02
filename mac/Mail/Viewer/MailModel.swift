@@ -12,9 +12,18 @@ import Observation
 /// window, is the one whose place is kept (DESIGN.md, "Viewer windows": another Mail window is not kept).
 @MainActor
 enum MailWindows {
-    private(set) static var all: [MailModel] = []
+    private(set) static var all: [MailModel] = [] { didSet { Seen.shared.changes += 1 } }
     /// The Mail window last in front.
-    static weak var front: MailModel?
+    static weak var front: MailModel? { didSet { Seen.shared.changes += 1 } }
+
+    /// Counts each change to the windows and the one in front, for what is drawn from them to follow: the menus were
+    /// drawn before the first window took the front and never again, so New Viewer Window stayed dimmed (W22P1).
+    @MainActor
+    @Observable
+    final class Seen {
+        static let shared = Seen()
+        var changes = 0
+    }
 
     /// The scene a New Viewer Window opens (MailApp.swift).
     static let viewerID = "mail-viewer"
