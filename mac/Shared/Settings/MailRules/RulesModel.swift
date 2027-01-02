@@ -63,9 +63,16 @@ final class RulesModel {
         )
     }
 
+    /// The form is closed in the core only after what was typed in it (a field left as the form goes) has been sent
+    /// and answered, else the core says "That form is not open." and the text is lost.
     func stop() {
-        view?.close()
+        guard let held = view else { return }
         view = nil
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            await ClientModel.shared.settled()
+            held.close()
+        }
     }
 
     func told(_ rows: ViewRows) {

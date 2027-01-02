@@ -1183,6 +1183,21 @@ pub fn login_offer_row() -> SettingsRow {
 
 /// Main Contacts Account's (Save Contacts In's) control: "The Account in Use" and each account by its label, shown only with two or more
 /// accounts (`crate::save_in::offered`).
+/// The drawing of the accounts as a control: the core's words, the window's boxes.
+fn drawing_control(drawing: &crate::contacts::bond::page::Drawing) -> Control {
+    let boxed = |drawn: &crate::contacts::bond::page::Drawn| cera_wire::views::AccountBox {
+        name: drawn.name.clone(),
+        tag: drawn.tag.map(str::to_owned),
+        detail: drawn.detail.clone(),
+    };
+    Control::Drawing {
+        main: boxed(&drawing.main),
+        followers: drawing.followers.iter().map(boxed).collect(),
+        arrow: drawing.arrow.to_owned(),
+        arrow_shown: drawing.arrow_shown,
+    }
+}
+
 fn save_contacts_in_control(inputs: &Inputs<'_>) -> Option<Control> {
     let accounts: Vec<(String, String, bool)> =
         inputs.accounts.iter().map(|account| (account.key.clone(), account.label.clone(), account.signed_out)).collect();
@@ -1258,6 +1273,12 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
             if id == SettingId::SaveContactsIn {
                 if let Some(control) = save_contacts_in_control(inputs) {
                     rows.push(row_of(id, alone(control)));
+                    // The accounts drawn as boxes with the arrow between them (the same drawing GNOME's Preferences make).
+                    if let Some(drawing) = inputs.sync.and_then(|sync| sync.between.as_ref()).and_then(|between| between.drawing()) {
+                        let mut row = plain_row("bond-drawing", crate::settings_rows::BETWEEN_YOUR_ACCOUNTS, "", alone(drawing_control(&drawing)));
+                        row.key = "set:bond-drawing".to_owned();
+                        rows.push(row);
+                    }
                 }
                 continue;
             }

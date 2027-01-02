@@ -515,6 +515,8 @@ private struct SlotControl: View {
             } label: {
                 label
             }
+        case .drawing(let main, let followers, let arrow, let arrowShown):
+            AccountsDrawing(main: main, followers: followers, arrow: arrow, arrowShown: arrowShown)
         case .pictures(let options, let selected):
             VStack(alignment: .leading, spacing: 8) {
                 label
@@ -527,6 +529,50 @@ private struct SlotControl: View {
                 }
             }
         }
+    }
+}
+
+/// The accounts as boxes with the arrow between them (Sync, Between Your Accounts), as GNOME's Preferences draw them: the
+/// main account, the arrow and its words, each follower. Every word is the core's; this only lays them out.
+private struct AccountsDrawing: View {
+    let main: AccountBox
+    let followers: [AccountBox]
+    let arrow: String
+    let arrowShown: Bool
+
+    var body: some View {
+        HStack(spacing: 18) {
+            card(main, isMain: true)
+            VStack(spacing: 2) {
+                Text(arrow).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                if arrowShown {
+                    Image(systemName: "arrow.right").font(.title2).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: 120)
+            VStack(spacing: 6) {
+                ForEach(Array(followers.enumerated()), id: \.offset) { _, follower in card(follower, isMain: false) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(([main] + followers).map { "\($0.name), \($0.detail)" }.joined(separator: "; ") + ". " + arrow)
+    }
+
+    private func card(_ account: AccountBox, isMain: Bool) -> some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 6) {
+                Text(account.name).font(.headline).foregroundStyle(isMain ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)).lineLimit(1)
+                if let tag = account.tag { Text(tag).font(.caption.weight(.semibold)).foregroundStyle(.tint) }
+            }
+            Text(account.detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 200)
+        .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.5)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
     }
 }
 
@@ -604,13 +650,15 @@ extension SlotControl {
     }
 }
 
-/// Several lines typed: kept when the field is left, as a name is.
+/// Several lines typed: kept a moment after the typing stops and when the field is left, so the form's Save is there
+/// (the core shows it once it has the text) without the person having to leave the field first.
 private struct TextArea: View {
     let value: String
     let placeholder: String
     let mono: Bool
     let commit: (String) -> Void
     @State private var draft: String
+    @State private var pause: Task<Void, Never>?
     @FocusState private var focused: Bool
 
     init(value: String, placeholder: String, mono: Bool, commit: @escaping (String) -> Void) {
@@ -622,8 +670,18 @@ private struct TextArea: View {
     }
 
     private func send() {
+        pause?.cancel()
         guard draft != value else { return }
         commit(draft)
+    }
+
+    /// The text as it is after the typing has rested half a second.
+    private func rest() {
+        pause?.cancel()
+        pause = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !Task.isCancelled { send() }
+        }
     }
 
     var body: some View {
@@ -636,6 +694,7 @@ private struct TextArea: View {
                     Text(placeholder).foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
                 }
             }
+            .onChange(of: draft) { _, _ in if focused { rest() } }
             .onChange(of: focused) { _, now in if !now { send() } }
             .onDisappear { send() }
             .onChange(of: value) { _, now in if !focused { draft = now } }

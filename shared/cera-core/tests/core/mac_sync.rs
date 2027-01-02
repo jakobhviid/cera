@@ -95,6 +95,12 @@ async fn turning_copy_contacts_to_on_is_a_preview_and_one_answer_and_off_asks_fo
     assert_eq!((copy.title.as_str(), copy.meaning.as_str(), button_of(copy)), ("Work", "Off", "Turn On…"));
     assert_eq!(copy.slots[0].account.as_deref(), Some(WORK));
     assert!(settings(&rows).iter().all(|row| row.key != "set:contacts-added-outside"), "the options wait for a copy");
+    // The accounts drawn as boxes, as GNOME's Preferences draw them: no arrow while no copy is on.
+    let drawing = settings(&rows).iter().find(|row| row.key == "set:bond-drawing").expect("the drawing of the accounts");
+    let Control::Drawing { main, followers, arrow, arrow_shown } = &drawing.slots[0].control else { panic!("a drawing") };
+    assert_eq!((main.name.as_str(), main.detail.as_str()), ("Private", "main · 3 contacts"));
+    assert_eq!((followers.len(), followers[0].name.as_str(), followers[0].tag.as_deref()), (1, "Work", None));
+    assert_eq!((arrow.as_str(), *arrow_shown), ("nothing moves between them", false));
 
     // The page and the preview are the stores' alone: neither Proton is asked anything to draw them.
     let asked = (held._kept.0.settled_exactly().await, held._kept.1.settled_exactly().await);
@@ -120,6 +126,9 @@ async fn turning_copy_contacts_to_on_is_a_preview_and_one_answer_and_off_asks_fo
     let rows = until(&mut page, |rows| settings(rows).iter().any(|row| row.key == "set:copy-contacts-to" && button_of(row) == "Turn Off…")).await;
     assert_eq!(copy_row(&rows).slots[0].account.as_deref(), Some(WORK));
     assert!(said(&rows).is_some_and(|words| words == "Copying Private’s contacts to Work, a few at a time"), "{:?}", said(&rows));
+    let drawing = settings(&rows).iter().find(|row| row.key == "set:bond-drawing").expect("the drawing of the accounts");
+    let Control::Drawing { followers, arrow, arrow_shown, .. } = &drawing.slots[0].control else { panic!("a drawing") };
+    assert_eq!((followers[0].tag.as_deref(), arrow.as_str(), *arrow_shown), (Some("copies"), "each change, one way", true));
     assert!(matches!(bond::standing(&held.work).await.expect("standing"), bond::Standing::Follows { own: OwnContacts::BringIntoMain, .. }));
     assert!(settings(&rows).iter().any(|row| row.key == "set:contacts-added-outside" && matches!(row.slots[0].control, Control::Choice { .. })), "the options show while a copy is on");
     let backups: Vec<&SettingsRow> = settings(&rows).iter().filter(|row| row.key.starts_with("set:bond-backup:")).collect();

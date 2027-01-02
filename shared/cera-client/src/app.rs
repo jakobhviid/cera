@@ -37,7 +37,7 @@ use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, 
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, ContactsFormWords, ContactsWords, CalendarFacts, CalendarAnswer, CalendarRequest, ReminderAct, ReminderEdit, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
 use cera_wire::reading::{BadgeShown, LockShown, ShieldGroup, ShieldRow, ShieldShown};
 use cera_wire::tree::Placement;
-use cera_wire::views::{MenuAct, BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsFound, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
+use cera_wire::views::{AccountBox, MenuAct, BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsFound, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -1977,6 +1977,14 @@ pub enum Control {
     Date { value: String },
     Menu { title: String, items: Vec<MenuAct> },
     Zone { zone: String, words: String, change: String },
+    Drawing { main: AccountBox, followers: Vec<AccountBox>, arrow: String, arrow_shown: bool },
+}
+
+#[uniffi::remote(Record)]
+pub struct AccountBox {
+    pub name: String,
+    pub tag: Option<String>,
+    pub detail: String,
 }
 
 #[uniffi::remote(Record)]

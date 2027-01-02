@@ -611,6 +611,61 @@ async fn the_mac_settings_and_the_mail_rules_forms_again_ask_nothing() {
     again.checked();
 }
 
+/// A signature edited and saved in the Mac's Settings (Accounts, Signatures, Edit): opening the form and typing in it ask
+/// nothing (the text goes to the core as it is typed, and Save shows once it differs); Save is one write,
+/// `PUT core/v4/addresses/{id}` with the name and the signature, as the web app sends it; Save again, with nothing
+/// changed, asks nothing, and the list reads the kept answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signature_typed_and_saved_in_the_macs_settings_is_one_write() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Outcome, Value};
+    use cera_wire::views::View;
+    use mail_common::test_utils::message_body::{TEST_USER_ADDRESS_ID, TEST_USER_ID};
+    let fake = FakeProton::new().await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/core/v4/addresses/{TEST_USER_ADDRESS_ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+    let (core, account) = fake.sign_in_counted().await;
+    drop((account, core));
+    let process = crate::remote::process(&fake).await;
+    let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+    fake.settled_exactly().await;
+
+    let before = fake.settled_exactly().await;
+    let mut form = mail
+        .open(View::Rules { session: 9, what: "signature".to_owned(), account: TEST_USER_ID.to_owned(), id: Some(TEST_USER_ADDRESS_ID.to_owned()) })
+        .await
+        .expect("open");
+    let rows = crate::remote::until(&mut form, |_| true).await;
+    assert!(crate::mac_settings::settings(&rows).iter().all(|row| row.key != "rules:save"), "no Save before anything is typed");
+    let done = |outcome: Outcome| assert_eq!(outcome, Outcome::Done { changed: vec![] });
+    done(mail.change(crate::mac_settings::change("rules/9/text", None, Value::Text("Test\nsignature".to_owned()))).await.expect("answered").1);
+    let rows = crate::remote::until(&mut form, |rows| crate::mac_settings::settings(rows).iter().any(|row| row.key == "rules:save")).await;
+    assert!(crate::mac_settings::settings(&rows).iter().any(|row| row.key == "rules:save"), "Save shows once the text differs");
+    assert_eq!(fake.settled_exactly().await - before, 0, "opening the form and typing in it ask nothing");
+
+    // The signatures' list, open beside it, says the new first line once saved (read from the store, asking nothing).
+    let mut list = mail
+        .open(View::Rules { session: 8, what: "signatures".to_owned(), account: TEST_USER_ID.to_owned(), id: None })
+        .await
+        .expect("open");
+    crate::remote::until(&mut list, |_| true).await;
+    let before = fake.settled_exactly().await;
+    done(mail.change(crate::mac_settings::change("rules/9/save", None, Value::Press)).await.expect("answered").1);
+    let asked = fake.requests_after(before).await;
+    assert_eq!(fake.settled_exactly().await - before, 1, "{asked:#?}");
+    crate::remote::until(&mut list, |rows| crate::mac_settings::settings(rows).iter().any(|row| row.meaning == "Test")).await;
+    assert!(asked[0].starts_with(&format!("PUT /api/core/v4/addresses/{TEST_USER_ADDRESS_ID}")), "{asked:#?}");
+    let body: serde_json::Value = serde_json::from_slice(&fake.requests("PUT", &format!("/core/v4/addresses/{TEST_USER_ADDRESS_ID}")).await[0].body).expect("JSON");
+    assert_eq!(body["Signature"], "Test<br>signature");
+
+    let before = fake.settled_exactly().await;
+    done(mail.change(crate::mac_settings::change("rules/9/save", None, Value::Press)).await.expect("answered").1);
+    assert_eq!(fake.settled_exactly().await - before, 0, "saved again with nothing changed asks nothing");
+}
+
 /// Open Meet Links In on the Mac's Settings window (`cera_core::meet`): its choices, the browser and Proton's Meet app
 /// where the system has one (Cera's window is not offered on the Mac before MN5); the choice changed; and Meet links
 /// asked of the core's one route from the Calendar app (an event's Join): the browser at Meet's own address, or the

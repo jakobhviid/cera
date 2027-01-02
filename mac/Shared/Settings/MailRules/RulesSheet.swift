@@ -131,13 +131,24 @@ private struct RulesForm: View {
             Divider()
             HStack {
                 Spacer()
-                Button(model.leave.isEmpty ? (canGoBack ? "Back" : "Done") : model.leave, action: back).keyboardShortcut(.cancelAction)
+                Button(model.leave.isEmpty ? (canGoBack ? "Back" : "Done") : model.leave, action: leave).keyboardShortcut(.cancelAction)
             }
             .padding(12)
         }
         .environment(\.rulesActions, RulesActions(save: save, open: { outer?.open($0) }))
         .onAppear { model.start() }
         .onDisappear { model.stop() }
+    }
+
+    /// Leaving: what was typed is sent first (the field is left) and answered, else the form would close under it
+    /// ("That form is not open.").
+    private func leave() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            await ClientModel.shared.settled()
+            back()
+        }
     }
 
     /// Save: what was typed is sent first (the field is left), then the press; the form is left where the core did it.

@@ -261,6 +261,12 @@ final class ClientModel {
         return task
     }
 
+    /// Returns once every change enqueued so far has been answered (a form is left only after what was typed in it
+    /// reached the core).
+    func settled() async {
+        _ = await changing?.value
+    }
+
     /// [`change`], saying whether the core did it (the Mail Rules forms close after a Save it did).
     @discardableResult
     func changed(_ setting: String, account: String? = nil, to value: Value) async -> Bool {

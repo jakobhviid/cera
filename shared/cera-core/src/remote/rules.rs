@@ -199,6 +199,11 @@ pub(super) async fn change(inner: &Inner, session: u64, key: &str, part: Option<
     if key == "save" && matches!(ran.outcome, Outcome::Done { .. }) {
         refresh_lists(inner, &held.user, session).await;
     }
+    // A signature saved changes what the signatures' list says of its address: it reads again from the store (Proton's
+    // answer was kept at once, so this asks nothing).
+    if key == "save" && matches!(ran.outcome, Outcome::Done { .. }) && matches!(held.state.lock().await.form, Form::Signature(_)) {
+        refresh_signatures(inner, &held.user, session).await;
+    }
     // A folder or label made, changed or deleted changes what the folders' list shows.
     if matches!(ran.outcome, Outcome::Done { .. }) && matches!(key.as_str(), "save" | "delete") && held.state.lock().await.form.is_place() {
         refresh_folders(inner, &held.user, session).await;
@@ -217,6 +222,22 @@ async fn refresh_lists(inner: &Inner, user: &str, except: u64) {
         let Form::Filters(list) = &mut state.form else { continue };
         if let Ok(read) = open.filters().await {
             list.filters = read;
+        }
+        other.rows.send_replace(state.form.rows(number));
+    }
+}
+
+/// The signatures' lists open for the account, except `except`, read again from the store.
+async fn refresh_signatures(inner: &Inner, user: &str, except: u64) {
+    for (number, other) in inner.rules.of_account(user) {
+        if number == except {
+            continue;
+        }
+        let Ok(mut state) = other.state.try_lock() else { continue };
+        let open = Arc::clone(&state.open);
+        let Form::Signatures(signatures) = &mut state.form else { continue };
+        if let Ok(read) = open.address_signatures().await {
+            signatures.list = read;
         }
         other.rows.send_replace(state.form.rows(number));
     }

@@ -119,6 +119,12 @@ impl Read {
             })
     }
 
+    /// Whether the Sync page is saying the last result ("Just Now"): it reads the stores again at the quick pace until
+    /// the words are old, so they go when they are (else they stayed until the next act or the slow look).
+    fn saying(&self) -> bool {
+        self.sync.as_ref().is_some_and(|sync| sync.doing.said.is_some())
+    }
+
     /// Whether an account's content search is downloading: its progress row reads again every two seconds.
     fn indexing(&self) -> bool {
         self.held.values().any(|held| held.content.as_ref().is_some_and(|content| content.phase == crate::content_search::Phase::Downloading))
@@ -311,6 +317,7 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
             moved
         });
         let going = proton && read.copying(&inner);
+        let saying = proton && read.saying();
         let indexing = proton && read.indexing();
         drop(inner);
         let rang = async {
@@ -321,7 +328,9 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
             let _ = futures::future::select_all(changes).await;
         };
         tokio::select! {
-            _ = quick.tick(), if going => due = true,
+            _ = quick.tick(), if going || saying => {
+                if going { due = true } else { sync_due = true }
+            }
             _ = progress.tick(), if indexing => progress_due = true,
             changed = accounts.changed() => { if changed.is_err() { return } due = true }
             changed = revs.changed() => {

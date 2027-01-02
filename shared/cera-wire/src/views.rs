@@ -661,6 +661,19 @@ pub enum Control {
     /// purpose is `setting:` followed by the row's setting and, where it has one, `|` and the slot's account; what it
     /// picks comes back as a `Value::Choice` of the zone.
     Zone { zone: String, words: String, change: String },
+    /// The accounts drawn as boxes, the main one first, an arrow and each follower (Sync, Between Your Accounts): a
+    /// picture to look at, nothing to change. `arrow` is its words, drawn whether or not the arrow itself is
+    /// (`arrow_shown`: only while a copy is on).
+    Drawing { main: AccountBox, followers: Vec<AccountBox>, arrow: String, arrow_shown: bool },
+}
+
+/// One account drawn as a box in a [`Control::Drawing`]: its name, a small tag beside it ("copies" on a follower the
+/// copies are on) and a line under it ("main · 400 contacts").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountBox {
+    pub name: String,
+    pub tag: Option<String>,
+    pub detail: String,
 }
 
 /// One picture of a [`Control::Pictures`].

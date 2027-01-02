@@ -24,6 +24,10 @@ final class SystemCalendars: CeraCoreBridge.SystemCalendars, @unchecked Sendable
     /// The events staged by `stage`, in order, for `commit` to name.
     private var staged: [EKEvent] = []
     private let lock = NSLock()
+    /// The person allowed access in this process: EventKit's `authorizationStatus` may keep saying "not determined"
+    /// after the grant until the process starts again (seen for reminders on macOS 27, 2027-01-02), so the answer to
+    /// the request is kept.
+    private var granted = false
 
     init(tree: Tree) {
         log = tree.log
@@ -39,7 +43,7 @@ final class SystemCalendars: CeraCoreBridge.SystemCalendars, @unchecked Sendable
 
     func access() -> CalendarAccess {
         switch EKEventStore.authorizationStatus(for: .event) {
-        case .notDetermined: .notAsked
+        case .notDetermined: locked { granted } ? .allowed : .notAsked
         case .fullAccess: .allowed
         // Write-only access is not enough: the mirror reads back what it wrote, and the sync reads every calendar.
         case .writeOnly, .denied, .restricted: .denied
@@ -50,9 +54,10 @@ final class SystemCalendars: CeraCoreBridge.SystemCalendars, @unchecked Sendable
     func ask() -> CalendarAccess {
         guard access() == .notAsked else { return access() }
         let answered = DispatchSemaphore(value: 0)
-        locked { store }.requestFullAccessToEvents { [log] granted, error in
+        locked { store }.requestFullAccessToEvents { [log, weak self] granted, error in
             if let error { log.notice("the Mac's calendars were not allowed: \(error.localizedDescription, privacy: .public)") }
             log.notice("the Mac's calendars allowed: \(granted, privacy: .public)")
+            if let self { self.locked { self.granted = granted } }
             answered.signal()
         }
         answered.wait()

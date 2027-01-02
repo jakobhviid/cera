@@ -2657,7 +2657,9 @@ edits, drags, makes and deletes one, and counts no request on the fake Proton.
   reminder's `x-apple-reminderkit://REMCDReminder/<id>` link, else the app. EventKit keeps no flag, so the Mac's popover
   has none. **A trap:** after the person allows access, `EKEventStore.authorizationStatus(for: .reminder)` keeps
   saying "not determined" in the same process until it starts again (macOS 27, found on the VM 2027-01-02); the
-  adapter keeps the request's answer and makes its store again.
+  adapter keeps the request's answer and makes its store again. The system calendars' adapter
+  (`mac/Core/SystemCalendars`) has the same trap for `.event` and the same answer: it keeps the grant the request gave
+  and reports it as allowed while the status says "not determined".
 - **GNOME: Evolution Data Server's task lists** (`cera_linux::eds_tasks::EdsTasks`), over the session bus as libecal's
   `ECalClient` does: the registry (`org.gnome.evolution.dataserver.Sources5`) names the task lists, the calendar
   factory (`org.gnome.evolution.dataserver.Calendar8`, `/org/gnome/evolution/dataserver/CalendarFactory`,
@@ -3912,7 +3914,12 @@ and drag and drop between the apps and out to others.
   free plan's limits) is the core's words, the same as GNOME's, which now calls the same code for the auto-reply's
   form (`rules::reply`: the weekday and repeat words, the HTML-to-text, the checks). Requests are GNOME's and no more: a
   form reads the store, the auto-reply and the filters each ask Proton once and keep it (`the_mac_settings_window_and_the_mail_rules_forms_keep_to_gnomes_budgets`),
-  and a change is the one request GNOME's makes.
+  and a change is the one request GNOME's makes. **Typing in a form's text area** is sent to the core after half a second
+  without a key (and on leaving the field), so the form's Save appears as it does on GNOME; the sheet's Done and
+  Cancel take the focus off the field, wait for the core to have answered every change sent (`ClientModel.settled`)
+  and only then ask the core to close the form (`RulesModel.stop`), so no change reaches a form that is already shut
+  ("That form is not open."). A saved signature refreshes the open Signatures list of the account from the store
+  (`remote::rules::refresh_signatures`, no request), since the list and the editor are two forms of one session.
   Search Message Content (MG2, after MD) is each account's own row on Privacy and Security: a switch while off and, while on, the
   status lines the core words (`content_search::status_words`, read from the store, no request, again at the window's
   next look), Pause or Resume (`search-content-pause`) and Turn Off… with the question GNOME's dialog asks
@@ -3932,7 +3939,13 @@ and drag and drop between the apps and out to others.
   are rows of the Sync page with the core's questions (`settings_page::copy_contacts_rows`); the acts are changes named
   `bond-move:`, `bond-delete:`, `bond-restore:` and `bond-remove:` with the follower and the contacts' IDs as the page
   showed them, or the backup file's name, so what is acted on is what was shown. While a copy goes on or an act runs,
-  the Settings view reads the stores again every three seconds (no request), as GNOME's page does. What GNOME's page
+  the Settings view reads the stores again every three seconds (no request), as GNOME's page does. The page's drawing
+  of the accounts with the arrow between them (`contacts::bond::page::Drawing`, which GNOME draws with its own widgets)
+  is `Control::Drawing` (wire protocol 75): the main account's box, the followers' boxes each with a name, a tag
+  ("copies") and a detail line, and the arrow's words, with a flag for whether the arrow is drawn, so the Mac draws
+  boxes and an arrow and says nothing of its own (`settings_page`, the `set:bond-drawing` row). The "Just Now" result
+  goes when two minutes have passed with nothing else going on: the settings loop ticks quickly while the page has a
+  result to expire (`Read::saying`), not only while an act runs. What GNOME's page
   decided (the questions, the steps of turning on, the words of each result, the line of names) is `contacts::bond::say`
   now, which GNOME calls too. **Folders and Labels** is an account's fifth Mail Rules row (`folders`): the list
   (`rules::places::List`: Use Folder Colours and Inherit Colour from Parent Folder, one request each and none for the
