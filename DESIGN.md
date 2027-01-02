@@ -2170,8 +2170,9 @@ dragging mail in.
   working day, the grid's lines faint. An event a light tint of its calendar's colour with a bright edge, its title
   bold in the calendar's colour and wrapping, a place line with a pin and a time line with a clock, "09.30–11.25",
   the repeat glyph on a repeating event and the people glyph on one with invitees, overlapping events side by side.
-  The sidebar's calendars under one level of group headers, larger rows, the selected one highlighted, a shared one's,
-  a subscribed one's and a count of changes' glyphs at the row's end. The mini month's name centred between its
+  The sidebar's calendars under one level of group headers, larger rows, the selected one highlighted, a shared one's
+  and a subscribed one's glyphs at the row's end, with no count of others' changes (Proton keeps who last wrote an
+  event but not who deleted one, nor what was seen: the maintainer, 2027-01-02, D-0123: "Approved."). The mini month's name centred between its
   arrows, one-letter weekdays, as wide as the sidebar, no dots and no band on the period shown, following the day selected, its arrows paging it on their own (the maintainer, 2027-01-02,
   D-0103: "There the month depends on what day is selected").
   **Built on the Mac (W21P7, 2027-01-01),** every rule the core's (`calendar_window`, wire protocol 63): the pair by
@@ -2208,8 +2209,6 @@ dragging mail in.
   bar onto another calendar's row of the same account (the core's `drag::event_onto`, `own_copy`: the copy moves, its
   time stays the organiser's, and across the days it goes nowhere; two writes, `tests/core/requests.rs`); the event
   popover's time zone picker (Go To's) shown with the popover unseen while it is open, and the popover back as it goes.
-  **Left:** a count of changes on a shared calendar's row: the core keeps nothing of which changes of a shared
-  calendar the person has seen (ROADMAP.md, "To decide").
   **Decided by W21P7, to confirm:** a week's title is the month of the day it holds, as Apple's titles the week of 28
   December "January 2027" on New Year's Day, not "Dec – Jan"; the mini month follows the day shown (the first day once
   scrolled) and its arrows move it alone; the sidebar's layout is kept per computer, not at Proton; search's field
