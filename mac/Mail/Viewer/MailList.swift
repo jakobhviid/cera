@@ -161,14 +161,19 @@ struct MailList: NSViewRepresentable {
         /// `.eml` promised for each of its messages (a conversation: every message, in the core's order), written only
         /// when an app asks; an expiring message or a draft carries Cera's items alone. A plain press on a row begins the
         /// drag in `ListTable` with every promise as an item of its own (AppKit takes one writer a row, and a promise put
-        /// on the pasteboard after the drag began is one Finder never asks for); this is the table's own for a press with
-        /// a modifier, the row's first message alone. A note does not drag.
+        /// on the pasteboard after the drag began is one Finder never asks for); a press with a modifier (⌘, ⇧) begins
+        /// the table's own drag, which asks this for each row it drags, and `ListTable` gives that session the same items
+        /// as a plain press's, for the rows named here (W21P5). A note does not drag.
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
             guard row < shown.count, case .message = shown[row] else { return nil }
             // A new drag's rows come one after another; the writers of the drag before are let go.
             let now = Date.timeIntervalSinceReferenceDate
-            if now - lastWriter > 1 { CeraDrag.shared.writing = [] }
+            if now - lastWriter > 1 {
+                CeraDrag.shared.writing = []
+                writerRows = []
+            }
             lastWriter = now
+            writerRows.append(row)
             guard let out = CeraDrag.out(.messages, keys: [shown[row].key]) else { return nil }
             let writers = CeraDrag.writers(out)
             // Kept until the next drag or the quit: an app the files were dropped on may ask for them after the drag ends.
@@ -177,6 +182,8 @@ struct MailList: NSViewRepresentable {
         }
 
         private var lastWriter: TimeInterval = 0
+        /// The rows the table's own drag asked writers for, in its order: the rows that drag carries.
+        private(set) var writerRows: [Int] = []
 
         /// Whether `row` is a message, which a press may drag.
         func draggable(_ row: Int) -> Bool {
@@ -365,10 +372,31 @@ private final class ListTable: NSTableView, NSMenuItemValidation {
             let now = convert(next.locationInWindow, from: nil)
             guard hypot(now.x - start.x, now.y - start.y) > 4 else { continue }
             let items = coordinator.dragItems(rows: rows, in: self)
-            if !items.isEmpty { beginDraggingSession(with: items, event: next, source: self) }
+            if !items.isEmpty {
+                ownItems = true
+                beginDraggingSession(with: items, event: next, source: self)
+                ownItems = false
+            }
             return
         }
     }
+
+    /// The table's own drag (a press with ⌘ or ⇧ held, which `mouseDown` leaves to the table): the rows it carries, each
+    /// with every file of its messages as an item of its own, as a plain press's drag has them, in place of the one
+    /// writer a row AppKit asked for (W21P5). A session of ours is passed on as it is.
+    override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: any NSDraggingSource) -> NSDraggingSession {
+        guard !ownItems, let coordinator, !coordinator.writerRows.isEmpty else {
+            return super.beginDraggingSession(with: items, event: event, source: source)
+        }
+        let own = coordinator.dragItems(rows: IndexSet(coordinator.writerRows), in: self)
+        guard !own.isEmpty else { return super.beginDraggingSession(with: items, event: event, source: source) }
+        ownItems = true
+        defer { ownItems = false }
+        return super.beginDraggingSession(with: own, event: event, source: source)
+    }
+
+    /// Set while a session of our own items begins, so it is not replaced again.
+    private var ownItems = false
 
     /// Edit ▸ Undo (⌘Z) with the list in front: the core takes back what was last done (a mark, a move).
     @objc func undo(_ sender: Any?) { ClientModel.shared.command("undo") }
