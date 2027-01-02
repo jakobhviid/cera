@@ -143,7 +143,8 @@ fn kind_headings_show_only_where_they_tell_groups_apart() {
         let sidebar = super::sidebar::Sidebar::new();
         let headings = |sidebar: &super::sidebar::Sidebar| -> Vec<String> {
             let mut found = Vec::new();
-            let mut child = sidebar.widget().child().and_then(|viewport| viewport.first_child()).and_then(|column| column.last_child()).and_then(|bookings| bookings.prev_sibling()).and_then(|calendars| calendars.first_child());
+            // The calendars' column is the one before this computer's reminders (then the booking pages).
+            let mut child = sidebar.reminders().prev_sibling().and_then(|calendars| calendars.first_child());
             while let Some(widget) = child {
                 if let Some(label) = widget.downcast_ref::<gtk::Label>() {
                     found.push(label.label().to_string());
