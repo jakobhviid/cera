@@ -74,7 +74,8 @@ xcodebuild -project CeraMail.xcodeproj -scheme CeraMail -configuration Debug -de
 # Xcode registers what it builds with Launch Services, and the system registers it again after an unregistering for as
 # long as it is on disk (tidy-apps.sh says why): the tree is kept as a zip, and the built apps (Cera Mail Dev and each
 # target's own product beside it) are deleted and unregistered, so the build Mac offers none of them (or the mailto
-# handler) as its own and Spotlight lists none. The next build makes them again from what is compiled, in seconds.
+# handler) as its own and Spotlight lists none. The next build makes them again from what is compiled (about a minute
+# in all with nothing changed, W28P1).
 rm -f "$zipped"
 ditto -c -k --keepParent "$built" "$zipped"
 if [ "$mode" = install ]; then
