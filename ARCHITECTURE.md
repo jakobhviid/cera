@@ -1986,6 +1986,23 @@ card and pane follow the same watch (`person_lists::follow`, the pane only while
 card's lists ask Proton nothing (`a_cards_recent_mail_and_upcoming_events_ask_nothing`, budget 0 and 0). Flatpak: none,
 it reads the store.
 
+**A person's history** on the contact card (DESIGN.md, the contact card; docs/design/contact-card.md) is the same
+module's `read_card`, which the cards call (GNOME's and the Mac's `remote::contacts`) and the person pane does not
+(`read`, the two lists alone). It reads each open account's contacts and own addresses once, and everything else from
+the store: *Recent Events* and what *Often Interacting With* counts of events from one `held_events` read over the past
+365 days (`OpenAccount::past_with`, `past_of`); the shared threads from the account's `messages` since then
+(`threads_with`, at most 2000 of the newest, grouped by conversation in Rust); *Files From Them* from the newest hundred
+messages from the person with attachments (`files_from`: the attachments' metadata the store keeps with the message's,
+kept only for an attachment of a listable kind); *Also at Their Organisation* and the people's names from the contacts
+merged as Contacts' list merges them (`contacts::merge`, a follower's own left out as under All Contacts). **My Card**
+is `contacts::is_mine`: a contact holding an address of an open account, compared as Proton compares them
+(`mail::canonical`, `OpenAccount::own_addresses`); `Book::with_own` lists it first under "My Card" in both windows' lists,
+and `read_card` gives such a card no history (`Lists::mine`) and leaves its addresses and the accounts' out of Often
+Interacting With. The Mac gets the history as card rows (`remote::contacts::history_rows`, kinds `recent-event`, `file`,
+`often-with`, `organisation`), with no wire change; Also at Their Organisation's row carries its search in `link`, which
+the window puts in its own search field. Nothing here asks Proton ("the contact card's lists and history" in
+`tests/core/requests.rs`, 0 and 0). Flatpak: none.
+
 **Add to Contacts… from a message** reads the sender's signature in it: `OpenAccount::signature_details(row,
 address)` loads the message from the store (a conversation's row: its newest message from the address), refuses one
 that is not from the address, one the person sent, and one `authenticated` turns down (a failed DMARC, SPF or DKIM

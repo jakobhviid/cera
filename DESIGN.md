@@ -3180,31 +3180,49 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     the card or the pane open, read from the store and never fetched. On the Mac the same lines are the card's rows; the person pane's on the Mac is the conversation's
     inspector (ME), which reads the same lists. Built 2027-01-01 on GNOME's card and pane and the Mac's card;
     Show All Mail on the Mac since FM2, Cera Mail's search for the person's first address. Flatpak impact: none.
-  - **The card uses its width, planned** (the maintainer, 2027-01-01, D-0072): two columns when the window is wide, the
-    person's fields on the left and their history on the right (Recent Mail, Upcoming Events and what follows), one
-    column when narrow; part of the designer's pass below. **A contact's row in the list names its account with a short
+  - **The card uses its width** (the maintainer, 2027-01-01, D-0072; built on GNOME and the Mac, 2027-01-02, W22P5, laid
+    out in `docs/design/contact-card.md`): where the card's own pane is 720 wide or more (sp on GNOME, points on the
+    Mac: the pane's width, so the list's dragged edge and a shown sidebar count), two columns of equal width under the
+    head, 24 apart, the whole at most 1040 and centred: the person's fields on the left (Email to Other, Groups, Notes,
+    Encryption) and their history on the right (Recent Mail, Upcoming Events, Recent Events, Files From Them, Often
+    Interacting With, Also at Their Organisation); "Signed" at the foot under both. Narrower, one column at most 520, the
+    history under the fields. The head (picture, name, work line, the round actions) spans the card at either width.
+    GNOME's is an `AdwBreakpointBin` round the card's pane; the Mac's reads the card's width. A card with no history (My
+    Card, or before the lists are read) is one column at any width. **A contact's row in the list names its account with a short
     dim label at the end of the name's line, as Mail's rows do** (built on GNOME and the Mac, 2027-01-01, W21P4), at
     most 14 characters and cut at its end, the name keeping the width it needs, where accounts are several and not
     bound, never a third line.
-  - **A person's history, planned** (the maintainer, 2027-01-01, D-0041 and D-0062): everything the card shows is
-    derived from Proton's data alone, nothing kept on one machine, so every computer shows the same; Cera is not a
-    relationship manager ("It must be derivable from the data we have"). No settings of its own; it asks Proton
-    nothing. A modern interface designer lays the card out on both platforms first (written in `docs/design/` before
-    it is built; Apple's newest guidelines on the Mac, GNOME's HIG), since the card now holds much more. Beside Recent
-    Mail and Upcoming Events:
-    - *Recent Events:* the **last three events** with the person that have ended, over the **past year**, in a
-      calendar the person shows, newest first, never one cancelled or declined by either; a series once, at its last
-      occurrence; a line is the title, when and which calendar, opening Calendar at the event with its card open;
-      "No recent events on this computer" when there are none.
+  - **A person's history** (the maintainer, 2027-01-01, D-0041 and D-0062; built on GNOME and the Mac, 2027-01-02,
+    W22P5): everything the card shows is derived from Proton's data alone, nothing kept on one machine, so every
+    computer shows the same; Cera is not a relationship manager ("It must be derivable from the data we have"). No
+    settings of its own; it asks Proton nothing (`tests/core/requests.rs`, "the contact card's lists and history", 0 and
+    0). One rule in the core (`cera_core::person_lists::read_card`), its words the core's. After Recent Mail and
+    Upcoming Events:
+    - *Recent Events:* the **last three events** with the person that have ended, over the **past year** (365 days), in
+      a calendar the person shows, newest first, never one cancelled or declined by either (the account, or the person
+      as a guest); a series once, at its last occurrence ended; a line is the title, then when and which calendar,
+      opening Calendar at the event with its card open; "No recent events on this computer" when there are none.
+    - *Files From Them:* the **last three files** the person sent, attachments of Proton's listable kinds (a picture
+      in the text, a signature's logo, is not one), newest first, never from a draft or what is in Trash or Spam; a line
+      is the file's name, then the message's subject and when it came, opening Mail at the message; "No files from them
+      on this computer" when there are none. A message whose attachments the store does not know yet adds none.
     - *Often Interacting With:* one line of up to **three people** who share two or more mail threads or events with
-      the person in the past year, counting only threads and events of ten people or fewer, a series once and known
-      declines left out; a contact by name, opening their card, anyone else by address.
-    - *Files From Them:* the **last three files** (Proton's listable kinds) the person sent, each opening its message.
-    - *Also at Their Organisation:* one line with the count of contacts on the same company domain (free-mail domains
-      never), opening Contacts' list filtered to them.
-    - **My Card:** a contact holding any address of an open account is the person's own, found automatically with no
-      marking, shown at the top of the list as Contacts.app shows it; every address on it is left out of Often
-      Interacting With.
+      the person in the past year, counting only threads and events of ten people or fewer (a thread's people are
+      every address on its messages with the person, from, To and Cc; an event's its organiser and guests), a series
+      once, a guest who declined left off it; the most shared first, then the most recently, then by name; a contact by
+      name (all their addresses one person), opening their card, anyone else by address, opening Mail's search for it
+      as Show Mail does; the names written "Anna Berg, Bob Smith and carl@example.org", each a link. Not shown when
+      nobody qualifies.
+    - *Also at Their Organisation:* one line, "3 other contacts at acme.example": the other contacts (under All
+      Contacts) with an address at exactly the domain of the person's first address that is not free mail
+      (`cera_core::senders::SHARED_PROVIDERS`, the list sender pictures use); a click puts "@acme.example" in the list's
+      search over All Contacts, so the list shows them (and the person). Not shown for free mail or with nobody else.
+    - **My Card:** a contact holding any address of an open account (as Proton compares addresses) is the person's
+      own, found automatically with no marking, listed first under a "My Card" heading, before the letters and not
+      again under its letter, following the search and the groups as any row; every address on it, and every address
+      of the open accounts, is left out of Often Interacting With. My Card's own card shows no history (the history of
+      you with yourself says nothing). On GNOME and the Mac alike (`contacts::Book::with_own`).
+    The person pane (GNOME's, and the Mac's inspector) keeps Recent Mail and Upcoming Events only (`person_lists::read`).
     Left out: "last contacted" (contact happens where Cera cannot see), keep-in-touch reminders and any history or
     nudge kept on one computer, an unanswered mail's line, a time zone guessed from mail, a setting to exclude
     colleagues, and any hiding for a screen share (what the card shows is the person's own to show). Flatpak impact:
