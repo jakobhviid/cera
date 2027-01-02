@@ -315,6 +315,24 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
   maintainer's own install in /Applications, which it lists as theirs. An agent's `xcodebuild` outside
   `mac/dev-app.sh` that does not end with `mac/tidy-apps.sh` leaves apps: tell it.
 
+## Traps met on 2027-01-02, and what holds them
+
+- **A scripts-only change integrated without the Rust gate still gets its own checks:** `bash -n` on every shell
+  script it touches, `tools/agents/test.sh`, and one run of the gate script if it touched `gate.sh` or `merge.sh`.
+  W37P1 went in with test.sh alone and an apostrophe inside `gate.sh`'s single-quoted block broke every gate on
+  develop for an hour (8c52ca4d fixed it). test.sh now parses those blocks too (W36P1).
+- **A critical fix goes first, alone:** with builders competing for memory and the two gate slots, a critical
+  package's merge waited behind three other gates (D-0163, 3.0 not starting on Linux). Start no new builder while a
+  critical fix is in flight, merge it with `merge.sh --alone`, and let its builder skip its own gate (the merge's is
+  the one gate).
+- **Read every report when it arrives:** a builder's report that lands while a merge or an answer is in hand is read
+  before the turn ends (`get_agent_activity` on each builder that went idle); the designer's group 1 waited an hour
+  for a MERGED because its report was missed.
+- **Memory sets the number of builders,** not the quota: 22 GB held about four compiling agents and two gates; seven
+  got rustc killed three times and filled the disk once (the disk guard now waits below 40 GB free).
+- **No osascript on the Mac or its VMs** was broken twice in one day by builders who knew the rule: say in every Mac
+  brief to quit apps with `vmdrag.sh` keys or the app's own menu, and name a breach in the review.
+
 ## Flaky tests
 
 ROADMAP.md, "Tests unsteady under load", lists tests seen failing only under load (each passing alone). Collect them as gates
