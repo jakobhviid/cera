@@ -3,10 +3,25 @@
 How Cera's long-running AI instances divide their work, so that a decision of the maintainer's is never lost in a
 summary, never taken by the wrong instance and never read into silence. Written 2027-01-01 and built the same day:
 the register, its checks, the hooks and the role cards are in force with one long-running instance, the
-orchestrator (stage 1 of section 7). The product owner is built and not started: it starts when the maintainer says
-"start a PO" (section 10). The rules of the two roles are `.claude/skills/orchestrate/core.md` and
+orchestrator (stage 1 of section 7). A product owner runs only when the maintainer asks for one, for their own
+conversation (below, "The trial's result"). The rules of the two roles are `.claude/skills/orchestrate/core.md` and
 `.claude/skills/product-owner/SKILL.md`; the scripts are in `tools/agents/` (section 9). Flatpak impact: none, and no
 request to Proton changes; nothing in the app changes.
+
+## The trial's result
+
+A PO ran all the time from 2027-01-01 10:23 to 2027-01-02 (stage 2). Counted from the register, `git log` and the
+hooks' log: no act without approval and no question about what was granted, so the failures of the table below did
+not return; no decision was found lost between the PO and the orchestrator; but 103 questions reached the maintainer
+in two days, 47 of them a builder's details (38 stood as built), 55 answers were "reason on this", "consider it" or a
+question back, and five POs were started in about 30 hours. What kept the failures away was the register, its checks
+and the hooks, which work with one instance. So the maintainer chose (2027-01-02, D-0162: "so when i want to talk
+about something new, i will go to the orchestrator and say start a PO, and there i talk about the new features without
+getting disturbed constantly"): the orchestrator is again the one long-running instance and makes the PO's moves; a
+PO is started on "start a PO" for the maintainer's own conversation only, takes none of the orchestrator's questions
+(D-0168) and ends when they are done; every question arrives reasoned through in a fixed form, which the register's
+script checks; a builder's detail reaches the maintainer only when it changes what a person sees or how something
+behaves. The register, the checks and the hooks stay as written below.
 
 ## The short of it
 

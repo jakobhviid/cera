@@ -68,7 +68,15 @@ lab).
 
 ## Long-running roles, and writing a summary
 
-- **The orchestrator and the product owner** (the instances the decision register's `who.md` names; a builder is
+- **The orchestrator is the one long-running instance; a product owner runs only when the maintainer asks** (the
+  maintainer, 2027-01-02, D-0162: "when i want to talk about something new, i will go to the orchestrator and say
+  start a PO, and there i talk about the new features without getting disturbed constantly"). The orchestrator asks
+  its questions and records the maintainer's answers itself, in their words, with a receipt; a PO started on "start a
+  PO" holds only the maintainer's own conversation (new features, whether something works as intended) and ends when
+  they are done (D-0168). Every question reaches the maintainer reasoned through: what the design and the register
+  already say, what the reference app does, what Proton supports, the options and their costs, the recommendation;
+  a builder's detail reaches them only when it changes what a person sees or how something behaves.
+- **The orchestrator and a product owner** (the instances the decision register's `who.md` names; a builder is
   neither, and none of this is a builder's) run `tools/agents/watch.sh` before anything else at each start, on each
   heartbeat and after every summary, and do what it says is due.
 - **Their rules are read from their card, never remembered:** `tools/agents/watch.sh rules` prints it
