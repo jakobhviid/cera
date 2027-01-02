@@ -2189,7 +2189,11 @@ dragging mail in.
   working day, the grid's lines faint. An event a light tint of its calendar's colour with a bright edge, its title
   bold in the calendar's colour and wrapping, a place line with a pin and a time line with a clock, "09.30–11.25",
   the repeat glyph on a repeating event and the people glyph on one with invitees, overlapping events side by side.
-  The sidebar's calendars under one level of group headers, larger rows, the selected one highlighted, a shared one's
+  The sidebar's calendars under one level of group headers, the account as Apple's iCloud, with no kind headings (My
+  Calendars, Shared with Me, Subscribed, Holidays are GNOME's): the calendars ordered by kind, each kind told by its
+  glyph at the row's end; and Year as Apple's, large numbers, the months' names in red, a week-number column, the days
+  outside the month dimmed, today ringed, keeping Cera's shading of days with activity (the maintainer, 2027-01-02,
+  D-0144: "icloud at the top is an account. the rest is ordered yes we have that, but differentiated by their icon on the side to understand what it is, and what the state is. Apples year view also looks much better than ours. (i like we show activity)."). Larger rows, the selected one highlighted, a shared one's
   and a subscribed one's glyphs at the row's end, with no count of others' changes (Proton keeps who last wrote an
   event but not who deleted one, nor what was seen: the maintainer, 2027-01-02, D-0123: "Approved."). The mini month's name centred between its
   arrows, one-letter weekdays, as wide as the sidebar, no dots and no band on the period shown, following the day selected, its arrows paging it on their own (the maintainer, 2027-01-02,
