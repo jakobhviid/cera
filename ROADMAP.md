@@ -52,9 +52,8 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
-- **From W26P1 (reminders out of GNOME, merged 2027-01-02, wire protocol 86):** `cera_calendar::reminder_text`
-  (a task list's VTODO text, which only GNOME's reminders read) is kept though no platform uses it; whether it goes
-  waits on D-0137. GNOME's window was not looked at on a VM after the removal: the calendar's sidebar, the new card
+- **From W26P1 (reminders out of GNOME, merged 2027-01-02, wire protocol 86):** GNOME's window was not looked at on a VM
+  after the removal: the calendar's sidebar, the new card
   without its Event | Reminder switch and Go To without reminder rows, with the next GNOME Calendar package.
 - **From W25P2 (Find a Time, merged 2027-01-02):** `cera-dev update-contact A 1` given a photo and no address dropped
   the contact's email (the addresses given replace the card's, none given meaning none); fields not given should be
@@ -159,6 +158,7 @@ maintainer says; each with where it is and how it shows):
 - The Mac's Cera Mail, from W22P7's details (D-0120, approved 2027-01-02): a composer-alone route starts Cera Mail with no main window, so none flashes on a cold launch (the window made at start and closed 0.3 s later goes); a recipient chip's tooltip and VoiceOver label carry the lock's words from Proton ("End-to-end encrypted to verified recipient" for a pinned key) beside "Actions for NAME".
 - The local DAV server's Use SSL switch, both platforms (D-0134, approved with the maintainer's design 2027-01-02): off by default; turning it on explains that a certificate is created on this computer and added to and trusted in the system's keychain, not recommended unless the person knows what that means; Cera makes the certificate (localhost) and adds and trusts it itself, the person only typing their password in the system's prompt (the Mac: Keychain trust settings; GNOME: the system trust store through pkexec), and the server speaks https on its port; turning it off removes the certificate and trust; on the Mac the line says Apple's Contacts needs it; checked on a Mac VM with Apple's Contacts adding the server (lab accounts). In the Flatpak the switch is dimmed, its line saying Use SSL needs Cera outside the sandbox and pointing to that version; no sandbox escape (D-0138).
 - Every delete action marked red (D-0135, approved 2027-01-02), as Discard Draft is: the core names which acts delete (Move to Trash, Delete, Delete Forever, Remove, Discard) on its rows and commands; GNOME draws their buttons and icons grey at rest and in libadwaita's destructive red on hover and keyboard focus (the list's hover actions, the header bar, the message head, Calendar and Contacts); the Mac draws their menu items in the destructive style (menu bar and context menus) and a swipe action red, toolbar items as Apple's Mail.
+- From W26P1's details (D-0137, approved 2027-01-02): a named Cargo profile for a local debugging session (inheriting dev, opt-level 0, full debug info, chosen with --profile), written in ARCHITECTURE.md beside dev's opt-level 1; cera_calendar::reminder_text deleted (no caller since D-0130).
 
 ### The found work's next waves (planned 2027-01-01)
 
