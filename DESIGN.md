@@ -4185,7 +4185,7 @@ buttons. A click opens the right window at the message, event or account.
   in Proton are never touched. Turn it off to stop; the copies then stay in Proton.", with Sync Contacts and Cancel. On the Mac the first button is
   red only where the core says its act destroys something (`Control::Button.destructive`): Sync Contacts is not, so it is drawn as an
   ordinary button (W23P2, 2027-01-02). Every other question says it the same way: the wire's `Question.destructive`
-  (protocol 82, W24P1), set by the core only where the first button destroys something (Delete Forever, Delete a folder or
+  (protocol 85, W24P1), set by the core only where the first button destroys something (Delete Forever, Delete a folder or
   label, Empty Trash, Delete a contact, a group, a calendar or a booking page, Remove an account or a backup, Restore,
   Switch to Plain Text, Undo Anyway), and drawn red by the Mac's alerts and in GNOME's destructive style; Import, Merge,
   Open in Browser, Send Anyway, Try Again and the like are ordinary buttons.
