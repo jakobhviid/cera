@@ -82,6 +82,9 @@ usage:
   cera-dev draft <account> <id> a draft's recipients, subject and body
   cera-dev send-draft <account> <id>
                                 send a saved draft
+  cera-dev request-read-receipt <account> <id>
+                                make a saved draft ask for a read receipt (Request Read Receipt), and
+                                wait until Proton has it
   cera-dev discard-draft <account> <id>
                                 discard a draft, here and at Proton
   cera-dev attach-picture <account> <id> <path>
@@ -580,6 +583,10 @@ fn command(args: &[&str]) -> ExitCode {
         },
         ["send-draft", account, id] => match id.parse() {
             Ok(id) => run(send_draft(account, id)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["request-read-receipt", account, id] => match id.parse() {
+            Ok(id) => run(request_read_receipt(account, id)),
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["discard-draft", account, id] => match id.parse() {
@@ -1279,6 +1286,17 @@ async fn send_draft(which: &str, id: u64) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     let sent = account.send_draft(id, WAIT).await.map_err(|error| error.to_string())?;
     println!("Sent.{}", undo_note(sent));
+    Ok(())
+}
+
+async fn request_read_receipt(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let draft = account.open_draft(id).await.map_err(|error| error.to_string())?;
+    draft.request_read_receipt(true).await.map_err(|error| error.to_string())?;
+    let fields = draft.fields().await.map_err(|error| error.to_string())?;
+    draft.save(&fields).await.map_err(|error| error.to_string())?.done(WAIT).await.map_err(|error| error.to_string())?;
+    println!("Draft {id} asks for a read receipt.");
     Ok(())
 }
 
