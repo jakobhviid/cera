@@ -52,6 +52,10 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
+- **From W26P1 (reminders out of GNOME, merged 2027-01-02, wire protocol 86):** `cera_calendar::reminder_text`
+  (a task list's VTODO text, which only GNOME's reminders read) is kept though no platform uses it; whether it goes
+  waits on D-0137. GNOME's window was not looked at on a VM after the removal: the calendar's sidebar, the new card
+  without its Event | Reminder switch and Go To without reminder rows, with the next GNOME Calendar package.
 - **From W25P2 (Find a Time, merged 2027-01-02):** `cera-dev update-contact A 1` given a photo and no address dropped
   the contact's email (the addresses given replace the card's, none given meaning none); fields not given should be
   left as they are. Putting the address back left lab A's John Smith card with a grouped `ITEM1.EMAIL` line where it
@@ -78,17 +82,6 @@ either (a design question for the maintainer before it is built).
 **From EV1b (the events flow's defects, merged 2026-12-30):**
 - **A zone in the sentence** ("call with Ann 15:00 New York", R8's last line): later, with a pick for a city name
   that is more than one place.
-- **From W21P8 (this computer's reminders, merged 2027-01-02):** reminders come out of GNOME, whose own Calendar shows
-  no tasks (PRINCIPLES.md, 14; D-0130, approved 2027-01-02): cera_linux::eds_tasks,
-  linux/cera/src/calendar/reminders.rs, the sidebar's On This Computer group, GNOME's main-menu New Reminder, the new
-  card's Event | Reminder switch and Go To's reminder rows on GNOME, and ARCHITECTURE.md's GNOME task-list paragraph;
-  Flagged comes out of the core (cera_calendar::reminders' flagged state and reminder_text's X-CERA-FLAGGED, D-0110).
-  On the Mac, + makes a new event alone, its New Event | New Reminder menu gone, a reminder made through the new
-  card's Event | Reminder switch (D-0130). The core's reminder rules stay for the Mac.
-- **From MN5 (the Mac's Meet window, merged 2027-01-02, wire protocol 69):** dev builds optimise every dependency (Cargo.toml's
-  [profile.dev.package."*"] opt-level, both platforms), so the Mac's Dev links stop warning that `__eh_frame` is too
-  large; mac/build-rust.sh's "Left, with its reason" comment goes; each worktree rebuilds once (D-0108, approved
-  2027-01-02).
 - **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** `ci/mac.sh audit --clean` cannot
   keep a Dev build's records away, macOS registering them again from `build.noindex` within a minute.
 - **From W21P6, W22P7, W23P2 and W24P1 (the Mac's Cera Mail, merged 2027-01-01 and 02):** on a VM: the list's rows
@@ -188,11 +181,7 @@ the package that touches that window. How many run at once follows the week's pa
 
 **W25** merged whole (W25P1 and W25P2, 2027-01-02).
 
-**W26** (cut 2027-01-02, one package while the week's usage is paced: one builder at a time). Why together: reminders leaving GNOME and the Flagged state leaving the core (D-0130, D-0110) are one area, GNOME's calendar and the core's reminder rules, and the Mac's + losing its New Reminder menu is the same decision's other half; dev builds optimising every dependency (D-0108) rides with it, being a two-line change whose one check (the Mac's Dev link no longer warning) needs the same Mac build the + change does.
-
-| ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
-|---|---|---|---|---|---|---|---|
-| W26P1 | 1 of 1 | **Reminders out of GNOME, the Mac's + an event alone, dev builds optimised** | From W21P8 (every line: D-0130, D-0110); from MN5 (D-0108, with the PO's ARCHITECTURE.md text on `po/d-0108`) | `linux/cera-linux/src/eds_tasks.rs`, `linux/cera/src/calendar/` (reminders, the sidebar's group, the new card's switch, Go To's rows), `shared/cera-calendar` (reminders' flagged state), `mac/Calendar/CalendarWindow.swift`, `Cargo.toml`, `mac/build-rust.sh` | | M | Sonnet, medium |
+**W26** merged whole (W26P1, 2027-01-02, wire protocol 86).
 
 **W27** (cut 2027-01-02 from "High priority, not critical", D-0136, to start as W26P1 frees the one builder the week's pace allows, in this order). Why cut so: Meet's codecs are one core crate (`cera-call`'s `CodecPlan` and `video::probe`) with a platform half each, the core's and GNOME's first since the Mac's builds on what it settles (the codecs Proton's clients take, measured first), and judgment work on hardware, so Opus; attachments previewed are one viewer per platform on the fetch Open already makes, routine inside existing patterns and Vox Nubis's code, so Sonnet, GNOME's and the Mac's apart so each can run beside the other platform's work.
 
