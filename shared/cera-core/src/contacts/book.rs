@@ -216,6 +216,40 @@ pub fn sections(entries: &[Entry], order: Order, query: &str) -> Vec<Section> {
 /// One order of a book: each entry's place in `entries`, sorted, with its heading.
 type Sorted = Vec<(usize, String)>;
 
+/// What a [`Book`] has done since it was made, counted: a test holds a book to the work it promises (each text folded
+/// once, each order sorted once, a keystroke only filtering) rather than to the time that work takes, which a loaded
+/// machine changes (ARCHITECTURE.md, "Counting requests", the rule for tests that measure).
+#[derive(Debug, Default)]
+pub struct Work {
+    folded: std::sync::atomic::AtomicUsize,
+    sorts: std::sync::atomic::AtomicUsize,
+    compared: std::sync::atomic::AtomicUsize,
+    tested: std::sync::atomic::AtomicUsize,
+}
+
+/// A copy of a book's [`Work`] at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Done {
+    /// Texts folded: each name and address once, when the book is made, and each word typed, for each keystroke.
+    pub folded: usize,
+    /// Orders sorted: each once, the first time it is asked.
+    pub sorts: usize,
+    /// Pairs of entries the sorts compared.
+    pub compared: usize,
+    /// Entries a keystroke's words were looked for in: every entry, once, for each keystroke.
+    pub tested: usize,
+}
+
+impl Work {
+    fn add(counter: &std::sync::atomic::AtomicUsize, by: usize) {
+        counter.fetch_add(by, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn get(counter: &std::sync::atomic::AtomicUsize) -> usize {
+        counter.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// The merged list made ready to show (review-contacts-robustness.md, R8): each contact's name and addresses folded
 /// once, and the list sorted once in each order the first time it is asked, so a keystroke only filters the folded
 /// text; and each contact found by its key at once. Made from a read of the store, off the window's thread.
@@ -229,6 +263,7 @@ pub struct Book {
     keys: std::collections::HashMap<String, usize>,
     /// The entries that are the person's own card ([`is_mine`]), listed first under [`MY_CARD`].
     mine: Vec<bool>,
+    work: Work,
 }
 
 /// The heading over the person's own card at the top of the list, as Contacts.app shows it (DESIGN.md, the contact card,
@@ -244,6 +279,7 @@ pub fn is_mine(emails: &[String], own: &std::collections::HashSet<String>) -> bo
 
 impl Book {
     pub fn new(entries: Vec<Entry>) -> Self {
+        let work = Work::default();
         let haystacks = entries
             .iter()
             .map(|entry| {
@@ -252,12 +288,13 @@ impl Book {
                     haystack.push(' ');
                     haystack.push_str(&fold::fold(email).as_string());
                 }
+                Work::add(&work.folded, 1 + entry.emails.len());
                 haystack
             })
             .collect();
         let keys = entries.iter().enumerate().map(|(at, entry)| (entry.key(), at)).collect();
         let mine = vec![false; entries.len()];
-        Self { entries, haystacks, by_first_name: Default::default(), by_surname: Default::default(), keys, mine }
+        Self { entries, haystacks, by_first_name: Default::default(), by_surname: Default::default(), keys, mine, work }
     }
 
     /// The book with the person's own cards known: each contact holding one of `own` (the open accounts' addresses, as
@@ -271,6 +308,16 @@ impl Book {
     /// Whether the contact with `key` is the person's own card.
     pub fn is_mine(&self, key: &str) -> bool {
         self.keys.get(key).is_some_and(|at| self.mine[*at])
+    }
+
+    /// What the book has done so far, counted ([`Work`]).
+    pub fn done(&self) -> Done {
+        Done {
+            folded: Work::get(&self.work.folded),
+            sorts: Work::get(&self.work.sorts),
+            compared: Work::get(&self.work.compared),
+            tested: Work::get(&self.work.tested),
+        }
     }
 
     /// The contact of `user_id`'s account with this `name` and, where one was kept, this `address` among its addresses:
@@ -293,6 +340,7 @@ impl Book {
             Order::Surname => &self.by_surname,
         };
         cell.get_or_init(|| {
+            Work::add(&self.work.sorts, 1);
             let mut keyed: Vec<(usize, (bool, Vec<u32>), String)> = self
                 .entries
                 .iter()
@@ -300,6 +348,7 @@ impl Book {
                 .map(|(at, entry)| (at, collation(&entry.sort_text(order)), entry.heading(order)))
                 .collect();
             keyed.sort_by(|(a, a_key, _), (b, b_key, _)| {
+                Work::add(&self.work.compared, 1);
                 let (a, b) = (&self.entries[*a], &self.entries[*b]);
                 a_key.cmp(b_key).then_with(|| a.user_id.cmp(&b.user_id)).then(a.id.cmp(&b.id))
             });
@@ -311,6 +360,7 @@ impl Book {
     /// heading with no letter ("#") last; the person's own cards first, under [`MY_CARD`] ([`Book::with_own`]).
     pub fn sections(&self, order: Order, query: &str, keep: impl Fn(&Entry) -> bool) -> Vec<Section> {
         let words: Vec<String> = query.split_whitespace().map(|word| fold::fold(word).as_string()).collect();
+        Work::add(&self.work.folded, words.len());
         let shown = |at: usize| keep(&self.entries[at]) && words.iter().all(|word| self.haystacks[at].contains(word.as_str()));
         let mut sections: Vec<Section> = Vec::new();
         let mine: Vec<Entry> = self.sorted(order).iter().filter(|(at, _)| self.mine[*at] && shown(*at)).map(|(at, _)| self.entries[*at].clone()).collect();
@@ -318,6 +368,7 @@ impl Book {
             sections.push(Section { heading: MY_CARD.to_owned(), entries: mine });
         }
         for (at, heading) in self.sorted(order) {
+            Work::add(&self.work.tested, 1);
             let entry = &self.entries[*at];
             if self.mine[*at] || !shown(*at) {
                 continue;

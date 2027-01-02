@@ -196,11 +196,19 @@ async fn address_book(count: usize) -> (FakeProton, cera_core::core::Core, OpenA
 const TYPED: [&str; 8] = ["", "s", "sø", "sør", "søre", "søren", "søren b", "søren be"];
 
 /// Twenty thousand contacts: the window's read of the list is one query of the store, and each keystroke of its
-/// search filters what was folded and sorted once, each within a bound (a debug build, on a loaded machine: the
-/// bounds are some times what is measured). No request to Proton is made by any of it.
+/// search filters what was folded and sorted once. No request to Proton is made by any of it.
+///
+/// None of it is held to a time, which a loaded machine changes by any amount: each is held to the work it promises,
+/// counted by the code that does it.
+/// - **The book** counts what it did ([`Book::done`]): each name and address folded once when it is made, each order
+///   sorted once (the comparisons at most `n` times the bits of `n`, so a sort that went quadratic fails), a
+///   keystroke folding only the words typed and testing each entry once, sorting nothing.
+/// - **The read** is held to the SDK's own list, the three queries a contact it replaced, read one after the other on
+///   the same clock: a read of one query is several times faster, and load slows both alike. What the test measures
+///   is that ratio, never a number of milliseconds.
 #[tokio::test(flavor = "multi_thread")]
 async fn twenty_thousand_contacts_read_and_search_within_their_bounds() {
-    use cera_core::contacts::{Book, Order, Source, merge};
+    use cera_core::contacts::{Book, Done, Order, Source, merge};
     let (fake, _core, account) = address_book(20_000).await;
     let asked = fake.settled_count().await;
     let started = Instant::now();
@@ -208,24 +216,36 @@ async fn twenty_thousand_contacts_read_and_search_within_their_bounds() {
     let read = started.elapsed();
     assert_eq!(rows.len(), 20_000);
     let started = Instant::now();
+    let listed = account.contacts_as_the_sdk_lists_them().await.expect("the SDK's list");
+    let sdk_read = started.elapsed();
+    assert_eq!(listed.len(), rows.len(), "the same contacts");
+    eprintln!("MEASURE 20000 contacts: read {read:?}, the SDK's list {sdk_read:?}");
+    assert!(read * 3 < sdk_read, "one query took {read:?}, the SDK's list of three a contact {sdk_read:?}");
+
     let book = Book::new(merge(&[Source { user_id: "a".into(), label: "a".into(), rows, follows: None }]));
-    let made = started.elapsed();
+    let entries = book.len();
+    let texts: usize = book.iter().map(|entry| 1 + entry.emails.len()).sum();
+    assert_eq!(entries, 20_000);
+    assert_eq!(book.done(), Done { folded: texts, sorts: 0, compared: 0, tested: 0 }, "made: each name and address folded once");
     // The first keystroke in an order sorts it; the rest only filter.
-    let started = Instant::now();
     let all = book.sections(Order::FirstName, "", |_| true);
-    let sorted = started.elapsed();
     assert_eq!(all.iter().map(|section| section.entries.len()).sum::<usize>(), 20_000);
-    let started = Instant::now();
+    let sorted = book.done();
+    assert_eq!((sorted.folded, sorted.sorts, sorted.tested), (texts, 1, entries), "sorted once, every entry looked at once");
+    let most = entries * (usize::BITS - entries.leading_zeros()) as usize;
+    assert!(sorted.compared > 0 && sorted.compared <= most, "the sort compared {} pairs, over n log n ({most})", sorted.compared);
     let mut found = 0;
     for query in &TYPED[1..] {
         found = book.sections(Order::FirstName, query, |_| true).iter().map(|section| section.entries.len()).sum::<usize>();
     }
-    let keystroke = started.elapsed() / (TYPED.len() - 1) as u32;
-    eprintln!("MEASURE 20000 contacts: read {read:?}, book made {made:?}, sorted {sorted:?}, a keystroke {keystroke:?}");
+    let typed: usize = TYPED[1..].iter().map(|query| query.split_whitespace().count()).sum();
+    let filtered = book.done();
+    assert_eq!(
+        filtered,
+        Done { folded: texts + typed, sorts: 1, compared: sorted.compared, tested: entries * (1 + TYPED.len() - 1) },
+        "a keystroke folds the words typed and looks at each entry once, and sorts nothing"
+    );
     assert!(found > 0, "Søren Berg is found");
-    assert!(read < Duration::from_millis(600), "the read took {read:?}");
-    assert!(made + sorted < Duration::from_millis(1500), "folding and sorting took {:?}", made + sorted);
-    assert!(keystroke < Duration::from_millis(60), "a keystroke took {keystroke:?}");
     assert_eq!(fake.settled_count().await, asked, "reading and searching asked Proton");
 }
 
