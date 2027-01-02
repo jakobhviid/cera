@@ -58,8 +58,6 @@ struct Inner {
     up_next: gtk::Box,
     /// The Booking Pages under the calendars (`booking`).
     bookings: gtk::Box,
-    /// This computer's reminders under the calendars (`reminders`, D-0082).
-    reminders: gtk::Box,
     /// The Invitations row under the mini month, with its count, shown while any wait.
     invitations: gtk::ListBox,
     invitations_row: gtk::ListBoxRow,
@@ -130,8 +128,6 @@ impl Sidebar {
         column.append(&grid);
         column.append(&invitations);
         column.append(&calendars);
-        let reminders = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_bottom(12).build();
-        column.append(&reminders);
         let bookings = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_bottom(12).build();
         column.append(&bookings);
         let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&column).build();
@@ -146,7 +142,6 @@ impl Sidebar {
             calendars,
             up_next,
             bookings,
-            reminders,
             invitations,
             invitations_row,
             invitations_count,
@@ -216,11 +211,6 @@ impl Sidebar {
     /// The box Up Next is drawn in, above the mini month (`up_next`).
     pub fn up_next(&self) -> &gtk::Box {
         &self.0.up_next
-    }
-
-    /// The column this computer's reminders are listed in, under the calendars (`reminders`).
-    pub fn reminders(&self) -> &gtk::Box {
-        &self.0.reminders
     }
 
     /// The column the Booking Pages are listed in, under the calendars.

@@ -508,7 +508,6 @@ pub enum ReminderEdit {
     Notes { text: String },
     Url { text: String },
     Priority { priority: String },
-    Flagged { on: bool },
     Repeat { repeat: String },
 }
 
@@ -526,8 +525,6 @@ pub struct ReminderPane {
     pub url: String,
     pub priority: String,
     pub priorities: Vec<ReminderChoice>,
-    pub flagged: bool,
-    pub flaggable: bool,
     pub repeat: String,
     pub repeats: Vec<ReminderChoice>,
     pub done: bool,

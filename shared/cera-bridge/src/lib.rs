@@ -936,7 +936,6 @@ mod reminder_records {
             due,
             done: reminder.done,
             priority: Priority::of(reminder.priority),
-            flagged: false,
             notes: reminder.notes,
             url: reminder.url,
             repeat,
@@ -1040,11 +1039,6 @@ impl cera_core::reminders::Store for Reminding {
 
     fn refused(&self) -> &'static str {
         cera_core::reminders::MAC_REFUSED
-    }
-
-    fn flags(&self) -> bool {
-        // EventKit keeps no flag (`EKReminder` has none): Reminders' flags are its own.
-        false
     }
 }
 

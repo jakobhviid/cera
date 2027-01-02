@@ -1,6 +1,6 @@
 //! Reminders in the Calendar window (DESIGN.md, "Reminders"; D-0082): this computer's reminders shown as Apple's
-//! Calendar shows Apple's, Apple's Reminders on the Mac (EventKit) and Evolution Data Server's task lists on GNOME. No
-//! toolkit and no store: whoever read them hands them here, and the rules are here, once for both platforms.
+//! Calendar shows Apple's, Apple's Reminders on the Mac (EventKit), the Mac only (D-0130). No
+//! toolkit and no store: whoever read them hands them here, and the rules are here.
 //!
 //! - **Which show:** only a reminder with a date, done or not, on the days it is due. One with no date, and subtasks,
 //!   tags, smart lists and location reminders, are Reminders' own work and never shown.
@@ -8,7 +8,7 @@
 //!   overlapping ones stand side by side with events; one with a date and no time in the all-day row.
 //! - **How it looks:** in its list's colour; a done one dimmed with its ring filled; one not done whose time has passed
 //!   overdue (its time in red, as Reminders shows it); a repeating one with the repeat glyph; its priority as
-//!   Reminders marks it before its title ("!", "!!", "!!!"), and a flag where flagged.
+//!   Reminders marks it before its title ("!", "!!", "!!!").
 //! - **The ring** completes it at once, with Undo, or takes the completion back on a done one. A repeating reminder
 //!   completed moves on to its next date and stays to do, as Reminders moves it ([`next_due`]).
 //! - **A drag** moves it: by whole quarters of an hour in the hours, to a day in the all-day row or Month (a day's
@@ -183,7 +183,6 @@ pub struct Reminder {
     pub due: Option<Due>,
     pub done: bool,
     pub priority: Priority,
-    pub flagged: bool,
     pub notes: String,
     pub url: String,
     pub repeat: Repeat,
@@ -266,7 +265,7 @@ pub fn time_words(due: &Due, zone: &TimeZone, clock: &dyn Fn(Time) -> String) ->
     }
 }
 
-/// The states its pill is drawn with: `done`, `overdue`, `repeats`, `flagged`, and `read-only` where its list takes no
+/// The states its pill is drawn with: `done`, `overdue`, `repeats`, and `read-only` where its list takes no
 /// changes.
 #[must_use]
 pub fn states(reminder: &Reminder, writable: bool, now: &Zoned) -> Vec<String> {
@@ -280,9 +279,6 @@ pub fn states(reminder: &Reminder, writable: bool, now: &Zoned) -> Vec<String> {
     if reminder.repeat != Repeat::Never {
         states.push("repeats".to_owned());
     }
-    if reminder.flagged {
-        states.push("flagged".to_owned());
-    }
     if !writable {
         states.push("read-only".to_owned());
     }
@@ -290,7 +286,7 @@ pub fn states(reminder: &Reminder, writable: bool, now: &Zoned) -> Vec<String> {
 }
 
 /// What a screen reader says for a reminder, and its tooltip: "Reminder, Call Anna, Saturday 2 January, 14:00,
-/// Groceries, overdue, high priority, flagged, repeats".
+/// Groceries, overdue, high priority, repeats".
 #[must_use]
 pub fn spoken(reminder: &Reminder, list: &str, now: &Zoned, clock: &dyn Fn(Time) -> String) -> String {
     let zone = now.time_zone();
@@ -311,9 +307,6 @@ pub fn spoken(reminder: &Reminder, list: &str, now: &Zoned, clock: &dyn Fn(Time)
         Priority::Low => parts.push("low priority".to_owned()),
         Priority::Medium => parts.push("medium priority".to_owned()),
         Priority::High => parts.push("high priority".to_owned()),
-    }
-    if reminder.flagged {
-        parts.push("flagged".to_owned());
     }
     if reminder.repeat != Repeat::Never {
         parts.push("repeats".to_owned());
@@ -454,7 +447,6 @@ pub mod words {
     pub const NOTES: &str = "Notes";
     pub const URL: &str = "URL";
     pub const PRIORITY: &str = "Priority";
-    pub const FLAGGED: &str = "Flagged";
     pub const REPEAT: &str = "Repeat";
     pub const CUSTOM: &str = "Custom";
     pub const DELETE: &str = "Delete";
@@ -525,10 +517,10 @@ mod tests {
     #[test]
     fn the_words_say_what_it_is_and_the_pill_carries_its_priority() {
         let now = at(2, 12, 0);
-        let urgent = Reminder { priority: Priority::High, flagged: true, repeat: Repeat::Weekly, ..reminder("Call Anna", Some(Due::Timed(at(2, 9, 30)))) };
+        let urgent = Reminder { priority: Priority::High, repeat: Repeat::Weekly, ..reminder("Call Anna", Some(Due::Timed(at(2, 9, 30)))) };
         assert_eq!(pill_title(&urgent), "!!! Call Anna");
-        assert_eq!(spoken(&urgent, "Home", &now, &clock), "Reminder, Call Anna, Saturday 2 January, 09:30, Home, overdue, high priority, flagged, repeats");
-        assert_eq!(states(&urgent, false, &now), ["overdue", "repeats", "flagged", "read-only"]);
+        assert_eq!(spoken(&urgent, "Home", &now, &clock), "Reminder, Call Anna, Saturday 2 January, 09:30, Home, overdue, high priority, repeats");
+        assert_eq!(states(&urgent, false, &now), ["overdue", "repeats", "read-only"]);
         assert_eq!(pill_title(&reminder(" ", None)), UNTITLED);
         assert_eq!(ring_said("Call Anna", true), "Completed “Call Anna”");
         assert_eq!(ring_said("", false), "“New Reminder” not completed");

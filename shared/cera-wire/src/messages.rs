@@ -1762,7 +1762,6 @@ pub enum ReminderEdit {
     Url { text: String },
     /// One of the popover's `priorities`' keys.
     Priority { priority: String },
-    Flagged { on: bool },
     /// One of the popover's `repeats`' keys.
     Repeat { repeat: String },
 }

@@ -147,12 +147,6 @@ for package in metadata["packages"]:
 fi
 
 # Never an empty array: macOS's bash 3.2 calls one unbound under `set -u`.
-# Left, with its reason (D-0073): an unoptimized link of the bridge (a debug build, the tests, Xcode's Debug link of the
-# static library) warns "__eh_frame section too
-# large (max 16MB) to encode dwarf unwind offsets in compact unwind table", since Proton Meet's core and the call
-# engine came in (MN5): 28 MB of unwind tables unoptimized, 10.9 MB in the release build that ships, which does not
-# warn. It says only that a panic unwinds more slowly in those builds; quieting it means optimizing every dependency in
-# every dev build on both platforms, or turning compact unwind off in the Mac's links, each worse than the note.
 case "$mode" in
   release) cargo_profile=(--release); profile=release ;;
   debug) cargo_profile=(--profile dev); profile=debug ;;

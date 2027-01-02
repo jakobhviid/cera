@@ -2707,10 +2707,10 @@ one request (`PUT calendar/v1/{id}/events/sync`), the event renamed and an occur
 requests a minute were those of the accounts' own loops meanwhile (8 or 9, 19 to 21 in a start's first). **Flatpak
 impact:** none; GNOME's Preferences now takes its words and its calendars' state from the core.
 
-### This computer's reminders (D-0082, built for GNOME and the Mac)
+### This computer's reminders (D-0082, on the Mac only: D-0130)
 
-The Calendar window shows the reminders this computer keeps (DESIGN.md, "Reminders"): Apple's Reminders on the Mac,
-Evolution Data Server's task lists on GNOME. They never reach Proton, which has no tasks, and no Proton request is
+The Calendar window shows the reminders this computer keeps (DESIGN.md, "Reminders"): Apple's Reminders, on the Mac only. GNOME's own
+Calendar shows no tasks, so Cera on GNOME shows none (PRINCIPLES.md, 14; D-0130). They never reach Proton, which has no tasks, and no Proton request is
 made for them: `tests/core/reminders.rs` turns them on through the core process, rings, undoes, opens a popover,
 edits, drags, makes and deletes one, and counts no request on the fake Proton.
 
@@ -2719,13 +2719,15 @@ edits, drags, makes and deletes one, and counts no request on the fake Proton.
   a screen reader says, each change's toast), what a drop means (quarter hours in the hours, days in the all-day row or
   Month, a time gained or lost between them) and how a repeat moves on (a plain daily, weekly, monthly or yearly rule
   moves its date on when rung, as Reminders does; a rule of the store's own is kept as it is and the reminder
-  completed). `cera_calendar::reminder_text` reads and writes a VTODO for GNOME's store.
+  completed). `cera_calendar::reminder_text` reads and writes a VTODO, as a store that keeps iCalendar would hold
+  it; no platform uses it now that GNOME shows no reminders. It reads and writes no flag: an `X-CERA-FLAGGED` an earlier
+  Cera wrote into a person's task list is left in the text as it was (D-0110).
 - **One service, one store trait.** `cera_core::reminders::Reminders` holds the setting (Show Reminders, off by
-  default, in the core process's settings file on the Mac and the window's settings on GNOME), reads the store for the days
+  default, in the core process's settings file), reads the store for the days
   laid out, keeps the one Undo of the last change, and rings when anything changed; the window's one Undo takes the
   newer of it and the events' (`last_change`). The platform gives a `Store` (access and asking, lists, reminders in a
-  range, write, make, remove, show in the system's app, the app's name, the sidebar's heading, and whether it keeps a
-  flag). `MemoryStore` is the tests'.
+  range, write, make, remove, show in the system's app, the app's name, the sidebar's heading). A reminder has no flag: EventKit keeps none, and Cera adds no field of its own
+  (D-0110). `MemoryStore` is the tests'.
 - **The Mac: EventKit in the core process** (`mac/Core/SystemReminders`, behind cera-bridge's foreign trait
   `SystemReminders` and its adapter `Reminding`). Asked only when the person turns Scheduled Reminders on, with
   `EKEventStore.requestFullAccessToReminders` (macOS 14 and later; the core's Info.plist has
@@ -2734,24 +2736,17 @@ edits, drags, makes and deletes one, and counts no request on the fake Proton.
   `predicateForCompletedReminders(withCompletionDateStarting:ending:calendars:)` through `fetchReminders(matching:)`,
   their dates as `dueDateComponents` (a day's reminder has no hour), a repeat as an `EKRecurrenceRule`; written with
   `save(_:commit:)` and `remove(_:commit:)`; followed through `EKEventStoreChanged`. Show in Reminders opens the
-  reminder's `x-apple-reminderkit://REMCDReminder/<id>` link, else the app. EventKit keeps no flag, so no platform shows one
-  (D-0110). **A trap:** after the person allows access, `EKEventStore.authorizationStatus(for: .reminder)` keeps
+  reminder's `x-apple-reminderkit://REMCDReminder/<id>` link, else the app.
+  **EventKit keeps no flag** (`EKReminder` has priority and no flag; Reminders' own flag is set through Show in
+  Reminders), so none is shown (D-0110). **A trap:** after the person allows access, `EKEventStore.authorizationStatus(for: .reminder)` keeps
   saying "not determined" in the same process until it starts again (macOS 27, found on the VM 2027-01-02); the
   adapter keeps the request's answer and makes its store again. The system calendars' adapter
   (`mac/Core/SystemCalendars`) has the same trap for `.event` and the same answer: it keeps the grant the request gave
   and reports it as allowed while the status says "not determined".
-- **GNOME: Evolution Data Server's task lists** (`cera_linux::eds_tasks::EdsTasks`), over the session bus as libecal's
-  `ECalClient` does: the registry (`org.gnome.evolution.dataserver.Sources5`) names the task lists, the calendar
-  factory (`org.gnome.evolution.dataserver.Calendar8`, `/org/gnome/evolution/dataserver/CalendarFactory`,
-  `OpenTaskList`) opens each, and the list's object (`org.gnome.evolution.dataserver.Calendar`: `Open`,
-  `GetObjectList`, `CreateObjects`, `ModifyObjects` with `all`, `RemoveObjects`, `Close`) reads and writes **bare
-  VTODO components** (a VCALENDAR around one is refused as "Invalid object"). An opened list lives as long as the D-Bus
-  connection that opened it. Evolution's lists are read again each minute and after each change, since Cera follows
-  no change signal of EDS's; a reminder moved to another list is made there under its UID and then removed from the
-  first, as Evolution moves a task. Show in Evolution starts Evolution's Tasks, else Endeavour, where installed.
-- **Flatpak impact: none new.** The two EDS names are those Calendars from the System and the events mirror already
-  ask for; GNOME's runtime has no EDS of its own, so it is the host's either way. A Flatpak has no Show in Evolution,
-  which would start a host app. On the Mac, nothing beyond the usage string.
+- **Flatpak impact: none.** GNOME reads no task list, so the Flatpak asks for nothing of Evolution Data Server's for
+  reminders (its `--talk-name` lines are those Calendars from the System, Contacts from the System and the events
+  mirror already need); what the app built on 2027-01-02 for task lists needed no permission of its own. A Flatpak
+  has no Show in Evolution either way. On the Mac, nothing beyond the usage string.
 
 ## The local CalDAV and CardDAV server
 
@@ -4757,8 +4752,14 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   Security framework; the vendored OpenSSL is Linux's line alone, so no OpenSSL is built), rustls's aws-lc is built with
   the C compiler alone (no cmake, which the Mac lacks), and a binary links the system's Security, CoreFoundation,
   libiconv and libSystem and nothing else. The only change the Mac needed is the limit of open files ("Using the SDK").
-  A clean debug build of the core and `cera-dev` takes about 1.5 minutes there; its link warns that `__eh_frame` is too
-  large for the compact unwind table, which only slows a panic's unwinding. `mac/build-rust.sh test` runs what only the Mac
+  A clean debug build of the core and `cera-dev` takes about 3 minutes there. Dev builds are optimised at level 1, every
+  dependency and Cera's own crates (`[profile.dev]` and `[profile.dev.package."*"]` in Cargo.toml, on both platforms),
+  since unoptimised the unwind tables of the debug bridge (28 MB with Proton Meet's core and the call engine) passed
+  what the Mac's linker can index (16 MB) and every Dev link warned that `__eh_frame` is too large. Measured on the
+  bridge's dynamic library: the dependencies alone at level 1 still warned, left 19.0 MB at level 2 and 17.7 MB at
+  `"s"`; with Cera's own crates at level 1 as well it is 10.7 MB and the link is quiet. The core's tests on Linux
+  run in about 178 s warm, from 273 s, at the cost of one rebuild per worktree (about 6 minutes) (the maintainer,
+  2027-01-02, D-0108: "Approved.", warnings being fixed, D-0073). `mac/build-rust.sh test` runs what only the Mac
   can show and the Linux gate already ran elsewhere: the library and binary tests of the crates the Mac links
   (`cera-core`, `cera-wire`, `cera-bridge`, `cera-client`, `cera-dev`), which hold the code under
   `cfg(target_os = "macos")`, in one cargo run (two would unify features differently and build twice), about 10 s on a

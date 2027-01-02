@@ -448,8 +448,8 @@ pub struct Preferences {
     /// Up Next in the Calendar's sidebar: today's events still to come, Join where there is a link (D-0072). Off until
     /// the person turns it on, from View or Settings; Cera's own, on this computer.
     pub show_up_next: bool,
-    /// This computer's reminders in the Calendar window (D-0082): Apple's Reminders on the Mac, EDS's task lists on
-    /// GNOME. Off until the person turns them on (the sidebar's Scheduled Reminders); Cera's own, on this computer.
+    /// This computer's reminders in the Calendar window (D-0082): Apple's Reminders, on the Mac only (D-0130; GNOME
+    /// reads and ignores it). Off until the person turns them on (the sidebar's Scheduled Reminders); Cera's own, on this computer.
     #[serde(default)]
     pub show_reminders: bool,
     /// Days a week shows in Week: 5 (the working week, Monday to Friday) or 7 (Cera's own; Proton's `WeekLength` is

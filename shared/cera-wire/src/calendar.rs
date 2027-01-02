@@ -120,7 +120,7 @@ pub struct CalendarAct {
 ///   (`grid` a pill at its time, laid out half an hour long among the events; `all-day` and `month` a day's reminder;
 ///   `dot` a timed one in Month), keyed `r:<area>:<place>:<id>`: `title` the pill's (its priority's marks before it),
 ///   `detail` and `start_words` its time, `colour` its list's, `soft` its tints, `states` `done` (dimmed, the ring
-///   filled), `overdue` (its time in red), `repeats`, `flagged`, `read-only`; `labels` the ring's words; `lines` its
+///   filled), `overdue` (its time in red), `repeats`, `read-only`; `labels` the ring's words; `lines` its
 ///   card's lines. The ring is [`crate::messages::ReminderAct::Ring`], a drag `CalendarRequest::Drag` of its key.
 /// - `up-next`: the sidebar's Up Next list (D-0072), present only while Show Up Next is on, the rows before `mini`'s
 ///   (the sidebar draws it above the mini month): `title` its
@@ -218,7 +218,7 @@ pub struct PeriodRow {
 /// the core's. `key` is its period row's; `date` `YYYY-MM-DD`; `time` `HH:MM`, none for a day's reminder, with
 /// `time_words` as the person's clock says it; `lists`, `priorities` and `repeats` the choices (a rule of the store's
 /// own shown first as Custom); `show_in` "Show in Reminders" where the platform has the app; `read_only` where its list
-/// takes no changes. `labels`: Title, Date, Time, At a Time, List, Notes, URL, Priority, Flagged, Repeat, Delete, and
+/// takes no changes. `labels`: Title, Date, Time, At a Time, List, Notes, URL, Priority, Repeat, Delete, and
 /// the ring's words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReminderPane {
@@ -238,11 +238,6 @@ pub struct ReminderPane {
     pub url: String,
     pub priority: String,
     pub priorities: Vec<ReminderChoice>,
-    #[serde(default)]
-    pub flagged: bool,
-    /// Whether the platform keeps a flag (EventKit keeps none): the Flagged field only then.
-    #[serde(default)]
-    pub flaggable: bool,
     pub repeat: String,
     pub repeats: Vec<ReminderChoice>,
     #[serde(default)]

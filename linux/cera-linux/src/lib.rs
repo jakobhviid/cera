@@ -5,7 +5,6 @@ pub mod autostart;
 pub mod eds;
 pub mod eds_calendars;
 pub mod eds_contacts;
-pub mod eds_tasks;
 pub mod keyring;
 pub mod paths;
 pub mod portal;

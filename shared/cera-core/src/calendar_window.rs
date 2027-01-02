@@ -415,7 +415,7 @@ pub struct Reminding {
 /// A reminder's row in a period (D-0082): `kind` `reminder`, in the areas an event's is (`grid`, `all-day`, `month`,
 /// `dot`), keyed `r:<area>:<place>:<id>` as an event's is `e:…`, so a drag and a click name it as they name an event;
 /// `title` the pill's (its priority's marks before it), `detail` and `start_words` its time ("14.00", none for a day's),
-/// `colour` its list's, `states` `done`, `overdue`, `repeats`, `flagged` and `read-only`, `labels` the ring's words
+/// `colour` its list's, `states` `done`, `overdue`, `repeats` and `read-only`, `labels` the ring's words
 /// (what choosing it does), `lines` its card's lines (when, its list, its notes).
 fn reminder_row(shown: &crate::reminders::Shown, look: &Look<'_>, key: String, area: &str, now: &jiff::Zoned) -> PeriodRow {
     use cera_calendar::reminders as rules;

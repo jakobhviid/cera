@@ -357,10 +357,7 @@ struct ReminderCard: View {
                     Picker(label(7), selection: Binding(get: { pane.priority }, set: { model.edit(.priority(priority: $0)) })) {
                         ForEach(pane.priorities, id: \.key) { Text($0.words).tag($0.key) }
                     }
-                    if pane.flaggable {
-                        Toggle(label(8), isOn: Binding(get: { pane.flagged }, set: { model.edit(.flagged(on: $0)) }))
-                    }
-                    Picker(label(9), selection: Binding(get: { pane.repeat }, set: { model.edit(.repeat(repeat: $0)) })) {
+                    Picker(label(8), selection: Binding(get: { pane.repeat }, set: { model.edit(.repeat(repeat: $0)) })) {
                         ForEach(pane.repeats, id: \.key) { Text($0.words).tag($0.key) }
                     }
                     TextField(label(6), text: $url)
@@ -373,7 +370,7 @@ struct ReminderCard: View {
                 .formStyle(.columns)
                 .disabled(pane.readOnly)
                 HStack {
-                    Button(label(11)) {
+                    Button(label(10)) {
                         ReminderPopover.close()
                         model.ring(pane.key)
                     }
@@ -384,7 +381,7 @@ struct ReminderCard: View {
                             .fixedSize()
                     }
                     Spacer(minLength: 8)
-                    Button(label(10), role: .destructive) { model.delete() }
+                    Button(label(9), role: .destructive) { model.delete() }
                         .disabled(pane.readOnly)
                         .fixedSize()
                 }

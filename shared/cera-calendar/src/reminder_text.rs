@@ -1,11 +1,12 @@
-//! A reminder as iCalendar keeps it, a `VTODO` (RFC 5545, 3.6.2): how Evolution Data Server's task lists hold them on
-//! GNOME, read into [`Reminder`] and written back with what the window changed. The rules of what a change means are
+//! A reminder as iCalendar keeps it, a `VTODO` (RFC 5545, 3.6.2): how a store that keeps iCalendar (Evolution Data Server's task
+//! lists did, on GNOME until D-0130) holds them, read into [`Reminder`] and written back with what the window changed. The rules of what a change means are
 //! [`crate::reminders`]'; this is only the text, so the adapter that carries it over D-Bus decides nothing.
 //!
 //! - **Read:** `SUMMARY`, `DUE` (else `DTSTART`: a date with no time is a day's reminder; a time with `TZID` in that
 //!   zone, with `Z` in UTC, floating in the computer's zone), done by `STATUS:COMPLETED` or a `COMPLETED` time,
 //!   `PRIORITY`, `DESCRIPTION`, `URL`, and `RRULE` (a plain daily, weekly, monthly or yearly rule, else Custom).
-//!   iCalendar has no flag: Cera keeps one in `X-CERA-FLAGGED`, which EDS keeps and other apps leave alone.
+//!   iCalendar has no flag, and Cera keeps none: an `X-CERA-FLAGGED` an earlier Cera wrote is neither read nor written
+//!   and stays in the text as it was (D-0110).
 //! - **Written:** the reminder's text with those properties put in place of the old, everything else kept as it was
 //!   (alarms, categories, the person's own properties); a time in UTC, so no zone need be defined beside it; a rule
 //!   written only where the person chose another, so a Custom rule is never lost; `SEQUENCE` one more and
@@ -16,9 +17,6 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
 use crate::reminders::{Due, Priority, Reminder, Repeat};
-
-/// The property Cera keeps a reminder's flag in.
-pub const FLAG: &str = "X-CERA-FLAGGED";
 
 /// One property line, unfolded: its name (upper case), its parameters as written, and its value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,7 +190,6 @@ pub fn read(text: &str, list: &str, local: &TimeZone) -> Option<(String, Reminde
         due,
         done: status_done || first("COMPLETED").is_some(),
         priority: first("PRIORITY").and_then(|line| line.value.trim().parse().ok()).map(Priority::of).unwrap_or_default(),
-        flagged: first(FLAG).is_some_and(|line| line.value.trim().eq_ignore_ascii_case("TRUE")),
         notes: first("DESCRIPTION").map(|line| unescape(&line.value)).unwrap_or_default(),
         url: first("URL").map(|line| line.value.trim().to_owned()).unwrap_or_default(),
         repeat: first("RRULE").map_or(Repeat::Never, |line| repeat_of(&line.value)),
@@ -254,14 +251,11 @@ fn managed(reminder: &Reminder, before: Option<&Reminder>, now: Timestamp) -> Ve
     if !reminder.url.trim().is_empty() {
         lines.push(format!("URL:{}", reminder.url.trim()));
     }
-    if reminder.flagged {
-        lines.push(format!("{FLAG}:TRUE"));
-    }
     lines
 }
 
 /// The names of the properties [`managed`] writes, which a write takes out of the old text first.
-const MANAGED: [&str; 10] = ["SUMMARY", "DUE", "STATUS", "PERCENT-COMPLETE", "COMPLETED", "PRIORITY", "DESCRIPTION", "URL", FLAG, "DTSTAMP"];
+const MANAGED: [&str; 9] = ["SUMMARY", "DUE", "STATUS", "PERCENT-COMPLETE", "COMPLETED", "PRIORITY", "DESCRIPTION", "URL", "DTSTAMP"];
 
 /// The todo `text` (as the store gave it) with `reminder`'s fields written in, everything else kept: `before` is the
 /// reminder as read from `text`. A `DTSTART` after the new date goes (a todo's start may not come after its date,
@@ -380,15 +374,15 @@ mod tests {
         let copenhagen = TimeZone::get("Europe/Copenhagen").expect("a zone");
         assert_eq!(reminder.due, Some(Due::Timed(jiff::civil::date(2027, 1, 2).at(14, 0, 0, 0).to_zoned(copenhagen).expect("a time"))));
         assert_eq!((reminder.priority, reminder.notes.as_str(), reminder.repeat), (Priority::Medium, "Line one\nline two", Repeat::Custom), "the alarm's DESCRIPTION is not the todo's");
-        assert!(!reminder.done && !reminder.flagged);
+        assert!(!reminder.done);
     }
 
     #[test]
     fn a_date_a_utc_time_and_done_are_read() {
         let day = read("BEGIN:VTODO\nUID:1\nSUMMARY:Bins\nDUE;VALUE=DATE:20270105\nSTATUS:COMPLETED\nRRULE:FREQ=WEEKLY\nEND:VTODO", "l", &TimeZone::UTC).expect("a todo").1;
         assert_eq!((day.due, day.done, day.repeat), (Some(Due::Day(jiff::civil::date(2027, 1, 5))), true, Repeat::Weekly));
-        let utc = read("BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:2\nDTSTART:20270105T080000Z\nX-CERA-FLAGGED:TRUE\nEND:VTODO\nEND:VCALENDAR", "l", &TimeZone::UTC).expect("a todo").1;
-        assert!(matches!(utc.due, Some(Due::Timed(_))) && utc.flagged, "DTSTART where there is no DUE");
+        let utc = read("BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:2\nDTSTART:20270105T080000Z\nEND:VTODO\nEND:VCALENDAR", "l", &TimeZone::UTC).expect("a todo").1;
+        assert!(matches!(utc.due, Some(Due::Timed(_))), "DTSTART where there is no DUE");
         assert!(read("BEGIN:VTODO\nUID:3\nSUMMARY:Someday\nEND:VTODO", "l", &TimeZone::UTC).expect("a todo").1.due.is_none());
         assert!(read("BEGIN:VEVENT\nUID:4\nEND:VEVENT", "l", &TimeZone::UTC).is_none());
     }
@@ -396,7 +390,7 @@ mod tests {
     #[test]
     fn a_write_puts_the_fields_in_and_keeps_everything_else() {
         let (_, before) = read(TEXT, "list", &TimeZone::UTC).expect("a todo");
-        let after = Reminder { title: "Call Anna".into(), done: true, priority: Priority::High, flagged: true, due: Some(Due::Day(jiff::civil::date(2027, 1, 3))), ..before.clone() };
+        let after = Reminder { title: "Call Anna".into(), done: true, priority: Priority::High, due: Some(Due::Day(jiff::civil::date(2027, 1, 3))), ..before.clone() };
         let text = write(TEXT, &after, &before, now());
         let (_, read_back) = read(&text, "list", &TimeZone::UTC).expect("a todo");
         assert_eq!(read_back, after, "what was written reads back");
@@ -404,6 +398,15 @@ mod tests {
         assert!(text.contains("RRULE:FREQ=WEEKLY;INTERVAL=2"), "a Custom rule is kept as it was");
         assert!(text.contains("SEQUENCE:3") && text.contains("COMPLETED:20270101T120000Z") && text.contains("LAST-MODIFIED:20270101T120000Z"));
         assert_eq!(text.matches("DTSTAMP").count(), 1);
+    }
+
+    /// A flag an earlier Cera wrote is left in the person's list as it was, never read and never written (D-0110).
+    #[test]
+    fn a_flag_written_before_is_left_untouched() {
+        let flagged = TEXT.replace("END:VTODO", "X-CERA-FLAGGED:TRUE\r\nEND:VTODO");
+        let (_, before) = read(&flagged, "list", &TimeZone::UTC).expect("a todo");
+        let after = Reminder { done: true, ..before.clone() };
+        assert!(write(&flagged, &after, &before, now()).contains("X-CERA-FLAGGED:TRUE"), "kept as it was");
     }
 
     #[test]

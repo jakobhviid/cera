@@ -40,7 +40,6 @@ mod placeholder;
 mod popover;
 mod properties;
 mod quick;
-mod reminders;
 mod repeat;
 mod search;
 mod series;
@@ -553,8 +552,6 @@ impl CalendarWindow {
         viewing.append(Some("Show Up Next"), Some("win.show-up-next"));
         menu.append_section(None, &viewing);
         let calendars = gio::Menu::new();
-        // This computer's reminders (D-0082): a new one at the time chosen, made at once with its popover open.
-        calendars.append(Some(cera_calendar::reminders::words::NEW_REMINDER), Some("win.new-reminder"));
         calendars.append(Some("Show All Calendars"), Some("win.show-all-calendars"));
         let adding = gio::Menu::new();
         adding.append(Some("New Calendar…"), Some("win.new-calendar"));
@@ -812,8 +809,6 @@ impl CalendarWindow {
             } else if let Some(view) = &*this.inner().shown_view.borrow() {
                 view.tick();
             }
-            // Another app may have changed this computer's reminders (EDS tells of no change): read again.
-            reminders::tick(&this);
             glib::ControlFlow::Continue
         });
     }
@@ -1205,8 +1200,6 @@ impl CalendarWindow {
             crate::shortcuts::show(this.window(), cera_core::shortcuts::Window::Calendar);
         });
         plain("new-event", quick::open);
-        plain("new-reminder", reminders::new_reminder);
-        plain("show-reminders", |this| reminders::turn(this, !crate::settings::get().show_reminders));
         plain("join-meeting", meet::join);
         plain("new-booking-page", booking::new_page);
         plain("find-events", search::open);
@@ -1784,8 +1777,6 @@ impl CalendarWindow {
     fn read_then(&self, then: Option<AfterRead>) {
         let inner = self.inner();
         let period = self.period();
-        // This computer's reminders, read from the system alone, never from Proton (D-0082).
-        reminders::read(self);
         // Where the Calendar is, for the next start: the view chosen and the day, never asked of Proton.
         self.keep_place();
         let mini = mini_month(inner.mini.get(), inner.week_start.get());
@@ -2446,7 +2437,7 @@ impl CalendarWindow {
             may_make_booking_page: booking::may_make(),
             hours: self.has_hours().then(|| crate::settings::get().calendar_hours),
             up_next: Some(crate::settings::get().show_up_next),
-            reminders: Some(crate::settings::get().show_reminders),
+            reminders: None,
         };
         let mut parts = crate::one_list::gather(Here::Calendar);
         parts.calendars = cera_core::goto::calendar_rows(&places);

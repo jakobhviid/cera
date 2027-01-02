@@ -43,8 +43,6 @@ pub(super) fn wire_pane(pane: Pane, key: &str) -> cera_wire::calendar::ReminderP
         url: pane.url,
         priority: pane.priority,
         priorities: choices(pane.priorities),
-        flagged: pane.flagged,
-        flaggable: pane.flaggable,
         repeat: pane.repeat,
         repeats: choices(pane.repeats),
         done: pane.done,
@@ -70,7 +68,6 @@ pub(super) fn edit_of(edit: ReminderEdit) -> Option<Edit> {
         ReminderEdit::Notes { text } => Edit::Notes(text),
         ReminderEdit::Url { text } => Edit::Url(text),
         ReminderEdit::Priority { priority } => Edit::Priority(Priority::from_key(&priority)?),
-        ReminderEdit::Flagged { on } => Edit::Flagged(on),
         ReminderEdit::Repeat { repeat } => Edit::Repeat(Repeat::from_key(&repeat)?),
     })
 }

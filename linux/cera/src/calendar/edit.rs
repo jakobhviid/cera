@@ -1041,14 +1041,6 @@ pub fn undo(window: &CalendarWindow) {
 }
 
 fn undo_last(window: &CalendarWindow) {
-    // One Undo for the window: a change to a reminder made after the events' last is taken back first (D-0082).
-    if super::reminders::undo_is_theirs(window) {
-        if let Some(toast) = UNDO_TOAST.with(|last| last.borrow_mut().take()) {
-            toast.dismiss();
-        }
-        super::reminders::undo(window, next);
-        return;
-    }
     let Some(last) = window.undo_stack().borrow_mut().pop() else {
         window.toast(calendar_edits::NOTHING_TO_UNDO);
         next();

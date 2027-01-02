@@ -198,9 +198,15 @@ split-debuginfo = "unpacked"
 # Line tables for Cera's own crates too: backtraces name files and lines everywhere; full debug info (variables for a
 # step-by-step debugger) is for a local session, turned on for the one crate it is about.
 debug = "line-tables-only"
+# Optimised at the lowest level, for every crate including Cera's own (D-0108): unoptimised, the Mac's debug bridge
+# carried 28 MB of unwind tables (with Proton Meet's core and the call engine) and its link warned "__eh_frame section
+# too large (max 16MB)". Measured on the Mac's debug bridge: the dependencies alone still warned at level 1, left
+# 19.0 MB at 2 and 17.7 MB at "s", so Cera's own crates are optimised too; both at 1, it is 10.7 MB and the link is quiet.
+opt-level = 1
 
 [profile.dev.package."*"]
 debug = "line-tables-only"
+opt-level = 1
 
 # Recurrence walks the SDK's rule iterator and jiff thousands of times in a test; unoptimized they are ~20x slower.
 [profile.dev.package.mail-ical]

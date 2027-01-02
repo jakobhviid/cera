@@ -1,7 +1,7 @@
 //! **Reminders in the Calendar window** (DESIGN.md, "Reminders"; D-0082): this computer's reminders, Apple's
-//! Reminders on the Mac (EventKit) and Evolution Data Server's task lists on GNOME, shown among the events as Apple's
-//! Calendar shows Apple's. The rules are `cera_calendar::reminders`; this is the part both windows share: the
-//! platform's store behind [`Store`] (EDS in `cera_linux::eds_tasks`, EventKit in the Mac's core process through
+//! Reminders on the Mac (EventKit), shown among the events as Apple's Calendar shows Apple's. The rules are
+//! `cera_calendar::reminders`; this is the part the Mac's window uses: the platform's store behind [`Store`] (EventKit
+//! in the Mac's core process through
 //! `cera-bridge`'s `SystemReminders`), the setting that turns them on (the sidebar's row, off until the person turns it
 //! on and the system allows it), what a window reads for its days, and every change: the ring, a drag, the popover's
 //! fields, a new reminder, Delete, and Undo of each.
@@ -47,16 +47,12 @@ pub trait Store: Send + Sync {
     async fn remove(&self, id: &str) -> Result<(), String>;
     /// Opens the platform's own app at the reminder `id` (Show in Reminders).
     async fn show(&self, id: &str) -> Result<(), String>;
-    /// The platform's own app for reminders, by its name, where there is one ("Reminders", "Evolution").
+    /// The platform's own app for reminders, by its name, where there is one ("Reminders").
     fn app(&self) -> Option<String>;
     /// What the platform calls this computer's own things in a sidebar ("On My Mac", "On This Computer").
     fn place(&self) -> &'static str;
     /// Why the person may not use them, where refused, in the words the row says.
     fn refused(&self) -> &'static str;
-    /// Whether it keeps a reminder's flag (EventKit keeps none: Reminders' flags are its own).
-    fn flags(&self) -> bool {
-        true
-    }
 }
 
 /// What the window says when the system refuses Cera the Mac's reminders.
@@ -109,7 +105,6 @@ pub enum Edit {
     Notes(String),
     Url(String),
     Priority(Priority),
-    Flagged(bool),
     Repeat(Repeat),
 }
 
@@ -148,9 +143,6 @@ pub struct Pane {
     pub url: String,
     pub priority: String,
     pub priorities: Vec<Choice>,
-    pub flagged: bool,
-    /// Whether the platform keeps a flag: the Flagged field is offered only then.
-    pub flaggable: bool,
     pub repeat: String,
     pub repeats: Vec<Choice>,
     pub done: bool,
@@ -158,7 +150,7 @@ pub struct Pane {
     pub show_in: Option<String>,
     /// Its list takes no changes: the fields are shown, not edited.
     pub read_only: bool,
-    /// The labels, in order: Title, Date, Time, At a Time, List, Notes, URL, Priority, Flagged, Repeat, Delete, and the
+    /// The labels, in order: Title, Date, Time, At a Time, List, Notes, URL, Priority, Repeat, Delete, and the
     /// ring's words.
     pub labels: Vec<String>,
     /// What a screen reader says for the popover.
@@ -401,7 +393,6 @@ impl Reminders {
             Edit::Notes(notes) => after.notes = notes,
             Edit::Url(url) => after.url = url.trim().to_owned(),
             Edit::Priority(priority) => after.priority = priority,
-            Edit::Flagged(flagged) => after.flagged = flagged,
             Edit::Repeat(repeat) => after.repeat = repeat,
         }
         if after == before {
@@ -485,9 +476,7 @@ impl Reminders {
     pub fn pane(&self, id: &str, now: &Zoned, clock: &dyn Fn(Time) -> String) -> Option<Pane> {
         let reminder = locked(&self.known).get(id).cloned()?;
         let lists = locked(&self.lists).clone();
-        let mut pane = pane_of(&reminder, &lists, self.store.app().as_deref(), now, clock);
-        pane.flaggable = self.store.flags();
-        Some(pane)
+        Some(pane_of(&reminder, &lists, self.store.app().as_deref(), now, clock))
     }
 }
 
@@ -530,8 +519,6 @@ pub fn pane_of(reminder: &Reminder, lists: &[List], app: Option<&str>, now: &Zon
         url: reminder.url.clone(),
         priority: reminder.priority.key().to_owned(),
         priorities: rules::PRIORITIES.iter().map(|(priority, said)| Choice { key: priority.key().to_owned(), words: (*said).to_owned(), colour: None }).collect(),
-        flagged: reminder.flagged,
-        flaggable: true,
         repeat: reminder.repeat.key().to_owned(),
         repeats,
         done: reminder.done,
@@ -546,7 +533,6 @@ pub fn pane_of(reminder: &Reminder, lists: &[List], app: Option<&str>, now: &Zon
             words::NOTES,
             words::URL,
             words::PRIORITY,
-            words::FLAGGED,
             words::REPEAT,
             words::DELETE,
             rules::ring_words(reminder.done),

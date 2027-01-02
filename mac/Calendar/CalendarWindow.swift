@@ -165,14 +165,11 @@ private struct CalendarSplit: View {
         }
         // New Event alone at the sidebar's edge.
         ToolbarItem(placement: .navigation) {
-            // New Event, its menu New Reminder (D-0082), as Apple's Calendar's + has both.
-            Menu {
-                Button(CalendarWords.newEvent) { events.newEvent() }
-                Button(CalendarWords.newReminder) { ReminderModel.shared.newReminder() }
+            // + makes a new event alone; a reminder is made through the card's Event | Reminder switch (D-0130).
+            Button {
+                events.newEvent()
             } label: {
                 Image(systemName: "plus")
-            } primaryAction: {
-                events.newEvent()
             }
                 .help(CalendarWords.newEvent)
                 .accessibilityLabel(CalendarWords.newEvent)
@@ -339,7 +336,6 @@ enum CalendarWords {
     static var calendars: String { word(17) }
     static var event: String { word(18) }
     static var reminder: String { word(19) }
-    static var newReminder: String { word(20) }
 }
 
 // MARK: The sidebar
