@@ -10097,7 +10097,7 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
     let (undone, _) = ask(ComposerRequest::Flight { key: flight.key, act: "undo".into() }).await;
     assert_eq!(undone, ComposerAnswer::Done);
     let (account, id) = loop {
-        if let cera_client::Event::Routed(Route::OpenDraft { account, id }) = tokio::time::timeout(WAIT, events.recv()).await.expect("in time").expect("an event") {
+        if let cera_client::Event::Needing(Route::OpenDraft { account, id }, _) = tokio::time::timeout(WAIT, events.recv()).await.expect("in time").expect("an event") {
             break (account, id);
         }
     };
