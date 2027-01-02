@@ -161,6 +161,7 @@ maintainer says; each with where it is and how it shows):
 - Meet on GNOME, from MN4's details (D-0105, approved with the maintainer's change 2027-01-02): Open Meet Links In's value seen whole (the line under the title shortened further if mn4-three-choices.png's "Defa…" is still so); a choice no longer offered says on its row "Proton Meet is not installed; links open in your browser" (the core's words); your own camera's tile mirrored; keys for mute, camera, chat and leave, in docs/shortcuts.md first (no single letter), before MN4's Mac twin.
 - A Relaxed row's screen-reader label ends with its preview line, after sender, subject and time, on GNOME (the row's accessible label) and the Mac (its accessibilityLabel), the words the core's (D-0106, 2027-01-02).
 - The Mac's Meet window, from MN5's details (D-0107, approved 2027-01-02): the tiles grow to fill the window (16:9, at least 220 points), as GNOME's do; quitting Cera Mail during a meeting asks "Leave the Meeting and Quit?" (the core's words), as Quit While Syncing does; the speaking outline seen live on a VM.
+- The Mac's reminders, from W21P8's details (D-0109, approved 2027-01-02): a click selects a reminder and a double click, force click or Return opens its popover, as events; a repeating reminder shows its future instances dimmed in the period shown, the next completable only once the current one is (the core's cera_calendar::reminders rows), as Apple's Calendar does.
 
 ### The found work's next waves (planned 2027-01-01)
 
