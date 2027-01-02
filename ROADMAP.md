@@ -157,6 +157,7 @@ maintainer says; each with where it is and how it shows):
 - a calendar hidden on this computer stays out of Up Next, GNOME's tray, the Mac's menu bar panel and Go To's next event (the core's one list; reminders and busy times unchanged; the maintainer, 2027-01-01, D-0099). Flatpak impact: none.
 - on the Mac VM with a Danish input source, see what System Settings and Safari use for Back and whether ⌘< switches windows (the key left of Z on an ISO keyboard); Settings' Back then uses Apple's own key there (cera_wire::keys::settings_back, docs/shortcuts.md section 7); and widen every_mac_key_is_reached_on_a_danish_mac_keyboard to every key the Mac binds in Swift outside the tables (the maintainer, 2027-01-01, D-0100). Flatpak impact: none.
 - one colour picker for folders and labels on both platforms (New Folder, New Label, the editor, the folder menu): round swatches of about 24 px in Proton's twenty, Automatic first as a multicoloured dot, the chosen one ringed, names in tooltips and for screen readers; in place of the dropdown of names and the editor's small dots (the maintainer, 2027-01-02, D-0104). Flatpak impact: none.
+- Find a Time counts the organiser's own busy events (their own calendars' events that make them busy, from the store, no request more) as busy like an invitee's, in cera_calendar::busy::find_a_time, on both platforms, with a test that a time clashing with the person's own event is not offered and its count unchanged in tests/core/requests.rs (D-0132, approved 2027-01-02).
 
 ### The found work's next waves (planned 2027-01-01)
 
