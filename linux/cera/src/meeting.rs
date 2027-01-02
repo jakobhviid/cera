@@ -13,6 +13,8 @@ use std::cell::OnceCell;
 use cera_core::meet::{self, Link, MeetApp, Offered, Route};
 use cera_core::meeting::Meetings;
 use gtk::gio;
+#[cfg(feature = "meet")]
+use gtk::glib;
 use gtk::prelude::*;
 
 /// Cera's Meet window is in this build.
@@ -97,7 +99,33 @@ fn make_meetings() -> Meetings {
     let accounts: cera_meet::live::Accounts = Arc::new(joining::find);
     let calls = cera_meet::live::RoomCalls { media: Some(crate::meet_media::sink()) };
     let host = cera_meet::live::MeetHost::new(stores, accounts, calls, crate::tasks::runtime().handle().clone());
-    Meetings::new(Some(Arc::new(host)))
+    Meetings::new(Some(Arc::new(host))).remembering(Arc::new(KeptChoices))
+}
+
+/// The devices each account chose, kept in the settings (`Preferences::meet_devices`): read from the file, which holds
+/// what the process holds since every change is kept at once, so the meeting may open on any thread; written on the
+/// main loop, where the settings are.
+#[cfg(feature = "meet")]
+struct KeptChoices;
+
+#[cfg(feature = "meet")]
+impl cera_core::meeting::Remember for KeptChoices {
+    fn chosen(&self, account: &str) -> cera_core::meeting::Choices {
+        crate::settings::on_disk().meet_devices.get(account).cloned().unwrap_or_default()
+    }
+
+    fn keep(&self, account: &str, choices: &cera_core::meeting::Choices) {
+        let (account, choices) = (account.to_owned(), choices.clone());
+        glib::MainContext::default().invoke(move || {
+            crate::settings::change(|settings| {
+                if choices == cera_core::meeting::Choices::default() {
+                    settings.meet_devices.remove(&account);
+                } else {
+                    settings.meet_devices.insert(account, choices);
+                }
+            });
+        });
+    }
 }
 
 /// The accounts a meeting may be joined with, put here on the main loop as a meeting is opened, for Meet's host, which
@@ -161,6 +189,8 @@ fn show_window(meetings: &Meetings, key: &str) {
         return;
     }
     let Some(state) = meetings.watch(key) else { return };
+    #[cfg(feature = "meet")]
+    crate::meet_devices::watch(meetings, key);
     let Some(app) = gio::Application::default().and_downcast::<adw::Application>() else { return };
     let (acting, key_owned) = (meetings.clone(), key.to_owned());
     let window = crate::meet_window::MeetWindow::new(Some(&app), std::rc::Rc::new(move |act| {

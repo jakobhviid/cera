@@ -49,9 +49,10 @@ pub enum Device {
 }
 
 /// A kind of device a meeting uses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeviceKind {
+    #[default]
     Microphone,
     Camera,
     Speakers,
@@ -215,12 +216,6 @@ pub struct DevicePicker {
     pub spoken: String,
     /// The system's default first, then the devices by name.
     pub choices: Vec<DeviceChoice>,
-}
-
-impl Default for DeviceKind {
-    fn default() -> Self {
-        Self::Microphone
-    }
 }
 
 /// One choice in a [`DevicePicker`]: what it is called, and whether it is the one in use.

@@ -1237,7 +1237,7 @@ mod tests {
         for (role, setup) in [(DtlsRole::Client, "a=setup:active")] {
             let (offer_events, mut offer_rx) = mpsc::unbounded_channel();
             let (answer_events, mut answer_rx) = mpsc::unbounded_channel();
-            let names = TrackNames { stream: Some("PA_one|TR_mic".into()), audio: Some("TR_mic".into()), video: None };
+            let names = TrackNames { stream: Some("PA_one|TR_mic".into()), audio: Some("TR_mic".into()), video: None, screen: None };
             let offerer_config = LinkConfig { track_names: names, ..Default::default() };
             let answerer_config = LinkConfig { answering_dtls_role: role, no_receivers: true, ..Default::default() };
             let offerer = PeerLink::new(PeerKey::new("server", "sub"), &offerer_config, true, false, &[], offer_events.clone(), offer_events).await.unwrap();

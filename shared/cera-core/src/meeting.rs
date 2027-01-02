@@ -52,6 +52,9 @@ pub mod words {
     pub const UNMUTE: &str = "Unmute Microphone";
     pub const CAMERA_OFF: &str = "Turn Camera Off";
     pub const CAMERA_ON: &str = "Turn Camera On";
+    /// The pickers' labels, told from the lobby's two switches of the same kinds.
+    pub const MICROPHONE_DEVICE: &str = "Microphone Device";
+    pub const CAMERA_DEVICE: &str = "Camera Device";
     pub const SPEAKERS: &str = "Speakers";
     /// The first choice of each device picker: whatever the system uses.
     pub const SYSTEM_DEFAULT: &str = "System Default";
@@ -474,8 +477,8 @@ fn screen_row(name: &str, id: &str, me: bool) -> MeetingRow {
 /// The name a kind of device goes by in a picker's label.
 fn label(kind: DeviceKind) -> &'static str {
     match kind {
-        DeviceKind::Microphone => words::MICROPHONE,
-        DeviceKind::Camera => words::CAMERA,
+        DeviceKind::Microphone => words::MICROPHONE_DEVICE,
+        DeviceKind::Camera => words::CAMERA_DEVICE,
         DeviceKind::Speakers => words::SPEAKERS,
     }
 }
@@ -1111,7 +1114,7 @@ mod tests {
         });
         let rows_now = rows(&state, &time);
         let [picker] = pickers(&rows_now)[..] else { panic!("one picker") };
-        assert_eq!((picker.label.as_str(), picker.current.as_str(), picker.spoken.as_str()), ("Microphone", "System Default", "Microphone, System Default"));
+        assert_eq!((picker.label.as_str(), picker.current.as_str(), picker.spoken.as_str()), ("Microphone Device", "System Default", "Microphone Device, System Default"));
         let names: Vec<&str> = picker.choices.iter().map(|choice| choice.name.as_str()).collect();
         assert_eq!(names, ["System Default", "built-in audio", "USB Headset", "USB Headset (2)"], "by name, two of one name told apart");
         assert_eq!(picker.choices.iter().filter(|choice| choice.current).count(), 1);

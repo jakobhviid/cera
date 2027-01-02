@@ -3,12 +3,16 @@
 //! core's. A header like Cera's with the meeting's name as its title, its state under it and the Beta mark; then the
 //! meeting as it stands: opening, the lobby (the name to join as, the microphone and camera, Join Meeting or Ask to
 //! Join, the waiting room's and the lock's notes), the wait for the host, the meeting (who asks to come in, with Admit
-//! and Deny; the grid of people, each a tile with their picture or camera; the chat beside it; mute and camera below),
+//! and Deny; the grid of people and of the screens shared, each a tile with their picture or camera or the screen; the
+//! chat beside it; mute, camera and share below, with a menu beside each of the microphone, camera and speakers to
+//! choose the device, what is wrong with a device or the share in words),
 //! and how it ended, with Close. Closing the window leaves the meeting, which ends the session's fork.
 //!
 //! The window acts only through the meeting's acts (`cera_core::meeting::Act`), handed to what runs it
 //! ([`crate::meeting`]); pictures from the call come in through [`MeetWindow::show_picture`] (`crate::meet_media`).
-//! No list here is a list Enter acts in: the people are tiles, the chat a log, and each request to come in has its two
+//! The one list Enter acts in is a device's (in the lobby a row to choose from, in the meeting a menu): each row says its
+//! device's name and marks the one in use, Enter on one chooses it, with no box to tick, no Apply and no key of its own.
+//! The people and screens are tiles, the chat a log, and each request to come in has its two
 //! buttons in sight (DESIGN.md, "What Go To is for, and its rules").
 
 use std::cell::{Cell, RefCell};
@@ -18,7 +22,7 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::meeting::{Act, State};
-use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingHead, MeetingNote, MeetingPerson, MeetingRow, Waiting};
+use cera_wire::meeting::{Asking, ChatLine, Device, DeviceKind, DevicePicker, Lobby, MeetingHead, MeetingNote, MeetingPerson, MeetingRow, MeetingScreen, Problem, Waiting};
 use gtk::{gdk, glib};
 
 /// The window's look beyond Adwaita's: the Beta mark as a small outlined capsule in the accent (DESIGN.md, "The
@@ -34,8 +38,50 @@ pub const STYLE: &str = "
 /// What a window hands its meeting: an act, for the meeting the window shows.
 pub type Acts = Rc<dyn Fn(Act)>;
 
-/// A person's tile in the grid.
+/// A choice of device: the lobby's row and the meeting's menu of one kind.
+struct Picker {
+    kind: DeviceKind,
+    combo: adw::ComboRow,
+    button: gtk::MenuButton,
+    popover: gtk::Popover,
+    list: gtk::ListBox,
+    /// The ID of each choice in the row and the menu, none for the system's default.
+    ids: RefCell<Vec<Option<String>>>,
+    /// What the choices were drawn from, so what is unchanged is not drawn again under the person's hand.
+    drawn: RefCell<String>,
+}
+
+fn picker(kind: DeviceKind, icon: &str) -> Picker {
+    let combo = adw::ComboRow::builder().model(&gtk::StringList::new(&[])).visible(false).build();
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    list.add_css_class("navigation-sidebar");
+    let popover = gtk::Popover::builder().child(&gtk::ScrolledWindow::builder().propagate_natural_height(true).max_content_height(320).hscrollbar_policy(gtk::PolicyType::Never).child(&list).build()).build();
+    let button = gtk::MenuButton::builder().icon_name(icon).popover(&popover).visible(false).valign(gtk::Align::Center).build();
+    button.add_css_class("flat");
+    button.add_css_class("circular");
+    Picker { kind, combo, button, popover, list, ids: RefCell::default(), drawn: RefCell::default() }
+}
+
+/// A tile of the grid: a person's or a screen's.
+enum Item<'a> {
+    Person(&'a MeetingPerson),
+    Screen(&'a MeetingScreen),
+}
+
+impl Item<'_> {
+    /// What its tile is known by: the person's ID, the screen's key (the key of its pictures).
+    fn id(&self) -> &str {
+        match self {
+            Self::Person(person) => &person.id,
+            Self::Screen(screen) => &screen.key,
+        }
+    }
+}
+
+/// A person's or a screen's tile in the grid.
 struct Tile {
+    /// Its stop button, on the person's own screen.
+    stop: gtk::Button,
     child: gtk::FlowBoxChild,
     frame: gtk::Box,
     picture: gtk::Picture,
@@ -63,6 +109,7 @@ struct Parts {
     name: adw::EntryRow,
     microphone_row: adw::SwitchRow,
     camera_row: adw::SwitchRow,
+    lobby_problems: gtk::Box,
     join: gtk::Button,
     encrypted: gtk::Label,
     /// The lobby's name, microphone and camera were drawn once: after that they are the person's.
@@ -82,6 +129,10 @@ struct Parts {
     say: gtk::Entry,
     microphone: gtk::ToggleButton,
     camera: gtk::ToggleButton,
+    share: gtk::ToggleButton,
+    /// The microphone's, camera's and speakers' pickers.
+    pickers: Vec<Picker>,
+    problems: gtk::Box,
     /// What the toggles show, so a change drawn from the rows is not taken for the person's.
     drawing: Cell<bool>,
     // The end.
@@ -151,15 +202,20 @@ impl MeetWindow {
         let camera_row = adw::SwitchRow::new();
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         list.add_css_class("boxed-list");
+        let pickers = vec![picker(DeviceKind::Microphone, "pan-up-symbolic"), picker(DeviceKind::Camera, "pan-up-symbolic"), picker(DeviceKind::Speakers, "audio-speakers-symbolic")];
         list.append(&name);
         list.append(&microphone_row);
+        list.append(&pickers[0].combo);
         list.append(&camera_row);
+        list.append(&pickers[1].combo);
+        list.append(&pickers[2].combo);
+        let lobby_problems = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).visible(false).build();
         let join = gtk::Button::builder().halign(gtk::Align::Center).build();
         join.add_css_class("suggested-action");
         join.add_css_class("pill");
         let encrypted = label(&["dim-label", "caption"]);
         let lobby = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).margin_top(24).margin_bottom(24).margin_start(12).margin_end(12).build();
-        for child in [lobby_who.upcast_ref::<gtk::Widget>(), lobby_notes.upcast_ref(), list.upcast_ref(), join.upcast_ref(), encrypted.upcast_ref()] {
+        for child in [lobby_who.upcast_ref::<gtk::Widget>(), lobby_notes.upcast_ref(), list.upcast_ref(), lobby_problems.upcast_ref(), join.upcast_ref(), encrypted.upcast_ref()] {
             lobby.append(child);
         }
         stack.add_named(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&centred(&lobby)).build(), Some("lobby"));
@@ -193,15 +249,22 @@ impl MeetWindow {
         grid.set_focusable(false);
         let microphone = gtk::ToggleButton::builder().icon_name("audio-input-microphone-symbolic").build();
         let camera = gtk::ToggleButton::builder().icon_name("camera-web-symbolic").build();
-        for button in [&microphone, &camera] {
+        let share = gtk::ToggleButton::builder().icon_name("video-display-symbolic").visible(false).build();
+        for button in [&microphone, &camera, &share] {
             button.add_css_class("circular");
             button.add_css_class("flat");
         }
-        let bar = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).margin_top(6).margin_bottom(12).build();
+        let bar = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).margin_top(6).margin_bottom(12).build();
         bar.append(&microphone);
+        bar.append(&pickers[0].button);
         bar.append(&camera);
+        bar.append(&pickers[1].button);
+        bar.append(&share);
+        bar.append(&pickers[2].button);
+        let problems = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(12).margin_end(12).margin_top(6).visible(false).build();
         let stage = gtk::Box::new(gtk::Orientation::Vertical, 0);
         stage.append(&asking);
+        stage.append(&problems);
         stage.append(&gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&grid).build());
         stage.append(&bar);
         let chat_title = gtk::Label::builder().xalign(0.0).margin_start(12).margin_top(12).margin_bottom(6).build();
@@ -246,6 +309,7 @@ impl MeetWindow {
             name,
             microphone_row,
             camera_row,
+            lobby_problems,
             join,
             encrypted,
             lobby_drawn: Cell::new(false),
@@ -262,6 +326,9 @@ impl MeetWindow {
             say,
             microphone,
             camera,
+            share,
+            pickers,
+            problems,
             drawing: Cell::new(false),
             ended,
             close,
@@ -319,6 +386,38 @@ impl MeetWindow {
             }
         });
         parts.camera.connect_toggled(move |_| camera());
+        let share = with(|parts| {
+            if !parts.drawing.get() {
+                (parts.acts)(Act::Share(parts.share.is_active()));
+            }
+        });
+        parts.share.connect_toggled(move |_| share());
+        for index in 0..parts.pickers.len() {
+            // The lobby's row: the one picked is chosen.
+            let weak = Rc::downgrade(parts);
+            parts.pickers[index].combo.connect_selected_notify(move |combo| {
+                let Some(parts) = weak.upgrade() else { return };
+                if parts.drawing.get() {
+                    return;
+                }
+                let picker = &parts.pickers[index];
+                let id = picker.ids.borrow().get(combo.selected() as usize).cloned();
+                if let Some(id) = id {
+                    (parts.acts)(Act::Choose { kind: picker.kind, id });
+                }
+            });
+            // The meeting's menu: Enter or a click on a row chooses it, and the menu closes.
+            let weak = Rc::downgrade(parts);
+            parts.pickers[index].list.connect_row_activated(move |_, row| {
+                let Some(parts) = weak.upgrade() else { return };
+                let picker = &parts.pickers[index];
+                let id = picker.ids.borrow().get(usize::try_from(row.index()).unwrap_or(usize::MAX)).cloned();
+                picker.popover.popdown();
+                if let Some(id) = id {
+                    (parts.acts)(Act::Choose { kind: picker.kind, id });
+                }
+            });
+        }
         parts.chat_shown.bind_property("active", &parts.split, "show-sidebar").bidirectional().sync_create().build();
         // Closing the window leaves the meeting (its session's fork ended); an ended meeting's window just closes.
         let weak = Rc::downgrade(parts);
@@ -352,7 +451,9 @@ impl MeetWindow {
     pub fn draw(&self, rows: &[MeetingRow], ended: bool) {
         let parts = &self.parts;
         parts.over.set(ended);
-        let mut people = Vec::new();
+        let mut items = Vec::new();
+        let mut devices = Vec::new();
+        let mut problems = Vec::new();
         let mut lines = Vec::new();
         let mut asking = Vec::new();
         let mut page = "opening";
@@ -372,7 +473,10 @@ impl MeetWindow {
                     self.note(note);
                 }
                 MeetingRow::Asking(row) => asking.push(row),
-                MeetingRow::Person(row) => people.push(row),
+                MeetingRow::Person(row) => items.push(Item::Person(row)),
+                MeetingRow::Screen(row) => items.push(Item::Screen(row)),
+                MeetingRow::Device(row) => devices.push(row),
+                MeetingRow::Problem(row) => problems.push(row),
                 MeetingRow::Line(row) => lines.push(row),
             }
         }
@@ -381,9 +485,11 @@ impl MeetWindow {
         {
             page = "in";
         }
+        self.devices(&devices);
+        self.problems(&problems);
         if page == "in" {
             self.asking(&asking);
-            self.people(&people);
+            self.tiles(&items);
             self.chat(&lines);
         }
         if parts.stack.visible_child_name().as_deref() != Some(page) {
@@ -417,6 +523,14 @@ impl MeetWindow {
         parts.drawing.set(false);
         parts.microphone.set_icon_name(if head.microphone_on { "audio-input-microphone-symbolic" } else { "microphone-disabled-symbolic" });
         parts.camera.set_icon_name(if head.camera_on { "camera-web-symbolic" } else { "camera-disabled-symbolic" });
+        parts.share.set_visible(head.joined && !head.share.is_empty());
+        parts.drawing.set(true);
+        parts.share.set_active(head.share_on);
+        parts.drawing.set(false);
+        parts.share.set_sensitive(!head.share_busy);
+        parts.share.set_tooltip_text(Some(&head.share));
+        parts.share.update_property(&[gtk::accessible::Property::Label(&head.share)]);
+        parts.share.set_icon_name(if head.share_on { "screen-shared-symbolic" } else { "video-display-symbolic" });
         parts.microphone.set_tooltip_text(Some(&head.microphone));
         parts.camera.set_tooltip_text(Some(&head.camera));
         parts.microphone.update_property(&[gtk::accessible::Property::Label(&head.microphone)]);
@@ -486,22 +600,81 @@ impl MeetWindow {
         list.set_visible(!asking.is_empty());
     }
 
-    fn people(&self, people: &[&MeetingPerson]) {
+    /// The choices of each kind the app told of, in the lobby's rows and the meeting's menus; a kind not told of has none
+    /// shown. What did not change is left as it is, so a menu open under the person's hand stays.
+    fn devices(&self, devices: &[&DevicePicker]) {
+        let parts = &self.parts;
+        for picker in &parts.pickers {
+            let row = devices.iter().find(|row| row.kind == picker.kind);
+            picker.combo.set_visible(row.is_some());
+            picker.button.set_visible(row.is_some());
+            let Some(row) = row else { continue };
+            picker.combo.set_title(&row.label);
+            picker.button.set_tooltip_text(Some(&row.label));
+            picker.button.update_property(&[gtk::accessible::Property::Label(&row.spoken)]);
+            let signature = row.choices.iter().map(|choice| format!("{}\u{1f}{}\u{1f}{}", choice.id.as_deref().unwrap_or(""), choice.name, choice.current)).collect::<Vec<_>>().join("\u{1e}");
+            if *picker.drawn.borrow() == signature {
+                continue;
+            }
+            picker.drawn.replace(signature);
+            *picker.ids.borrow_mut() = row.choices.iter().map(|choice| choice.id.clone()).collect();
+            // The lobby's row.
+            parts.drawing.set(true);
+            let names: Vec<&str> = row.choices.iter().map(|choice| choice.name.as_str()).collect();
+            picker.combo.set_model(Some(&gtk::StringList::new(&names)));
+            picker.combo.set_selected(row.choices.iter().position(|choice| choice.current).map_or(0, |at| at as u32));
+            parts.drawing.set(false);
+            // The meeting's menu: each row its device's name, the one in use marked.
+            while let Some(child) = picker.list.first_child() {
+                picker.list.remove(&child);
+            }
+            for choice in &row.choices {
+                let line = gtk::Box::builder().spacing(12).margin_start(6).margin_end(6).build();
+                let name = gtk::Label::builder().label(&choice.name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(36).build();
+                let mark = gtk::Image::from_icon_name("object-select-symbolic");
+                mark.set_visible(choice.current);
+                line.append(&name);
+                line.append(&mark);
+                let item = gtk::ListBoxRow::builder().child(&line).build();
+                item.update_property(&[gtk::accessible::Property::Label(&choice.spoken)]);
+                picker.list.append(&item);
+            }
+        }
+    }
+
+    /// What is wrong with a device or the share, in words, above the meeting and under the lobby's rows.
+    fn problems(&self, problems: &[&Problem]) {
+        for holder in [&self.parts.problems, &self.parts.lobby_problems] {
+            while let Some(child) = holder.first_child() {
+                holder.remove(&child);
+            }
+            for problem in problems {
+                let words = gtk::Label::builder().label(&problem.words).wrap(true).xalign(0.0).build();
+                words.add_css_class("warning");
+                holder.append(&words);
+            }
+            holder.set_visible(!problems.is_empty());
+        }
+    }
+
+    fn tiles(&self, items: &[Item]) {
         let parts = &self.parts;
         let mut tiles = parts.tiles.borrow_mut();
         // Those gone leave the grid; the rest keep their tiles (and their pictures) in the rows' order.
         tiles.retain(|tile| {
-            let here = people.iter().any(|person| person.id == tile.id);
+            let here = items.iter().any(|item| item.id() == tile.id);
             if !here {
                 parts.grid.remove(&tile.child);
             }
             here
         });
-        for (at, person) in people.iter().enumerate() {
-            let index = match tiles.iter().position(|tile| tile.id == person.id) {
+        for (at, item) in items.iter().enumerate() {
+            let index = match tiles.iter().position(|tile| tile.id == item.id()) {
                 Some(index) => index,
                 None => {
-                    let tile = tile(&person.id);
+                    let tile = tile(item.id(), matches!(item, Item::Screen(_)));
+                    let acts = Rc::clone(&parts.acts);
+                    tile.stop.connect_clicked(move |_| acts(Act::Share(false)));
                     parts.grid.insert(&tile.child, at as i32);
                     tiles.push(tile);
                     tiles.len() - 1
@@ -512,23 +685,43 @@ impl MeetWindow {
                 parts.grid.remove(&tile.child);
                 parts.grid.insert(&tile.child, at as i32);
             }
-            let shown = if person.tag.is_empty() { person.name.clone() } else { format!("{} ({})", person.name, person.tag) };
-            tile.name.set_label(&shown);
-            tile.avatar.set_text(Some(&person.name));
-            tile.microphone.set_visible(!person.microphone_on);
-            tile.child.update_property(&[gtk::accessible::Property::Label(&person.spoken)]);
-            if person.speaking {
-                tile.frame.add_css_class("speaking");
-            } else {
-                tile.frame.remove_css_class("speaking");
+            match item {
+                Item::Person(person) => {
+                    let shown = if person.tag.is_empty() { person.name.clone() } else { format!("{} ({})", person.name, person.tag) };
+                    tile.name.set_label(&shown);
+                    tile.avatar.set_text(Some(&person.name));
+                    tile.microphone.set_visible(!person.microphone_on);
+                    tile.child.update_property(&[gtk::accessible::Property::Label(&person.spoken)]);
+                    if person.speaking {
+                        tile.frame.add_css_class("speaking");
+                    } else {
+                        tile.frame.remove_css_class("speaking");
+                    }
+                    tile.me.set(person.me);
+                    tile.camera.set(person.camera_on);
+                    let key = if person.me { "me" } else { person.id.as_str() };
+                    let picture = person.camera_on.then(|| parts.pictures.borrow().get(key).cloned()).flatten();
+                    tile.picture.set_paintable(picture.as_ref());
+                    tile.picture.set_visible(picture.is_some());
+                    tile.avatar.set_visible(picture.is_none());
+                }
+                Item::Screen(screen) => {
+                    tile.name.set_label(&screen.name);
+                    tile.microphone.set_visible(false);
+                    tile.child.update_property(&[gtk::accessible::Property::Label(&screen.spoken)]);
+                    tile.me.set(false);
+                    // A screen's picture shows whenever there is one.
+                    tile.camera.set(true);
+                    tile.stop.set_visible(screen.stop.is_some());
+                    if let Some(stop) = &screen.stop {
+                        tile.stop.set_label(stop);
+                    }
+                    let picture = parts.pictures.borrow().get(&screen.key).cloned();
+                    tile.picture.set_paintable(picture.as_ref());
+                    tile.picture.set_visible(picture.is_some());
+                    tile.avatar.set_visible(picture.is_none());
+                }
             }
-            tile.me.set(person.me);
-            tile.camera.set(person.camera_on);
-            let key = if person.me { "me" } else { person.id.as_str() };
-            let picture = person.camera_on.then(|| parts.pictures.borrow().get(key).cloned()).flatten();
-            tile.picture.set_paintable(picture.as_ref());
-            tile.picture.set_visible(picture.is_some());
-            tile.avatar.set_visible(picture.is_none());
         }
     }
 
@@ -598,9 +791,13 @@ impl MeetWindow {
     }
 }
 
-fn tile(id: &str) -> Tile {
-    let picture = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).hexpand(true).vexpand(true).visible(false).build();
-    let avatar = adw::Avatar::builder().size(72).show_initials(true).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+fn tile(id: &str, screen: bool) -> Tile {
+    let fit = if screen { gtk::ContentFit::Contain } else { gtk::ContentFit::Cover };
+    let picture = gtk::Picture::builder().content_fit(fit).hexpand(true).vexpand(true).visible(false).build();
+    let avatar = adw::Avatar::builder().size(72).show_initials(!screen).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    if screen {
+        avatar.set_icon_name(Some("video-display-symbolic"));
+    }
     let name = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
     name.add_css_class("meet-tile-name");
     let microphone = gtk::Image::from_icon_name("microphone-disabled-symbolic");
@@ -615,13 +812,18 @@ fn tile(id: &str) -> Tile {
     avatar.set_vexpand(true);
     overlay.set_child(Some(&under));
     overlay.add_overlay(&foot);
+    // The person's own screen has its stop on it, in sight.
+    let stop = gtk::Button::builder().halign(gtk::Align::End).valign(gtk::Align::Start).margin_top(8).margin_end(8).visible(false).build();
+    stop.add_css_class("osd");
+    stop.add_css_class("pill");
+    overlay.add_overlay(&stop);
     let frame = gtk::Box::builder().overflow(gtk::Overflow::Hidden).width_request(200).height_request(150).build();
     frame.add_css_class("meet-tile");
     frame.append(&overlay);
     overlay.set_hexpand(true);
     let child = gtk::FlowBoxChild::builder().child(&frame).focusable(false).build();
     child.set_accessible_role(gtk::AccessibleRole::Group);
-    Tile { child, frame, picture, avatar, name, microphone, id: id.to_owned(), me: Cell::new(false), camera: Cell::new(false) }
+    Tile { stop, child, frame, picture, avatar, name, microphone, id: id.to_owned(), me: Cell::new(false), camera: Cell::new(false) }
 }
 
 /// The open window of each meeting, by the meeting's key: the same meeting opened again comes forward.
@@ -745,6 +947,8 @@ mod tests {
         assert_eq!(acts.borrow().last(), Some(&Act::Say("Thanks".to_owned())));
         assert_eq!(parts.say.text(), "");
 
+        devices_share_and_screens(&window, &acts, &mut now);
+
         now.phase = Phase::Ended(Ending::HostEnded);
         window.show(&now);
         assert_eq!(parts.stack.visible_child_name().as_deref(), Some("ended"));
@@ -752,5 +956,94 @@ mod tests {
         let before = acts.borrow().len();
         window.window().close();
         assert_eq!(acts.borrow().len(), before, "an ended meeting's window closes asking nothing");
+    }
+
+    /// The pickers follow what the app told of the devices: a row in the lobby and a menu in the meeting, the one in use
+    /// marked, a pick handed on as the person's; the share's button, the screens' tiles (the own one with its stop) and
+    /// what is wrong in words.
+    fn devices_share_and_screens(window: &MeetWindow, acts: &Rc<RefCell<Vec<Act>>>, now: &mut State) {
+        use cera_core::meeting::Share;
+        use cera_wire::meeting::{Found, Trouble};
+        let parts = Rc::clone(&window.parts);
+        assert!(parts.pickers.iter().all(|picker| !picker.combo.get_visible() && !picker.button.get_visible()), "a kind the app never told of has no picker");
+        assert!(!parts.share.get_visible() || parts.share.tooltip_text().as_deref() == Some("Share Screen"));
+        let found = |id: &str, name: &str| Found { id: id.to_owned(), name: name.to_owned() };
+        now.devices.microphone.found = Some(vec![found("m2", "USB Headset"), found("m1", "Built-in Microphone")]);
+        now.devices.microphone.chosen = Some("m2".to_owned());
+        now.devices.camera.found = Some(Vec::new());
+        window.show(now);
+        let mic = &parts.pickers[0];
+        assert!(mic.combo.get_visible() && mic.button.get_visible());
+        assert_eq!(mic.combo.title(), "Microphone Device");
+        // System Default first, then by name; the one in use selected and marked.
+        assert_eq!(mic.ids.borrow().clone(), vec![None, Some("m1".to_owned()), Some("m2".to_owned())]);
+        assert_eq!(mic.combo.selected(), 2);
+        let mut rows = Vec::new();
+        let mut child = mic.list.first_child();
+        while let Some(row) = child {
+            let marked = row.first_child().and_then(|line| line.last_child()).is_some_and(|mark| mark.get_visible());
+            rows.push(marked);
+            child = row.next_sibling();
+        }
+        assert_eq!(rows, [false, false, true], "each row is a device, the one in use marked");
+        // A pick in the menu is the person's: chosen, and the menu closes.
+        mic.list.row_at_index(1).expect("a row").emit_by_name::<()>("activate", &[]);
+        assert_eq!(acts.borrow().last(), Some(&Act::Choose { kind: DeviceKind::Microphone, id: Some("m1".to_owned()) }));
+        // The row drawn from the state does not take for the person's what the core said.
+        let before = acts.borrow().len();
+        now.devices.microphone.chosen = Some("m1".to_owned());
+        window.show(now);
+        assert_eq!(mic.combo.selected(), 1);
+        assert_eq!(acts.borrow().len(), before);
+        // The person picks the system's default in the lobby's row.
+        mic.combo.set_selected(0);
+        assert_eq!(acts.borrow().last(), Some(&Act::Choose { kind: DeviceKind::Microphone, id: None }));
+        // No camera found: the words say so.
+        assert!(parts.problems.get_visible());
+        let texts = |holder: &gtk::Box| {
+            let mut out = Vec::new();
+            let mut child = holder.first_child();
+            while let Some(label) = child {
+                out.push(label.downcast_ref::<gtk::Label>().map(|label| label.label().to_string()).unwrap_or_default());
+                child = label.next_sibling();
+            }
+            out
+        };
+        assert_eq!(texts(&parts.problems), ["No camera was found."]);
+
+        // The share: its button, the person's own screen with its stop, someone's screen beside.
+        assert!(parts.share.get_visible() && parts.share.is_sensitive() && !parts.share.is_active());
+        parts.share.set_active(true);
+        assert_eq!(acts.borrow().last(), Some(&Act::Share(true)));
+        now.share = Share::Choosing;
+        window.show(now);
+        assert!(!parts.share.is_sensitive(), "the button waits for the chooser");
+        now.share = Share::On;
+        now.people[1].screen = true;
+        window.show(now);
+        assert!(parts.share.is_active() && parts.share.is_sensitive());
+        assert_eq!(parts.share.tooltip_text().as_deref(), Some("Stop Sharing"));
+        {
+            let all = parts.tiles.borrow();
+            let mut in_grid: Vec<&Tile> = all.iter().collect();
+            in_grid.sort_by_key(|tile| tile.child.index());
+            let names: Vec<String> = in_grid.iter().map(|tile| tile.name.label().to_string()).collect();
+            assert_eq!(names, ["Your Screen", "Anna Berg\u{2019}s Screen", "Jane Doe (You)", "Anna Berg (Host)"]);
+            assert!(in_grid[0].stop.get_visible() && !in_grid[1].stop.get_visible());
+            assert_eq!(in_grid[0].stop.label().as_deref(), Some("Stop Sharing"));
+            in_grid[0].stop.emit_clicked();
+        }
+        assert_eq!(acts.borrow().last(), Some(&Act::Share(false)));
+        // A refusal is said, and the share's button is the person's again.
+        now.share = Share::Off;
+        now.share_trouble = Some(Trouble::Refused);
+        now.people[1].screen = false;
+        window.show(now);
+        assert_eq!(parts.tiles.borrow().len(), 2, "the screens' tiles go with the screens");
+        assert!(texts(&parts.problems).iter().any(|words| words.contains("not allowed")), "{:?}", texts(&parts.problems));
+        now.share_trouble = None;
+        now.devices.camera.found = None;
+        now.devices.microphone.chosen = None;
+        window.show(now);
     }
 }

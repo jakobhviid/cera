@@ -550,7 +550,7 @@ async fn a_room_shares_a_screen_as_a_second_track_and_stops() {
     assert!(seen.screen_opened.iter().filter(|&&index| index < 2000).count() >= 15, "{} screen frames opened", seen.screen_opened.len());
     assert!(seen.screen_opened.iter().all(|&index| index >= 1000), "the screen's frames never came as the camera's");
     assert!(again_sent > 0, "the second share's track was up and took frames");
-    assert!(seen.video_opened.iter().all(|&index| index < 1000 || index >= 2000), "the camera never came as the first share (the second's frames may land anywhere)");
+    assert!(seen.video_opened.iter().all(|&index| !(1000..2000).contains(&index)), "the camera never came as the first share (the second's frames may land anywhere)");
     assert!(!seen.video_opened.is_empty());
     assert_eq!(seen.not_opened, 0, "every frame opened: {seen:?}");
     assert!(seen.left);

@@ -24,6 +24,9 @@ cera-meet = { path = "../../shared/cera-meet", optional = true }
 cera-call = { path = "../../shared/cera-call", optional = true }
 gstreamer = { version = "0.25", optional = true }
 gstreamer-app = { version = "0.25", optional = true }
+# Screen share and the camera in a Flatpak: the ScreenCast and Camera portals, which hand over PipeWire streams, as
+# Vox Nubis's call window uses them (`meet_screen`, `meet_devices`).
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "camera"], optional = true }
 cera-linux = { workspace = true }
 gtk = { workspace = true }
 jiff = { workspace = true }
@@ -37,7 +40,7 @@ serde_json = { workspace = true }
 
 [features]
 default = ["meet"]
-meet = ["dep:cera-meet", "cera-meet/meet", "dep:cera-call", "cera-call/video", "dep:gstreamer", "dep:gstreamer-app"]
+meet = ["dep:cera-meet", "cera-meet/meet", "dep:cera-call", "cera-call/video", "dep:gstreamer", "dep:gstreamer-app", "dep:ashpd"]
 
 [dev-dependencies]
 tempfile = { workspace = true }

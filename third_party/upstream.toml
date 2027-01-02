@@ -405,6 +405,40 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-call/src/room.rs"
+source = "webclients"
+how = "follows"
+# MN6's screen share as Meet's web client sends it: a second video track beside the camera's, source ScreenShare,
+# published by LiveKit's `setScreenShareEnabled` with no simulcast, and stopped when the share ends.
+paths = [
+    "applications/meet/src/app/hooks/screenShare/useCurrentScreenShare.ts",
+    "applications/meet/src/app/hooks/screenShare/useScreenShareTrack.ts",
+    "applications/meet/src/app/components/ScreenShareButton.tsx",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/meeting.rs"
+source = "webclients"
+how = "follows"
+# MN6's device choice and screen share words: the devices a person may choose in the lobby and the meeting, what is
+# said when none is found or the system refuses, and the share's button and tiles.
+paths = [
+    "applications/meet/src/app/components/DeviceSelect/DeviceSelect.tsx",
+    "applications/meet/src/app/components/DeviceSettings/DeviceSettings.tsx",
+    "applications/meet/src/app/components/ScreenShareButton.tsx",
+    "applications/meet/src/app/hooks/screenShare/useScreenShareLabel.ts",
+]
+
+[[uses]]
+cera = "third_party/proton-meet/patches/meet/0007-no-clear-display-name-in-the-access-token-request.patch"
+source = "webclients"
+how = "follows"
+# The access-tokens request as Meet's web client makes it: the sealed display name alone.
+paths = [
+    "packages/meet/api/meetSrpRequests.ts",
+]
+
+[[uses]]
 cera = "tools/meet-try/web-check"
 source = "webclients"
 how = "follows"

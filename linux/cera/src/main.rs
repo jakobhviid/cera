@@ -67,7 +67,11 @@ mod sending;
 mod meeting;
 mod meet_window;
 #[cfg(feature = "meet")]
+mod meet_devices;
+#[cfg(feature = "meet")]
 mod meet_media;
+#[cfg(feature = "meet")]
+mod meet_screen;
 mod settings;
 mod site_icons;
 mod shortcuts;
