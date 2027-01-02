@@ -221,17 +221,18 @@ private struct PersonLists: View {
     }
 }
 
-/// The toolbar's button for the pane, where the window has room for it.
+/// The toolbar's button for the pane, dimmed where the window has no room for it. Always there: every Mail window's
+/// toolbar has the one identifier, so AppKit keeps them a family and takes an item out of each at the same place, and a
+/// narrower window with one item fewer made that throw (NSToolbar's `_itemAtIndex:`).
 struct PersonPaneButton: View {
     let pane: PersonPane
 
     var body: some View {
-        if pane.fits {
-            let command = pane.open ? "hide-person-pane" : "show-person-pane"
-            let title = PersonPane.title(of: command)
-            Button { _ = pane.choose(command) } label: { Label(title, systemImage: "sidebar.trailing") }
-                .help(title)
-        }
+        let command = pane.open && pane.fits ? "hide-person-pane" : "show-person-pane"
+        let title = PersonPane.title(of: command)
+        Button { _ = pane.choose(command) } label: { Label(title, systemImage: "sidebar.trailing") }
+            .help(title)
+            .disabled(!pane.fits)
     }
 }
 #endif

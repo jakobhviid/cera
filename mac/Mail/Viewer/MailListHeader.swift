@@ -32,7 +32,8 @@ struct FilterButton: NSViewRepresentable {
         button.contentTintColor = shaped ? .controlAccentColor : nil
         button.toolTip = [title, mail.head?.words].compactMap { $0 }.joined(separator: ": ")
         button.setAccessibilityLabel(title)
-        button.isEnabled = !(mail.head?.menu.isEmpty ?? true)
+        // Dimmed over a search's results, which keep the search's order (`remote::search`).
+        button.isEnabled = mail.searching == nil && !(mail.head?.menu.isEmpty ?? true)
     }
 
     @MainActor

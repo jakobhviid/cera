@@ -69,11 +69,14 @@ struct MailWindow: View {
             .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 520)
             .navigationTitle(mail.searching?.title ?? mail.head?.title ?? "")
             .navigationSubtitle(mail.searching?.subtitle ?? mail.head?.words ?? "")
-            // Over the list, as Mail has them: its filter and sort menu (a search's results keep the search's order, so
-            // none over them: `remote::search`), and New Message.
+            // Over the list, as Mail has them: its filter and sort menu (dimmed over a search's results, which keep the
+            // search's order: `remote::search`), and New Message. Never an item shown in one state and not in another:
+            // every Mail window's toolbar has the one identifier, so AppKit keeps them a family and takes an item out of
+            // each at the same place, and a window whose items differ then throws (NSToolbar's `_itemAtIndex:`, a crash
+            // with two windows, one searching).
             .toolbar {
                 ToolbarItemGroup(placement: .automatic) {
-                    if mail.searching == nil { FilterButton(mail: mail) }
+                    FilterButton(mail: mail)
                     NewMessageButton(model: model)
                 }
             }
