@@ -3264,38 +3264,49 @@ under Open Meet Links In:
   device choices (`Remember`, in the settings), and opens a link for the event's account (else the first open one);
   `meet_window.rs` draws the core's rows (`meeting::rows`) whenever the meeting's state changes, one window per
   meeting, and passes the person's acts back (`Act`): the lobby's device rows and the meeting's device menus are the
-  pickers of the core's `DevicePicker` rows, a pick is `Act::Choose`; `meet_devices.rs` tells the core what
-  GStreamer's device monitor lists of each kind (`Act::Devices`, told now and again as a device comes or goes, the
-  bus messages coalesced over 300 ms) and gives the GStreamer element of the device chosen; `meet_screen.rs` is the
-  ScreenCast portal (`ashpd`: the chooser, the PipeWire stream, the session held while the share lasts); and
-  `meet_media.rs` is the sink, a loop on GTK's main loop that follows the meeting's state: each device is started
-  when the state first wants it and started again when what it wants changes (the chosen ID, or the computer gaining a
-  first device of the kind), never at an unrelated change, and stopped as the meeting ends. The microphone
-  (`pulsesrc` of the chosen device's node, else `autoaudiosrc`; 48 kHz mono in 10 ms frames) goes through RNNoise and
-  Opus (`audio::CapturePipeline`) to `Room::send_audio`, the muted microphone sending nothing; the speakers
-  (`pulsesink` of the chosen node, else `autoaudiosink`), each remote Opus track a `PlaybackStream`, mixed every 10 ms
-  into whichever speakers run now; the camera (`pipewiresrc` or `autovideosrc`, I420 at 640 by 360 and 15 frames a
-  second), started and stopped with the person's Camera, through VP8 (a keyframe first and whenever LiveKit asks) to
-  `Room::send_video`, shown as the person's own tile; the screen, on `Share::Choosing` the portal's chooser, then the
-  PipeWire stream scaled into 1280 by 720 at 10 frames a second with borders, VP8 at 1500 kbit/s to
-  `Room::send_screen` (a keyframe first and when asked; the meeting is told `Started` with the first frame that went
-  and `Failed` if none did in 20 s), a picture a third of the frames shown small on the person's own screen tile; each
-  remote video track through its `FrameDecoder` to an RGB texture on that person's tile (BT.601), a track of source
-  `ScreenShare` on the screen's tile (`screen/<identity>`). A device that fails while running (an unplugged camera, a
-  refused sound server) is told to the core as its `Trouble`, once, and the media do not try again until the choice or
-  the list changes. The media's threads hand the window what it shows over a channel to GTK's main loop. The devices
-  are followed by GStreamer's device monitor and, as PipeWire's provider gave no event for a node made while the
-  monitor ran, by a rescan every five seconds while the meeting lasts (local, no request to Proton). A store left by a
-  killed app is removed before the next is made (`MeetHost::open`), since reopening it under a new key failed with
-  "out of memory". In a build of one's own, `CERA_MEET_TEST_SOURCES` makes GStreamer's test tones and patterns the devices (two
-  microphones and two cameras to choose between, and a test pattern for the screen), for a check on the lab's VMs,
-  which have none. The person's own tile shows the devices as they chose them (`State::microphone`, `State::camera`),
-  not LiveKit's word for their own participant, which comes once as they join, before Cera has published anything.
-  The ways of the devices are Vox Nubis's (`vox_linux::media`, MIT, the maintainer's own; `shared/cera-call/NOTICE.md`):
-  a PipeWire microphone or speakers are opened through the sound server by their node's name, since two `pipewiresrc`
-  in one process share one PipeWire connection and one starting while the other negotiates deadlocks GStreamer's plugin;
-  a speaker's monitor is no microphone; a screen's pixels are square, which GNOME's screencast does not say, so a
-  converter and a caps setter stand in front of the scaler.
+  pickers of the core's `DevicePicker` rows, a pick is `Act::Choose`. **The media are `cera_meet::media`'s, the same
+  loop the Mac's core process runs** (W23P3): `meeting.rs` gives it GNOME's devices (`meet_media::devices`, an
+  implementation of `cera_meet::media::Devices`), and `media::sink` and `media::following` do the rest: what the
+  microphone's 10 ms frames go through (RNNoise, Opus), the voices decoded and mixed, the camera and the screen through
+  VP8 (a keyframe first and whenever LiveKit asks), each remote track through its `FrameDecoder`, the screen put into
+  1280 by 720 with borders at 10 frames a second and 1500 kbit/s, the meeting told `Started` with the first frame that
+  went and `Failed` if none did in 20 s, which device each kind uses followed from the state (a device is started
+  when the state first wants it and again when what it wants changes: the chosen ID, or the computer gaining a first
+  device of the kind, never at an unrelated change), and every picture put in `Meetings::pictures` (NV12, at most 640
+  by 360). GNOME's side lists what it has, runs what it is told and tells what goes wrong, all on GTK's main loop
+  (each call of `Devices` is passed there in its order): `meet_devices.rs` tells the core what GStreamer's device
+  monitor lists of each kind (`Watch::found`, told from the lobby on and again as a device comes or goes, the bus
+  messages coalesced over 300 ms) and gives the GStreamer element of the device chosen; `meet_screen.rs` is the
+  ScreenCast portal (`ashpd`: the chooser, the PipeWire stream, the session held while the share lasts; the portal's
+  Closed signal is `ShareReport::Ended`); and `meet_media.rs` runs the devices. The microphone (`pulsesrc` of the chosen
+  device's node, else `autoaudiosrc`; 48 kHz mono) gives its samples to `Feed::microphone`; the speakers (`pulsesink` of
+  the chosen node, else `autoaudiosink`) take `Feed::speakers`' next 10 ms every 10 ms, mixed into whichever speakers run
+  now; the camera (`pipewiresrc` or `autovideosrc`, I420 at 640 by 360 and 15 frames a second), started and stopped with
+  the person's Camera, gives `Feed::camera` its frames; the screen, on `Devices::share(true)` the portal's chooser, then
+  the PipeWire stream scaled into 1280 by 720 at 10 frames a second with borders, gives `Feed::screen` its frames. The
+  person's own camera and screen and each remote track's picture reach the window through the core's `Pictures`
+  (`meet_media::show_pictures`: NV12 made into an RGB texture on a runtime thread, handed to the main loop, drawn on that
+  person's tile, a track of source `ScreenShare` on the screen's tile `screen/<identity>`). A device that fails while
+  running (an unplugged camera, a refused sound server) is told to the core as its `Trouble`, once, and the media do not
+  try again until the choice or the list changes. The devices are followed by GStreamer's device monitor and, as
+  PipeWire's provider gave no event for a node made while the monitor ran, by a rescan every five seconds while the
+  meeting lasts (local, no request to Proton). A store left by a killed app is removed before the next is made
+  (`MeetHost::open`), since reopening it under a new key failed with "out of memory". In a build of one's own,
+  `CERA_MEET_TEST_SOURCES` makes GStreamer's test tones and patterns the devices (two microphones and two cameras to
+  choose between, and a test pattern for the screen), for a check on the lab's VMs, which have none; they are GNOME's
+  own devices, so `media::sink` is given `test: false` here (the Mac's test sources are the shared loop's, a tone and
+  colour bars in place of what its devices capture). The person's own tile shows the devices as they chose them
+  (`State::microphone`, `State::camera`), not LiveKit's word for their own participant, which comes once as they join,
+  before Cera has published anything. The ways of the devices are Vox Nubis's (`vox_linux::media`, MIT, the maintainer's
+  own; `shared/cera-call/NOTICE.md`): a PipeWire microphone or speakers are opened through the sound server by their
+  node's name, since two `pipewiresrc` in one process share one PipeWire connection and one starting while the other
+  negotiates deadlocks GStreamer's plugin; a speaker's monitor is no microphone; a screen's pixels are square, which
+  GNOME's screencast does not say, so a converter and a caps setter stand in front of the scaler. **Flatpak impact
+  of the move:** none (the same GStreamer elements, PulseAudio socket, Camera and ScreenCast portals as before, so no
+  new finish argument). Seen on a GNOME VM before and after (W23P3, 2027-01-02): a meeting with lab B's `meet-try` joined,
+  the camera and the test screen shown, the device menu (the list 240 wide now) and a second meeting in the same
+  process; lab B opened 2569 of lab A's audio and 859 video frames before and 4910 and 1550 after (A joined earlier), none
+  lost or failed, and the request rate stayed at the event loop's two or three a minute.
 - **The Mac's media path** (MN5): **the call and all its media run in the core process; the window is Cera Mail's,
   and only the tiles' pictures cross the wire.** The core process runs the meeting (`MeetHost`, as on GNOME), the
   room, the microphone and speakers (one `AVAudioEngine` that records and plays, Vox Nubis's `CallAudio`, so macOS's

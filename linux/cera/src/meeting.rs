@@ -94,12 +94,20 @@ fn make_meetings() -> Meetings {
 
 #[cfg(feature = "meet")]
 fn make_meetings() -> Meetings {
-    use std::sync::Arc;
+    use std::sync::{Arc, OnceLock};
+    let runtime = crate::tasks::runtime().handle().clone();
     let stores = cera_linux::paths::paths().map(|paths| paths.cache.join("meet")).unwrap_or_else(|| std::env::temp_dir().join("cera-meet"));
     let accounts: cera_meet::live::Accounts = Arc::new(joining::find);
-    let calls = cera_meet::live::RoomCalls { media: Some(crate::meet_media::sink()) };
-    let host = cera_meet::live::MeetHost::new(stores, accounts, calls, crate::tasks::runtime().handle().clone());
-    Meetings::new(Some(Arc::new(host))).remembering(Arc::new(KeptChoices))
+    // One media loop for both platforms (`cera_meet::media`) on GNOME's devices (`crate::meet_media`): the test sources
+    // of a build of one's own are GStreamer's, in those devices.
+    let devices = crate::meet_media::devices(runtime.clone());
+    let made = Arc::new(OnceLock::new());
+    let calls = cera_meet::live::RoomCalls { media: Some(cera_meet::media::sink(Arc::clone(&devices), Arc::clone(&made), runtime.clone(), false)) };
+    let host = cera_meet::live::MeetHost::new(stores, accounts, calls, runtime.clone());
+    let host = cera_meet::media::following(Arc::new(host), devices, runtime);
+    let meetings = Meetings::new(Some(host)).remembering(Arc::new(KeptChoices));
+    let _ = made.set(meetings.clone());
+    meetings
 }
 
 /// The devices each account chose, kept in the settings (`Preferences::meet_devices`): read from the file, which holds
@@ -189,21 +197,12 @@ fn show_window(meetings: &Meetings, key: &str) {
         return;
     }
     let Some(state) = meetings.watch(key) else { return };
-    // The devices are followed once the meeting is open (its lobby read): GStreamer loads its plugins, and with them the
-    // system's own crypto library, into the process, which raced the opening of Meet's store (SQLCipher on the
-    // OpenSSL built in) and failed it with "out of memory" on the lab's VM (MN6, two opens of five).
+    // The call's pictures, drawn in the window as the media put them. (The devices are followed from the meeting's
+    // opening by `cera_meet::media::following`, once its lobby is read: GStreamer loads its plugins, and with them the
+    // system's own crypto library, into the process, which raced the opening of Meet's store, SQLCipher on the OpenSSL
+    // built in, and failed it with "out of memory" on the lab's VM, MN6, two opens of five.)
     #[cfg(feature = "meet")]
-    {
-        let (meetings, key, mut state) = (meetings.clone(), key.to_owned(), state.clone());
-        glib::spawn_future_local(async move {
-            while state.borrow().phase == cera_core::meeting::Phase::Opening {
-                if state.changed().await.is_err() {
-                    return;
-                }
-            }
-            crate::meet_devices::watch(&meetings, &key);
-        });
-    }
+    crate::meet_media::show_pictures(meetings, key);
     let Some(app) = gio::Application::default().and_downcast::<adw::Application>() else { return };
     let (acting, key_owned) = (meetings.clone(), key.to_owned());
     let window = crate::meet_window::MeetWindow::new(Some(&app), std::rc::Rc::new(move |act| {

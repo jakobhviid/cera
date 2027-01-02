@@ -106,10 +106,19 @@ There is no browser in the VM: up.sh makes a handler that writes every address t
 `~tester/opened-uris`. Click Sign In…, read the address
 (`run-in-session.sh sh -c 'tail -1 ~/opened-uris'`), and open it in the Paseo browser, where the lab accounts had
 web sessions: choose the account, Confirm. No password or CAPTCHA comes up. The window then shows the account.
-On 2027-01-02 the Paseo browser had no lab sessions left (W22P4): it signed lab A in with a script that read
-`.env.local` and did Proton's sign-in and the Confirm page itself, printing nothing, in three sign-in attempts. Such a
-script is not yet kept in the repository (ROADMAP.md, "Found, to fix"); never type a password or TOTP through a tool
-call whose arguments land in a transcript.
+**When the Paseo browser has no lab session** (it had none on 2027-01-02), `lab/gnome-vm/lab-sign-in.sh A|B` does it:
+click Sign In… (or Add Account… in the main menu), then run it with `CERA_VM_HOLDER` set. It takes the address from
+`~tester/opened-uris`, loads it in a headless Chromium, types the account's user name and password and the
+authenticator code made from its secret, all read from `.env.local` as it runs, and presses Confirm on Proton's page.
+It prints only the step it is at (`credentials`, `two-factor`, `confirm`, `done`), never a value from the file or the
+page, and stops at once, never trying again, on a CAPTCHA or an error. `--look` lists the page's controls and types
+nothing (for a form Proton has changed); `--shots <folder>` keeps a screenshot of each step (it may show the user name
+and the IP address: keep it out of the repository, and delete it). It needs Playwright's Chromium headless shell in
+`~/.cache/ms-playwright` and, run in the `cera` toolbox as the wrapper does, `nss` and `nspr` there; no npm package.
+Every sign-in counts against Proton's rate (AGENTS.md): once per account per run, a kept session reused. To try it
+with no new account, use Add Account… with an account Cera already has: Proton's page signs it in, and Cera says
+"Already in Cera" and keeps the session it had (tried 2027-01-02, lab A on `ind-cera-gnome-3`: one sign-in, in the
+first run). Never type a password or TOTP through a tool call whose arguments land in a transcript.
 
 **Sign both lab accounts in once on each VM**, and keep them signed in (the restore of `up.sh` is what signs a VM out).
 Never copy session files between VMs: a refresh token is single-use, so a copy would sign one of the two out. Never
@@ -140,6 +149,21 @@ its keyring, and refuses while the app runs: push a stripped `cera-dev` beside t
 addresses in what it prints (`sed -E "s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<addr>/g"`). A bond for a check is joined with
 `only "Cera test:"`, kept in the bond's record so the app's runner touches nothing else; Save Contacts In must name the
 main account for the runner to run (the app's `settings.json`, `saveContactsIn`; put it back after).
+
+## A meeting for a check (Meet)
+
+Lab A in Cera on the VM, lab B on the workstation (W23P3, 2027-01-02; A alone in B's Personal room needs no B):
+1. `tools/meet-try/target/debug/meet-try "John Smith" --stage api --link-file <file mode 600>` writes B's Personal room
+   link (one fork for B; no waiting room); remove the file after. In a build of one's own a debug run needs
+   `CERA_MEET_TEST_SOURCES=1` on the VM (`run-in-session.sh -d env CERA_MEET_TEST_SOURCES=1 /opt/cera/cera`): two test
+   tones, two test patterns and a test screen stand for what the VM lacks.
+2. Set `"meetLinks": "cera"` in `~tester/.local/share/cera-dev-build/settings.json` (app stopped), start the app.
+3. `meet-try "John Smith" --stage media --seconds 110 --video clip.ivf --audio tone.ogg` (B joins and sends; the two
+   files are made with the ffmpeg lines in its header), then open the link in Cera as a **`proton-meet://`** address (the
+   launch takes that scheme only: `run-in-session.sh -d /opt/cera/cera "$(sed 's#^https://#proton-meet://#' <file>)"`),
+   click Join Meeting (a first synthetic click may drop: look), and look. B's report at the end counts the frames it
+   opened of A's microphone and camera. Leave, then Close, with the window's buttons.
+4. `pkill -x cera` does not stop the app (it ignores SIGTERM): `deploy.sh` or `vm pkill -9 -x cera`.
 
 ## The Flatpak
 

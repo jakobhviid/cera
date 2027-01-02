@@ -1,6 +1,7 @@
 //! A meeting's media between a platform's devices and the meeting's room (`cera_call::Room`, which seals every frame
 //! before it goes and opens every frame that comes), the same on every platform whose devices hand it raw samples and
-//! frames: the Mac's core process today (ARCHITECTURE.md, "Proton Meet natively", the Mac's media path). The devices
+//! frames: the Mac's core process and GNOME's app (ARCHITECTURE.md, "Proton Meet natively", GNOME's window and the
+//! Mac's media path). The devices
 //! are the platform's ([`Devices`]); what is done between them and the room is here:
 //! - the microphone: 48 kHz mono, cut into 10 ms frames, cleaned by RNNoise and made Opus (`cera_call::audio`), sent
 //!   while not muted (the room sends nothing muted);
@@ -20,8 +21,9 @@
 //! still there, else the system's default), followed here and told to the platform's [`Devices`]; what the platform
 //! finds, and what goes wrong with a device or the share, it tells back through [`Watch`], and the core words it.
 //!
-//! GNOME's window does the same with GStreamer in its own process (`linux/cera/src/meet_media.rs`). Nothing here asks
-//! Proton or anyone: the room's one WebSocket and its connections carry it all.
+//! GNOME's devices are GStreamer's and the portals' (`linux/cera/src/meet_media.rs`), run on GTK's main loop; the Mac's
+//! are AVFoundation's (the bridge's `CallDevices`). Nothing here asks Proton or anyone: the room's one WebSocket and its
+//! connections carry it all.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};

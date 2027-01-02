@@ -116,9 +116,10 @@ how = "follows"
 # Knowing the core's work is done (patch 0032): every place the SDK starts background work that asks Proton, each
 # counted from when it is due; the event loop's timer a test holds; the action queue's count of its actions and its
 # broadcast, whose `Success` comes after the action's row is gone. A new kind of background work upstream, or a count
-# moved, makes a count here come early.
+# moved, makes a count here come early. `core-common/src/background_work.rs`, the counter itself, is no file of
+# Proton's: patch 0032 adds it to the copy, so it is not listed here (`cera-upstream check --clones` found no such file
+# in the clone); what it counts is each place below that starts background work.
 paths = [
-    "project/mail/rust/core/core-common/src/background_work.rs",
     "project/mail/rust/core/core-common/src/context.rs",
     "project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs",
     "project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs",

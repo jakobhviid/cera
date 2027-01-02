@@ -53,9 +53,10 @@ struct Picker {
 
 fn picker(kind: DeviceKind, icon: &str) -> Picker {
     let combo = adw::ComboRow::builder().model(&gtk::StringList::new(&[])).visible(false).build();
-    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    // 240 wide, on the list itself: a scrolled window that never scrolls sideways takes no minimum width from its own setting.
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).width_request(240).build();
     list.add_css_class("navigation-sidebar");
-    let popover = gtk::Popover::builder().child(&gtk::ScrolledWindow::builder().propagate_natural_height(true).propagate_natural_width(true).min_content_width(240).max_content_height(320).hscrollbar_policy(gtk::PolicyType::Never).child(&list).build()).build();
+    let popover = gtk::Popover::builder().child(&gtk::ScrolledWindow::builder().propagate_natural_height(true).propagate_natural_width(true).max_content_height(320).hscrollbar_policy(gtk::PolicyType::Never).child(&list).build()).build();
     let button = gtk::MenuButton::builder().icon_name(icon).popover(&popover).visible(false).valign(gtk::Align::Center).build();
     button.add_css_class("flat");
     button.add_css_class("circular");
@@ -837,13 +838,6 @@ pub fn remember(key: &str, window: &MeetWindow) {
     window.window().connect_destroy(move |_| {
         WINDOWS.with_borrow_mut(|windows| windows.remove(&key));
     });
-}
-
-/// The window of the meeting open now, if any (one meeting at a time): where the call's pictures go.
-// The call's pictures come only where Meet is built in (`crate::meet_media`).
-#[cfg_attr(not(feature = "meet"), allow(dead_code))]
-pub fn current() -> Option<MeetWindow> {
-    WINDOWS.with_borrow(|windows| windows.values().next().cloned())
 }
 
 thread_local! {

@@ -1,7 +1,8 @@
 //! The microphones, cameras and speakers a meeting may use on GNOME (the feature `meet`; ARCHITECTURE.md, "Proton Meet
 //! natively"): what GStreamer's device monitor lists of each, told to the meeting's core as it changes (a headset
 //! plugged in while the lobby is open), so the core can order and word the pickers, keep the person's choice and tell
-//! the window; and the GStreamer element of the device the person chose, for the media ([`crate::meet_media`]).
+//! the window; and the GStreamer element of the device the person chose, for the media ([`crate::meet_media`], GNOME's side of
+//! `cera_meet::media::Devices`).
 //!
 //! The ways taken from Vox Nubis's `vox_linux::media` (MIT, the maintainer's own; `shared/cera-call/NOTICE.md`):
 //! a microphone or speakers PipeWire lists are opened through the sound server by their node's name
@@ -16,9 +17,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
-use cera_core::meeting::{Act, Meetings};
+use cera_meet::media::Watch;
 use cera_wire::meeting::{DeviceKind, Found, Trouble};
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -141,8 +143,9 @@ fn list(kind: DeviceKind) -> Vec<Listed> {
     listed
 }
 
-/// What `kind` lists now, told to the meeting `key` when it changed since last told, and kept for [`source`].
-pub fn report(meetings: &Meetings, key: &str) {
+/// What each kind lists now, told to the meeting through `watch` (the core takes a list that did not change for no
+/// change), and kept for [`source`].
+pub fn report(watch: &Watch) {
     for kind in [DeviceKind::Microphone, DeviceKind::Camera, DeviceKind::Speakers] {
         // In a Flatpak the cameras are known only once the portal was asked (as the camera turns on): until then there
         // is nothing to say of them, neither that there are none.
@@ -152,17 +155,38 @@ pub fn report(meetings: &Meetings, key: &str) {
         let listed = list(kind);
         let found: Vec<Found> = listed.iter().map(|listed| listed.found.clone()).collect();
         LISTED.with_borrow_mut(|all| all.insert(kind, listed));
-        meetings.act(key, Act::Devices { kind, found });
+        watch.found(kind, found);
     }
 }
 
-/// Follows the devices of the meeting `key` until it ends: told now, and again whenever one comes or goes.
-pub fn watch(meetings: &Meetings, key: &str) {
-    let Some(mut state) = meetings.watch(key) else { return };
-    if gst::init().is_err() {
-        return;
+/// The devices being followed: GStreamer's device monitor, its bus watch and the rescan's timer, until [`Watching::stop`].
+pub struct Watching {
+    monitor: gst::DeviceMonitor,
+    started: bool,
+    guard: Option<gst::bus::BusWatchGuard>,
+    rescan: Option<glib::SourceId>,
+}
+
+impl Watching {
+    /// Stops following: no list is told after it.
+    pub fn stop(self) {
+        if let Some(rescan) = self.rescan {
+            rescan.remove();
+        }
+        if self.started {
+            self.monitor.stop();
+        }
+        drop(self.guard);
     }
-    report(meetings, key);
+}
+
+/// Follows the devices of the meeting `watch` is for until the returned [`Watching`] is stopped: told now, and again
+/// whenever one comes or goes. On the main loop.
+pub fn watch(watch: Arc<Watch>) -> Option<Watching> {
+    if gst::init().is_err() {
+        return None;
+    }
+    report(&watch);
     // Test sources never change; the real devices are followed by GStreamer's device monitor, its messages coalesced.
     let monitor = gst::DeviceMonitor::new();
     for kind in [DeviceKind::Microphone, DeviceKind::Camera, DeviceKind::Speakers] {
@@ -170,16 +194,16 @@ pub fn watch(meetings: &Meetings, key: &str) {
     }
     let pending = Rc::new(Cell::new(false));
     let guard = monitor.bus().add_watch_local({
-        let (meetings, key, pending) = (meetings.clone(), key.to_owned(), Rc::clone(&pending));
+        let (watch, pending) = (Arc::clone(&watch), Rc::clone(&pending));
         move |_, message| {
             if matches!(message.view(), gst::MessageView::DeviceAdded(_) | gst::MessageView::DeviceRemoved(_)) {
                 tracing::info!("a device came or went: {:?}", message.type_());
             }
             if matches!(message.view(), gst::MessageView::DeviceAdded(_) | gst::MessageView::DeviceRemoved(_)) && !pending.replace(true) {
-                let (meetings, key, pending) = (meetings.clone(), key.clone(), Rc::clone(&pending));
+                let (watch, pending) = (Arc::clone(&watch), Rc::clone(&pending));
                 glib::timeout_add_local_once(Duration::from_millis(300), move || {
                     pending.set(false);
-                    report(&meetings, &key);
+                    report(&watch);
                 });
             }
             glib::ControlFlow::Continue
@@ -191,29 +215,16 @@ pub fn watch(meetings: &Meetings, key: &str) {
     // PipeWire's device provider does not always say when a node comes or goes (a source made while the monitor ran was
     // never told, on the lab's VM), so what the computer lists is read again every few seconds as well while the meeting
     // lasts; the core takes a list that did not change for no change. Nothing here asks Proton anything.
-    if !test_sources() {
-        let (meetings, key) = (meetings.clone(), key.to_owned());
+    let rescan = (!test_sources()).then(|| {
+        let watch = Arc::clone(&watch);
         glib::timeout_add_seconds_local(RESCAN_SECONDS, move || {
-            if meetings.watch(&key).is_none_or(|state| state.borrow().ended()) {
-                return glib::ControlFlow::Break;
-            }
-            report(&meetings, &key);
+            report(&watch);
             glib::ControlFlow::Continue
-        });
-    }
+        })
+    });
     let started = !test_sources() && monitor.start().is_ok();
     tracing::info!("the device monitor {}", if started { "runs" } else { "did not start" });
-    glib::spawn_future_local(async move {
-        while state.changed().await.is_ok() {
-            if state.borrow().ended() {
-                break;
-            }
-        }
-        if started {
-            monitor.stop();
-        }
-        drop(guard);
-    });
+    Some(Watching { monitor, started, guard: guard.ok(), rescan })
 }
 
 /// The source of the device `chosen` (its ID), or the system's default where none is chosen or it is gone.
@@ -281,14 +292,14 @@ pub fn pipeline(origin: Origin, rest: &str, source_first: bool) -> Result<gst::P
 
 /// Follows a running pipeline's bus: an error (a device unplugged, taken, refused) is told to the meeting as the
 /// kind's trouble, once. The watch lasts as long as the guard it returns.
-pub fn tell_trouble(pipeline: &gst::Pipeline, meetings: &Meetings, key: &str, kind: DeviceKind) -> Option<gst::bus::BusWatchGuard> {
+pub fn tell_trouble(pipeline: &gst::Pipeline, watch: &Arc<Watch>, kind: DeviceKind) -> Option<gst::bus::BusWatchGuard> {
     let bus = pipeline.bus()?;
-    let (meetings, key, told) = (meetings.clone(), key.to_owned(), Cell::new(false));
+    let (watch, told) = (Arc::clone(watch), Cell::new(false));
     bus.add_watch_local(move |_, message| {
         if let gst::MessageView::Error(error) = message.view() {
             tracing::warn!("the {} stopped: {}", kind_key(kind), error.error());
             if !told.replace(true) {
-                meetings.act(&key, Act::Trouble { kind, trouble: Some(Trouble::Failed) });
+                watch.trouble(kind, Some(Trouble::Failed));
             }
         }
         glib::ControlFlow::Continue

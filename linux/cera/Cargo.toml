@@ -40,7 +40,7 @@ serde_json = { workspace = true }
 
 [features]
 default = ["meet"]
-meet = ["dep:cera-meet", "cera-meet/meet", "dep:cera-call", "cera-call/video", "dep:gstreamer", "dep:gstreamer-app", "dep:ashpd"]
+meet = ["dep:cera-meet", "cera-meet/media", "dep:cera-call", "cera-call/video", "dep:gstreamer", "dep:gstreamer-app", "dep:ashpd"]
 
 [dev-dependencies]
 tempfile = { workspace = true }
