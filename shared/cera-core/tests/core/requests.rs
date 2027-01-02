@@ -1840,42 +1840,125 @@ const MAC_CALENDAR_FIRST_SYNC_REQUESTS: usize = 1 + 2;
 /// with its new `EXDATE`, then its moved occurrence linked to it again.
 const MAC_OCCURRENCE_DELETED_REQUESTS: usize = 2;
 
-/// The system's calendar followed as it changes (W25P1, `cera_core::system_changes`): a change the system reports runs
-/// that calendar and asks Proton what the change itself asks, one `PUT calendar/v1/{calendar}/events/sync` for the
-/// events added, in a batch however many; a change reported with nothing different asks nothing, and the system's
-/// calendar is read (no request) once for each.
+/// The calendar the system's changes follow (GNOME's Evolution Data Server through its view signals, the Mac's EventKit
+/// by its store-changed notice), one flow at a time: a change rings, the core reads the calendar from the system, which
+/// asks Proton nothing, and asks Proton only what differs, in one batch (`PUT events/sync`) however large the calendar.
+/// A ring with nothing changed asks nothing. The fake's timing has no gap and a short quiet; each flow waits for the read
+/// and the end of the run, never for a time.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_the_system_reports_asks_what_the_change_asks_and_a_ring_with_nothing_changed_nothing() {
     use crate::calendars_from_system::{SOURCE, single};
     use crate::system_follow::{following, until};
     let (fake, _core, account, system, runner) = following().await;
     let mut again = Again::new(&fake);
-    let days = std::sync::atomic::AtomicUsize::new(10);
-    let quiet = async || {
-        let before = system.reads(SOURCE);
-        system.rings(SOURCE);
-        until("the ring read", || system.reads(SOURCE) > before).await;
-        until("the run ended", || !runner.running()).await;
-        // Past the minimum gap, so the next ring is run as this one was.
-        tokio::time::sleep(crate::system_follow::TIMING.min_gap).await;
-    };
-    // Nothing differs: the calendar is read, Proton is asked nothing, each time.
-    again.flow("a ring with nothing changed", 0, 0, quiet).await;
-    // An event added in the system: one batch, whatever the calendar's size; never a second request for the calendar.
-    let added = async || {
-        let at = days.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let mut events = vec![single(1, 5)];
-        events.extend((10..=at).map(|day| single(day, day)));
+    // The calendar as the system holds it now: the flows below each change it.
+    let held = tokio::sync::Mutex::new(vec![single(1, 5)]);
+    let step = std::sync::atomic::AtomicUsize::new(10);
+    let ring = async |events: Vec<String>| {
         let before = system.reads(SOURCE);
         system.holds(SOURCE, events);
         system.rings(SOURCE);
         until("the change read", || system.reads(SOURCE) > before).await;
         until("the run ended", || !runner.running()).await;
-        tokio::time::sleep(crate::system_follow::TIMING.min_gap).await;
     };
-    again.flow("an event added in the system", 1, 1, added).await;
+    // Nothing differs: the calendar is read, Proton is asked nothing, each time.
+    again.flow("a ring with nothing changed", 0, 0, async || ring(held.lock().await.clone()).await).await;
+    // An event added in the system: one request, whatever the calendar's size.
+    again
+        .flow("an event added in the system", 1, 1, async || {
+            let day = step.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut events = held.lock().await;
+            events.push(single(day, day));
+            ring(events.clone()).await;
+        })
+        .await;
+    // An event changed in the system (its title): one request, the event's update, the others not sent again.
+    let edits = std::sync::atomic::AtomicUsize::new(0);
+    again
+        .flow("an event changed in the system", 1, 1, async || {
+            let edit = edits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut events = held.lock().await;
+            events[0] = single(1, 5).replace("Test single 1", &format!("Test single 1 edit {edit}"));
+            ring(events.clone()).await;
+        })
+        .await;
+    // An event removed in the system: one request, its deletion (what it replaced is backed up in a file first).
+    again
+        .flow("an event removed in the system", 1, 1, async || {
+            let mut events = held.lock().await;
+            events.pop();
+            ring(events.clone()).await;
+        })
+        .await;
     again.checked();
-    assert_eq!(runner.state(&account.user_id, SOURCE).line(true), "1 event added");
+    // What each request is, from one more of each: a change and a removal are both the calendar's one batch endpoint.
+    let sync = format!("PUT /api/calendar/v1/{}/events/sync", crate::calendar::CALENDAR);
+    let named = async |change: Vec<String>| {
+        let before = fake.settled_exactly().await;
+        ring(change).await;
+        fake.settled_exactly().await;
+        fake.requests_after(before).await
+    };
+    let mut events = held.lock().await.clone();
+    events.push(single(40, 20));
+    assert_eq!(named(events.clone()).await, std::slice::from_ref(&sync), "an event added");
+    events[0] = single(1, 5).replace("Test single 1", "Test single 1 named");
+    assert_eq!(named(events.clone()).await, std::slice::from_ref(&sync), "an event changed");
+    events.pop();
+    assert_eq!(named(events).await, std::slice::from_ref(&sync), "an event removed: its deletion, in the same endpoint");
+    assert_eq!(runner.state(&account.user_id, SOURCE).line(true), "1 deletion");
+}
+
+/// The address book the system's changes follow: a change rings, the core reads the book from the system (no request),
+/// and Proton is asked what the change asks: a contact changed is its card read fresh and the new card put in place (two
+/// requests: a read of the card as Proton has it now, so that a change made at Proton meanwhile is kept and is a
+/// conflict, never written over, and the changed card, posted), a contact removed one deletion request, a ring with nothing changed none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_the_system_reports_in_a_book_asks_what_the_change_asks_and_a_ring_with_nothing_changed_nothing() {
+    use crate::system_contacts::{book, person};
+    use crate::system_follow::{PERSONAL, following_book, until};
+    let (fake, _core, account, system, runner) = following_book(8).await;
+    let mut again = Again::new(&fake);
+    let held = tokio::sync::Mutex::new(book(8));
+    let ring = async |cards: Vec<cera_core::contacts::SystemCard>| {
+        let before = system.reads();
+        system.holds(cards);
+        system.rings();
+        until("the change read", || system.reads() > before).await;
+        until("the run ended", || !runner.running()).await;
+    };
+    again.flow("a ring with nothing changed", 0, 0, async || ring(held.lock().await.clone()).await).await;
+    let edits = std::sync::atomic::AtomicUsize::new(0);
+    again
+        .flow("a contact changed in the system", 2, 2, async || {
+            let edit = edits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut cards = held.lock().await;
+            cards[1] = person(1, &format!("+45 2000 9{edit:03}"));
+            ring(cards.clone()).await;
+        })
+        .await;
+    again
+        .flow("a contact removed in the system", 1, 1, async || {
+            let mut cards = held.lock().await;
+            cards.pop();
+            ring(cards.clone()).await;
+        })
+        .await;
+    again.checked();
+    // What each request is, from one more of each.
+    let named = async |change: Vec<cera_core::contacts::SystemCard>| {
+        let before = fake.settled_exactly().await;
+        ring(change).await;
+        fake.settled_exactly().await;
+        fake.requests_after(before).await
+    };
+    let mut cards = held.lock().await.clone();
+    cards[2] = person(2, "+45 2000 8888");
+    let changed = named(cards.clone()).await;
+    assert!(changed.len() == 2 && changed[0].starts_with("GET /api/contacts/v4/contacts/c-") && changed[1] == "POST /api/contacts/v4/contacts", "{changed:#?}");
+    cards.pop();
+    assert_eq!(named(cards).await, ["PUT /api/contacts/v4/contacts/delete"], "a contact removed: one deletion");
+    assert_eq!(runner.state(&account.user_id, PERSONAL).line(true), "1 contact deleted");
 }
 
 /// A token dragged between a composer's fields (`cera_core::remote::drag`): moved within its composer, copied with ⌥ or

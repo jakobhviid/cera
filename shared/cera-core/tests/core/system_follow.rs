@@ -20,9 +20,10 @@ use crate::calendar::CALENDAR;
 
 pub(crate) const OTHER: &str = "4d5e6f-other-calendar";
 
-/// Short waits, so a test does not sit through the real ones.
-pub(crate) const TIMING: Timing =
-    Timing { quiet: Duration::from_millis(60), most: Duration::from_millis(400), min_gap: Duration::from_millis(150), retry: Duration::from_millis(50) };
+/// Short waits, so a test does not sit through the real ones, and no gap between runs: what these tests assert holds
+/// whatever the machine's pace because each waits for what the code does (a read, a run ended), never for a time. The
+/// quiet period, the most and the gap are the follower's own tests on a clock of their own (`system_changes`).
+pub(crate) const TIMING: Timing = Timing { quiet: Duration::from_millis(60), most: Duration::from_millis(400), min_gap: Duration::ZERO, retry: Duration::from_millis(50) };
 
 /// Calendars that keep their events and ring where a test says they changed, as EDS's views do: each read and each
 /// following is counted.
@@ -136,43 +137,19 @@ async fn a_change_the_system_reports_runs_that_calendar_alone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_burst_of_changes_is_one_run_and_a_ring_with_nothing_changed_asks_nothing() {
+async fn a_ring_with_nothing_changed_is_a_read_of_the_calendar_and_asks_nothing() {
     let (fake, _core, account, system, runner) = following().await;
     let before = system.reads(SOURCE);
     let requests = fake.settled_exactly().await;
-    // Twenty rings in a fifth of a second, the calendar the same as it was: one read, no request.
+    // Rung in a burst, the calendar the same as it was. How many runs a burst is, and how far apart, is the follower's
+    // own test on a clock of its own (`system_changes`); here is what a run of an unchanged calendar asks.
     for _ in 0..20 {
         system.rings(SOURCE);
-        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    until("the burst read once", || system.reads(SOURCE) > before).await;
-    tokio::time::sleep(TIMING.min_gap + TIMING.quiet * 3).await;
-    assert_eq!(system.reads(SOURCE), before + 1, "one run for the burst");
+    until("the calendar read", || system.reads(SOURCE) > before).await;
+    until("the run ended", || !runner.running()).await;
     assert_eq!(fake.settled_exactly().await, requests, "nothing changed, nothing asked: {:#?}", fake.requests_after(requests).await);
     assert_eq!(line(&runner, &account, SOURCE), "In step: 1 event");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_source_runs_at_most_once_in_the_minimum_gap_however_it_rings() {
-    let (_fake, _core, _account, system, _runner) = following().await;
-    let before = system.reads(SOURCE);
-    // A calendar that changes all the time: a ring every 20 ms for well over the gap.
-    let rings = system.clone();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stopped = stop.clone();
-    let ringer = tokio::spawn(async move {
-        while !stopped.load(Ordering::SeqCst) {
-            rings.rings(SOURCE);
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    });
-    tokio::time::sleep(TIMING.most * 2 + TIMING.min_gap).await;
-    stop.store(true, Ordering::SeqCst);
-    ringer.await.expect("stopped");
-    let runs = system.reads(SOURCE) - before;
-    // Each run waits at most `most` after the first ring and `min_gap` after the run: never more than about one per
-    // `most + min_gap`, so a few in this time, never one per ring (about 40).
-    assert!((1..=4).contains(&runs), "{runs} runs");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -180,11 +157,17 @@ async fn a_run_that_may_not_start_waits_and_is_made_when_it_may() {
     let (_fake, _core, account, system, runner) = following().await;
     let allowed = Arc::new(AtomicBool::new(false));
     let gate = allowed.clone();
-    runner.allow_background(move || gate.load(Ordering::SeqCst));
+    // Asked of each time the follower would start the run: it says no until the test lets it.
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    runner.allow_background(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        gate.load(Ordering::SeqCst)
+    });
     let before = system.reads(SOURCE);
     system.holds(SOURCE, vec![single(1, 5), single(3, 7), single(5, 8), single(6, 9)]);
     system.rings(SOURCE);
-    tokio::time::sleep(TIMING.quiet + TIMING.retry * 4).await;
+    until("asked to start three times", || asked.load(Ordering::SeqCst) >= 3).await;
     assert_eq!(system.reads(SOURCE), before, "held back while it may not start");
     allowed.store(true, Ordering::SeqCst);
     until("the held change synced", || line(&runner, &account, SOURCE) == "3 events added").await;
@@ -232,13 +215,53 @@ async fn a_platform_that_cannot_say_is_left_to_the_timed_run_and_one_that_can_is
 
 /// Address books that keep their cards and ring where a test says.
 #[derive(Default)]
-struct Ringing {
+pub(crate) struct Ringing {
     cards: Mutex<HashMap<String, Vec<SystemCard>>>,
     rings: Mutex<HashMap<String, mpsc::Sender<()>>>,
     reads: Mutex<HashMap<String, usize>>,
 }
 
-const PERSONAL: &str = "1a2b3c-system-address-book";
+pub(crate) const PERSONAL: &str = "1a2b3c-system-address-book";
+
+impl Ringing {
+    pub(crate) fn holds(&self, cards: Vec<SystemCard>) {
+        self.cards.lock().unwrap().insert(PERSONAL.into(), cards);
+    }
+
+    /// The system reports a change in the book.
+    pub(crate) fn rings(&self) {
+        let ring = self.rings.lock().unwrap().get(PERSONAL).cloned();
+        if let Some(ring) = ring {
+            let _ = ring.try_send(());
+        }
+    }
+
+    pub(crate) fn heard(&self) -> bool {
+        self.rings.lock().unwrap().get(PERSONAL).is_some_and(|ring| !ring.is_closed())
+    }
+
+    pub(crate) fn reads(&self) -> usize {
+        self.reads.lock().unwrap().get(PERSONAL).copied().unwrap_or(0)
+    }
+}
+
+/// The fake Proton with a system address book of `count` contacts chosen into the account, synced once and followed.
+pub(crate) async fn following_book(
+    count: usize,
+) -> (crate::common::FakeProton, cera_core::core::Core, Arc<OpenAccount>, Arc<Ringing>, Arc<BookRunner>) {
+    use crate::system_contacts::{book, synced_account};
+    let (fake, core, account) = synced_account().await;
+    let account = Arc::new(account);
+    let system = Arc::new(Ringing::default());
+    system.holds(book(count));
+    let runner = BookRunner::timed(system.clone(), TIMING);
+    runner.run(vec![account.clone()]);
+    until("the first run", || !runner.running()).await;
+    assert_eq!(runner.state(&account.user_id, PERSONAL).line(true), format!("{count} contacts added"));
+    runner.follow(vec![account.clone()]).await;
+    until("followed", || system.heard()).await;
+    (fake, core, account, system, runner)
+}
 
 #[async_trait::async_trait]
 impl Books for Ringing {
@@ -264,25 +287,18 @@ impl Books for Ringing {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_address_book_changed_in_the_system_is_synced_when_it_changes() {
-    use crate::system_contacts::{book, person, synced_account};
-    let (fake, _core, account) = synced_account().await;
-    let account = Arc::new(account);
-    let system = Arc::new(Ringing::default());
-    system.cards.lock().unwrap().insert(PERSONAL.into(), book(3));
-    let runner = BookRunner::timed(system.clone(), TIMING);
-    runner.run(vec![account.clone()]);
-    until("the first run", || !runner.running()).await;
-    assert_eq!(runner.state(&account.user_id, PERSONAL).line(true), "3 contacts added");
-    runner.follow(vec![account.clone()]).await;
-    until("followed", || system.rings.lock().unwrap().get(PERSONAL).is_some_and(|ring| !ring.is_closed())).await;
+    use crate::system_contacts::{book, person};
+    let (fake, _core, account, system, runner) = following_book(3).await;
 
     // One contact's number changed in the book: the book is read, one contact is asked of Proton.
     let requests = fake.settled_exactly().await;
     let mut cards = book(3);
     cards[1] = person(1, "+45 2000 9999");
-    system.cards.lock().unwrap().insert(PERSONAL.into(), cards);
-    system.rings.lock().unwrap()[PERSONAL].try_send(()).expect("rung");
+    system.holds(cards);
+    system.rings();
     until("the change synced", || runner.state(&account.user_id, PERSONAL).line(true) == "1 contact changed").await;
     let asked = fake.requests_after(requests).await;
-    assert_eq!(asked.len(), 2, "the fresh copy, then the card put in place: {asked:#?}");
+    assert_eq!(asked.len(), 2, "{asked:#?}");
+    assert!(asked[0].starts_with("GET /api/contacts/v4/contacts/c-"), "the contact's card as Proton has it now: {asked:#?}");
+    assert_eq!(asked[1], "POST /api/contacts/v4/contacts", "the changed card put in its place: {asked:#?}");
 }

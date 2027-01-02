@@ -5,7 +5,7 @@
 //! from the system (no request to Proton), compares it with the record and asks Proton only for what differs, so a
 //! change costs Proton what the change itself costs and a ring with nothing changed costs it nothing.
 //!
-//! The rules, each with its test below or in `tests/core/system_follow.rs`:
+//! The rules, each with its test below (on tokio's paused clock) or in `tests/core/system_follow.rs`:
 //! - **Quiet first.** A burst of changes (a CalDAV calendar refreshing a thousand events) is one run, started [`QUIET`]
 //!   after its last ring, or [`MOST`] after its first where the rings never stop.
 //! - **Not too often.** A source is run at most once per [`MIN_GAP`], whatever it rings, so a calendar that changes all
@@ -18,6 +18,7 @@
 //! - **Every account is a key.** A source is followed for each account it is chosen in, and no longer once it is not.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -140,23 +141,12 @@ async fn follow_one<R: Followed>(runner: Arc<R>, live: Arc<Mutex<HashSet<Key>>>,
             Ok(Some(mut rings)) => {
                 locked(&live).insert(key.clone());
                 // Heard again after a while of not being: what was missed is run once.
-                let mut due = heard_before;
+                let due = heard_before;
                 heard_before = true;
-                let mut last: Option<Instant> = None;
-                loop {
-                    if !due && !settled(&mut rings, timing).await {
-                        break;
-                    }
-                    due = false;
-                    // Not sooner than the gap after the last run; rings meanwhile wait, as one.
-                    if let Some(last) = last {
-                        tokio::time::sleep_until(last + timing.min_gap).await;
-                    }
-                    if !ask(&runner, &open, &key.1, timing).await {
-                        locked(&live).remove(&key);
-                        return;
-                    }
-                    last = Some(Instant::now());
+                let gone = !follow_rings(&mut rings, timing, due, || ask(&runner, &open, &key.1, timing)).await;
+                if gone {
+                    locked(&live).remove(&key);
+                    return;
                 }
                 locked(&live).remove(&key);
             }
@@ -165,6 +155,29 @@ async fn follow_one<R: Followed>(runner: Arc<R>, live: Arc<Mutex<HashSet<Key>>>,
             return;
         }
         sleep(timing.retry).await;
+    }
+}
+
+/// Runs `run` for the rings of one source until the channel closes (true) or `run` says the account is gone (false):
+/// once `timing.quiet` after the rings stop, and never sooner than `timing.min_gap` after the last run, the rings
+/// meanwhile waiting as one. `due` is a run owed at once, for what was missed while the source was not heard.
+async fn follow_rings<F>(rings: &mut mpsc::Receiver<()>, timing: Timing, mut due: bool, mut run: impl FnMut() -> F) -> bool
+where
+    F: Future<Output = bool>,
+{
+    let mut last: Option<Instant> = None;
+    loop {
+        if !due && !settled(rings, timing).await {
+            return true;
+        }
+        due = false;
+        if let Some(last) = last {
+            tokio::time::sleep_until(last + timing.min_gap).await;
+        }
+        if !run().await {
+            return false;
+        }
+        last = Some(Instant::now());
     }
 }
 
@@ -240,5 +253,111 @@ mod tests {
         let (send, mut rings) = mpsc::channel::<()>(1);
         drop(send);
         assert!(!settled(&mut rings, TIMING).await);
+    }
+
+    /// Rings fed by the test on the test's own clock (tokio's paused time): every wait below is virtual, so what they
+    /// assert holds however loaded the machine is.
+    async fn ring_every(send: mpsc::Sender<()>, each: Duration, times: usize) {
+        for _ in 0..times {
+            if send.send(()).await.is_err() {
+                return;
+            }
+            sleep(each).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_burst_of_twenty_rings_is_one_run_a_quiet_after_the_last() {
+        let (send, mut rings) = mpsc::channel(1);
+        let began = Instant::now();
+        let runs = Arc::new(Mutex::new(Vec::new()));
+        let seen = runs.clone();
+        let follower = tokio::spawn(async move {
+            follow_rings(&mut rings, TIMING, false, || {
+                locked(&seen).push(Instant::now());
+                async { true }
+            })
+            .await
+        });
+        // Twenty rings a second apart, then the sender is held open: quiet, not closed.
+        let held = tokio::spawn(async move {
+            ring_every(send.clone(), Duration::from_secs(1), 20).await;
+            sleep(Duration::from_secs(3600)).await;
+            drop(send);
+        });
+        sleep(Duration::from_secs(600)).await;
+        let runs = locked(&runs).clone();
+        assert_eq!(runs.len(), 1, "one run for the burst");
+        // The last ring at 19 s, the run a quiet after it.
+        assert_eq!(runs[0] - began, Duration::from_secs(19) + TIMING.quiet);
+        held.abort();
+        follower.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_source_that_rings_all_the_time_runs_about_once_a_most_and_never_sooner_than_the_gap() {
+        let (send, mut rings) = mpsc::channel(1);
+        let runs = Arc::new(Mutex::new(Vec::new()));
+        let seen = runs.clone();
+        let follower = tokio::spawn(async move {
+            follow_rings(&mut rings, TIMING, false, || {
+                locked(&seen).push(Instant::now());
+                async { true }
+            })
+            .await
+        });
+        // A ring every second for ten minutes.
+        let began = Instant::now();
+        let ringer = tokio::spawn(ring_every(send, Duration::from_secs(1), 600));
+        ringer.await.expect("rang");
+        let elapsed = began.elapsed();
+        let runs = locked(&runs).clone();
+        assert!(runs.len() > 1, "it does run while it rings: {}", runs.len());
+        let most = usize::try_from(elapsed.as_secs() / TIMING.most.as_secs()).expect("small");
+        assert!(runs.len() <= most + 1, "about one run per most, not one per ring: {} in {elapsed:?}", runs.len());
+        for pair in runs.windows(2) {
+            assert!(pair[1] - pair[0] >= TIMING.min_gap, "two runs {:?} apart", pair[1] - pair[0]);
+        }
+        follower.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rings_while_the_gap_is_waited_out_are_one_run_after_it() {
+        let (send, mut rings) = mpsc::channel(1);
+        let began = Instant::now();
+        let runs = Arc::new(Mutex::new(Vec::new()));
+        let seen = runs.clone();
+        let follower = tokio::spawn(async move {
+            follow_rings(&mut rings, TIMING, false, || {
+                locked(&seen).push(Instant::now());
+                async { true }
+            })
+            .await
+        });
+        send.send(()).await.expect("rang");
+        // The first run a quiet after the ring; a ring just after it waits out the gap as one run.
+        sleep(TIMING.quiet + Duration::from_secs(1)).await;
+        send.send(()).await.expect("rang again");
+        sleep(Duration::from_secs(600)).await;
+        let runs = locked(&runs).clone();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0] - began, TIMING.quiet);
+        assert_eq!(runs[1] - runs[0], TIMING.min_gap, "the gap is from the last run");
+        follower.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_was_missed_is_one_run_at_once_and_a_gone_account_ends_the_following() {
+        let (send, mut rings) = mpsc::channel::<()>(1);
+        let runs = Arc::new(Mutex::new(0));
+        let seen = runs.clone();
+        let ended = follow_rings(&mut rings, TIMING, true, || {
+            *locked(&seen) += 1;
+            async { false }
+        })
+        .await;
+        assert!(!ended, "the account was gone");
+        assert_eq!(*locked(&runs), 1, "run at once, with no ring");
+        drop(send);
     }
 }

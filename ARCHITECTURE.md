@@ -2645,13 +2645,19 @@ a platform that can say when a source changed gives the runner a channel that ri
 (`QUIET`; at most 60 seconds from the first, `MOST`), never twice within 30 seconds (`MIN_GAP`), and while it may not
 start (the request guard has stopped something, a metered connection) it waits and is asked again every minute
 (`RETRY`), losing nothing. The run reads the one source from the system (no request) and asks Proton only for what
-differs, so **a change costs Proton what the change itself costs** (an event added, 1 `PUT calendar/v1/{id}/events/sync`;
-a contact changed, 2) and a ring with nothing different costs it nothing
-(`tests/core/requests.rs`, `a_change_the_system_reports_asks_what_the_change_asks_and_a_ring_with_nothing_changed_nothing`;
-`tests/core/system_follow.rs`: one source alone, a burst once, at most once in the gap, held back and made later, let go
-of and chosen again, caught up after the service went away). Every account is a key: a source is followed for each
-account it is chosen in (`Runner::follow`, called whenever the accounts open or close, and after a choice), and no
-longer once it is not. The timed run stays for what cannot be heard: the first after start covers every chosen source
+differs, so **a change costs Proton what the change itself costs**: an event added, changed or removed is one
+`PUT calendar/v1/{id}/events/sync` (a removal is the deletion in that batch endpoint, its backup a file); a contact
+changed is two (`GET contacts/{id}`, the card as Proton has it now, so that a change made at Proton meanwhile is kept as
+a conflict and never written over, then `POST contacts` with the changed card); a contact removed is one
+(`PUT contacts/delete`); a ring with nothing different costs nothing. Each is counted, first and again, in
+`tests/core/requests.rs` (`a_change_the_system_reports_asks_what_the_change_asks_...` for the calendar and
+`a_change_the_system_reports_in_a_book_asks_...` for the book). What the follower does is tested without a wall clock:
+the quiet period, the most and the gap in `system_changes`' own tests on tokio's paused clock (`follow_rings`: a burst
+is one run a quiet after its last ring, a source that rings all the time runs about once a most and never sooner than
+the gap apart), and `tests/core/system_follow.rs` (no gap, each test waiting for a read or the end of a run, never for
+a time): one source alone, held back and made later, let go of and chosen again, caught up after the service went away.
+Every account is a key: a source is followed for each account it is chosen in (`Runner::follow`, called whenever the
+accounts open or close, and after a choice), and no longer once it is not. The timed run stays for what cannot be heard: the first after start covers every chosen source
 (what changed while Cera was not running), the later ones only the sources not followed now (`Runner::run_unfollowed`),
 which is every one on a platform that cannot say (the Mac's, for now).
 
