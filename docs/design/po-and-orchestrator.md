@@ -618,15 +618,19 @@ in memory, which the maintainer has had to invoke by hand several times.
    card and the skills, which are versioned, with the maintainer's words. Where a global skill and Cera disagree
    (away mode's "decide when confident"), the card holds, and says so; the global skills themselves are not changed
    by this design.
-5. **No instance works on a chain of summaries.** The orchestrator hands over once a day at a quiet point (no merge
-   running, no review half done): it writes a handover note from a fixed form into
+5. **After a summary, the rules are read again, whole.** The orchestrator is not replaced on a schedule (the
+   maintainer, 2027-01-02, D-0169: "it should not necessarily be killed and respawned, but, after a compact, it MUST
+   re-read it's associated skills."): after every summary it reads its card, the `orchestrate` skill and every skill
+   the card names, whole and from disk, before it acts (`watch.sh rules` and each file it prints as due). It is
+   replaced when a session ends or a fresh start helps, at a quiet point (no merge running, no review half done): it
+   writes a handover note from a fixed form into
    `~/.local/state/cera-agents/handover.md` (state only: each running agent and what it waits on, merges in flight,
    promises made to a builder, what it was about to do), starts its successor, and is archived once the successor
    has subscribed to the running builders and made its own heartbeat. The successor reads the rules from their files
    and checks the note against Paseo and `worktree.sh list`, which are the truth. The PO is replaced at its first
-   summary, so it never works on one: its state is the register, and its chat so far stays readable in Paseo. This
-   also proves daily what the `orchestrate` skill already promises, that a new orchestrator can start from the
-   repository alone. With a PO, the orchestrator becomes cheap to replace, since the maintainer's thread of
+   summary, so it never works on one: its state is the register, and its chat so far stays readable in Paseo. A
+   replacement proves what the `orchestrate` skill promises, that a new orchestrator can start from the repository
+   alone. With a PO, the orchestrator becomes cheap to replace, since the maintainer's thread of
    decisions is no longer in its chat.
 6. **A second context for the rules of judgment.** No script can tell whether a brief carried the expected answer or
    whether words were an approval. The PO's record and the orchestrator's dispute cover the second. For the rest, a
@@ -690,7 +694,7 @@ they were read and by whom, so that the reading can be corrected there.
 | 8 | **A receipt for every approval** | Given by whoever records the answer |
 | 9 | **The PO's model, effort and account** | Opus, high effort, on the account the orchestrator runs on |
 | 10 | **The hooks** | Project hooks in `.claude/settings.json` for the long-running roles, proved under Paseo as the last section says |
-| 11 | **Replacing instances** | The orchestrator hands over once a day, by itself; the PO is replaced at its first summary. Kept or made weekly by measure 5 of section 8 |
+| 11 | **Replacing instances** | The orchestrator is not replaced on a schedule; after every summary it reads its card and its skills again, whole (D-0169, 2027-01-02, in place of the daily handover); the PO is replaced at its first summary |
 | 12 | **The role card** | Beside the skills, with AGENTS.md pointing to it |
 | 13 | **The global skills** | They stay as they are. Cera narrows `paseo-away-mode` in its own card and skill only ("decide when confident", the log in `/tmp`) |
 | 14 | **A daily audit by a fresh instance** | None. To be weighed again when the trial shows what the scripts leave uncaught |
