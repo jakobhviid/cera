@@ -137,13 +137,13 @@ impl MentionList {
     }
 }
 
-/// A row: the person's picture (their card's photo, a sender's picture kept, else their initials), the name, their work
+/// A row: the person's picture (their card's photo, else the one the sender pictures keep for the address, else their initials), the name, their work
 /// and the address under it, the note and the kind, dim.
 fn row(choice: &Choice) -> gtk::ListBoxRow {
     let words = choice.words();
     let picture = crate::pictures::avatar(PICTURE, crate::pictures::Ground::List);
     crate::pictures::initials(&picture, &words.title);
-    crate::pictures::show_held(&picture, &choice.email);
+    crate::pictures::show_kept(&picture, &choice.email);
     let title = gtk::Label::builder().label(&words.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     let work = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(28).visible(false).build();
     let detail = gtk::Label::builder().label(words.detail.as_deref().unwrap_or_default()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();

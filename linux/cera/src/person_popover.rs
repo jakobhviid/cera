@@ -139,6 +139,39 @@ pub fn open_person(anchor: &gtk::Widget, host: &Host, whom: Whom) {
     open_on(anchor, host, &person, &Rc::new(Cell::new(false)));
 }
 
+/// Shows `whom`'s popover pointing at `at` on `anchor`, as hovering a mention in a draft does (DESIGN.md, "The composer",
+/// An @mention; D-0093): the person's card read from the stores, the contact's or Add to Contacts… for an address that
+/// is none, and taking no focus, so the typing goes on (no autohide, nothing focused). `shown` is given the popover once
+/// it is up, for the caller to close when the pointer leaves or a key is pressed.
+pub fn hover_person(anchor: &gtk::Widget, at: gtk::gdk::Rectangle, host: &Host, whom: Whom, shown: impl FnOnce(gtk::Popover) + 'static) {
+    let person = Rc::new(Person { whom, message: None });
+    let read = crate::person_card::read(host.accounts(), person.whom.user_id.clone(), person.whom.address.clone());
+    let (anchor, host) = (anchor.downgrade(), host.clone());
+    crate::tasks::run(read, move |facts| {
+        let Some(anchor) = anchor.upgrade().filter(gtk::Widget::is_mapped) else { return };
+        let in_contacts = facts.in_contacts();
+        let acting = {
+            let (host, person, anchor) = (host.clone(), Rc::clone(&person), anchor.downgrade());
+            move |id: &str| {
+                if let Some(anchor) = anchor.upgrade() {
+                    act(&host, &anchor, id, &person);
+                }
+            }
+        };
+        let popover = popover(&person.whom, &facts, in_contacts, acting, true);
+        popover.set_autohide(false);
+        popover.set_can_focus(false);
+        popover.set_has_arrow(false);
+        popover.set_position(gtk::PositionType::Bottom);
+        popover.set_halign(gtk::Align::Start);
+        popover.set_parent(&anchor);
+        popover.set_pointing_to(Some(&at));
+        crate::popovers::unparent_when_closed(&popover);
+        popover.popup();
+        shown(popover);
+    });
+}
+
 /// Reads the person's card from the stores, then opens the popover on `anchor`, made as it opens so the contacts
 /// in the stores by then say what the person is.
 fn open_on(anchor: &gtk::Widget, host: &Host, person: &Rc<Person>, reading: &Rc<Cell<bool>>) {
@@ -175,7 +208,7 @@ fn open(anchor: &gtk::Widget, host: &Host, person: &Rc<Person>, facts: &Facts, i
             }
         }
     };
-    let popover = popover(&person.whom, facts, in_contacts, acting);
+    let popover = popover(&person.whom, facts, in_contacts, acting, false);
     popover.set_parent(anchor);
     crate::popovers::unparent_when_closed(&popover);
     popover.popup();
@@ -271,7 +304,8 @@ pub fn actions(whom: &Whom, in_contacts: bool, act: impl Fn(&str) + 'static) -> 
     list
 }
 
-fn popover(whom: &Whom, read: &Facts, in_contacts: bool, act: impl Fn(&str) + 'static) -> gtk::Popover {
+/// `hover`: the popover of a mention hovered, which takes no focus (the typing goes on), so no row is focused as it opens.
+fn popover(whom: &Whom, read: &Facts, in_contacts: bool, act: impl Fn(&str) + 'static, hover: bool) -> gtk::Popover {
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
     // The person's card: the picture, the card's name where the address is on one (DESIGN.md, "A person's name"), the
     // title and organisation, the address with its lock and badge, the account, the name given when it differs.
@@ -291,9 +325,11 @@ fn popover(whom: &Whom, read: &Facts, in_contacts: bool, act: impl Fn(&str) + 's
     if let Some(first) = list.row_at_index(0) {
         list.select_row(Some(&first));
         let first = first.clone();
-        popover.connect_map(move |_| {
-            first.grab_focus();
-        });
+        if !hover {
+            popover.connect_map(move |_| {
+                first.grab_focus();
+            });
+        }
     }
     content.append(&list);
     popover
@@ -329,7 +365,7 @@ mod tests {
             for in_contacts in [true, false] {
                 let acted = Rc::new(RefCell::new(Vec::<String>::new()));
                 let kept = Rc::clone(&acted);
-                let popover = popover(&person("Anna Berg", "anna@example.com"), &Facts::default(), in_contacts, move |id| kept.borrow_mut().push(id.to_owned()));
+                let popover = popover(&person("Anna Berg", "anna@example.com"), &Facts::default(), in_contacts, move |id| kept.borrow_mut().push(id.to_owned()), false);
                 // In a window, as on a name: a row acting closes the popover, which asks its window for the focus.
                 let anchor = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 let window = gtk::Window::builder().child(&anchor).build();
@@ -372,16 +408,16 @@ mod tests {
             crate::card_names::set_for_test(cera_core::card_names::CardNames::default());
             let mut named = person("Anna Berg", "anna@example.com");
             named.account_name = Some("Work".to_owned());
-            assert_eq!(said(&popover(&named, &Facts::default(), true, |_| {})), ["Anna Berg", "anna@example.com", "Work"]);
-            assert_eq!(said(&popover(&person("", "anna@example.com"), &Facts::default(), false, |_| {})), ["anna@example.com"]);
+            assert_eq!(said(&popover(&named, &Facts::default(), true, |_| {}, false)), ["Anna Berg", "anna@example.com", "Work"]);
+            assert_eq!(said(&popover(&person("", "anna@example.com"), &Facts::default(), false, |_| {}, false)), ["anna@example.com"]);
             let card = |name: &str| cera_core::contacts::ContactRow { id: 1, name: name.to_owned(), emails: vec!["Anna@Example.com".to_owned()] };
             crate::card_names::set_for_test(cera_core::card_names::CardNames::of([("u".to_owned(), vec![card("Dr. Anna Berg, PhD")])]));
             assert_eq!(
-                said(&popover(&person("Anna B.", "anna@example.com"), &Facts::default(), true, |_| {})),
+                said(&popover(&person("Anna B.", "anna@example.com"), &Facts::default(), true, |_| {}, false)),
                 ["Dr. Anna Berg, PhD", "anna@example.com", "Named \u{201c}Anna B.\u{201d} here"]
             );
             // The name given is the card's: nothing to say aside.
-            assert_eq!(said(&popover(&person("dr. anna berg, phd", "anna@example.com"), &Facts::default(), true, |_| {})), ["Dr. Anna Berg, PhD", "anna@example.com"]);
+            assert_eq!(said(&popover(&person("dr. anna berg, phd", "anna@example.com"), &Facts::default(), true, |_| {}, false)), ["Dr. Anna Berg, PhD", "anna@example.com"]);
             crate::card_names::set_for_test(cera_core::card_names::CardNames::default());
         });
     }

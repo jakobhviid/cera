@@ -143,6 +143,11 @@ pub fn row_facts(row: &Row, put: impl FnOnce(&RowFacts) + 'static) {
     }
 }
 
+/// The accounts open as last read, whose stores a row's picture is read from.
+pub fn open_accounts() -> Vec<Arc<OpenAccount>> {
+    ACCOUNTS.with(|kept| kept.borrow().clone())
+}
+
 /// The address a person's row is for, as last read.
 pub fn address_of(row: &Row) -> Option<String> {
     PEOPLE.with_borrow(|kept| kept.address_of(row))

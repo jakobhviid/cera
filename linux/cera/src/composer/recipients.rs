@@ -1086,6 +1086,16 @@ fn choice_row(choice: &Choice) -> gtk::ListBoxRow {
     let words = choice.words();
     let (title, detail, kind) = (words.title, words.detail, words.kind);
     let title_label = gtk::Label::builder().label(&title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    // A person's picture (a group has none): the contact's photo, else what the sender pictures keep, else their initials.
+    let picture = match choice.wanted() {
+        Wanted::Person(address) => {
+            let picture = crate::pictures::avatar(32, crate::pictures::Ground::List);
+            crate::pictures::initials(&picture, &title);
+            crate::pictures::show_kept(&picture, &address.email);
+            Some(picture)
+        }
+        Wanted::Group { .. } => None,
+    };
     let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
     texts.append(&title_label);
     if let Some(detail) = &detail {
@@ -1098,6 +1108,9 @@ fn choice_row(choice: &Choice) -> gtk::ListBoxRow {
     kind_label.add_css_class("dimmed");
     kind_label.add_css_class("caption");
     let row_box = gtk::Box::builder().spacing(12).build();
+    if let Some(picture) = &picture {
+        row_box.append(picture);
+    }
     row_box.append(&texts);
     row_box.append(&kind_label);
     let row = gtk::ListBoxRow::builder().child(&row_box).focusable(false).build();

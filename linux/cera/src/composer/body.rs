@@ -104,6 +104,9 @@ struct Inner {
     pictures: RefCell<Vec<Picture>>,
     /// Each link tag's address, by its number ("link-3").
     links: RefCell<Vec<String>>,
+    /// Each plain-text mention's address, by the number of the tag that marks its run ("name-3"): a plain draft has no
+    /// links, the run is plain words the composer knows while it is open (D-0093).
+    names: RefCell<Vec<String>>,
     /// Lines whose margin is to be set again.
     dirty: RefCell<Vec<usize>>,
     /// The marks of the text deleted lately, newest last: GTK's undo puts text back without its tags, so text put
@@ -126,6 +129,8 @@ struct Inner {
     /// The @mentions offered, once the composer gives their rows ([`Body::connect_mentions`]).
     mention: RefCell<Option<Mentioning>>,
     mention_queued: Cell<bool>,
+    /// What shows a hovered mention's card, once the composer gives it ([`Body::connect_person_hover`]).
+    hovering: RefCell<Option<Hovering>>,
     _spelling: Option<spelling::Spelling>,
 }
 
@@ -141,6 +146,29 @@ struct Mentioning {
     shown: RefCell<Option<(i32, String)>>,
     /// The "@" whose list Escape closed: it stays text until the person begins another.
     dismissed: Cell<Option<i32>>,
+}
+
+/// Shows the card of the person a mention names, pointing at `at` (in the body's coordinates), and hands over the popover
+/// it opened, which takes no focus.
+type ShowPerson = Rc<dyn Fn(&Address, gdk::Rectangle, Box<dyn FnOnce(gtk::Popover)>)>;
+
+/// How long the pointer rests on a mention before its card shows, and how long a card stays once the pointer has left.
+const HOVER_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
+const HOVER_LINGER: std::time::Duration = std::time::Duration::from_millis(350);
+
+/// A mention's card on hover (DESIGN.md, "The composer", An @mention; D-0093): the person popover with the card, in a rich
+/// draft and a plain one alike, after a short pause, taking no focus, gone when the pointer leaves it, a key is pressed
+/// or the text changes.
+struct Hovering {
+    show: ShowPerson,
+    /// The address the pointer rests on, and the timer that shows its card.
+    over: RefCell<Option<String>>,
+    timer: RefCell<Option<glib::SourceId>>,
+    /// The card shown, and the timer that closes it once the pointer has left both the mention and the card.
+    popover: RefCell<Option<gtk::Popover>>,
+    closing: RefCell<Option<glib::SourceId>>,
+    /// Whether the pointer is over the card.
+    inside: Cell<bool>,
 }
 
 /// The body; cloning it shares it.
@@ -188,6 +216,7 @@ impl Body {
             kept: RefCell::default(),
             pictures: RefCell::default(),
             links: RefCell::default(),
+            names: RefCell::default(),
             dirty: RefCell::default(),
             deleted: RefCell::default(),
             indents: RefCell::default(),
@@ -201,6 +230,7 @@ impl Body {
             formats: RefCell::default(),
             mention: RefCell::default(),
             mention_queued: Cell::new(false),
+            hovering: RefCell::default(),
             _spelling: spelling,
         });
         let body = Body(inner);
@@ -255,6 +285,7 @@ impl Body {
         inner.kept.borrow_mut().clear();
         inner.pictures.borrow_mut().clear();
         inner.links.borrow_mut().clear();
+        inner.names.borrow_mut().clear();
         let mut shapes: Vec<Shape> = Vec::new();
         let lines = document.lines();
         let mut before_kept = false;
@@ -531,6 +562,21 @@ impl Body {
         (0..self.0.links.borrow().len()).filter_map(|index| table.lookup(&format!("link-{index}"))).collect()
     }
 
+    /// The tag that marks a plain-text mention of `address` ("name-3"): no look of its own, the words stay plain.
+    fn name_tag(&self, address: &str) -> gtk::TextTag {
+        let known = self.0.names.borrow().iter().position(|known| known == address);
+        let index = known.unwrap_or_else(|| {
+            self.0.names.borrow_mut().push(address.to_owned());
+            self.0.names.borrow().len() - 1
+        });
+        self.tag(&format!("name-{index}"), |_| {})
+    }
+
+    fn name_tags(&self) -> Vec<gtk::TextTag> {
+        let table = self.0.buffer.tag_table();
+        (0..self.0.names.borrow().len()).filter_map(|index| table.lookup(&format!("name-{index}"))).collect()
+    }
+
     // --- Following the person's edits.
 
     fn follow(&self) {
@@ -769,6 +815,10 @@ impl Body {
 
     /// Sets the margins of the lines changed, redraws the markers, and tells of the change, once per burst.
     fn queue_refresh(&self, changed: bool) {
+        if changed {
+            // A mention's card goes with an edit: the typing goes on.
+            self.close_card();
+        }
         if changed && let Some(tell) = self.0.changed.borrow().clone() {
             tell();
         }
@@ -1207,6 +1257,218 @@ impl Body {
         self.0.mention.replace(Some(Mentioning { list, choices: Rc::new(choices), shown: RefCell::default(), dismissed: Cell::new(None) }));
     }
 
+    /// Shows the card of a mention hovered, through `show` (DESIGN.md, "The composer", An @mention, D-0093).
+    pub fn connect_person_hover(&self, show: impl Fn(&Address, gdk::Rectangle, Box<dyn FnOnce(gtk::Popover)>) + 'static) {
+        self.0.hovering.replace(Some(Hovering {
+            show: Rc::new(show),
+            over: RefCell::default(),
+            timer: RefCell::default(),
+            popover: RefCell::default(),
+            closing: RefCell::default(),
+            inside: Cell::new(false),
+        }));
+        let motion = gtk::EventControllerMotion::new();
+        let weak = self.weak();
+        motion.connect_motion(move |_, x, y| {
+            if let Some(body) = Body::from(&weak) {
+                body.hover_at(x, y);
+            }
+        });
+        let weak = self.weak();
+        motion.connect_leave(move |_| {
+            if let Some(body) = Body::from(&weak) {
+                body.hover_left();
+            }
+        });
+        self.0.view.add_controller(motion);
+    }
+
+    /// The person a mention under (`x`, `y`) in the view names, with a rectangle at its start in the body's coordinates.
+    fn mention_at(&self, x: f64, y: f64) -> Option<(Address, gdk::Rectangle)> {
+        let inner = &self.0;
+        let buffer = &inner.buffer;
+        let (bx, by) = inner.view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        let iter = inner.view.iter_at_location(bx, by)?;
+        let place = inner.view.iter_location(&iter);
+        if bx < place.x() || bx > place.x() + place.width().max(1) || by < place.y() || by > place.y() + place.height() {
+            return None;
+        }
+        let run = |tag: &gtk::TextTag| -> Option<(gtk::TextIter, String)> {
+            if !iter.has_tag(tag) {
+                return None;
+            }
+            let mut start = iter;
+            if !start.starts_tag(Some(tag)) {
+                start.backward_to_tag_toggle(Some(tag));
+            }
+            let mut end = iter;
+            end.forward_to_tag_toggle(Some(tag));
+            Some((start, buffer.slice(&start, &end, true).to_string()))
+        };
+        let mut found: Option<(gtk::TextIter, Address)> = None;
+        for (index, link) in self.0.links.borrow().iter().enumerate() {
+            let Some(tag) = buffer.tag_table().lookup(&format!("link-{index}")) else { continue };
+            if let Some((start, text)) = run(&tag)
+                && let Some(email) = cera_core::mentions::mentioned(&text, Some(link))
+            {
+                found = Some((start, Address { name: text.trim().trim_start_matches(cera_core::mentions::SIGN).to_owned(), email: email.to_owned() }));
+            }
+        }
+        for (index, email) in self.0.names.borrow().iter().enumerate() {
+            let Some(tag) = buffer.tag_table().lookup(&format!("name-{index}")) else { continue };
+            if let Some((start, text)) = run(&tag) {
+                found = Some((start, Address { name: text.trim().to_owned(), email: email.clone() }));
+            }
+        }
+        let (start, person) = found?;
+        let rect = inner.view.iter_location(&start);
+        let (wx, wy) = inner.view.buffer_to_window_coords(gtk::TextWindowType::Widget, rect.x(), rect.y());
+        let point = graphene::Point::new(wx as f32, wy as f32);
+        let point = inner.view.compute_point(&inner.widget, &point).unwrap_or(point);
+        Some((person, gdk::Rectangle::new(point.x() as i32, point.y() as i32, 1, rect.height().max(1))))
+    }
+
+    /// The pointer moved over the text: a mention under it gets its card after a pause; leaving a mention ends it.
+    fn hover_at(&self, x: f64, y: f64) {
+        if self.0.hovering.borrow().is_none() {
+            return;
+        }
+        let at = self.mention_at(x, y);
+        let weak = self.weak();
+        let hovering = self.0.hovering.borrow();
+        let Some(hovering) = hovering.as_ref() else { return };
+        let email = at.as_ref().map(|(person, _)| person.email.to_lowercase());
+        if *hovering.over.borrow() == email {
+            return;
+        }
+        hovering.over.replace(email.clone());
+        if let Some(timer) = hovering.timer.take() {
+            timer.remove();
+        }
+        let Some((person, rect)) = at else {
+            self.close_card_soon();
+            return;
+        };
+        // Another person's card shows no more than this one's.
+        if hovering.popover.borrow().is_some() {
+            self.close_card();
+            hovering.over.replace(Some(person.email.to_lowercase()));
+        }
+        if let Some(closing) = hovering.closing.take() {
+            closing.remove();
+        }
+        let timer = glib::timeout_add_local_once(HOVER_AFTER, move || {
+            let Some(body) = Body::from(&weak) else { return };
+            let hovering = body.0.hovering.borrow();
+            let Some(hovering) = hovering.as_ref() else { return };
+            hovering.timer.take();
+            let (show, weak) = (Rc::clone(&hovering.show), body.weak());
+            show(
+                &person,
+                rect,
+                Box::new(move |popover| {
+                    let Some(body) = Body::from(&weak) else {
+                        popover.popdown();
+                        return;
+                    };
+                    body.hold_card(popover);
+                }),
+            );
+        });
+        hovering.timer.replace(Some(timer));
+    }
+
+    /// A card is up: kept to close it, and kept open while the pointer is over it.
+    fn hold_card(&self, popover: gtk::Popover) {
+        let hovering = self.0.hovering.borrow();
+        let Some(hovering) = hovering.as_ref() else {
+            popover.popdown();
+            return;
+        };
+        // A card shown for a mention the pointer has left meanwhile goes at once.
+        if hovering.over.borrow().is_none() {
+            popover.popdown();
+            return;
+        }
+        let motion = gtk::EventControllerMotion::new();
+        let weak = self.weak();
+        motion.connect_enter(move |_, _, _| {
+            if let Some(body) = Body::from(&weak) {
+                body.card_entered(true);
+            }
+        });
+        let weak = self.weak();
+        motion.connect_leave(move |_| {
+            if let Some(body) = Body::from(&weak) {
+                body.card_entered(false);
+            }
+        });
+        popover.add_controller(motion);
+        hovering.popover.replace(Some(popover));
+    }
+
+    fn card_entered(&self, inside: bool) {
+        if let Some(hovering) = self.0.hovering.borrow().as_ref() {
+            hovering.inside.set(inside);
+            if inside && let Some(closing) = hovering.closing.take() {
+                closing.remove();
+            }
+        }
+        if !inside {
+            self.close_card_soon();
+        }
+    }
+
+    /// The pointer left the text view: the card closes a moment later, unless the pointer is on it.
+    fn hover_left(&self) {
+        if let Some(hovering) = self.0.hovering.borrow().as_ref() {
+            hovering.over.replace(None);
+            if let Some(timer) = hovering.timer.take() {
+                timer.remove();
+            }
+        }
+        self.close_card_soon();
+    }
+
+    fn close_card_soon(&self) {
+        let weak = self.weak();
+        let hovering = self.0.hovering.borrow();
+        let Some(hovering) = hovering.as_ref() else { return };
+        if hovering.popover.borrow().is_none() || hovering.closing.borrow().is_some() {
+            return;
+        }
+        let closing = glib::timeout_add_local_once(HOVER_LINGER, move || {
+            let Some(body) = Body::from(&weak) else { return };
+            let kept = body.0.hovering.borrow().as_ref().is_some_and(|hovering| {
+                hovering.closing.take();
+                hovering.inside.get() || hovering.over.borrow().is_some()
+            });
+            if !kept {
+                body.close_card();
+            }
+        });
+        hovering.closing.replace(Some(closing));
+    }
+
+    /// Closes the card and forgets the hover: a key pressed, the text changed, the focus left.
+    fn close_card(&self) {
+        let popover = {
+            let hovering = self.0.hovering.borrow();
+            let Some(hovering) = hovering.as_ref() else { return };
+            if let Some(timer) = hovering.timer.take() {
+                timer.remove();
+            }
+            if let Some(closing) = hovering.closing.take() {
+                closing.remove();
+            }
+            hovering.inside.set(false);
+            hovering.popover.take()
+        };
+        if let Some(popover) = popover {
+            popover.popdown();
+        }
+    }
+
     /// The people the text mentions, in its order, each address once, named as the mention says.
     pub fn mentions(&self) -> Vec<Address> {
         let buffer = &self.0.buffer;
@@ -1237,6 +1499,29 @@ impl Body {
                 }
             }
         }
+        // A plain draft's names: the runs its tags mark, the words as they stand (no "@" and no link).
+        let names = self.0.names.borrow().clone();
+        for (index, email) in names.iter().enumerate() {
+            let Some(tag) = buffer.tag_table().lookup(&format!("name-{index}")) else { continue };
+            let mut iter = buffer.start_iter();
+            loop {
+                if !iter.has_tag(&tag) && !iter.forward_to_tag_toggle(Some(&tag)) {
+                    break;
+                }
+                if !iter.has_tag(&tag) {
+                    break;
+                }
+                let start = iter;
+                iter.forward_to_tag_toggle(Some(&tag));
+                let name = buffer.slice(&start, &iter, true).to_string().trim().to_owned();
+                if !name.is_empty() {
+                    found.push((start.offset(), Address { name, email: email.clone() }));
+                }
+                if iter.is_end() {
+                    break;
+                }
+            }
+        }
         found.sort_by_key(|(at, _)| *at);
         let mut people: Vec<Address> = Vec::new();
         for (_, person) in found {
@@ -1260,12 +1545,13 @@ impl Body {
         });
     }
 
-    /// The mention being typed at the caret, if one is: where its "@" is and what follows it. Only in a rich draft,
-    /// with nothing selected, and never in a link (a mention made) or a kept block.
+    /// The mention being typed at the caret, if one is: where its "@" is and what follows it. In a rich draft and a
+    /// plain one, with nothing selected, and never in a link or a plain draft's name run (a mention made) or a kept
+    /// block.
     fn mention_typed(&self) -> Option<(i32, String)> {
         let inner = &self.0;
         let buffer = &inner.buffer;
-        if inner.plain.get() || inner.loading.get() || buffer.has_selection() {
+        if inner.loading.get() || buffer.has_selection() {
             return None;
         }
         let caret = buffer.iter_at_mark(&buffer.get_insert());
@@ -1277,6 +1563,7 @@ impl Body {
         let sign = buffer.iter_at_offset(at);
         let kept = buffer.tag_table().lookup("kept");
         let mut tags = self.link_tags();
+        tags.extend(self.name_tags());
         tags.extend(kept);
         let mut iter = sign;
         while iter < caret {
@@ -1389,7 +1676,14 @@ impl Body {
         if caret < at {
             return;
         }
-        let (text, link) = cera_core::mentions::written(choice);
+        // A rich draft's mention is "@" and the name linked to the person; a plain one's is the clean name, its run known
+        // to the composer by a tag of no look (D-0093).
+        let plain = self.0.plain.get();
+        let (text, link) = if plain {
+            (cera_core::mentions::written_plain(choice), format!("mailto:{}", choice.email))
+        } else {
+            cera_core::mentions::written(choice)
+        };
         let length = text.chars().count() as i32;
         buffer.begin_user_action();
         let (mut start, mut end) = (buffer.iter_at_offset(at), buffer.iter_at_offset(caret));
@@ -1397,10 +1691,14 @@ impl Body {
         let mut iter = buffer.iter_at_offset(at);
         buffer.insert(&mut iter, &text);
         let (start, end) = (buffer.iter_at_offset(at), buffer.iter_at_offset(at + length));
-        for tag in self.link_tags() {
+        for tag in self.link_tags().into_iter().chain(self.name_tags()) {
             buffer.remove_tag(&tag, &start, &end);
         }
-        buffer.apply_tag(&self.link_tag(&link), &start, &end);
+        if plain {
+            buffer.apply_tag(&self.name_tag(&choice.email), &start, &end);
+        } else {
+            buffer.apply_tag(&self.link_tag(&link), &start, &end);
+        }
         // A space after it (none before a space or a mark that ends a phrase), the caret after that space.
         let next = Some(buffer.iter_at_offset(at + length).char()).filter(|next| *next != '\0');
         let spaced = cera_core::mentions::space_follows(next);
@@ -1422,7 +1720,7 @@ impl Body {
     /// when one word is left (`cera_core::mentions::shortened`); whether it did.
     fn backspace_mention(&self) -> bool {
         let buffer = &self.0.buffer;
-        if self.0.plain.get() || buffer.has_selection() {
+        if buffer.has_selection() {
             return false;
         }
         let caret = buffer.iter_at_mark(&buffer.get_insert());
@@ -1430,6 +1728,9 @@ impl Body {
             return false;
         }
         let before = buffer.iter_at_offset(caret.offset() - 1);
+        if self.0.plain.get() {
+            return self.backspace_name(&before, &caret);
+        }
         let links = self.0.links.borrow().clone();
         let found = links.iter().enumerate().find_map(|(index, address)| {
             let tag = buffer.tag_table().lookup(&format!("link-{index}"))?;
@@ -1447,6 +1748,24 @@ impl Body {
         let keep = cera_core::mentions::shortened(&text).map_or(0, |kept| kept.chars().count() as i32);
         buffer.begin_user_action();
         let (mut from, mut to) = (buffer.iter_at_offset(start.offset() + keep), caret);
+        buffer.delete(&mut from, &mut to);
+        buffer.end_user_action();
+        true
+    }
+
+    /// [`Body::backspace_mention`] in a plain draft: the run of a name, which the composer knows by its tag, loses its last
+    /// word, or all of it when one is left (`cera_core::mentions::shortened_name`); whether it did.
+    fn backspace_name(&self, before: &gtk::TextIter, caret: &gtk::TextIter) -> bool {
+        let buffer = &self.0.buffer;
+        let Some(tag) = self.name_tags().into_iter().find(|tag| before.has_tag(tag) && !caret.has_tag(tag)) else { return false };
+        let mut start = *before;
+        if !start.starts_tag(Some(&tag)) {
+            start.backward_to_tag_toggle(Some(&tag));
+        }
+        let text = buffer.slice(&start, caret, true).to_string();
+        let keep = cera_core::mentions::shortened_name(&text).map_or(0, |kept| kept.chars().count() as i32);
+        buffer.begin_user_action();
+        let (mut from, mut to) = (buffer.iter_at_offset(start.offset() + keep), *caret);
         buffer.delete(&mut from, &mut to);
         buffer.end_user_action();
         true
@@ -1629,7 +1948,7 @@ mod tests {
     /// An @mention (D-0065): "@" and a letter open the list under the "@", Return takes its first row, writing
     /// "@Anna Maria Berg" linked to her and a space after it; Backspace then takes the name back a word at a time, still
     /// linked, and the last word with the whole mention. Escape closes the list and the "@" stays text; an address being
-    /// typed opens nothing, nor does a plain-text draft.
+    /// typed opens nothing.
     #[test]
     fn an_at_mention_is_chosen_and_taken_back_word_by_word() {
         crate::gtk_test::run("an_at_mention_is_chosen_and_taken_back_word_by_word", || {
@@ -1678,11 +1997,49 @@ mod tests {
             body.follow_mention();
             assert!(!open(&body), "the @ stays text");
             assert_eq!(all(&body), "Thanks @Ann");
-            let plain = Body::new();
-            plain.set_plain(true);
-            plain.connect_mentions(|_| Vec::new());
-            typed(&plain, "@an");
-            assert!(plain.mention_typed().is_none(), "a plain-text draft has no mentions");
+        });
+    }
+
+    /// A plain-text draft has mentions too (D-0093): Return writes the clean name, no "@" and no link, the composer
+    /// knows its run while it is open (for To and for Backspace, which shortens it by words), and the text stays plain.
+    #[test]
+    fn a_plain_draft_mention_is_the_clean_name_known_while_open() {
+        crate::gtk_test::run("a_plain_draft_mention_is_the_clean_name_known_while_open", || {
+            let body = Body::new();
+            let window = gtk::Window::builder().child(body.widget()).default_width(500).default_height(300).build();
+            window.present();
+            body.set_plain(true);
+            let completion = Rc::new(cera_core::recipients::typing::Completion::new(vec![cera_core::recipients::Suggestion {
+                key: "a".into(),
+                name: "Anna Maria Berg".into(),
+                kind: cera_core::recipients::SuggestionKind::Person { email: "anna@example.com".into(), proton: true },
+            }]));
+            body.connect_mentions(move |query| cera_core::mentions::choices(&completion, query, &[]));
+            let open = |body: &Body| body.0.mention.borrow().as_ref().is_some_and(|mention| mention.list.is_open());
+            let all = |body: &Body| body.0.buffer.text(&body.0.buffer.start_iter(), &body.0.buffer.end_iter(), true).to_string();
+            let none = gdk::ModifierType::empty();
+            typed(&body, "write to anna@exa");
+            body.follow_mention();
+            assert!(!open(&body), "an address being typed");
+            body.0.buffer.set_text("");
+            typed(&body, "Thanks @an");
+            body.follow_mention();
+            assert!(open(&body), "the list opens in plain text too");
+            assert!(body.mention_key(gdk::Key::Return, none));
+            assert_eq!(all(&body), "Thanks Anna Maria Berg ", "the clean name: no @, no link");
+            assert!(links(&body).is_empty());
+            assert_eq!(body.mentions(), [Address { name: "Anna Maria Berg".into(), email: "anna@example.com".into() }]);
+            let mut end = body.0.buffer.end_iter();
+            end.backward_char();
+            body.0.buffer.delete(&mut end, &mut body.0.buffer.end_iter());
+            assert!(body.mention_key(gdk::Key::BackSpace, none));
+            assert_eq!(all(&body), "Thanks Anna Maria");
+            assert_eq!(body.mentions()[0].name, "Anna Maria", "still the person's run");
+            assert!(body.mention_key(gdk::Key::BackSpace, none));
+            assert!(body.mention_key(gdk::Key::BackSpace, none));
+            assert_eq!(all(&body), "Thanks ");
+            assert!(body.mentions().is_empty());
+            assert!(!body.mention_key(gdk::Key::BackSpace, none), "then Backspace is the text's own");
         });
     }
 

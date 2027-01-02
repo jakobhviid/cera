@@ -394,6 +394,33 @@ pub fn show_held(overlay: &gtk::Overlay, address: &str) -> bool {
     false
 }
 
+/// Puts in `overlay` the picture read by address from what the sender pictures keep (`cera_core::senders::kept_picture`,
+/// D-0115): the contact's photo, else by the Mail list's rules the kept logo, website icon or Gravatar picture. The core
+/// reads the stores and what is kept and asks Proton nothing, so a person looks the same in a recipient's or a
+/// mention's row as in the list, whether or not the list drew them this run; the avatar keeps its initials where there
+/// is none, and a picture put in meanwhile stays.
+pub fn show_kept(overlay: &gtk::Overlay, address: &str) {
+    let accounts = crate::one_list::open_accounts();
+    if accounts.is_empty() || address.trim().is_empty() {
+        return;
+    }
+    let save_in = crate::settings::get().save_contacts_in;
+    let dark = adw::StyleManager::default().is_dark();
+    let address = address.trim().to_lowercase();
+    let weak = overlay.downgrade();
+    tasks::run(
+        async move { cera_core::senders::kept_picture(&accounts, &address, dark, save_in.as_deref()).await },
+        move |bytes: Option<Vec<u8>>| {
+            let (Some(overlay), Some(texture)) = (weak.upgrade(), bytes.as_deref().and_then(texture_of)) else { return };
+            if let Some((avatar, _)) = parts(&overlay)
+                && avatar.custom_image().is_none()
+            {
+                avatar.set_custom_image(Some(&fitted(&texture, ground(&overlay))));
+            }
+        },
+    );
+}
+
 /// What [`show_held`] does once a picture is kept: puts it in `overlay`; whether there was one.
 fn put_held(overlay: &gtk::Overlay, address: &str) -> bool {
     let (Some((avatar, mark)), Some(shown)) = (parts(overlay), held(address)) else { return false };

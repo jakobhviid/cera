@@ -1276,6 +1276,13 @@ impl Composer {
             let fields: Vec<(Field, Vec<String>)> = this.recipient_fields().iter().map(|field| (field.field(), field.addresses())).collect();
             cera_core::mentions::choices(&completion, query, &fields)
         });
+        // A mention hovered shows the person's card, the person popover, taking no focus (D-0093).
+        let weak = Rc::downgrade(self);
+        self.body.connect_person_hover(move |person, at, shown| {
+            let Some(this) = weak.upgrade() else { return };
+            let whom = crate::person_card::Whom { name: person.name.clone(), address: person.email.clone(), user_id: None, account_name: None };
+            crate::person_popover::hover_person(this.body.widget(), at, &crate::person_popover::Host::Mail(Box::new(this.mail.clone())), whom, shown);
+        });
         let weak = Rc::downgrade(self);
         self.body.connect_formats(move |formats| {
             if let Some(this) = weak.upgrade() {
