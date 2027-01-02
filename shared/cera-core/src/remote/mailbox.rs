@@ -113,6 +113,9 @@ pub(super) fn read_key(key: &str) -> Option<(&str, u64, bool, u64)> {
 #[derive(Clone, Default)]
 pub(super) struct State {
     pub(super) opening: Opening,
+    /// A search's rows name who the mail went to (`mail_window::search_names_recipients`): a search has no kind of its
+    /// own, so it says so.
+    pub(super) names_recipients: bool,
     /// What the places shown count, for the subtitle (unread, or drafts, scheduled, waiting): read from the stores.
     pub(super) count: u64,
     /// The kept filter and order, and the words for them.
@@ -582,7 +585,7 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
     }
     let now = jiff::Zoned::now();
     let names = &*state.cards;
-    let recipients = mail_window::names_recipients(state.opening.kind);
+    let recipients = state.names_recipients || mail_window::names_recipients(state.opening.kind);
     for feed in &state.rows {
         let Some(key) = state.key_of(feed) else { continue };
         let (Some(user), Some((_, place))) = (state.users.get(feed.account), state.opened.get(feed.account)) else { continue };

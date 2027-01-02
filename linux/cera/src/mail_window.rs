@@ -1274,7 +1274,9 @@ impl MailWindow {
         }
         let source = Source::Search { query, places: searched.iter().map(|(_, place)| *place).collect(), narrow };
         let window = self.clone();
-        let list = MessageList::new(self, places, names, false, source, move |rows| window.chosen(rows, &accounts));
+        // Searched in Sent, Drafts or Outbox, a result names the recipients as that list's rows do (the core's rule, `cera_core::mail_window::search_names_recipients`: the place's own flag, where the search is narrow).
+        let recipients = self.selected.borrow().as_ref().is_some_and(|selected| narrow && selected.recipients);
+        let list = MessageList::new(self, places, names, recipients, source, move |rows| window.chosen(rows, &accounts));
         if narrow {
             let wider = self.clone();
             list.offer(cera_core::finding::SEARCH_ALL_MAILBOXES, move || wider.set_narrow(false));

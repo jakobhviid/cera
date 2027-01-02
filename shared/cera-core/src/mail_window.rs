@@ -384,6 +384,14 @@ pub fn names_recipients(kind: Option<Kind>) -> bool {
     matches!(kind, Some(Kind::Sent | Kind::Drafts | Kind::Scheduled | Kind::Outbox))
 }
 
+/// Whether a search's rows name who the mail went to: where it searched one place (`narrow`, no token naming another)
+/// and that place is Sent, Drafts, Scheduled or Outbox, a result reads as its row does in that list, the sender being
+/// always the person (DESIGN.md, "Search"; the maintainer, 2027-01-02, D-0121). Every mailbox, or a token's place, names
+/// the sender.
+pub fn search_names_recipients(narrow: bool, scope: Option<Kind>) -> bool {
+    narrow && names_recipients(scope)
+}
+
 /// What a trackpad's swipe does on a row in `here` (docs/design/mac.md, 3.1, as Mail): to the right, Mark as Read or
 /// Unread as the row stands; to the left, Archive, or Move to Trash where it is in Archive already. Each by its title
 /// and the core's command. A swipe never deletes for good.
@@ -574,6 +582,12 @@ mod tests {
         let read = feed("a", false, false);
         assert_eq!(swipes(&read.row, Some(Kind::Archive)), [("Mark as Unread", "mark-unread"), ("Move to Trash", "trash")]);
         assert!(names_recipients(Some(Kind::Sent)) && !names_recipients(Some(Kind::Inbox)) && !names_recipients(None));
+        // A search in Sent, Drafts or Outbox names the recipients; in another place, or over every mailbox, the sender.
+        for kind in [Kind::Sent, Kind::Drafts, Kind::Outbox] {
+            assert!(search_names_recipients(true, Some(kind)), "{kind:?}");
+            assert!(!search_names_recipients(false, Some(kind)), "{kind:?} named by a token or searched wide");
+        }
+        assert!(!search_names_recipients(true, Some(Kind::Inbox)) && !search_names_recipients(true, None));
     }
 
     #[test]

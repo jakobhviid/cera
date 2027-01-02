@@ -134,6 +134,13 @@ async fn targets(served: &[Served], scope: Option<&str>) -> (Vec<Target>, Scope)
     (now.iter().filter_map(|(user, ..)| target(user, None)).collect(), Scope::All)
 }
 
+/// What the sidebar row `key` is (Sent, Drafts, ...), read from the accounts' places: nothing is asked of Proton.
+async fn place_kind(served: &[Served], key: &str) -> Option<crate::places::Kind> {
+    let now = super::mailbox::accounts_now(served).await;
+    let listed: Vec<(String, String, Places)> = now.into_iter().map(|(user, label, places, _)| (user, label, places)).collect();
+    super::mailbox::opening(key, &listed).and_then(|opening| opening.kind)
+}
+
 /// The name the scope's switch and the subtitle give the sidebar row `key`.
 async fn place_name(served: &[Served], key: &str) -> Option<String> {
     let now = super::mailbox::accounts_now(served).await;
@@ -217,8 +224,13 @@ pub(super) async fn keep(
                 }
             }
         }
+        let scope_kind = match &scope_now {
+            Scope::Place { key, .. } if narrow => place_kind(&served, key).await,
+            _ => None,
+        };
         let mut state = State {
             opening: Opening { title: finding::RESULTS_TITLE.to_owned(), subtitle: Some(query.subtitle(&scope_now)), kind: None, places: Vec::new() },
+            names_recipients: crate::mail_window::search_names_recipients(narrow, scope_kind),
             search: Some(Shown { narrow, note }),
             ..State::default()
         };
