@@ -270,7 +270,8 @@ private struct MeetingChat: View {
                 .onSubmit { model.say() }
                 .padding(10)
         }
-        .navigationTitle(model.head.chat)
+        // No title of its own: an inspector's title would replace the window's, the meeting's name.
+        .accessibilityLabel(model.head.chat)
     }
 }
 

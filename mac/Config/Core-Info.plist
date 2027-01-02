@@ -15,7 +15,10 @@
 	<!-- What macOS says when it asks for the system's calendars and contacts (mac-process-model.md, section 6). -->
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Cera shows your Proton events in the calendars of this Mac and copies the calendars you choose into Proton, only when you turn these on in Settings, Sync.</string>
-	<!-- What macOS says when it asks for the microphone and camera, for a Proton Meet meeting joined in Cera. -->
+	<!-- What macOS says when it asks for the local network (the call's WebRTC tries the nearest way first, seen on a
+	     VM as the core's own question), the microphone and the camera, for a Proton Meet meeting joined in Cera. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Cera connects the Proton Meet meetings you join in Cera the shortest way, which may be through your local network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Cera sends your voice in the Proton Meet meetings you join in Cera, only while your microphone is on.</string>
 	<key>NSCameraUsageDescription</key>

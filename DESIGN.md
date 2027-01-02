@@ -4616,7 +4616,7 @@ buttons with their symbols, their help and VoiceOver saying what they do. Those 
 grid with Deny and Admit (prominent). Chat's messages show the sender in bold and the time, "Sending…" or "Not sent"
 under one of one's own, and the field below sends on Return. The ended page shows Meet's icon, why, and Close as the
 default button. The call, the microphone, speakers and camera run in Cera's core process (ARCHITECTURE.md, "Proton
-Meet natively", the Mac's media path); macOS asks for the microphone and camera in Cera Mail's name. Closing the
+Meet natively", the Mac's media path); macOS asks for the microphone and camera in Cera Mail's name, and at the first join for the local network in Cera's, the core's, since the call looks for the nearest way. Closing the
 window leaves the meeting, as quitting Cera Mail does. No keyboard shortcuts of its own yet, as on GNOME.
 
 ## Proton's features and where they live

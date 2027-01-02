@@ -332,7 +332,8 @@ final class ClientModel {
     }
 
     func routed(_ route: Route) {
-        note("routed here: \(route)")
+        // A meeting's link carries its password (`#pwd-…`), which no log keeps.
+        if case .meeting = route { note("routed here: a meeting") } else { note("routed here: \(route)") }
         tree.log.notice("routed here: \(String(describing: route).prefix(while: { $0 != "(" }), privacy: .public)")
         switch route {
         case .present: present()

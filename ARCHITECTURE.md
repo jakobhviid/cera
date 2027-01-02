@@ -3190,8 +3190,10 @@ under Open Meet Links In:
     socket, against the wire's JSON head and raw tail already built. The other way crosses only the person's acts.
   - *The permission:* TCC asks in the name of the app that holds the helper (measured for the calendars, section 6 of
     docs/design/mac-process-model.md), so the person is asked for "Cera Mail" in every outcome; the core and Cera Mail
-    both carry the camera and microphone entitlements and usage strings, as both carry the calendars'. **To prove** on
-    the VM that the camera's and microphone's prompts behave as the calendars' did.
+    both carry the camera and microphone entitlements and usage strings, as both carry the calendars'. Seen on a test
+    VM (2027-01-02): the microphone's prompt asks for "Cera Mail" with the core's usage string. The local network's
+    asks for "Cera", the core, at the first join, since the call's WebRTC tries the local addresses first; the core's
+    `NSLocalNetworkUsageDescription` says why. The camera's prompt is unseen, since the VMs have no camera.
   - *Not chosen:* the window in the core process (no Dock icon or ⌘Tab for a call window unless the core turned
     itself into a regular app while in a meeting, and a window's fault would end every account's core); the media in
     Cera Mail with encoded frames crossing (libvpx and libopus in each app's library, every 10 ms of audio across the
@@ -3203,8 +3205,10 @@ under Open Meet Links In:
     camera capture, the system's default devices) and `CallFeed`; the meetings made in `cera-bridge`'s `meet` with
     Meet's stores in the core's cache folder (`meet/`); Cera Mail's window in `mac/Mail/Meet/` (the rows as any view,
     the pictures into an `AVSampleBufferDisplayLayer` per tile). In a Dev build, `CERA_MEET_TEST_SOURCES` in the
-    core's environment (`launchctl setenv` on a test VM) takes a tone and colour bars for the microphone and camera,
-    as GNOME's does. Flatpak impact: none (the Mac's alone).
+    core's environment takes a tone and colour bars for the microphone and camera, as GNOME's does: on a test VM over
+    SSH, `sudo launchctl asuser $(id -u) launchctl setenv CERA_MEET_TEST_SOURCES 1` before the core starts (a bare
+    `launchctl setenv` there sets SSH's own domain, which the apps never see). Where the Mac has no audio device with
+    voice processing (the VMs), the engine starts again without it. Flatpak impact: none (the Mac's alone).
 - **What a meeting asks** (`shared/cera-meet/tests/budget.rs`, on a fake Meet core whose requests are the live
   runs' shapes; `tests/core/requests.rs`, `a_meeting_forks_the_session_once_and_its_view_asks_nothing`): the fork, 1,
   from Cera's core; joining alone and leaving, 13 of Meet's core (taking the fork, the user and its addresses, the
