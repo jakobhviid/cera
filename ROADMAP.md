@@ -59,10 +59,6 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
   VM: the menu bar panel's alerts, Join and Today with an event carrying a meeting link (W22P3 could not open the panel
   with synthetic clicks on VM 1 after a reinstall). With the next Mac package there.
 - **The Mac apps as built look like a mess** (the maintainer, 2027-01-01, D-0048): "right now it looks like a mess with things just thrown in, but little consideration for moden design and design guidelines other thatn what was explicitly mentioned in the design. it's as if critical thinking was disabled during the building of it." They "will soon need a redesign to make it more modern", on the Mac's direction (D-0047 when settled). Built in FM3, FM1 and FM2 (merged 2027-01-01); its rest in FM1b.
-- **GNOME drawing the core's `rules::copy` and `rules::places` forms** (from MG3; left by FP, 2027-01-01): GNOME has
-  no renderer for the core's `SettingsRow` forms, and the acts (`folders_change`, `place_change`, `copy_on_change`) are
-  private to `remote::rules`, the copy needing `remote::Inner`: a renderer plus a session driver, with no change the
-  person sees; GNOME keeps its own layout of those two pages until it is built. With the next GNOME Preferences work.
 
 Defects found in use or review are written here first, each with where it is and how it shows, and built in planned
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
