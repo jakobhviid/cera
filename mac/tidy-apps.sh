@@ -13,7 +13,7 @@
 # siriknowledged resolves its bookmarks again within a second and registers every bundle it still finds on disk
 # (`LSFindOrRegisterBundleNode`, "registered ... on behalf of" its pid in lsd's log), wherever it is, build.noindex
 # included. So `lsregister -u` alone is undone at once; a bundle deleted first stays gone. Measured on the build Mac
-# (W28P1, 2027-01-02). The order matters for the same reason: delete, then unregister.
+# (W28P1, 2027-01-02). The order matters for the same reason: delete, then unregister, by the physical path.
 #
 # Runs on the Mac (bash 3.2), from a build script or through ci/mac.sh. Only what is under the folders named goes.
 set -euo pipefail
@@ -22,6 +22,9 @@ lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 [ $# -gt 0 ] || { echo "usage: mac/tidy-apps.sh PATH..." >&2; exit 2; }
 for path in "$@"; do
   [ -d "$path" ] || continue
+  # The physical path, links resolved (mac/build is a link to build.noindex): Launch Services keeps that one, and once
+  # the bundle is deleted `lsregister -u` finds its record by that path alone, silently doing nothing for another.
+  path=$(cd -P "$path" && pwd -P)
   # The outermost apps, not looking into frameworks; -P keeps find from following links out of the folder.
   tops=$(find -P "$path" \( -name '*.framework' -prune \) -o \( -name '*.app' -type d -print -prune \))
   [ -n "$tops" ] || continue

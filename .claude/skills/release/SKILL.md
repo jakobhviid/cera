@@ -47,7 +47,7 @@ the build Mac (`Developer/Private/cera-release`, `CERA_MAC_CHECKOUT`; never the 
 (`mac/Config/Local.xcconfig`) and the App Store Connect key's IDs (`mac/.env.local`) are copied there on the Mac from a
 checkout that has them, never through the workstation, and `ci/mac.sh release VERSION BUILD` runs `mac/release.sh` in a
 Terminal window of the maintainer's session (signing reaches the login keychain only there; Terminal's profile closes
-the window when the script ends clean, and `release.command` always does). After the build the release checkout keeps only the disk image (`ci/mac.sh trim`: its apps unregistered from Launch Services, the rest of `mac/build.noindex` deleted). It builds the core's Rust in release, the
+the window when the script ends clean, and `release.command` always does). After the build the release checkout keeps only the disk image (`mac/release.sh` deletes and unregisters its apps at its end, whatever the end; `ci/mac.sh trim` deletes the rest of `mac/build.noindex`). It builds the core's Rust in release, the
 four bundles, signs inside out with Developer ID and the hardened runtime, checks the tree (identifiers, version,
 arm64, the core linking `cera-bridge`, section 6's entitlements, the core's profile granting its Keychain group and
 notifications: `mac/release-profile.py verify`), notarises and staples the tree, then the disk image, and asks

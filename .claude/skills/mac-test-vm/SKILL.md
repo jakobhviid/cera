@@ -68,8 +68,10 @@ again with `-allowProvisioningUpdates`.
 
 - **The tree:** `Cera Mail Dev.app` (or `Cera Mail.app`) in Applications holds `Contents/Applications/Cera
   Calendar.app`, `Cera Contacts.app` and `Contents/Helpers/Cera.app`, the core; the nested names are the same in a Dev
-  build. Build it with `mac/dev-app.sh --build-only` on the build Mac (through `mac/dev-app.command`), copy it with
-  `ditto -c -k --keepParent` there and `ditto -x -k` into the VM's Applications, through the workstation.
+  build. Build it with `mac/dev-app.sh --build-only` on the build Mac (through `mac/dev-app.command`): it leaves the
+  tree zipped as `mac/build/DevData/Cera Mail Dev.zip` and no app on the build Mac (D-0140); copy the zip through the
+  workstation and `ditto -x -k` it into the VM's Applications. Spotlight names a nested app by its file name, so a VM
+  with both a Dev and a release tree lists "Cera Calendar" twice, each with its tree's name under it (W28P1).
 - **The log** is the subsystem `dev.hviid.Cera` (`dev.hviid.Cera.Dev` for a Dev build), one category per process
   (`mail`, `calendar`, `contacts`, `core`): `/usr/bin/log show --last 2m --style compact --predicate 'subsystem
   BEGINSWITH "dev.hviid.Cera"'`.

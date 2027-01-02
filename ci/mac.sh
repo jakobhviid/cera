@@ -34,14 +34,18 @@
 #                                     mac/build.noindex unregistered, everything there but release/*.dmg deleted
 #                                     (`ci/release.sh build` runs it in the release checkout)
 #   ci/mac.sh audit [--clean]         what of Cera's the Mac shows beyond checkouts' sources: apps Spotlight finds (by
-#                                     bundle id dev.hviid.Cera* and by name), Cera bundles in Launch Services, a
-#                                     running Cera app, a cera-* checkout with no worktree here. Prints each, exits 1
-#                                     on any; read-only. The maintainer's own install (the released apps in
-#                                     /Applications, Developer ID signed, no .Dev) is listed and never a finding. With
-#                                     --clean it unregisters stale records (anywhere, /Applications too) and those
-#                                     under the cera-* checkouts' build folders, unregisters and deletes Cera*'s
-#                                     folders in Xcode's DerivedData, never a running app or the maintainer's
-#                                     install; re-audits and prints the counts before and after. Run it before a Mac package's report
+#                                     bundle id dev.hviid.Cera* and by name), Cera bundles and anything under a build
+#                                     folder in Launch Services, apps left on disk in a build folder (the system
+#                                     registers those again, mac/tidy-apps.sh), a running Cera app, a cera-* checkout
+#                                     with no worktree here. Prints each, exits 1 on any, saying NOT CLEAN; read-only.
+#                                     The maintainer's own install (the released apps in /Applications, Developer ID
+#                                     signed, no .Dev) is listed and never a finding. With --clean it deletes the apps
+#                                     left in the checkouts' build folders and then unregisters them (never the
+#                                     sources, a running app's, a checkout's in use, one built in the last 10 minutes,
+#                                     or the release checkout's), deletes Cera*'s folders in Xcode's DerivedData,
+#                                     unregisters stale records (anywhere, /Applications too) and those under the
+#                                     build folders, never the maintainer's install; re-audits and prints the counts
+#                                     before and after. Run it before a Mac package's report
 #
 # Reads from the environment, else from the git-ignored ci/.env.local (KEY=value lines): MAC_HOST, user@address of the
 # Mac; MAC_SSH_OPTIONS, the ssh options that reach it (-i KEY -o IdentitiesOnly=yes); MAC_CHECKOUT, the checkout there
@@ -502,7 +506,8 @@ audit_mac() {
   ssh "${ssh_options[@]}" "$MAC_HOST" true </dev/null || die "the Mac does not answer"
   if [ "$clean" = no ]; then
     audit_once || status=$?
-    [ "$status" = 0 ] && echo "clean" || echo "NOT CLEAN: clean what is listed (ci/mac.sh audit --clean for records; ci/mac.sh drop WORKTREE for a checkout)"
+    [ "$status" = 0 ] && echo "clean" ||
+      echo "NOT CLEAN: the build Mac shows Cera beyond the maintainer's own install; clean what is listed (ci/mac.sh audit --clean for builds and records; ci/mac.sh drop WORKTREE for a checkout)"
     return "$status"
   fi
   echo "== before =="

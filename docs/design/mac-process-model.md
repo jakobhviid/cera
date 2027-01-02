@@ -514,7 +514,11 @@ has those in `Contents/Helpers` left out (forum thread 806244). So Cera Calendar
 opened like any app, and the core, a helper, not offered. Finder's Applications folder shows Cera Mail alone; Cera Mail's Window menu, Dock
 menu and Go To open the other two, and the first run says where they are. Measured (section 11, row 7): Spotlight's
 index and its window list Cera Mail, Cera Calendar and Cera Contacts and not the core; the Apps view's search finds the
-three, but its grid, browsed without a search, shows Cera Mail alone. Kept so, at that cost (the maintainer, 2027-01-01, D-0020: "it is important that they update together, and
+three, but its grid, browsed without a search, shows Cera Mail alone. Spotlight names a nested app by its file name,
+the same in every build, so a Mac with two trees (a Dev and a release, or an agent's build left beside the install)
+lists "Cera Calendar" once for each, with its tree's name under it (seen on test VM 1, 2027-01-02, W28P1); with one
+tree it lists each app once. This is why the build Mac keeps no built app (ARCHITECTURE.md, "The build Mac keeps no
+built app"; D-0140). Kept so, at that cost (the maintainer, 2027-01-01, D-0020: "it is important that they update together, and
 can be distributed together, so we pick A even though its a real issue"): a person who finds apps by browsing the
 grid does not see Cera Calendar and Cera Contacts there. An app kept in the Dock stays there, and opens the
 new build, after the tree is deleted and put back as an update replaces it. The nested three have one file name in

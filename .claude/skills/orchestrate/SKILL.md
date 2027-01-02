@@ -333,9 +333,12 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
   merges too, and can outlive the tool's limit: the limit's SIGTERM then kills a gate midway ("Terminated", 2027-01-01,
   a stack of two). Start it detached (`setsid nohup tools/agents/merge.sh ... > LOG 2>&1 &`) and wait on its log or
   pid in a command of its own.
-- **The build Mac at each heartbeat:** `ci/mac.sh audit` from the main checkout; `ci/mac.sh audit --clean` unregisters
-  what agents' builds left registered (a bundle nested in another may show only once its parent is gone: run it again until the audit finds none) (it deletes no source and never touches the maintainer's own install in
-  /Applications, which it lists as theirs). An agent's build outside `mac/dev-app.sh` leaves records: tell it.
+- **The build Mac at each heartbeat:** `ci/mac.sh audit` from the main checkout; `ci/mac.sh audit --clean` deletes the
+  apps agents' builds left in their build folders and then unregisters them, since an app left on disk is registered
+  again within a second of being unregistered and Spotlight lists it (`mac/tidy-apps.sh`; D-0140). It deletes no
+  source, keeps a build in use or made in the last 10 minutes (run it again later for those), and never touches the
+  maintainer's own install in /Applications, which it lists as theirs. An agent's `xcodebuild` outside
+  `mac/dev-app.sh` that does not end with `mac/tidy-apps.sh` leaves apps: tell it.
 
 ## Flaky tests
 

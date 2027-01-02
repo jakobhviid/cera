@@ -4897,7 +4897,18 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   module, so the two meet in no build folder. An AI agent's look at the windows comes through it too: the core's
   `look` reaches `AppHost::look`, and `mac/Shared/Looking/` (`Looking.answer`, the one entry point) draws and says,
   answering with `AppClient::shown` and `drawn`.
-- **The apps** (8B): each `App` has its window, for now its accounts as the core says them (`mac/Shared/Accounts/`)
+- **The build Mac keeps no built app** (W28P1, D-0140): it is the maintainer's work computer, where Spotlight must list
+  their own Cera and nothing of the agents'. A folder named `*.noindex` (`mac/build.noindex`, `mac/build-folder.sh`)
+  keeps Spotlight's index out, but Spotlight's app results also show what Launch Services knows, and Xcode registers
+  every app it builds (its RegisterWithLaunchServices step, which no build setting turns off). Unregistering does not
+  last: siriknowledged keeps a bookmark of each app for the list of installed apps, and at any change to Launch
+  Services resolves them and registers again, within a second, every bundle still on disk (lsd logs it "on behalf of"
+  siriknowledged's pid; measured on the build Mac, 2027-01-02). So no built app stays on disk: `mac/tidy-apps.sh`
+  deletes the apps under a folder and then unregisters every path that was there; `mac/dev-app.sh` keeps the Dev tree
+  as a zip for the VMs and tidies its products, `mac/release.sh` tidies its apps at its end and keeps the disk image,
+  and `ci/mac.sh audit` finds an app left in a build folder, a record under one, or any Cera bundle but the
+  maintainer's, which `audit --clean`, `trim`, `drop` and `caches --clean` delete before they unregister. The next Dev
+  build makes its products again from what is compiled. **Flatpak impact:** none (the Mac's build alone). each `App` has its window, for now its accounts as the core says them (`mac/Shared/Accounts/`)
   in the connection's states (`mac/Shared/States/`: Starting Cera…, Reconnecting… over what was drawn, a page of the
   core's or the client's in a `ContentUnavailableView`), the sign-in window (`mac/Shared/SignIn/`: the core's first
   page, the code large and monospaced, the end, an account already in Cera; closing it cancels), its menu bar from the
