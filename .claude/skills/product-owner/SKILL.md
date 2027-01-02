@@ -73,8 +73,8 @@ tools/agents/decisions.sh withdraw D-0042 --by po --why "..."     # or: supersed
 tools/agents/decisions.sh check                      # one asked at most, every settlement quoted, every citation given
 ```
 
-`--words-file` takes their message whole, in a file of its own (`--words "..."` for a short one). Account names,
-addresses and secrets never enter a record: the script refuses a mail address.
+`--words-file` takes their message whole, in a file of its own (`--words "..."` for a short one). Secrets never
+enter a record; the lab accounts' addresses may, since the register is never pushed (D-0128).
 
 **Taking a `new` record** (the orchestrator's doorbell, or found at your start): read it whole. Make the question
 one the maintainer can answer in a word without having seen anything before. Check `blocks`: widen it (`widen`)

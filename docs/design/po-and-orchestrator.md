@@ -192,8 +192,8 @@ The fields, and why each is there:
   put. A change to it is a new line with the new fact that caused it. If the two instances recommend differently,
   both lines stand.
 - **The maintainer's words:** every message that bears on the record, whole and unedited, with its time, where it was
-  said, and how it was read. Nothing is paraphrased here. Account names, addresses and secrets never enter a record
-  (the script refuses text holding a mail address).
+  said, and how it was read. Nothing is paraphrased here. Secrets never enter a record; the lab accounts' addresses
+  may, since the register is never pushed (the maintainer, 2027-01-02, D-0128).
 - **Outcome, Effects, Applied:** what is now so and what it rules out; the exact lines for the docs and for
   ROADMAP.md; the commits that carried them out.
 
