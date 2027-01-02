@@ -73,7 +73,7 @@ means no key on purpose.
 | Mail window | none | ⌘0 | Mail; GNOME's Ctrl+0 is the HIG's zoom reset | Mac verified |
 | Settings, Preferences | Ctrl+, | ⌘, | both HIGs. On GNOME the application's key in every window (each main menu has Preferences…), and a line of the shortcuts dialog's General | verified (GNOME on the VM, 2026-12-27) |
 | Search Settings, Preferences | Ctrl+F in Preferences | ⌘F in Settings | System Settings' and GNOME Settings'. The search field at the top of the window's sidebar (D-0059; DESIGN.md, "Settings and Preferences"); Return opens the result selected, Escape clears the field (in an empty one, GNOME's Escape closes the window as ever) | GNOME built (FF, 2027-01-01); Mac built (FF) |
-| Back, in a Settings page | the page's Back button | ⌘[ (⌘< on a Danish input source) | System Settings' and Finder's ⌘[. `[` is ⌥8 on a Danish Apple keyboard, so the core's words give ⌘< there, beside Z, read from the system's input source and switching with it (`cera_wire::keys::settings_back`, section 7) | Mac built (W21P3, D-0075); seen on test VM 2 under both input sources (2027-01-01) |
+| Back, in a Settings page | the page's Back button | ⌘[ (⌘Æ on a Danish input source) | System Settings' and Finder's ⌘[. `[` is ⌥8 on a Danish Apple keyboard, so the core's words give ⌘Æ there, the key System Settings and Safari show for Back under a Danish input source, read from the system's input source and switching with it (`cera_wire::keys::settings_back`, section 7) | Mac built (W21P3, D-0075; ⌘Æ, W24P1); seen on test VM 2 under both input sources (2027-01-02) |
 | Keyboard shortcuts | Ctrl+? | Help ▸ Keyboard Shortcuts | GNOME HIG; Apple's ⌘? opens the Help menu. On GNOME the dialog is made from the command tables for the keyboard's layout (section 7), every keyed command once, with Go To, Preferences and the composer's list keys; on the Mac a window read from the app's menus as it opens (Vox Nubis's), the menus being the core's | GNOME built (not yet VM-checked); Mac built in each app's Help menu (9D), seen on the test VM (2026-12-30) |
 | Main menu | F10 | the menu bar | GNOME HIG | GNOME verified |
 | Close window; close all | Ctrl+W; none | ⌘W; ⌥⌘W | HIGs; Mail | verified |
@@ -481,10 +481,17 @@ Anywhere is named by the key, ⌃⇧7, not "/", and opens Go To (`mac/Shared/Set
 `mac/Core/Hotkey/GoToHotkey.swift`, which already follow the input source).
 
 **The keys an app binds itself** and that no table holds are the ones a Danish keyboard can leave out of reach. Settings'
-Back is ⌘[ as System Settings' is, and `[` is ⌥8 on a Danish Apple keyboard: on a Danish input source it is ⌘<, the key
-left of Z, which types `<` with no modifier. The core's words say which (`cera_wire::keys::settings_back`, asked by the
-apps with the input source's id, `mac/Shared/Settings/InputSource.swift`), so the key follows a switch of source at
-once; seen on the VM: ⌘[ goes back under U.S., ⌘< under Danish, and the other does nothing in each. Calendar's ZoomKey
+Back is ⌘[ as System Settings' is, and `[` is ⌥8 on a Danish Apple keyboard. **What the system does there** (macOS 27.2,
+test VM 2, Danish input source, 2027-01-02): AppKit localises the key equivalents of a *menu item* whose key the layout
+reaches only behind ⌥: Safari's History ▸ Back and System Settings' View ▸ Back show ⌘Æ and Forward ⌘Ø (the keys beside
+L and Æ), and those keys work (⌘Æ goes back, ⌘Ø forward, ⌘[ does nothing); ⌘< is not Back in either. A SwiftUI button's
+`keyboardShortcut` is not a menu item and is not localised: ⌘[ did nothing in Cera's Settings under Danish. **⌘< is
+the system's own "Cycle Through Windows"** on an ISO keyboard (⌘ with the key left of Z, which types `<` on a Danish
+one; in Finder with two windows it switched between them), so a Back on ⌘< took that key from the person whenever a
+Settings window was in front. Settings' Back on a Danish input source is therefore ⌘Æ, Apple's own. The core's words say
+which (`cera_wire::keys::settings_back`, asked by the apps with the input source's id,
+`mac/Shared/Settings/InputSource.swift`), so the key follows a switch of source at once. Every key a Mac app binds in
+Swift (`.keyboardShortcut("x"`) is held to `danish_mac_reaches` by a test (`cera_core::shortcuts`). Calendar's ZoomKey
 (⌃⌘=, beside ⌃⌘+) needs Shift on a Danish keyboard and is only the extra; ⌃⌘+ is the key there.
 
 **Another layout** (Norwegian, Swedish, German, which put the brackets behind AltGr too) gets a map the same way: a

@@ -141,14 +141,14 @@ const MAC_MODIFIERS: &[char] = &['⌃', '⌥', '⇧', '⌘'];
 const MAC_NAMED: &[&str] = &["Return", "Escape", "Delete", "Tab", "Space", "⌫", "⌦", "↑", "↓", "←", "→", "↩", "⎋"];
 
 /// Whether a Danish Mac keyboard (Apple's Danish layout, "Danish" and its variants) reaches the Mac key `key` with the
-/// key it names, none behind ⌥: a letter or a digit, `'` (the key left of Return), `+` (right of 0), `-` and `,` and `.`
+/// key it names, none behind ⌥: a letter (Æ, Ø and Å too) or a digit, `'` (the key left of Return), `+` (right of 0), `-` and `,` and `.`
 /// on their own keys, `<` and `>` (the key left of Z), or a named key. `[`, `]` and `=` are not reached: `[` and `]` are ⌥8 and ⌥9, `=` is ⇧0.
 /// AppKit matches a menu's key equivalent by the character the key types, so a key reached here fires as written
 /// (docs/shortcuts.md, 7).
 pub fn danish_mac_reaches(key: &str) -> bool {
     let key = key.trim_start_matches(MAC_MODIFIERS);
     let single = key.chars().count() == 1;
-    let plain = single && key.chars().all(|character| character.is_ascii_alphanumeric());
+    let plain = single && key.chars().all(char::is_alphanumeric);
     plain || MAC_NAMED.contains(&key) || ["'", "+", "-", "−", ",", ".", "<", ">"].contains(&key)
 }
 
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn a_danish_mac_keyboard_reaches_what_a_mac_key_names() {
-        for key in ["⌘N", "⇧⌘7", "⌘'", "⌥⌘'", "⌘+", "⌘−", "⌘,", "⌘<", "⌥⌘↑", "⌃⌥→", "⌘⌫", "⌘Return", "Escape", "⌘4"] {
+        for key in ["⌘N", "⇧⌘7", "⌘'", "⌥⌘'", "⌘+", "⌘−", "⌘,", "⌘<", "⌘Æ", "⌘Ø", "⌥⌘↑", "⌃⌥→", "⌘⌫", "⌘Return", "Escape", "⌘4"] {
             assert!(danish_mac_reaches(key), "{key}");
         }
         for key in ["⌘[", "⇧⌘]", "⌘=", "⌘{", "⌘\\"] {

@@ -413,4 +413,36 @@ mod tests {
         }
         assert!(counted > 60, "the tables' Mac keys were read ({counted})");
     }
+
+    /// The keys the Mac's Swift binds itself, outside the tables (`.keyboardShortcut("z")`, Settings' search, the
+    /// composer's Save and Send), are reached on a Danish Mac keyboard as well: read from the sources, so a key added
+    /// in Swift is held to it too (docs/shortcuts.md, 7; W24P1).
+    #[test]
+    fn every_key_the_mac_binds_in_swift_is_reached_on_a_danish_mac_keyboard() {
+        fn swift_files(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if !["build", "build.noindex", "Generated"].iter().any(|skip| path.file_name().is_some_and(|name| name == *skip)) {
+                        swift_files(&path, found);
+                    }
+                } else if path.extension().is_some_and(|extension| extension == "swift") {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        swift_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mac"), &mut files);
+        assert!(!files.is_empty(), "the Mac's sources were found");
+        let mut counted = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            for (at, _) in text.match_indices(".keyboardShortcut(\"") {
+                let key: String = text[at + ".keyboardShortcut(\"".len()..].chars().take_while(|character| *character != '"').collect();
+                counted += 1;
+                assert!(crate::keymap::danish_mac_reaches(&key), "{}: the key {key:?} needs ⌥ on a Danish Mac keyboard", file.display());
+            }
+        }
+        assert!(counted >= 8, "the keys bound in Swift were read ({counted})");
+    }
 }
