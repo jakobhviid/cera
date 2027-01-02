@@ -940,6 +940,9 @@ address.
   with Back to the List; never an ID ("no thread 123"), never an empty pane. Its row leaving the list does not clear
   the pane; Back to the List does, and shows the list on a narrow window. A conversation merely moved elsewhere still
   exists, so the pane stays as it is; the row leaving the list clears the pane as before.
+- **On the Mac, to be changed as Apple Mail's** (the maintainer, 2027-01-02, D-0147: "i do think this is what i wanted", "147 approved"): Get Mail and New Message in a capsule at the content's
+  start (New Message no longer over the list), Move to Spam beside Archive and Trash in the default group, and no
+  person inspector's button (the pane goes, "The person pane"). The rest of this paragraph is as built.
 - **On the Mac, the conversation's toolbar (the revamp, D-0049, 2027-01-01):** three groups at the trailing end, each
   a capsule of its own (Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze), then the search field
   and the person inspector's button, as Apple's Toolbars page asks (three groups at most, search and the inspector at
@@ -1306,7 +1309,9 @@ default, remembered per window.
   (the popover's rows, acting as they do); between the key and the actions, **Recent Mail and Upcoming Events**,
   the same two lists as the contact card's (`cera_core::person_lists`, below: one rule, one drawing, `person_lists.rs`),
   for the sender and every address of their card (built 2026-12-31). It reads the store only and asks Proton nothing.
-- **On the Mac** (built 2027-01-01, ME): an `.inspector` of the same 320, on ⌥⌘I (View's Show and Hide Person Pane, one
+- **On the Mac: none, to be removed** (the maintainer, 2027-01-02, D-0147: "i do think this is what i wanted", "147 approved"): Apple's Mail has no side panel; pressing a person opens the
+  person popover, and the person's card with its history is Cera Contacts'. What follows is what was built.
+- **On the Mac, as built** (2027-01-01, ME): an `.inspector` of the same 320, on ⌥⌘I (View's Show and Hide Person Pane, one
   shown at a time) and a toolbar button, only where the window is 1400 points wide or more (`person_pane_fits`); it
   follows the message with focus in the conversation, else the newest, and holds the card, the key section (the lock's
   words and fingerprint as the head's lock read them) and the popover's rows, on a Go To session of its own so a popover
@@ -1844,6 +1849,11 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (2026-12-29); Ctrl+Z straight after takes the link off and leaves the text, and Link… edits or removes it as any
   link. A plain-text message stays plain text. Kept parts show as their text, dimmed, a quote with its bar; the signature
   undimmed; none can be edited. Spelling where the system has libspelling.
+- **On the Mac, the composer to be as Apple Mail's** (the maintainer, 2027-01-02, D-0147: "i do think this is what i wanted", "147 approved"): no window title; the formatting opened from the
+  toolbar as a format strip at the text's top, in place of the small bar at the bottom; no trash at the bottom left
+  (Discard Draft stays in the menu bar); Send as Apple's; no "…" menu ("we have nothing for it"); Cc and Bcc folded
+  away by default, as on GNOME; the signature undimmed, as on GNOME, and sent in the text's own colour. The designer's
+  pass (D-0148) does this with the rest of the Mac app. What follows is what was built.
 - **On the Mac (built with 10C, 2026-12-30):** a window per message, Mail's toolbar: Attach and Password, Expiration,
   a "…" menu of the core's offers, and Send at the end with Schedule Send's choices and Attach Public Key in its menu;
   From, To, Cc (Bcc on ⌥⌘B) and Subject as labelled rows above the text. The bottom bar groups the trash and the
