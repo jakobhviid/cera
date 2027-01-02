@@ -454,7 +454,7 @@ async fn keep(
                     }
                     sender.send_replace(Arc::new(state.clone()));
                     // A list shorter than a page asks for more until the place has no more to give.
-                    if !state.complete && state.rows.len() < mail_window::PAGE {
+                    if mail_window::fills_its_page(state.rows.len(), state.complete, taken.asking) {
                         feed.more();
                     }
                 }

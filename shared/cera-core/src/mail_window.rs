@@ -15,6 +15,14 @@ use crate::views::feed::FeedRow;
 /// place has no more to give.
 pub const PAGE: usize = 50;
 
+/// Whether a list asks for its next page now, with nobody scrolling: it has fewer rows than a page, its place has more,
+/// and the page it asked is not still on its way. A list asked for more while its first page was coming (no rows yet)
+/// asked a second page before the first had answered, a request more than the list's own, and only when the first page
+/// was slow to come; the end of that ask wakes the list, which looks again. The same for GNOME's list and the Mac's.
+pub fn fills_its_page(rows: usize, complete: bool, asking: bool) -> bool {
+    !complete && !asking && rows < PAGE
+}
+
 /// How long a list or a conversation takes before it shows its spinner: an answer from the store comes sooner, and a
 /// spinner for a frame is a flash.
 pub const SPINNER_AFTER: Duration = Duration::from_millis(300);
@@ -724,5 +732,16 @@ mod tests {
         // Elsewhere Move to Trash is offered and on, and Delete Forever is not offered in the Inbox.
         let inbox = triage_menu(&rows, Some(Kind::Inbox), &context, false, true);
         assert!(inbox.iter().any(|part| matches!(part, Part::Section(entries) if entries.iter().any(|entry| entry.command == "trash"))));
+    }
+
+    #[test]
+    fn a_short_list_asks_for_more_only_once_its_page_has_come() {
+        // No rows yet and the first page on its way: nothing more is asked (the request more than the list's own).
+        assert!(!fills_its_page(0, false, true));
+        // The page has come short of a page, and the place has more: the next page.
+        assert!(fills_its_page(3, false, false));
+        // A full page, or a place with no more to give, asks nothing.
+        assert!(!fills_its_page(PAGE, false, false));
+        assert!(!fills_its_page(3, true, false));
     }
 }

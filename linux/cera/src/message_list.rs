@@ -288,7 +288,7 @@ impl MessageList {
                         while wakes.recv().await.is_ok() {
                             let Some(feed) = feed.upgrade() else { break };
                             let Some(taken) = feed.borrow().as_ref().map(Feed::take) else { break };
-                            let (complete, held) = (taken.complete, taken.held);
+                            let (complete, held, asking) = (taken.complete, taken.held, taken.asking);
                             // Past the first paint's deadline, an account that has brought nothing yet is named
                             // under the list (DESIGN.md, "The list"); its rows come in where they belong.
                             let late: Vec<String> =
@@ -369,8 +369,7 @@ impl MessageList {
                                 answered.set(true);
                             }
                             // A list shorter than a page asks for more until the inbox has no more to give.
-                            if !complete
-                                && (store.n_items() as usize) < PAGE
+                            if cera_core::mail_window::fills_its_page(store.n_items() as usize, complete, asking)
                                 && let Some(feed) = feed.borrow().as_ref()
                             {
                                 feed.more();
