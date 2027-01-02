@@ -22,6 +22,10 @@ pub struct Error {
 
     /// Whether the error is retryable.
     retryable: bool,
+
+    /// (Cera, patch 0098.) Whether the error comes from an answer of Proton's (a refused session, a refresh Proton
+    /// answered with its refusal): the network is then known to work.
+    answered: bool,
 }
 
 impl Error {
@@ -30,7 +34,22 @@ impl Error {
             kind,
             src: src.map(Into::into),
             retryable: false,
+            answered: false,
         }
+    }
+
+    /// (Cera, patch 0098.) Marks the error as coming from an answer of Proton's.
+    pub(crate) fn with_answered(self) -> Error {
+        Error {
+            answered: true,
+            ..self
+        }
+    }
+
+    /// (Cera, patch 0098.) Whether the error comes from an answer of Proton's, so the network was there: a session
+    /// Proton refused is no sign that the network is gone.
+    pub fn answered(&self) -> bool {
+        self.answered
     }
 
     pub(crate) fn map_kind(self, kind: ErrorKind) -> Error {

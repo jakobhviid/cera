@@ -394,7 +394,14 @@ mod errors {
             if let AuthLayerErr::Inner(err) = err {
                 err.map_kind(ErrorKind::Send)
             } else {
-                ErrorKind::send(err)
+                // (Cera, patch 0098.) What the auth layer itself found (a session Proton refused, a refresh it
+                // answered with its refusal, its own store) is no sign the network is gone: Proton answered.
+                let answered = match &err {
+                    AuthLayerErr::StatusErr(StatusErr(code, _)) => !code.is_server_error(),
+                    _ => true,
+                };
+                let error = ErrorKind::send(err);
+                if answered { error.with_answered() } else { error }
             }
         }
     }

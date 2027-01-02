@@ -1,0 +1,77 @@
+diff --git a/project/mail/rust/forks/muon/src/client/middleware/auth.rs b/project/mail/rust/forks/muon/src/client/middleware/auth.rs
+index 630fb74d..c6e57f85 100644
+--- a/project/mail/rust/forks/muon/src/client/middleware/auth.rs
++++ b/project/mail/rust/forks/muon/src/client/middleware/auth.rs
+@@ -394,7 +394,14 @@ mod errors {
+             if let AuthLayerErr::Inner(err) = err {
+                 err.map_kind(ErrorKind::Send)
+             } else {
+-                ErrorKind::send(err)
++                // (Cera, patch 0098.) What the auth layer itself found (a session Proton refused, a refresh it
++                // answered with its refusal, its own store) is no sign the network is gone: Proton answered.
++                let answered = match &err {
++                    AuthLayerErr::StatusErr(StatusErr(code, _)) => !code.is_server_error(),
++                    _ => true,
++                };
++                let error = ErrorKind::send(err);
++                if answered { error.with_answered() } else { error }
+             }
+         }
+     }
+diff --git a/project/mail/rust/forks/muon/src/error/types.rs b/project/mail/rust/forks/muon/src/error/types.rs
+index 830caa4d..d842654d 100644
+--- a/project/mail/rust/forks/muon/src/error/types.rs
++++ b/project/mail/rust/forks/muon/src/error/types.rs
+@@ -22,6 +22,10 @@ pub struct Error {
+ 
+     /// Whether the error is retryable.
+     retryable: bool,
++
++    /// (Cera, patch 0098.) Whether the error comes from an answer of Proton's (a refused session, a refresh Proton
++    /// answered with its refusal): the network is then known to work.
++    answered: bool,
+ }
+ 
+ impl Error {
+@@ -30,9 +34,24 @@ impl Error {
+             kind,
+             src: src.map(Into::into),
+             retryable: false,
++            answered: false,
+         }
+     }
+ 
++    /// (Cera, patch 0098.) Marks the error as coming from an answer of Proton's.
++    pub(crate) fn with_answered(self) -> Error {
++        Error {
++            answered: true,
++            ..self
++        }
++    }
++
++    /// (Cera, patch 0098.) Whether the error comes from an answer of Proton's, so the network was there: a session
++    /// Proton refused is no sign that the network is gone.
++    pub fn answered(&self) -> bool {
++        self.answered
++    }
++
+     pub(crate) fn map_kind(self, kind: ErrorKind) -> Error {
+         Error { kind, ..self }
+     }
+diff --git a/project/mail/rust/shared/network-monitor-service/src/muon.rs b/project/mail/rust/shared/network-monitor-service/src/muon.rs
+index 5a5c8877..ce0c6ed8 100644
+--- a/project/mail/rust/shared/network-monitor-service/src/muon.rs
++++ b/project/mail/rust/shared/network-monitor-service/src/muon.rs
+@@ -37,7 +37,11 @@ impl ConnectionMonitor {
+                 // logic since this can also be caused by long server response or slow network. This
+                 // in turn does not mean that there is no network.
+                 #[allow(clippy::redundant_closure_for_method_calls)] // false positive
+-                if !error.source().is_some_and(|s| s.is::<Timeout>()) {
++                //
++                // (Cera, patch 0098.) Nor does a session Proton refused (`Error::answered`): Proton answered, so
++                // the network works, and the check it made due asked Proton two requests more, on a sign-out, only
++                // when the refused call's error reached here before its task was ended.
++                if !error.answered() && !error.source().is_some_and(|s| s.is::<Timeout>()) {
+                     self.update_request_status(RequestNetworkStatus::Offline);
+                 }
+             }

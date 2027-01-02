@@ -37,7 +37,11 @@ impl ConnectionMonitor {
                 // logic since this can also be caused by long server response or slow network. This
                 // in turn does not mean that there is no network.
                 #[allow(clippy::redundant_closure_for_method_calls)] // false positive
-                if !error.source().is_some_and(|s| s.is::<Timeout>()) {
+                //
+                // (Cera, patch 0098.) Nor does a session Proton refused (`Error::answered`): Proton answered, so
+                // the network works, and the check it made due asked Proton two requests more, on a sign-out, only
+                // when the refused call's error reached here before its task was ended.
+                if !error.answered() && !error.source().is_some_and(|s| s.is::<Timeout>()) {
                     self.update_request_status(RequestNetworkStatus::Offline);
                 }
             }

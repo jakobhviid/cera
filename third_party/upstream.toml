@@ -139,6 +139,11 @@ paths = [
     "project/mail/rust/shared/network-monitor-service/src/service.rs",
     "project/mail/rust/core/core-common/src/context/services/network_monitor_service.rs",
     "project/mail/rust/core/core-common/src/context/services/session_observer_service.rs",
+    # A session Proton refused is no sign the network is gone (patch 0098): the auth layer's error, as it reaches the
+    # network monitor.
+    "project/mail/rust/forks/muon/src/client/middleware/auth.rs",
+    "project/mail/rust/forks/muon/src/error/types.rs",
+    "project/mail/rust/shared/network-monitor-service/src/muon.rs",
 ]
 
 [[uses]]

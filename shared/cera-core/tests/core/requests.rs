@@ -2130,8 +2130,11 @@ async fn the_frames_rest_asks_nothing() {
 /// Proton is asked nothing, the first time or again: the session is Proton's to have ended, and the SDK's map of open
 /// accounts, which lost the account with its session, tells no change (patch 0034), where it woke the feature flags to
 /// ask the flags of no account a second time. The sign-out itself is counted as it happens, each request named
-/// ([`SIGNED_OUT_REQUESTS`]): the network's check it causes and the SDK's logout after it are the SDK's background
-/// work (patches 0040 and 0041), so no request of it is waited for by name.
+/// ([`SIGNED_OUT_REQUESTS`]): the SDK's logout after it is the SDK's background work (patch 0040), so no request of it
+/// is waited for by name. The sign-out asks the same four requests on every run: a session Proton refused is no sign
+/// that the network is gone (patch 0098), so the network monitor makes no check of its own (its session and ping),
+/// which it made, or did not, as the refused call's error reached it before its task was ended or after (a run of
+/// four or of six requests, six in about 14 runs of 15 under light load).
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_proton_signed_out_is_forgotten_asking_nothing() {
     let fake = FakeProton::new().await;
@@ -2160,14 +2163,13 @@ async fn an_account_proton_signed_out_is_forgotten_asking_nothing() {
 
 /// The requests of [`an_account_proton_signed_out_is_forgotten_asking_nothing`]'s sign-out, in order: the core event
 /// loop's poll, which Proton answers 401; the refresh of the session, which Proton refuses (422, 10013), so the account
-/// is signed out; the check the SDK's network monitor then makes, taking the refused refresh for the network gone, its
-/// own session and its ping (patch 0040); and the feature flags of no account, with their task's own session, which the
-/// SDK's logout of the account wakes as it leaves no account open (patch 0040).
-const SIGNED_OUT_REQUESTS: [&str; 6] = [
+/// is signed out; and the feature flags of no account, with their task's own session, which the SDK's logout of the
+/// account wakes as it leaves no account open (patch 0040). The refused refresh is not taken for the network gone (patch
+/// 0098), where it made the network monitor check, with a session of its own and a ping, when the call's error got
+/// to the monitor before its task was ended.
+const SIGNED_OUT_REQUESTS: [&str; 4] = [
     "GET /api/core/v6/events/0",
     "POST /api/auth/v4/refresh",
-    "POST /api/auth/v4/sessions",
-    "GET /api/core/v4/tests/ping",
     "POST /api/auth/v4/sessions",
     "GET /api/feature/v2/frontend",
 ];
