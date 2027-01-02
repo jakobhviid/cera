@@ -1387,7 +1387,9 @@ or list.
   this computer, and subjects, senders and recipients at Proton." With the index off for every account searched it
   says "Proton searches subjects, senders and recipients, not what messages say." (Proton's web app's own search
   guide says the same of its search). "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
-  conversation at the message.
+  conversation at the message. A result reads as its row does in its own list: searched in Sent, Drafts or Outbox, it
+  names the recipients, not the sender, who is always the person (maintainer, 2027-01-02, D-0121: "Agree. Approved."),
+  on both platforms, from the core's row words, with no request more.
 - **In Calendar** the field finds events (title, place, attendee) and Return lists them; **in Contacts** it finds
   people and filters the list as one types (Ctrl+F, Find Contacts, shows it and focuses it; Escape empties and hides it).
 - **On GNOME, search is seen through a button, and the field shows on demand (maintainer, 2026-12-29: "the search bar
