@@ -13,6 +13,9 @@ use cera_core::colour_picker::{self, Swatch};
 const SWATCH: &str = "cera-swatch";
 const DOT: &str = "cera-swatch-dot";
 
+/// What is told a choice: its colour, none for Automatic.
+type Told = Rc<dyn Fn(Option<&str>)>;
+
 /// A picker drawn: its widget, and the colour chosen now.
 pub struct Picker {
     root: gtk::FlowBox,
@@ -35,7 +38,7 @@ impl Picker {
         root.add_css_class("cera-swatches");
         let current = current.filter(|hex| !hex.is_empty()).map(str::to_owned);
         let chosen = Rc::new(RefCell::new(current.clone()));
-        let picked: Rc<dyn Fn(Option<&str>)> = Rc::new(picked);
+        let picked: Told = Rc::new(picked);
         let mut first: Option<gtk::ToggleButton> = None;
         let swatches = colour_picker::swatches(automatic);
         // An existing place with a colour Proton's palette lacks has none ringed; an Automatic one is the first.
