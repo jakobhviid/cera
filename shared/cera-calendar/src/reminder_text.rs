@@ -32,11 +32,11 @@ fn unfold(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for raw in text.split('\n') {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
-        if let Some(rest) = raw.strip_prefix(' ').or_else(|| raw.strip_prefix('\t')) {
-            if let Some(last) = lines.last_mut() {
-                last.push_str(rest);
-                continue;
-            }
+        if let Some(rest) = raw.strip_prefix(' ').or_else(|| raw.strip_prefix('\t'))
+            && let Some(last) = lines.last_mut()
+        {
+            last.push_str(rest);
+            continue;
         }
         if !raw.is_empty() {
             lines.push(raw.to_owned());
@@ -288,10 +288,10 @@ pub fn write(text: &str, reminder: &Reminder, before: &Reminder, now: Timestamp)
             }
             "END" => {
                 if vtodo && todo == Some(depth) {
-                    if reminder.repeat != before.repeat {
-                        if let Some(rule) = rule_of(reminder.repeat) {
-                            out.push(format!("RRULE:{rule}"));
-                        }
+                    if reminder.repeat != before.repeat
+                        && let Some(rule) = rule_of(reminder.repeat)
+                    {
+                        out.push(format!("RRULE:{rule}"));
                     }
                     out.push(format!("DTSTAMP:{}", stamp(now)));
                     out.push(format!("LAST-MODIFIED:{}", stamp(now)));
