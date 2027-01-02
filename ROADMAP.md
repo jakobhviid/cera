@@ -12,10 +12,11 @@ PRINCIPLES.md). The orchestrator alone edits it; builders end their report with 
   GNOME's tarball and Flatpak. It does not start on Linux where the system's libvpx is not libvpx.so.9; the fix
   (W32P1) is merged, so the next beta carries it.
 - **Merged 2027-01-02:** W32P1 (Linux starts whatever libraries the system has), W31P2 (GNOME's Mail and Contacts
-  windows), W35P1 (the Go To review, `docs/design/goto-review.md`), W30P1's first group (the Mac Calendar beside
-  Apple's), the disk guard (the gate and the train wait for space before building).
-- **Building:** W30P1 (the design pass goes on, in the audit's order), W33P1 and W37P1 (the workflow restructured,
-  landing together), W36P1 (one warm build, gates by what changed).
+  windows), W35P1 (the Go To review, `docs/design/goto-review.md`), W30P1's first two groups (the Mac Calendar beside
+  Apple's; the Mac Mail's toolbar, message and rows, the person inspector gone), the disk guard (the gate and the
+  train wait for space before building), W33P1 and W37P1 (the workflow restructured, `docs/design/workflow.md`).
+- **Building:** W30P1 (the design pass: group 3, the composer), W36P1 (one warm build, gates by what changed;
+  measures after the beta). The fixed beta 3.0.0 (build 202701022018) is built and being checked on the VMs.
 - `tools/agents/progress.sh` prints the wave tables and what runs, from this file and the worktrees.
 
 ## Next, in order
@@ -66,6 +67,9 @@ One line each, asked one at a time, removed when answered (the answer written wh
   yes: one more container, a few seconds a build.
 - **The Bazzite image for that check** is 10.9 GB kept on the workstation (W32P1): keep it (the check needs it each
   release), or pull it each time (slower builds)? Recommend keep.
+- **Review: the Mac design pass's choices so far** (review/cera/w30p1-g1-*.png and w30p1-g2-*.png beside Apple's):
+  a selected event filled with its colour; the message's head and rules the pane's full width while its body keeps
+  the 900-point column; the account's label dim, the tint a bar at the head's edge.
 
 ## Grants
 
@@ -285,15 +289,11 @@ release.
   we do, but i think it's important when we fix design issues that they are connected"). Audit done
   (docs/design/mac-design-audit.md); fixes built in its order. Its audit lists each of the Mac app's own interface
   components beside the native one it could be, and replaces it where the native one does the job (PRINCIPLES.md, 7);
-  GNOME is not audited or reworked for this rule. The Mac Mail's next fixes: M3 the reading pane full width with
-  Apple's larger head; K9 the recipients as NSTokenField fed by the core (its completion off, the address-matching
-  suggestions with pictures under it); M4 the rows' look with the preview as settled; the hover actions hiding the
-  account's label and the time; one filter menu with the filters, the sort and the view's choices laid out as Photos'
+  GNOME is not audited or reworked for this rule. The Mac Mail's next fixes: K9 the recipients as NSTokenField fed by the core (its completion off, the address-matching
+  suggestions with pictures under it); one filter menu with the filters, the sort and the view's choices laid out as Photos'
   (sections, headings, check marks), no "…"; the merged places' disclosures on hover, focus and while open only;
-  accounts exactly as GNOME draws them (linux/cera/src/list_row.rs, conversation.rs), the Mac no longer colouring the
-  label (mac/Mail/Viewer/MailList.swift's account.textColor).
-- **(W30P1) The Mac's Cera Mail as Apple Mail:** Get Mail and New Message in a capsule at the content's start; Move to
-  Spam beside Archive and Trash; the person inspector removed (the popover and Cera Contacts serve); the composer with
+  accounts exactly as GNOME draws them (linux/cera/src/list_row.rs, conversation.rs) (the filter menu, the disclosures and the account marking after W34P2, with Mail unified's Mac half).
+- **(W30P1) The Mac's Cera Mail as Apple Mail:** the composer with
   no title, a format strip opened from the toolbar, no bottom trash, no More menu, Send as Apple's, Cc and Bcc folded
   away, the signature undimmed and sent in the text's colour. And, outside the pass, the menu bar item's Check for
   Updates… and a notification when an update is found.
@@ -323,9 +323,8 @@ release.
   Mail package.
 - **From MR (the frame):** on a Mac VM, the "Updating…" spinner's look in the title bar (shown about half a second,
   too brief to catch; the notification banner covers the corner).
-- **From MI2:** the Mac's person inspector draws its Recent Mail and Upcoming Events from `cera_core::person_lists`, as
-  DESIGN.md says (if the inspector stays; the design pass removes it); on test VM 2, the Mac card's lists read again
-  at once on a mail or event change.
+- **From MI2:** on test VM 2, the Mac contact card's Recent Mail and Upcoming Events read again at once on a mail or
+  event change.
 - **`cera-core` took `#![recursion_limit = "256"]`** for the Mac's rustc (the DAV write's future, 10F2).
 
 **What GNOME's windows still decide, and what the Mac's merged packages left** (each package moves a rule into the
