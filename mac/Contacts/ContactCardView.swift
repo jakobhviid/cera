@@ -1,7 +1,10 @@
-// The card (docs/design/mac-revamp.md, "Cera Contacts"): as Contacts.app's on macOS 27, the picture centred, the name
-// and its work line, round action buttons, then the fields in rounded boxes with the kind over the value, each section
-// a box under its heading, and Edit at the top trailing corner, which turns the card into its form in place. The rows,
-// their sections and every word are the core's (cera_core::contacts::page, ::window, View::Card); this draws them.
+// The card (docs/design/mac-revamp.md, "Cera Contacts"; docs/design/contact-card.md): as Contacts.app's on macOS 27, the
+// picture centred, the name and its work line, round action buttons, then the fields in rounded boxes with the kind over
+// the value, each section a box under its heading, and Edit at the top trailing corner, which turns the card into its
+// form in place. Where the card's own width allows, the person's history (Recent Mail, Upcoming Events, Recent Events,
+// Files From Them, Often Interacting With, Also at Their Organisation) is a second column beside the fields, else under
+// them. The rows, their sections and every word are the core's (cera_core::contacts::page, ::window, ::person_lists,
+// View::Card); this draws them.
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
@@ -9,6 +12,14 @@ import SwiftUI
 
 struct ContactCardView: View {
     let contacts: ContactsModel
+    /// The card's own width, for one column or two.
+    @State private var width: CGFloat = 0
+
+    /// From this width of the card's pane the history is a column beside the fields (docs/design/contact-card.md), the
+    /// whole as wide as `wide` at most; one column is as wide as `narrow`.
+    private static let twoColumns: CGFloat = 720
+    private static let wide: CGFloat = 1040
+    private static let narrow: CGFloat = 520
 
     var body: some View {
         if contacts.editor != nil {
@@ -33,11 +44,15 @@ struct ContactCardView: View {
                         CardHead(row: head)
                         CardActions(contacts: contacts, rows: contacts.card.filter { $0.kind == "action" })
                     }
-                    ForEach(sections, id: \.title) { section in
-                        CardSection(contacts: contacts, title: section.title, rows: section.rows)
+                    if twoColumns {
+                        HStack(alignment: .top, spacing: 24) {
+                            fields.frame(maxWidth: .infinity, alignment: .topLeading)
+                            history.frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                    } else {
+                        fields
+                        history
                     }
-                    if !encryption.isEmpty { EncryptionSection(contacts: contacts, rows: encryption) }
-                    ForEach(lists, id: \.title) { list in PersonListSection(contacts: contacts, title: list.title, rows: list.rows) }
                     ForEach(contacts.card.filter { $0.kind == "signed" }, id: \.key) { row in
                         Label(row.value, systemImage: "checkmark.seal")
                             .font(.caption)
@@ -47,13 +62,40 @@ struct ContactCardView: View {
                     }
                 }
                 .padding(24)
-                .frame(maxWidth: 520)
+                .frame(maxWidth: twoColumns ? Self.wide : Self.narrow)
                 .frame(maxWidth: .infinity)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .overlay(alignment: .topTrailing) {
                 // Edit, at the card's top trailing corner as Contacts.app has it: the card becomes its form in place.
                 if contacts.card.contains(where: { $0.kind == "head" }) {
                     Button(contacts.word(\.edit)) { contacts.editContact() }.padding(12)
+                }
+            }
+        }
+    }
+
+    /// Two columns: the card's pane is wide enough and the card has a history (My Card has none).
+    private var twoColumns: Bool { width >= Self.twoColumns && !lists.isEmpty }
+
+    /// The person's fields: each section of lines, the groups, the notes, then Encryption.
+    @ViewBuilder private var fields: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ForEach(sections, id: \.title) { section in
+                CardSection(contacts: contacts, title: section.title, rows: section.rows)
+            }
+            if !encryption.isEmpty { EncryptionSection(contacts: contacts, rows: encryption) }
+        }
+    }
+
+    /// The person's history, each section in the core's order.
+    @ViewBuilder private var history: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ForEach(lists, id: \.title) { list in
+                if list.rows.contains(where: { $0.kind == "often-with" }) {
+                    OftenWithSection(contacts: contacts, title: list.title, rows: list.rows)
+                } else {
+                    PersonListSection(contacts: contacts, title: list.title, rows: list.rows)
                 }
             }
         }
@@ -64,11 +106,12 @@ struct ContactCardView: View {
         contacts.card.filter { ["encryption", "key", "remove-key", "switch", "scheme", "choice", "import-key"].contains($0.kind) }
     }
 
-    /// Recent Mail and Upcoming Events, each with the rows the core gave it (its lines, or the words it says when it has
-    /// none, and Show All Mail).
+    /// The history's sections, each with the rows the core gave it (its lines, or the words it says when it has none, Show
+    /// All Mail, the people of Often Interacting With, Also at Their Organisation's line).
     private var lists: [(title: String, rows: [CardRow])] {
         var found: [(title: String, rows: [CardRow])] = []
-        for row in contacts.card where ["recent-mail", "upcoming-event", "list-empty", "list-act"].contains(row.kind) {
+        let kinds = ["recent-mail", "upcoming-event", "recent-event", "file", "list-empty", "list-act", "often-with", "organisation"]
+        for row in contacts.card where kinds.contains(row.kind) {
             if let at = found.firstIndex(where: { $0.title == row.section }) { found[at].rows.append(row) } else { found.append((row.section, [row])) }
         }
         return found
@@ -190,7 +233,7 @@ private struct PersonListSection: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                     default:
-                        Button { contacts.act("open-route", row) } label: {
+                        Button { contacts.act(row.acts.first ?? "open-route", row) } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(row.value).fontWeight(row.on == true ? .semibold : .regular).lineLimit(1)
@@ -209,6 +252,41 @@ private struct PersonListSection: View {
             }
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
         }
+    }
+}
+
+/// Often Interacting With: one line of the people the core named, in its order and with its words between them, each
+/// name a link to where the core's route opens (a contact's card, or Cera Mail's search for an address).
+private struct OftenWithSection: View {
+    let contacts: ContactsModel
+    let title: String
+    let rows: [CardRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            Text(line)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                .environment(\.openURL, OpenURLAction { url in
+                    if let at = Int(url.host() ?? ""), at < rows.count { contacts.act("open-route", rows[at]) }
+                    return .handled
+                })
+                .accessibilityLabel(rows.first?.label ?? "")
+        }
+    }
+
+    /// The names as links (cera-person://N, N the row's place), each followed by what the core put after it.
+    private var line: AttributedString {
+        var text = AttributedString()
+        for (at, row) in rows.enumerated() {
+            var name = AttributedString(row.value)
+            name.link = URL(string: "cera-person://\(at)")
+            text += name
+            text += AttributedString(row.detail ?? "")
+        }
+        return text
     }
 }
 

@@ -514,13 +514,19 @@ final class ContactsModel {
             // core's route says.
             guard let route = row.route else { return }
             switch route {
-            case .message, .found: ClientModel.shared.show(.mail, route: route)
+            case .message, .found, .search: ClientModel.shared.show(.mail, route: route)
             case .event: ClientModel.shared.show(.calendar, route: route)
+            // Someone in Often Interacting With who is a contact: their card, here.
+            case .showContact(let card, _): show(card: card, edit: false)
             default: ClientModel.shared.note("a line opens a route this build does not know: \(route)")
             }
         case "show-mail":
             // Show Mail, Show All Mail: Cera Mail's search for the person, the route the core put on the row.
             if let route = row.route { ClientModel.shared.show(.mail, route: route) }
+        case "find-contacts":
+            // Also at Their Organisation: the list searched for the core's words ("@acme.example"), over All Contacts.
+            place = "all"
+            find = row.link ?? ""
         case "try-again": tryAgain()
         case "join-group": if let group = row.group { setGroup(group, member: true) }
         case "leave-group": if let group = row.group { setGroup(group, member: false) }
