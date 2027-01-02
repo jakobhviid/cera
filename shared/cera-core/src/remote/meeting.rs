@@ -95,6 +95,11 @@ pub(super) fn answer(inner: &Inner, request: MeetingRequest) -> MeetingAnswer {
         MeetingRequest::Deny { meeting, request } => act(&meeting, Act::Deny(request)),
         MeetingRequest::Say { meeting, text } => act(&meeting, Act::Say(text)),
         MeetingRequest::Mute { meeting, device, muted } => act(&meeting, Act::Mute { device, muted }),
+        MeetingRequest::Devices { meeting, kind, found } => act(&meeting, Act::Devices { kind, found }),
+        MeetingRequest::Choose { meeting, kind, id } => act(&meeting, Act::Choose { kind, id }),
+        MeetingRequest::Trouble { meeting, kind, trouble } => act(&meeting, Act::Trouble { kind, trouble }),
+        MeetingRequest::Share { meeting, sharing } => act(&meeting, Act::Share(sharing)),
+        MeetingRequest::Shared { meeting, report } => act(&meeting, Act::Shared(report)),
         MeetingRequest::Leave { meeting } => act(&meeting, Act::Leave),
     }
 }

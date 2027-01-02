@@ -646,7 +646,7 @@ impl HttpClient for ProtonHttpClient {
     async fn fetch_access_token(
         &self,
         meet_link_name: &str,
-        display_name: &str,
+        _display_name: &str,
         encrypted_display_name: &str,
     ) -> Result<AccessTokenInfo, HttpClientError> {
         let req = self
@@ -654,7 +654,6 @@ impl HttpClient for ProtonHttpClient {
                 "/meet/v1/meetings/links/{meet_link_name}/access-tokens"
             ))
             .body_json(AccessTokenRequest {
-                display_name: display_name.to_string(),
                 encrypted_display_name: encrypted_display_name.to_string(),
             })?;
         let res = self.send_session_request(req).await?;

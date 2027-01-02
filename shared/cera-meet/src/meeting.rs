@@ -117,6 +117,8 @@ pub struct Peer {
     /// Publishing a microphone or camera, unmuted.
     pub microphone: bool,
     pub camera: bool,
+    /// Publishing a screen share.
+    pub screen: bool,
 }
 
 /// What the call says.
@@ -421,6 +423,9 @@ async fn in_meeting(
                         Device::Camera => state.camera = !muted,
                     });
                 }
+                // Devices and the screen share change the meeting's state alone (`Meetings::act`), and the window's
+                // media follow it: none comes here.
+                Some(_) => {}
             },
             event = events.recv(), if events_open => match event {
                 None => events_open = false,
@@ -553,9 +558,19 @@ fn upsert(people: &mut Vec<Person>, peer: &Peer, me: bool) {
         Some(person) => {
             person.microphone = peer.microphone;
             person.camera = peer.camera;
+            person.screen = peer.screen;
             person.me |= me;
         }
-        None => people.push(Person { id: peer.identity.clone(), name: None, me, host: false, microphone: peer.microphone, camera: peer.camera, speaking: false }),
+        None => people.push(Person {
+            id: peer.identity.clone(),
+            name: None,
+            me,
+            host: false,
+            microphone: peer.microphone,
+            camera: peer.camera,
+            speaking: false,
+            screen: peer.screen,
+        }),
     }
 }
 

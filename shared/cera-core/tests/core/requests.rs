@@ -856,6 +856,70 @@ async fn the_macs_meeting_window_over_the_wire_asks_nothing() {
     process.quit();
 }
 
+/// A meeting's devices and its screen share (MN6): the devices the app found, its choice of each, what went wrong with
+/// one, the screen share started, shown and stopped, and the meeting's rows read each time are the core's own state
+/// and the app's own media: they ask Proton nothing, the first time or again, and a choice is kept on this computer
+/// (ARCHITECTURE.md, "Proton Meet natively").
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meetings_devices_and_screen_share_ask_nothing() {
+    use std::sync::{Arc, Mutex};
+
+    use cera_core::meet::Link;
+    use cera_core::meeting::{Act, Choices, Control, Host, Meetings, Phase, Remember, State};
+    use cera_wire::meeting::{DeviceKind, Found, MeetingRow, ShareReport, Trouble};
+    struct Quiet;
+    impl Control for Quiet {
+        fn act(&self, _act: Act) {}
+    }
+    struct Opens;
+    impl Host for Opens {
+        fn open(&self, meetings: &Meetings, account: &str, link: Link) -> String {
+            let (key, publisher) = meetings.add(link, State::opening(account, "Jane Doe"), Arc::new(Quiet));
+            publisher.update(|state| {
+                state.phase = Phase::In;
+                state.people = vec![cera_core::meeting::Person { id: "p1".to_owned(), me: true, ..Default::default() }];
+            });
+            key
+        }
+    }
+    #[derive(Default)]
+    struct Kept(Mutex<Option<Choices>>);
+    impl Remember for Kept {
+        fn chosen(&self, _account: &str) -> Choices {
+            self.0.lock().expect("lock").clone().unwrap_or_default()
+        }
+        fn keep(&self, _account: &str, choices: &Choices) {
+            *self.0.lock().expect("lock") = Some(choices.clone());
+        }
+    }
+    let fake = FakeProton::new().await;
+    let (_core, _account) = fake.sign_in_counted().await;
+    let kept = Arc::new(Kept::default());
+    let meetings = Meetings::new(Some(Arc::new(Opens))).remembering(Arc::clone(&kept) as Arc<dyn Remember>);
+    let link = Link::read("https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1").expect("a link");
+    let mut again = Again::new(&fake);
+    again
+        .flow("a meeting's devices found, chosen, in trouble, and its screen shared and stopped, read as rows", 0, 0, || async {
+            let key = meetings.open("user", link.clone()).expect("opened");
+            let found = |id: &str, name: &str| Found { id: id.to_owned(), name: name.to_owned() };
+            assert!(meetings.act(&key, Act::Devices { kind: DeviceKind::Microphone, found: vec![found("m1", "Built-in Audio"), found("m2", "USB Headset")] }));
+            assert!(meetings.act(&key, Act::Devices { kind: DeviceKind::Camera, found: Vec::new() }));
+            assert!(meetings.act(&key, Act::Choose { kind: DeviceKind::Microphone, id: Some("m2".to_owned()) }));
+            assert!(meetings.act(&key, Act::Trouble { kind: DeviceKind::Speakers, trouble: Some(Trouble::Failed) }));
+            assert!(meetings.act(&key, Act::Share(true)));
+            assert!(meetings.act(&key, Act::Shared(ShareReport::Started)));
+            assert!(meetings.act(&key, Act::Share(false)));
+            let state = meetings.watch(&key).expect("followed");
+            let rows = cera_core::meeting::rows(&state.borrow(), &|_| String::new());
+            assert!(rows.iter().any(|row| matches!(row, MeetingRow::Device(picker) if picker.current == "USB Headset")));
+            assert!(rows.iter().any(|row| matches!(row, MeetingRow::Problem(problem) if problem.words == "No camera was found.")));
+            assert_eq!(kept.chosen("user").microphone.as_deref(), Some("m2"), "the choice is kept");
+            assert!(meetings.act(&key, Act::Leave));
+        })
+        .await;
+    again.checked();
+}
+
 /// GNOME's Mail sidebar with Pinned and More (`cera_core::favorites`, `pickers::favorites_first`): the places read from
 /// the store, a place pinned by a drop, Move Up and Move Down, a merged place hidden under More, what is pinned and
 /// hidden kept in the data folder and read again, and Move to… listing the pinned places first. They are a view kept on

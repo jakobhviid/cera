@@ -27,7 +27,10 @@ use cera_wire::composer::{
 };
 use cera_wire::hello::{App, Refusal};
 use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, Settled, StripBlock};
-use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, MeetingHead, MeetingNote, MeetingPerson, MeetingRequest, MeetingRow, Waiting};
+use cera_wire::meeting::{
+    Asking, ChatLine, Device, DeviceChoice, DeviceKind, DevicePicker, Found, Lobby, MeetingAnswer, MeetingHead, MeetingNote, MeetingPerson, MeetingRequest, MeetingRow, MeetingScreen,
+    Problem, ShareReport, Trouble, Waiting,
+};
 use cera_wire::drag::{DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, FilesOnto};
 use cera_wire::kept::KeptRequest;
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
@@ -1555,6 +1558,11 @@ pub enum MeetingRequest {
     Deny { meeting: String, request: String },
     Say { meeting: String, text: String },
     Mute { meeting: String, device: Device, muted: bool },
+    Devices { meeting: String, kind: DeviceKind, found: Vec<Found> },
+    Choose { meeting: String, kind: DeviceKind, id: Option<String> },
+    Trouble { meeting: String, kind: DeviceKind, trouble: Option<Trouble> },
+    Share { meeting: String, sharing: bool },
+    Shared { meeting: String, report: ShareReport },
     Leave { meeting: String },
 }
 
@@ -1562,6 +1570,69 @@ pub enum MeetingRequest {
 pub enum Device {
     Microphone,
     Camera,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeviceKind {
+    Microphone,
+    Camera,
+    Speakers,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Trouble {
+    Refused,
+    Missing,
+    Failed,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ShareReport {
+    Started,
+    Ended,
+    Cancelled,
+    Refused,
+    Failed,
+}
+
+#[uniffi::remote(Record)]
+pub struct Found {
+    pub id: String,
+    pub name: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct DevicePicker {
+    pub key: String,
+    pub kind: DeviceKind,
+    pub label: String,
+    pub current: String,
+    pub spoken: String,
+    pub choices: Vec<DeviceChoice>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeviceChoice {
+    pub id: Option<String>,
+    pub name: String,
+    pub current: bool,
+    pub spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct Problem {
+    pub key: String,
+    pub words: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct MeetingScreen {
+    pub key: String,
+    pub id: String,
+    pub name: String,
+    pub me: bool,
+    pub stop: Option<String>,
+    pub spoken: String,
 }
 
 #[uniffi::remote(Enum)]
@@ -1577,7 +1648,10 @@ pub enum MeetingRow {
     Lobby(Lobby),
     Waiting(Waiting),
     Note(MeetingNote),
+    Device(DevicePicker),
+    Problem(Problem),
     Asking(Asking),
+    Screen(MeetingScreen),
     Person(MeetingPerson),
     Line(ChatLine),
 }
@@ -1595,6 +1669,9 @@ pub struct MeetingHead {
     pub camera: String,
     pub microphone_on: bool,
     pub camera_on: bool,
+    pub share: String,
+    pub share_on: bool,
+    pub share_busy: bool,
 }
 
 #[uniffi::remote(Record)]

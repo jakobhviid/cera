@@ -537,6 +537,10 @@ pub struct Preferences {
     /// Kept before as a switch, `meetInCera`, whose on is read as Cera (the person had asked for Cera's window).
     #[serde(default)]
     pub meet_links: MeetLinks,
+    /// What each account chose of microphone, camera and speakers for Proton Meet meetings (the meeting window's
+    /// pickers, `crate::meeting::Choices`), by the account's user ID. Not a row of Preferences: chosen in the meeting.
+    #[serde(default)]
+    pub meet_devices: std::collections::BTreeMap<String, crate::meeting::Choices>,
     /// Pictures from Gravatar and Libravatar (Preferences, Privacy and Security): off until the person turns them on
     /// (the maintainer's decision, 2026-12-29), since it sends a hash of each sender's address to Libravatar
     /// (`crate::avatars`).
@@ -631,6 +635,7 @@ impl Default for Preferences {
             app_icon_frame: Frame::default(),
             ai_agents: false,
             meet_links: MeetLinks::Browser,
+            meet_devices: std::collections::BTreeMap::new(),
             sender_avatars: false,
             website_icons: true,
             spotlight_contacts: false,
@@ -704,6 +709,7 @@ impl Preferences {
                 "meetLinks",
                 if field(&kept, "meetInCera", false) { MeetLinks::Cera } else { defaults.meet_links },
             ),
+            meet_devices: field(&kept, "meetDevices", defaults.meet_devices),
             sender_avatars: field(&kept, "senderAvatars", defaults.sender_avatars),
             website_icons: field(&kept, "websiteIcons", defaults.website_icons),
             spotlight_contacts: field(&kept, "spotlightContacts", defaults.spotlight_contacts),
@@ -900,6 +906,7 @@ mod tests {
             app_icon_frame: Frame::Rounded,
             ai_agents: true,
             meet_links: MeetLinks::MeetApp,
+            meet_devices: Default::default(),
             sender_avatars: true,
             website_icons: false,
             spotlight_contacts: true,

@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct AccessTokenRequest {
-    pub display_name: String,
+    // Cera: the clear `display_name` Proton's mobile core sent beside this is not sent; Proton's web client sends
+    // only the sealed name (`packages/meet/api/meetSrpRequests.ts`, `requestAccessToken`).
     pub encrypted_display_name: String,
 }
 

@@ -173,7 +173,7 @@ fn source(device: Device) -> Source {
 
 fn peer(participant: &cera_call::Participant) -> Peer {
     let on = |wanted: Source| participant.tracks.iter().any(|track| track.source == wanted && !track.muted);
-    Peer { sid: participant.sid.clone(), identity: participant.identity.clone(), microphone: on(Source::Microphone), camera: on(Source::Camera) }
+    Peer { sid: participant.sid.clone(), identity: participant.identity.clone(), microphone: on(Source::Microphone), camera: on(Source::Camera), screen: on(Source::ScreenShare) }
 }
 
 #[async_trait::async_trait]
@@ -335,5 +335,18 @@ impl Host for MeetHost {
             let _ = std::fs::remove_dir_all(&stores);
         });
         key
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proton_meet_core::infra::dto::access_token::AccessTokenRequest;
+
+    /// Proton's web client asks for the call's token with the sealed name alone (`requestAccessToken`), and Cera's copy
+    /// of Meet's core, patch `meet/0007`, does the same: no clear `DisplayName` goes beside `EncryptedDisplayName`.
+    #[test]
+    fn the_calls_token_is_asked_for_with_the_sealed_name_alone() {
+        let body = serde_json::to_value(AccessTokenRequest { encrypted_display_name: "sealed".to_owned() }).expect("json");
+        assert_eq!(body, serde_json::json!({ "EncryptedDisplayName": "sealed" }));
     }
 }

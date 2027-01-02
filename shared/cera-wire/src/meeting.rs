@@ -24,6 +24,18 @@ pub enum MeetingRequest {
     Say { meeting: String, text: String },
     /// Turns this person's microphone or camera off or on.
     Mute { meeting: String, device: Device, muted: bool },
+    /// The app tells what the computer has of `kind` now (the microphones, cameras or speakers it found), each with the
+    /// ID the app knows it by and its name; told again whenever one comes or goes. The core orders and words them.
+    Devices { meeting: String, kind: DeviceKind, found: Vec<Found> },
+    /// The person's pick of one device of `kind`, or the system's default (no ID); kept for them.
+    Choose { meeting: String, kind: DeviceKind, id: Option<String> },
+    /// What the app met using a device of `kind`: a trouble (it was refused, it is missing, it failed), or none once it
+    /// works.
+    Trouble { meeting: String, kind: DeviceKind, trouble: Option<Trouble> },
+    /// The person starts sharing their screen, or stops.
+    Share { meeting: String, sharing: bool },
+    /// What came of the screen share the app was asked to make.
+    Shared { meeting: String, report: ShareReport },
     /// Leaves the meeting (or the lobby, or the waiting room): its session ends.
     Leave { meeting: String },
 }
@@ -34,6 +46,50 @@ pub enum MeetingRequest {
 pub enum Device {
     Microphone,
     Camera,
+}
+
+/// A kind of device a meeting uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceKind {
+    Microphone,
+    Camera,
+    Speakers,
+}
+
+/// A device an app found: the ID it knows it by (opaque to the core) and the name the system gives it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    pub id: String,
+    pub name: String,
+}
+
+/// Why a device or the screen could not be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Trouble {
+    /// The system did not allow Cera to use it.
+    Refused,
+    /// There is none.
+    Missing,
+    /// It did not start, or stopped.
+    Failed,
+}
+
+/// What came of a screen share the app was asked to make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShareReport {
+    /// Frames of the screen are going out.
+    Started,
+    /// The share ended from outside (the system's own stop, the shared window closing).
+    Ended,
+    /// The person closed the system's picker without choosing.
+    Cancelled,
+    /// The system did not allow it.
+    Refused,
+    /// It could not be made.
+    Failed,
 }
 
 /// The core's answer to a [`MeetingRequest`].
@@ -57,7 +113,13 @@ pub enum MeetingRow {
     Lobby(Lobby),
     Waiting(Waiting),
     Note(MeetingNote),
+    /// A choice of microphone, camera or speakers, in the lobby and in the meeting.
+    Device(DevicePicker),
+    /// Something that keeps a device or the screen from working, in words.
+    Problem(Problem),
     Asking(Asking),
+    /// A screen being shared, the person's own or someone's.
+    Screen(MeetingScreen),
     Person(MeetingPerson),
     Line(ChatLine),
 }
@@ -69,6 +131,9 @@ impl Keyed for MeetingRow {
             Self::Lobby(_) => "lobby",
             Self::Waiting(_) => "waiting",
             Self::Note(_) => "note",
+            Self::Device(row) => &row.key,
+            Self::Problem(row) => &row.key,
+            Self::Screen(row) => &row.key,
             Self::Asking(row) => &row.key,
             Self::Person(row) => &row.key,
             Self::Line(row) => &row.key,
@@ -102,6 +167,15 @@ pub struct MeetingHead {
     pub camera: String,
     pub microphone_on: bool,
     pub camera_on: bool,
+    /// The screen share's button as it stands ("Share Screen", "Stop Sharing"), while in the meeting.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub share: String,
+    /// The screen is being shared by this person.
+    #[serde(default)]
+    pub share_on: bool,
+    /// The share's picker is open or its stream is starting: the button waits.
+    #[serde(default)]
+    pub share_busy: bool,
 }
 
 /// The lobby, before joining.
@@ -125,6 +199,63 @@ pub struct Lobby {
     pub join: String,
     /// "Your meeting is end-to-end encrypted."
     pub encrypted: String,
+}
+
+/// A choice of device: the label ("Microphone"), the one in use, and the choices in the order to show them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevicePicker {
+    /// `device/<kind>`.
+    pub key: String,
+    pub kind: DeviceKind,
+    /// "Microphone", "Camera", "Speakers".
+    pub label: String,
+    /// The name of the device in use ("System Default", or its own).
+    pub current: String,
+    /// What a screen reader says of the picker: "Microphone, Built-in Audio".
+    pub spoken: String,
+    /// The system's default first, then the devices by name.
+    pub choices: Vec<DeviceChoice>,
+}
+
+impl Default for DeviceKind {
+    fn default() -> Self {
+        Self::Microphone
+    }
+}
+
+/// One choice in a [`DevicePicker`]: what it is called, and whether it is the one in use.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceChoice {
+    /// The ID the app gave it; none for the system's default.
+    pub id: Option<String>,
+    pub name: String,
+    pub current: bool,
+    /// "Use Built-in Audio", or "Built-in Audio, in use" for the one in use.
+    pub spoken: String,
+}
+
+/// Why a device or the screen cannot be used, in words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Problem {
+    /// `problem/<what>`.
+    pub key: String,
+    pub words: String,
+}
+
+/// A screen being shared, shown as a tile of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeetingScreen {
+    /// `screen/<participant>`: also the key of the picture the call sends for it.
+    pub key: String,
+    /// The participant's ID.
+    pub id: String,
+    /// "Your Screen", "Anna Berg's Screen".
+    pub name: String,
+    pub me: bool,
+    /// "Stop Sharing" on the person's own, none on another's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<String>,
+    pub spoken: String,
 }
 
 /// Waiting for the host to let this person in.

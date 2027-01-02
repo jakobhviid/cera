@@ -1,0 +1,35 @@
+diff --git a/rust/crates/meet-core/src/infra/dto/access_token.rs b/rust/crates/meet-core/src/infra/dto/access_token.rs
+index cef06c2f..2259b690 100644
+--- a/rust/crates/meet-core/src/infra/dto/access_token.rs
++++ b/rust/crates/meet-core/src/infra/dto/access_token.rs
+@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
+ #[derive(Debug, Clone, Serialize)]
+ #[serde(rename_all = "PascalCase")]
+ pub struct AccessTokenRequest {
+-    pub display_name: String,
++    // Cera: the clear `display_name` Proton's mobile core sent beside this is not sent; Proton's web client sends
++    // only the sealed name (`packages/meet/api/meetSrpRequests.ts`, `requestAccessToken`).
+     pub encrypted_display_name: String,
+ }
+ 
+diff --git a/rust/crates/meet-core/src/infra/http_client.rs b/rust/crates/meet-core/src/infra/http_client.rs
+index 83195b3e..2f4e9d83 100644
+--- a/rust/crates/meet-core/src/infra/http_client.rs
++++ b/rust/crates/meet-core/src/infra/http_client.rs
+@@ -646,7 +646,7 @@ impl HttpClient for ProtonHttpClient {
+     async fn fetch_access_token(
+         &self,
+         meet_link_name: &str,
+-        display_name: &str,
++        _display_name: &str,
+         encrypted_display_name: &str,
+     ) -> Result<AccessTokenInfo, HttpClientError> {
+         let req = self
+@@ -654,7 +654,6 @@ impl HttpClient for ProtonHttpClient {
+                 "/meet/v1/meetings/links/{meet_link_name}/access-tokens"
+             ))
+             .body_json(AccessTokenRequest {
+-                display_name: display_name.to_string(),
+                 encrypted_display_name: encrypted_display_name.to_string(),
+             })?;
+         let res = self.send_session_request(req).await?;

@@ -301,7 +301,7 @@ impl Running {
 }
 
 fn peer(identity: &str) -> Peer {
-    Peer { sid: format!("PA_{identity}"), identity: identity.to_owned(), microphone: true, camera: true }
+    Peer { sid: format!("PA_{identity}"), identity: identity.to_owned(), microphone: true, camera: true, screen: false }
 }
 
 /// The shapes `asked` writes down as.
