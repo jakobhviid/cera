@@ -4153,7 +4153,9 @@ buttons. A click opens the right window at the message, event or account.
   only in Proton is never touched. Choosing a book says first what it does: "Sync “Personal” into Proton?", "Its
   contacts are copied into your Proton account and kept in step: a contact changed or deleted in this address book is
   changed or deleted in Proton, and Cera asks first when more than a few would be deleted at once. Contacts that are only
-  in Proton are never touched. Turn it off to stop; the copies then stay in Proton.", with Sync Contacts and Cancel.
+  in Proton are never touched. Turn it off to stop; the copies then stay in Proton.", with Sync Contacts and Cancel. On the Mac the first button is
+  red only where the core says its act destroys something (`Control::Button.destructive`): Sync Contacts is not, so it is drawn as an
+  ordinary button (W23P2, 2027-01-02; a flag on the wire's `Question` for the other questions is on the roadmap).
   The row's second line says where the book lives and its last sync ("On This Computer · 3 contacts added", "In step:
   120 contacts", "Syncing: 4 of 13 steps"); opened, it holds what waits for the person:
   - **More than five deletions at once** wait, the contacts still in Proton: "8 contacts were deleted from this address

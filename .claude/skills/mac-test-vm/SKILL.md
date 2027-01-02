@@ -98,10 +98,23 @@ again with `-allowProvisioningUpdates`.
   lab user name typed into Proton's page became ⌘T, ⌘O, ⌘I and more in Safari and Finder (nothing typed as text, but
   windows to close after). Release them first (`cliclick ku:cmd ku:fn ku:shift ku:alt ku:ctrl`), type one harmless
   character into the field and look, then delete it and type the value.
-- **Return, Escape, ⌘-keys and the scroll wheel** that cliclick does not deliver: a small CGEvent tool compiled on the VM
-  with `swiftc` (`CGEvent(keyboardEventSource:virtualKey:keyDown:)` with its flags, and `CGEvent(scrollWheelEvent2Source:)`
-  over the pointer, `cliclick m:` first), kept in `/tmp` and removed after; never osascript. Return is 36, Escape 53, the
-  arrows 123 to 126.
+- **A real click, a real drag, keys with modifiers and the scroll wheel** (W23P2, 2027-01-02): `mac/Checks/vmdrag.sh VM
+  COMMAND ...` copies `mac/Checks/vmdrag.swift` to the VM, compiles it with `swiftc` into `/tmp/cera-vmdrag` (keyed by
+  the source's hash, removed after the check) and runs it; never osascript. `drag X1,Y1 X2,Y2`, `click X,Y [--count 2]
+  [--right] [--mods cmd,shift,alt,ctrl]`, `down`/`to`/`up` (a drag in parts, a screenshot between), `move`, `key CODE
+  [--mods]` (Return 36, Escape 53, Tab 48, arrows 123 to 126), `scroll X,Y DY` (negative scrolls down), `pos`. Points,
+  as `cliclick` takes them. What it did that `cliclick` could not: opened the menu bar panel and its "…" menu, closed a
+  crash dialog, moved a file into a Finder folder, started the Mail sidebar's and list's drag sessions, held ⌘ and ⇧
+  through a row drag, dragged in Customize Toolbar. Traps: **a short drag (under about 50 points, within a row or the
+  next) in the sidebar only follows the selection and starts no session**; make a long first leg (`down`, `to` 140
+  points away, `to` the target, `up`); **overlapping runs leave a modifier or the button down** (`cliclick ku:cmd
+  ku:fn ku:shift ku:alt ku:ctrl` and `vmdrag up X,Y`); a sidebar that stops taking clicks after many synthetic drags
+  takes them again when Mail is quit and opened (keys worked all the while); **a file dragged out by an app is given
+  its type's extension by the system**, so check the name it lands under.
+- **VoiceOver and focus rings without a System Settings click:** `cliclick kd:cmd kp:f5 ku:cmd` toggles VoiceOver (its
+  caption panel shows what it says; `pgrep -l VoiceOver` tells if it runs), `vmdrag key 124 --mods ctrl,alt` moves it
+  on; press the same keys again to turn it off. `AppleKeyboardUIMode` reads 2 already on the VMs; a focus ring was not
+  seen in Mail's sidebar with Tab (W23P2), so look at a screenshot after each Tab rather than assume.
 - **VM 2's zone is America/Los_Angeles** while the lab accounts' Proton zone is Europe/Berlin: an event at a European
   morning lies above the grid's first shown hour; scroll the grid up or find it with Search Events.
 - **Cera runs from `/Applications` alone:** the peer check holds only there (mac-process-model.md, section 3), so a
