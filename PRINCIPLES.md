@@ -30,6 +30,13 @@ marked so.
    portals and notifications; on the Mac Apple's guidelines, the Keychain and the system's own frameworks. Platform
    conventions win over consistency between editions. No cross-platform UI toolkit, no web view for the interface
    (a message's own HTML is shown in the platform's web view, locked down), no custom theming.
+   **Native components first, for the interface** (the maintainer, 2027-01-02, D-0149): on the Mac, the interface's
+   components (controls, lists, menus, toolbars, sheets, popovers, token fields, text editing) are macOS's own
+   wherever macOS has one that does or nearly does the job, and Cera builds its own only where none does (the
+   calendar's grid); the core still decides what they show, through their delegates, never by moving logic into
+   Swift. The Mac app's own components are found and replaced in the design pass (D-0148). On GNOME the same
+   preference holds for new work only: nothing existing is reworked because of it ("i dont want gnome rebuilt because
+   of this"), and a GNOME control changes only for a reason of its own. The backend is not touched by this rule.
 
 8. **Measure, don't guess** (from Verso). Behaviour that depends on Proton, GNOME or macOS is verified before a design
    rests on it. Unverified claims are marked as such.
