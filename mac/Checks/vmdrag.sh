@@ -5,7 +5,7 @@
 #
 #   mac/Checks/vmdrag.sh VM drag FROM_X,FROM_Y TO_X,TO_Y [--steps N] [--hold MS] [--settle MS] [--mods cmd,shift,alt,ctrl]
 #   mac/Checks/vmdrag.sh VM click X,Y [--count 2] [--mods ...] [--right]
-#   mac/Checks/vmdrag.sh VM key CODE [--mods ...]     mac/Checks/vmdrag.sh VM pos     (down, move, up, scroll likewise)
+#   mac/Checks/vmdrag.sh VM key CODE [--mods ...]     mac/Checks/vmdrag.sh VM pos     (down, to, move, up, scroll likewise)
 #
 # VM is 1 or 2 (ssh verso-mac-vm1 or verso-mac-vm2). The terminal the run comes from needs the Accessibility grant
 # that `cliclick` has on the VMs; if no event arrives, `vmdrag pos` after a `move` shows whether the pointer went.

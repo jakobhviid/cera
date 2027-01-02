@@ -164,14 +164,14 @@ private struct Sidebar: View {
                 if !pinned.isEmpty || dragging.active {
                     Section {
                         ForEach(Array(pinned.enumerated()), id: \.element.key) { at, row in
-                            PlaceLine(place: row, problem: nil, actions: actions)
+                            // A place dragged onto the upper half pins above it, onto the lower half below it; a
+                            // pinned row dragged the same way is reordered: the core's one rule
+                            // (`Favorites::place_at`), local, asking Proton nothing.
+                            PlaceLine(place: row, problem: nil, actions: actions,
+                                      pinned: PinnedAt(index: at) { key, index in
+                                          actions.perform(.favoriteAt(at: UInt32(index)), on: key)
+                                      })
                                 .tag(row.key)
-                                // A place dragged onto the upper half pins above it, onto the lower half below it; a
-                                // pinned row dragged the same way is reordered: the core's one rule
-                                // (`Favorites::place_at`), local, asking Proton nothing.
-                                .modifier(FavoriteDrop(index: at) { key, index in
-                                    actions.perform(.favoriteAt(at: UInt32(index)), on: key)
-                                })
                         }
                         if pinned.isEmpty, let hint = heading.tip {
                             Text(hint)
@@ -335,7 +335,7 @@ private struct AccountHeading: View {
         }
         .contentShape(Rectangle())
         .overlay { PlaceMenuCatcher(key: place.key, actions: actions) }
-        .modifier(RowsDrop(key: place.key, actions: actions, spring: spring))
+        .modifier(RowsDrop(key: place.key, actions: actions, spring: spring, pinned: pinned))
         .task(id: "\(place.key)|\(place.count)|\(actions.generation)") { await actions.load(place.key) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -370,6 +370,8 @@ private struct PlaceLine: View {
     var spring: (() -> Void)? = nil
     /// A place may be dragged up into Pinned, and a pinned row within it.
     var draggable = true
+    /// Set on a pinned row: what a place dropped on it does.
+    var pinned: PinnedAt? = nil
 
     var body: some View {
         Label {
@@ -386,7 +388,7 @@ private struct PlaceLine: View {
         .overlay { PlaceMenuCatcher(key: place.key, actions: actions) }
         .modifier(PlaceDragSource(key: place.key, on: draggable))
         // Mail's rows dropped here move, label or star (mac/Mail/Viewer/MailDrops.swift).
-        .modifier(RowsDrop(key: place.key, actions: actions, spring: spring))
+        .modifier(RowsDrop(key: place.key, actions: actions, spring: spring, pinned: pinned))
         // The menu is the core's, asked as the row shows and again when the row or an act changes what it can do.
         .task(id: "\(place.key)|\(place.count)|\(place.colour ?? "")|\(place.favorite ?? 0)|\(actions.generation)") {
             await actions.load(place.key)
@@ -415,46 +417,6 @@ private struct PlaceLine: View {
     }
 
     private var colour: Color? { place.colour.flatMap(Color.init(hex:)) }
-}
-
-/// A pinned row as a drop target: the line shows above or below it, and the drop says at which position of the pinned
-/// rows the place goes.
-private struct FavoriteDrop: ViewModifier {
-    let index: Int
-    let then: @MainActor (String, Int) -> Void
-    @State private var edge: Edge?
-    @State private var height: CGFloat = 32
-
-    func body(content: Content) -> some View {
-        content
-            .background(GeometryReader { proxy in Color.clear.onAppear { height = proxy.size.height } })
-            .overlay(alignment: edge == .top ? .top : .bottom) {
-                if edge != nil { Rectangle().fill(Color.accentColor).frame(height: 2) }
-            }
-            .onDrop(of: [PlaceDrag.type], delegate: Delegate(index: index, height: height, edge: $edge, then: then))
-    }
-
-    private struct Delegate: DropDelegate {
-        let index: Int
-        let height: CGFloat
-        @Binding var edge: Edge?
-        let then: @MainActor (String, Int) -> Void
-
-        func dropUpdated(info: DropInfo) -> DropProposal? {
-            edge = info.location.y < height / 2 ? .top : .bottom
-            return DropProposal(operation: .move)
-        }
-
-        func dropExited(info: DropInfo) { edge = nil }
-
-        func performDrop(info: DropInfo) -> Bool {
-            let at = info.location.y < height / 2 ? index : index + 1
-            edge = nil
-            let then = then
-            PlaceDrag.first(info.itemProviders(for: [PlaceDrag.type])) { key in then(key, at) }
-            return true
-        }
-    }
 }
 
 /// Makes a place draggable: up into Pinned, or within it.

@@ -62,11 +62,14 @@ struct MailApp: App {
             if let key { ComposerWindow(key: key) }
         }
         .restorationBehavior(.disabled)
+        // Never shown by the system on its own (a launch, a reopen by `open -a`): only by a message being written.
+        .defaultLaunchBehavior(.suppressed)
         .defaultSize(width: 720, height: 620)
         // A conversation in a window of its own, by its mailbox row's key (Open in New Window).
         WindowGroup(id: "conversation", for: String.self) { $key in
             if let key { ConversationWindow(key: key).goToCard(viewer: key) }
         }
+        .defaultLaunchBehavior(.suppressed)
         // A Proton Meet meeting's window (mac/Mail/Meet/), one per meeting.
         MeetingScene()
         SignInWindow(model: model)

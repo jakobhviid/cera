@@ -7,7 +7,10 @@
 //   mac/Checks/vmdrag.sh FROM_X,FROM_Y TO_X,TO_Y [options]      the script copies, compiles and runs it on VM 1 or 2
 //   vmdrag drag X1,Y1 X2,Y2 [--steps 30] [--settle 400] [--hold 250] [--mods cmd,shift,alt,ctrl]
 //   vmdrag click X,Y [--count 1|2] [--mods ...] [--right]
-//   vmdrag down X,Y [--mods ...]      vmdrag move X,Y      vmdrag up X,Y [--mods ...]
+//   vmdrag down X,Y [--mods ...]      vmdrag to X,Y [--steps 20]      vmdrag up X,Y [--mods ...]
+//                                     the same drag in parts, a look (screencapture) between them: `to` drags the
+//                                     held button from where the pointer is to the point, in steps, without releasing
+//   vmdrag move X,Y                   the pointer alone, no button
 //   vmdrag key CODE [--mods ...]      a key by its virtual code: Return 36, Escape 53, Tab 48, Space 49, arrows 123 to 126
 //   vmdrag scroll X,Y DY              the wheel over a point, DY lines (negative scrolls down)
 //   vmdrag pos                        where the pointer is
@@ -48,11 +51,23 @@ func flags(_ names: [String]) -> CGEventFlags {
 let source = CGEventSource(stateID: .hidSystemState)
 func pause(_ milliseconds: Int) { usleep(UInt32(milliseconds) * 1000) }
 
+// Where the last event went, so a dragged event carries the movement as a real one does (AppKit and SwiftUI's drag
+// gestures read `deltaX`, `deltaY`, the timestamp and the pressure of what they are given).
+var last = CGEvent(source: nil)?.location ?? .zero
+
 func post(_ type: CGEventType, _ at: CGPoint, _ mods: CGEventFlags, button: CGMouseButton = .left, count: Int = 1) {
     guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: button)
     else { fail("no event") }
     event.flags = mods
+    event.timestamp = CGEventTimestamp(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
     event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+    event.setIntegerValueField(.mouseEventDeltaX, value: Int64((at.x - last.x).rounded()))
+    event.setIntegerValueField(.mouseEventDeltaY, value: Int64((at.y - last.y).rounded()))
+    switch type {
+    case .leftMouseDown, .leftMouseDragged, .rightMouseDown: event.setDoubleValueField(.mouseEventPressure, value: 1)
+    default: break
+    }
+    last = at
     event.post(tap: .cghidEventTap)
 }
 
@@ -113,6 +128,15 @@ case "down":
     post(.mouseMoved, at, held); pause(60)
     modifiers(names, down: true)
     post(.leftMouseDown, at, held)
+case "to":
+    let target = point(positional(0))
+    let start = CGEvent(source: nil)?.location ?? target
+    let steps = max(2, option("steps", 20))
+    for step in 1...steps {
+        let t = Double(step) / Double(steps)
+        post(.leftMouseDragged, CGPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t), held)
+        pause(8)
+    }
 case "up":
     post(.leftMouseUp, point(positional(0)), held)
     modifiers(names, down: false)
