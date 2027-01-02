@@ -61,9 +61,9 @@ pub fn people(emails: &[String], read: &[BusyTimes], taken: &[String], days: &[D
 
 /// Find a Time's line for an event `minutes` long (DESIGN.md, "Busy Times", "Find a Time"): the earliest time, no sooner
 /// than `now` (Unix seconds), on the `days` shown and between the working `hours`, at which every invitee whose times
-/// were read is free (`cera_calendar::busy::find_a_time`), or why there is none. An invitee with no entry in `read`, or
+/// were read is free, and so is the person themself: `own` are their own busy slots (`OpenAccount::own_busy_slots`, D-0132) (`cera_calendar::busy::find_a_time`), or why there is none. An invitee with no entry in `read`, or
 /// whose times Proton cannot give, counts as unknown. Made from what the core already holds: no request goes to Proton.
-pub fn find(emails: &[String], read: &[BusyTimes], (minutes, now): (i64, i64), (days, zone, hours): (&[Date], &TimeZone, (u8, u8)), clock: &dyn Fn(Time) -> String) -> FindTime {
+pub fn find(emails: &[String], read: &[BusyTimes], own: &[Slot], (minutes, now): (i64, i64), (days, zone, hours): (&[Date], &TimeZone, (u8, u8)), clock: &dyn Fn(Time) -> String) -> FindTime {
     let people: Vec<words::Invitee<'_>> = emails
         .iter()
         .map(|email| match read.iter().find(|times| times.email.eq_ignore_ascii_case(email)) {
@@ -71,7 +71,7 @@ pub fn find(emails: &[String], read: &[BusyTimes], (minutes, now): (i64, i64), (
             None => words::Invitee { slots: &[], known: false },
         })
         .collect();
-    let found = words::find_a_time(&words::FindATime { people: &people, minutes, from: now, days, zone, hours });
+    let found = words::find_a_time(&words::FindATime { people: &people, own, minutes, from: now, days, zone, hours });
     let said = words::find_words(
         &found,
         zone,

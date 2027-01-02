@@ -208,9 +208,28 @@ opt-level = 1
 debug = "line-tables-only"
 opt-level = 1
 
+# A local debugging session (D-0137): `cargo build --profile debugging` (its binaries are in target/debugging/). Nothing
+# optimised and full debug information for Cera's own crates, so a debugger steps through their code exactly and sees
+# every variable; the dependencies are not optimised either but keep line tables, as in dev. Nobody edits the shared
+# `dev` profile to debug. Not for the Mac's debug bridge, whose link needs dev's level 1 (see above).
+[profile.debugging]
+inherits = "dev"
+opt-level = 0
+debug = "full"
+
+[profile.debugging.package."*"]
+debug = "line-tables-only"
+opt-level = 0
+
 # Recurrence walks the SDK's rule iterator and jiff thousands of times in a test; unoptimized they are ~20x slower.
 [profile.dev.package.mail-ical]
 opt-level = 3
 
 [profile.dev.package.jiff]
+opt-level = 3
+
+[profile.debugging.package.mail-ical]
+opt-level = 3
+
+[profile.debugging.package.jiff]
 opt-level = 3

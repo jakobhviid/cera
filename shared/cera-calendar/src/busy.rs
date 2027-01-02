@@ -188,10 +188,13 @@ pub struct Invitee<'a> {
 
 /// What Find a Time is asked (DESIGN.md, "Busy Times", "Find a Time"): the earliest start, no sooner than `from` (Unix
 /// seconds), on the `days` shown, between `hours` (the working day's first and last hour, 8 and 18), for an event
-/// `minutes` long, at which every invitee whose times are known is free.
+/// `minutes` long, at which every invitee whose times are known is free, and so is the person themself: `own` are their
+/// own busy slots (the events of their calendars that make them busy, from the store), counted like an invitee's
+/// (D-0132).
 #[derive(Clone, Copy, Debug)]
 pub struct FindATime<'a> {
     pub people: &'a [Invitee<'a>],
+    pub own: &'a [Slot],
     pub minutes: i64,
     pub from: i64,
     pub days: &'a [Date],
@@ -225,7 +228,8 @@ fn five_up(seconds: i64) -> i64 {
 
 /// The earliest time all invited whose busy times are known are free (DESIGN.md, "Find a Time"): from the busy slots
 /// already held, no request more. Each day shown is searched in order between the working hours, no sooner than
-/// `from`, for the first gap of the event's length among the joined busy spans of everyone known; an all-day busy time
+/// `from`, for the first gap of the event's length among the joined busy spans of everyone known and of the person's
+/// own events (`ask.own`); an all-day busy time
 /// takes its day; a start is a whole five minutes.
 pub fn find_a_time(ask: &FindATime<'_>) -> Found {
     let known: Vec<&Invitee<'_>> = ask.people.iter().filter(|person| person.known).collect();
@@ -244,13 +248,14 @@ pub fn find_a_time(ask: &FindATime<'_>) -> Found {
     };
     for day in ask.days {
         let (Some(opens), Some(closes)) = (at(*day, first), at(*day, last)) else { continue };
-        let all_day = known.iter().any(|person| person.slots.iter().any(|slot| slot.all_day && all_day_dates(slot).is_some_and(|(from, to)| from <= *day && *day <= to)));
+        let all_day = known.iter().flat_map(|person| person.slots.iter()).chain(ask.own).any(|slot| slot.all_day && all_day_dates(slot).is_some_and(|(from, to)| from <= *day && *day <= to));
         if all_day {
             continue;
         }
         let mut busy: Vec<(i64, i64)> = known
             .iter()
             .flat_map(|person| person.slots.iter())
+            .chain(ask.own)
             .filter(|slot| !slot.all_day && slot.end > opens && slot.start < closes)
             .map(|slot| (slot.start, slot.end))
             .collect();
@@ -385,7 +390,7 @@ mod tests {
     }
 
     fn find<'a>(people: &'a [Invitee<'a>], days: &'a [Date], from: i64, minutes: i64, zone: &'a TimeZone) -> Found {
-        find_a_time(&FindATime { people, minutes, from, days, zone, hours: (8, 18) })
+        find_a_time(&FindATime { people, own: &[], minutes, from, days, zone, hours: (8, 18) })
     }
 
     /// No one busy: the first hour of the working day, or the first five minutes from `from` that are inside it.
@@ -399,6 +404,26 @@ mod tests {
         assert_eq!(find(&people, &days, long_ago, 60, &zone), Found::At { start: at(monday, 8, 0, &zone), end: at(monday, 9, 0, &zone), unknown: 0 });
         assert_eq!(find(&people, &days, at(monday, 10, 2, &zone), 30, &zone), Found::At { start: at(monday, 10, 5, &zone), end: at(monday, 10, 35, &zone), unknown: 0 }, "no sooner than now, in whole five minutes");
         assert_eq!(find(&people, &days, at(monday, 17, 40, &zone), 30, &zone), Found::At { start: at(days[1], 8, 0, &zone), end: at(days[1], 8, 30, &zone), unknown: 0 }, "the day's end passed: the next day");
+    }
+
+    /// The person's own busy events count like an invitee's (D-0132): a time clashing with one is not offered, a
+    /// whole day taken by an all-day one is passed, and with no one's times known there is still nothing to find from.
+    #[test]
+    fn find_a_time_counts_the_organisers_own_events() {
+        let zone = TimeZone::UTC;
+        let monday = jiff::civil::date(2027, 1, 4);
+        let tuesday = monday.tomorrow().expect("a day");
+        let days = [monday, tuesday];
+        let long_ago = at(monday, 0, 0, &zone) - 86_400 * 30;
+        let people = [Invitee { slots: &[], known: true }];
+        let own = [Slot { start: at(monday, 8, 0, &zone), end: at(monday, 9, 30, &zone), all_day: false }];
+        let ask = |own: &[Slot], people: &[Invitee<'_>]| find_a_time(&FindATime { people, own, minutes: 60, from: long_ago, days: &days, zone: &zone, hours: (8, 18) });
+        assert_eq!(ask(&own, &people), Found::At { start: at(monday, 9, 30, &zone), end: at(monday, 10, 30, &zone), unknown: 0 }, "not while the organiser is busy");
+        assert_eq!(ask(&[], &people), Found::At { start: at(monday, 8, 0, &zone), end: at(monday, 9, 0, &zone), unknown: 0 }, "free with no event of their own");
+        let utc = |date: Date| date.to_zoned(TimeZone::UTC).expect("a day").timestamp().as_second();
+        let day_off = [Slot { start: utc(monday), end: utc(tuesday), all_day: true }];
+        assert_eq!(ask(&day_off, &people), Found::At { start: at(tuesday, 8, 0, &zone), end: at(tuesday, 9, 0, &zone), unknown: 0 }, "an all-day event takes its day");
+        assert_eq!(ask(&own, &[Invitee { slots: &[], known: false }]), Found::None(NoTime::Unknown), "the organiser's events alone find no time to offer");
     }
 
     /// The earliest gap of the event's length among everyone's busy times, joined; a gap too short is passed over.

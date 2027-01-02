@@ -125,12 +125,14 @@ pub fn refresh(model: &Rc<Model>) {
     watch_places(model);
     let accounts: Vec<_> = model.open_accounts().into_iter().map(|(_, open)| open).collect();
     let model = Rc::clone(model);
+    // The calendars shown on this computer (D-0099), as kept on disk.
+    let (shown, everywhere) = crate::calendar::shown_now();
     tasks::run(
         async move {
             let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
             let mut readings = Vec::new();
             for account in accounts {
-                match account.tray_reading(&now).await {
+                match account.tray_reading(&now, &shown, everywhere).await {
                     Ok(reading) => readings.push(reading),
                     Err(error) => glib::g_warning!("cera", "The tray could not read the store: {error}"),
                 }

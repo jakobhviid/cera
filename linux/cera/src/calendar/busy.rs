@@ -41,6 +41,8 @@ struct State {
     /// The days the times are for, and the times read for them.
     range: Option<BusyRange>,
     times: Vec<BusyTimes>,
+    /// The person's own busy events in the same days, from the store (D-0132): Find a Time counts them.
+    own: Vec<words::Slot>,
     /// A read is on its way for these days.
     asking: bool,
     /// Each person's colour, by address in lower case, kept while the same event is invited to.
@@ -93,6 +95,7 @@ pub fn invite(window: &CalendarWindow, user_id: &str, event: &str, people: Vec<S
             state.hidden.clear();
             state.range = None;
             state.times.clear();
+            state.own.clear();
             state.listeners.clear();
         }
         state.user_id = Some(user_id.to_owned());
@@ -147,6 +150,7 @@ pub fn stop(window: &CalendarWindow) {
         state.listeners.clear();
         state.range = None;
         state.times.clear();
+        state.own.clear();
         state.asking = false;
         state.colours.clear();
         state.hidden.clear();
@@ -177,6 +181,7 @@ pub fn follow(window: &CalendarWindow) {
         }
         state.range = range.clone();
         state.times.clear();
+        state.own.clear();
         state.asking = range.is_some();
         (user_id, state.people.clone())
     };
@@ -198,9 +203,10 @@ pub fn follow(window: &CalendarWindow) {
         async move {
             let offered = open.busy_slots_offered().await;
             let read = if offered { open.read_busy_times(&people, &range).await } else { Vec::new() };
-            (offered, read)
+            let own = if offered { open.own_busy_slots(&range).await } else { Vec::new() };
+            (offered, read, own)
         },
-        move |(offered, read)| {
+        move |(offered, read, own)| {
             let Some(window) = CalendarWindow::upgrade(&weak) else { return };
             {
                 let mut state = window.busy().0.borrow_mut();
@@ -210,6 +216,7 @@ pub fn follow(window: &CalendarWindow) {
                     return;
                 }
                 state.times = read;
+                state.own = own;
                 state.asking = false;
             }
             tell(&window);
@@ -350,18 +357,18 @@ pub fn sub_page_words(window: &CalendarWindow, said: &Said) -> Option<String> {
 /// shown (the plan has none, the days shown are not Day or Week beside the pane, Proton is being asked, or the event is not
 /// being invited to).
 pub fn find(window: &CalendarWindow, event: &str, minutes: i64) -> Option<cera_wire::calendar::FindTime> {
-    let (people, times) = {
+    let (people, times, own) = {
         let state = window.busy().0.borrow();
         let user_id = state.user_id.as_ref()?;
         if state.event.as_deref() != Some(event) || state.offered.get(user_id) != Some(&true) || state.range.is_none() || state.asking || state.people.is_empty() {
             return None;
         }
-        (state.people.clone(), state.times.clone())
+        (state.people.clone(), state.times.clone(), state.own.clone())
     };
     let hours = crate::settings::get();
     let zone = window.zone_of();
     let clock = |time: jiff::civil::Time| super::views::clock(time);
-    Some(cera_core::calendar_busy::find(&people, &times, (minutes, jiff::Timestamp::now().as_second()), (&days_shown(window), &zone, (hours.day_starts, hours.day_ends)), &clock))
+    Some(cera_core::calendar_busy::find(&people, &times, &own, (minutes, jiff::Timestamp::now().as_second()), (&days_shown(window), &zone, (hours.day_starts, hours.day_ends)), &clock))
 }
 
 /// What a test sets of the busy times of `people` (each with whether Proton can give their times) being invited to

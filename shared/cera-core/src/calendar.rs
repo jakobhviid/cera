@@ -563,6 +563,25 @@ impl OpenAccount {
     /// Proton**: the list as last given (from memory or the store) and each calendar's events as kept (the fill keeps
     /// the weeks around today). A calendar that cannot be read leaves the others; none held, the week is free.
     pub async fn free_times_week(&self, now: &Zoned) -> crate::free_times::Week {
+        let (from, to) = crate::free_times::span(now);
+        let (found, own_free) = self.counted_occurrences(&from, &to).await;
+        crate::free_times::week(now, &found, &|occurrence| own_free.get(&occurrence.event_id).copied())
+    }
+
+    /// The person's own busy times in `range` for Find a Time (D-0132), as the slots Proton gives other people's: the
+    /// events of the calendars that make the person busy ([`crate::free_times::counted`]) that do so
+    /// ([`crate::free_times::makes_busy`]), from the store, with **no request to Proton**.
+    pub async fn own_busy_slots(&self, range: &BusyRange) -> Vec<cera_calendar::busy::Slot> {
+        let zone = jiff::tz::TimeZone::get(&range.zone).unwrap_or_else(|_| jiff::tz::TimeZone::system());
+        let at = |seconds: i64| jiff::Timestamp::from_second(seconds).map(|time| time.to_zoned(zone.clone()));
+        let (Ok(from), Ok(to)) = (at(range.from), at(range.to)) else { return Vec::new() };
+        let (found, own_free) = self.counted_occurrences(&from, &to).await;
+        crate::free_times::busy_slots(&found, &|occurrence| own_free.get(&occurrence.event_id).copied())
+    }
+
+    /// The occurrences from `from` to `to` of the calendars that make the person busy, as the store holds them, and
+    /// each event's own busy or free: no request (see [`Self::free_times_week`]).
+    async fn counted_occurrences(&self, from: &Zoned, to: &Zoned) -> (Vec<EventOccurrence>, HashMap<String, bool>) {
         let mut calendars = self.kept_calendars().await;
         if calendars.is_empty() {
             let mut tether = self.context().user_stash().connection();
@@ -570,7 +589,6 @@ impl OpenAccount {
                 calendars = list_of(answer).unwrap_or_default();
             }
         }
-        let (from, to) = crate::free_times::span(now);
         let mut found = Vec::new();
         let mut own_free = HashMap::new();
         // Each calendar's "Show others when I'm busy" as the store keeps it (D-0086): no request.
@@ -584,12 +602,12 @@ impl OpenAccount {
             if !matches!(store::bootstrap(&mut self.context().user_stash().connection(), &calendar.id).await, Ok(Some(_))) {
                 continue;
             }
-            match self.occurrences_read(&calendar.id, Some(&calendar.email), &from, &to, false, &mut own_free).await {
+            match self.occurrences_read(&calendar.id, Some(&calendar.email), from, to, false, &mut own_free).await {
                 Ok(occurrences) => found.extend(occurrences),
                 Err(error) => tracing::warn!(calendar = %calendar.id, %error, "a calendar's busy times could not be read"),
             }
         }
-        crate::free_times::week(now, &found, &|occurrence| own_free.get(&occurrence.event_id).copied())
+        (found, own_free)
     }
 
     /// The calendars as last fetched, however long ago, and **no request**: empty until a window has listed them. For

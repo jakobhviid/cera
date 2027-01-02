@@ -1231,6 +1231,18 @@ async fn calendar_again_asks_nothing() {
             assert_eq!(week.days.len(), cera_core::free_times::DAYS);
         })
         .await;
+    again
+        // Find a Time counts the person's own busy events (D-0132): the same store read as Free Times, nothing asked.
+        .flow("Find a Time's own busy events", 0, 0, || async {
+            let now = jiff::Zoned::now();
+            let (from, to) = cera_core::free_times::span(&now);
+            let range = cera_core::calendar::BusyRange { from: from.timestamp().as_second(), to: to.timestamp().as_second(), zone: "UTC".into() };
+            let own = account.own_busy_slots(&range).await;
+            let week = account.free_times_week(&now).await;
+            let shaded = week.cells.iter().flatten().any(|cell| *cell == cera_core::free_times::Cell::Busy);
+            assert_eq!(!own.is_empty(), shaded, "slots where the Free Times week is shaded, none where it is not");
+        })
+        .await;
     let calendars = [crate::guard::info("cal1"), crate::guard::info("cal2")];
     let first = jiff::Zoned::now().start_of_day().expect("a day").with().month(1).day(1).build().expect("1 January");
     let year = (first.clone(), first.checked_add(1.year()).expect("the next year"));
@@ -1276,7 +1288,7 @@ async fn calendar_again_asks_nothing() {
     again
         // Up Next (GNOME's sidebar reads the tray's summary; the Mac's rows read today from the store): the store alone.
         .flow("Up Next read for today", 0, 0, || async {
-            account.tray_reading(&jiff::Zoned::now()).await.expect("the tray's reading");
+            account.tray_reading(&jiff::Zoned::now(), &cera_core::calendar::shown::Shown::default(), false).await.expect("the tray's reading");
             let today = jiff::Zoned::now().start_of_day().expect("a day");
             let tomorrow = today.checked_add(jiff::ToSpan::days(1)).expect("tomorrow");
             account.held_period(&[crate::guard::info(crate::calendar::CALENDAR)], &today, &tomorrow).await.expect("today held");

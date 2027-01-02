@@ -103,6 +103,38 @@ pub fn own_free(texts: &[String]) -> Option<bool> {
     })
 }
 
+/// Whether an occurrence makes the person busy, `free` being its own busy or free ([`own_free`]): a timed event unless
+/// it says free, an all-day one only where it says busy; never a cancelled one, nor one the person declined (D-0056).
+/// The one rule of the Free Times week and of Find a Time's count of the organiser (D-0132).
+pub fn makes_busy(occurrence: &EventOccurrence, free: Option<bool>) -> bool {
+    use cera_calendar::recurrence::When;
+    let declined = occurrence.invited.is_some_and(|invited| invited.answer == Some(Answer::No));
+    if occurrence.cancelled || declined {
+        return false;
+    }
+    match occurrence.occurrence.when {
+        When::Timed { .. } => free != Some(true),
+        When::AllDay { .. } => free == Some(false),
+    }
+}
+
+/// The busy slots of `occurrences` that make the person busy ([`makes_busy`]), as Proton gives other people's
+/// (`cera_calendar::busy::Slot`: an all-day one's are the UTC midnights of its first day and the day after its last),
+/// for Find a Time to count the organiser like an invitee (D-0132).
+pub fn busy_slots(occurrences: &[EventOccurrence], own_free: &dyn Fn(&EventOccurrence) -> Option<bool>) -> Vec<cera_calendar::busy::Slot> {
+    use cera_calendar::busy::Slot;
+    use cera_calendar::recurrence::When;
+    let midnight = |date: Date| date.to_zoned(TimeZone::UTC).map(|at| at.timestamp().as_second());
+    occurrences
+        .iter()
+        .filter(|occurrence| makes_busy(occurrence, own_free(occurrence)))
+        .filter_map(|occurrence| match &occurrence.occurrence.when {
+            When::Timed { start, end } => Some(Slot { start: start.timestamp().as_second(), end: end.timestamp().as_second(), all_day: false }),
+            When::AllDay { first, last } => Some(Slot { start: midnight(*first).ok()?, end: midnight(last.saturating_add(1.days())).ok()?, all_day: true }),
+        })
+        .collect()
+}
+
 /// The week from `now`, its busy cells from `occurrences` (as the store holds them for [`span`]), each event's own
 /// busy or free from `own_free` ([`own_free`], by the event) (the maintainer, 2027-01-01, D-0056): a timed event
 /// shades every cell it touches unless it says free, an all-day event (a birthday, a trip marked for the day) the
@@ -114,18 +146,16 @@ pub fn week(now: &Zoned, occurrences: &[EventOccurrence], own_free: &dyn Fn(&Eve
     let days: Vec<Date> = (0..DAYS as i64).map(|day| now.date().saturating_add(day.days())).collect();
     let mut cells = vec![vec![Cell::Free; CELLS]; DAYS];
     for occurrence in occurrences {
-        let declined = occurrence.invited.is_some_and(|invited| invited.answer == Some(Answer::No));
-        if occurrence.cancelled || declined {
+        if !makes_busy(occurrence, own_free(occurrence)) {
             continue;
         }
         let (start, end) = match &occurrence.occurrence.when {
-            When::Timed { start, end } if own_free(occurrence) != Some(true) => (start.with_time_zone(zone.clone()), end.with_time_zone(zone.clone())),
-            When::AllDay { first, last } if own_free(occurrence) == Some(false) => {
+            When::Timed { start, end } => (start.with_time_zone(zone.clone()), end.with_time_zone(zone.clone())),
+            When::AllDay { first, last } => {
                 let Ok(start) = first.to_zoned(zone.clone()) else { continue };
                 let Ok(end) = last.saturating_add(1.days()).to_zoned(zone.clone()) else { continue };
                 (start, end)
             }
-            _ => continue,
         };
         for (index, day) in days.iter().enumerate() {
             for (cell, state) in cells[index].iter_mut().enumerate() {

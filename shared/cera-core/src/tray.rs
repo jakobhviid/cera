@@ -639,7 +639,12 @@ impl OpenAccount {
     /// window has read (`loaded_occurrences`). **It sends no request to Proton** (`tests/core/guard.rs`): a change to
     /// the store rings a watch and the tray reads again, it never fetches. A calendar no window has read says no
     /// events, so before the Calendar window has been opened the menu has none.
-    pub async fn tray_reading(&self, now: &Zoned) -> Result<Reading, MailError> {
+    ///
+    /// The events are those of the calendars shown on this computer (`shown`, `everywhere` as
+    /// [`crate::calendar::shown::Shown::shows`] takes them; D-0099): a calendar the person hid here stays out of Up
+    /// Next, the tray, the menu bar panel and Go To's next event. The invitations waiting are counted over every one of
+    /// the person's own calendars Proton shows, as before.
+    pub async fn tray_reading(&self, now: &Zoned, shown: &calendar::shown::Shown, everywhere: bool) -> Result<Reading, MailError> {
         let places = self.places().await?;
         let inbox = places.system.iter().find(|place| place.kind == Kind::Inbox);
         let unread = inbox.map_or(0, |place| place.count);
@@ -648,14 +653,19 @@ impl OpenAccount {
             _ => Vec::new(),
         };
         let unread_all = places.system.iter().find(|place| place.kind == Kind::AllMail).map_or(unread, |place| place.count).max(unread);
-        let own: Vec<_> = self.kept_calendars().await.into_iter().filter(|calendar| calendar.kind == CalendarKind::Mine && calendar.shown_at_proton).collect();
+        let own: Vec<_> = self.kept_calendars().await.into_iter().filter(|calendar| calendar.kind == CalendarKind::Mine).collect();
         let loaded = self.loaded_occurrences(&own, now.time_zone()).await?;
         let end = now.start_of_day().and_then(|day| day.checked_add(jiff::Span::new().days(DAYS_AHEAD))).unwrap_or_else(|_| now.clone());
         let mut invitations = std::collections::HashSet::new();
         let mut events = Vec::new();
         for found in loaded.occurrences {
-            if calendar::waiting(&found, now) {
+            let Some(home) = own.iter().find(|calendar| calendar.id == found.calendar_id) else { continue };
+            if home.shown_at_proton && calendar::waiting(&found, now) {
                 invitations.insert((found.calendar_id.clone(), found.event_id.clone()));
+            }
+            let kept = shown.shows(&self.user_id, home, everywhere);
+            if !kept {
+                continue;
             }
             if let Some(mut event) = event_of(&found, now, &end, &self.user_id) {
                 event.colour = own.iter().find(|calendar| calendar.id == event.calendar_id).map(|calendar| calendar.color.clone()).filter(|colour| !colour.is_empty());

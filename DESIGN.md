@@ -2303,7 +2303,7 @@ dragging mail in.
   calendar shows it (Proton's `Display`, which the web calendar's own checks write), so hiding one here leaves the
   person's other devices as they were, as Calendar.app's checks do; the one choice for every list of events on this
   computer: a hidden calendar stays out of Up Next, the tray, the Mac's menu bar panel and Go To's next event too, its
-  reminders still notify and its busy times still count (the maintainer, 2027-01-01, D-0099: "Approved."); Preferences, Calendar has the opposite as an
+  reminders still notify and its busy times still count (the maintainer, 2027-01-01, D-0099: "Approved."; built in `OpenAccount::tray_reading`, the one list the sidebar's Up Next, GNOME's tray, the Mac's panel and Go To's next event read); Preferences, Calendar has the opposite as an
   option, **Show and Hide Calendars on Every Device** (off), which when on reads the checks from Proton's `Display`
   and writes each show and hide there, only a calendar Proton shows otherwise costing a request. **Week numbers**
   follow Proton's Show Week Numbers (its calendar settings' `DisplayWeekNumber`, whatever Proton has; on where any
@@ -2739,7 +2739,11 @@ dragging mail in.
   the days shown, the working hours (Preferences' Day Starts and Day Ends, 8 to 18 until the person chooses), and no
   sooner than now, a start a whole five minutes; each day in order, the first gap the organiser and all known invitees are free for the
   event's length, an all-day busy time taking its day, the event's own slot (an invitee who already accepted) counting
-  as busy like any other. **When it says no time:** "No time in the days shown is free for everyone" (the line is
+  as busy like any other. **The organiser's own busy events count the same** (the maintainer, 2027-01-02, D-0132: "Approved."):
+  the events of the person's calendars that make them busy (each calendar's "Show others when I'm busy"; a timed event
+  unless it says free, an all-day one only where it says busy; never a cancelled one or one the person declined), read
+  from the store for the days shown (`OpenAccount::own_busy_slots`, no request more), so a time that clashes with one of
+  them is never offered. **When it says no time:** "No time in the days shown is free for everyone" (the line is
   dimmed, pressing does nothing), "Longer than the working day", or, where no invitee's times are known,
   "Availability unknown for everyone invited". **Where some invitees' times are not known** (outside Proton, not
   sharing, past the ten asked) the time found says so after it, "Tue 09:00 to 10:30 · Availability unknown for 2

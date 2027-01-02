@@ -16,6 +16,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use cera_core::calendar::shown::Shown;
 use cera_core::actions::Act;
 use cera_core::bodies::Showing;
 use cera_core::composer::Document;
@@ -1461,7 +1462,7 @@ pub(crate) async fn the_windows_first_look(account: &cera_core::core::OpenAccoun
 #[tokio::test(flavor = "multi_thread")]
 async fn the_calendars_warm_up_asks_no_more_than_the_first_look_it_makes_early() {
     use cera_core::calendar::{PollPlan, Windows};
-    use cera_core::calendar::shown::Shown;
+
     let zone = jiff::tz::TimeZone::system();
     let own = {
         let fake = FakeProton::new().await;
@@ -1514,7 +1515,7 @@ async fn the_calendars_warm_up_asks_no_more_than_the_first_look_it_makes_early()
 #[tokio::test(flavor = "multi_thread")]
 async fn refresh_asks_once_for_each_loop_and_a_second_press_nothing_more() {
     use cera_core::calendar::{PollPlan, Windows};
-    use cera_core::calendar::shown::Shown;
+
     use cera_core::refresh::{JUST_ASKED, Refreshed};
     let zone = jiff::tz::TimeZone::system();
     let fake = FakeProton::new().await;
@@ -1561,7 +1562,7 @@ async fn refresh_asks_once_for_each_loop_and_a_second_press_nothing_more() {
 /// Held back (offline, the guard's stop, a metered connection) it asks nothing at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_wider_calendar_fill_asks_only_what_the_range_lacks() {
-    use cera_core::calendar::shown::Shown;
+
     let zone = jiff::tz::TimeZone::system();
     let fake = FakeProton::new().await;
     two_calendars_listed(&fake).await;
@@ -1692,12 +1693,12 @@ async fn the_trays_reading_says_when_the_background_is_held_back_and_since_when(
     rounds.round(start + Duration::from_secs(5 * 60)).await;
     let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
     let before = settled_count(&fake).await;
-    let kept = account.tray_reading(&now).await.expect("read");
+    let kept = account.tray_reading(&now, &Shown::default(), false).await.expect("read");
     assert!(!kept.calendar_held, "nothing holds it back");
     assert!(kept.calendar_updated.is_some_and(|updated| updated >= before_round), "a log answered in the round: {:?}", kept.calendar_updated);
 
     held.store(true, Ordering::SeqCst);
-    let read = account.tray_reading(&now).await.expect("read");
+    let read = account.tray_reading(&now, &Shown::default(), false).await.expect("read");
     assert!(read.calendar_held, "the platform holds the background back");
     assert_eq!(read.calendar_updated, kept.calendar_updated, "as of the last answer");
     let mut summary = cera_core::tray::Summary { has_accounts: true, ..Default::default() };
@@ -1924,17 +1925,17 @@ async fn the_trays_reading_asks_nothing() {
     an_event_always_listed(&fake, &account).await;
     let now = at(9);
     let before = settled_count(&fake).await;
-    let none = account.tray_reading(&now).await.expect("read");
+    let none = account.tray_reading(&now, &Shown::default(), false).await.expect("read");
     assert!(none.events.is_empty() && none.invitations == 0, "no calendar listed, no week read: no events");
     assert_eq!(settled_count(&fake).await - before, 0, "the first reading asked Proton for something");
     // A window lists the calendars and reads the week; the tray then finds the event.
     let calendars = account.calendars().await.expect("the list");
     account.period(&calendars, &at(0), &at(0).checked_add(7.days()).expect("a week")).await.expect("the week");
     let looked = settled_count(&fake).await;
-    let read = account.tray_reading(&now).await.expect("read");
+    let read = account.tray_reading(&now, &Shown::default(), false).await.expect("read");
     assert!(read.events.iter().any(|event| event.title == "Lab review" && !event.all_day), "the week's event: {:?}", read.events);
     for _ in 0..3 {
-        assert_eq!(account.tray_reading(&now).await.expect("again"), read);
+        assert_eq!(account.tray_reading(&now, &Shown::default(), false).await.expect("again"), read);
     }
     // The unread count's scope (Preferences, General: Unread Count) is made from the same reading, never from another:
     // the Inbox's count and all mail's come together from the places in the store, and each scope is a choice between
@@ -1982,7 +1983,7 @@ async fn the_trays_menu_with_several_accounts_asks_nothing() {
     let now = at(9);
     let clock = |time: &Zoned| format!("{:02}:{:02}", time.hour(), time.minute());
     let menu = || async {
-        let readings = vec![jane_account.tray_reading(&now).await.expect("Jane's"), john_account.tray_reading(&now).await.expect("John's")];
+        let readings = vec![jane_account.tray_reading(&now, &Shown::default(), false).await.expect("Jane's"), john_account.tray_reading(&now, &Shown::default(), false).await.expect("John's")];
         let mut summary = cera_core::tray::Summary {
             unread: readings.iter().map(|reading| reading.unread).sum(),
             has_accounts: true,
@@ -2134,7 +2135,7 @@ async fn a_message_opened_from_the_tray_costs_what_opening_it_in_mail_costs() {
     account.inbox(10, WAIT).await.expect("the inbox");
     tray.waits_for("the listing's prefetch", crate::files::body_fetched).await;
     let before = beyond_the_list(&tray).await;
-    let reading = account.tray_reading(&at(9)).await.expect("read");
+    let reading = account.tray_reading(&at(9), &Shown::default(), false).await.expect("read");
     let unread = reading.messages.first().expect("the unread message's row, from the store");
     let row = account.message_row(unread.id).await.expect("the store").expect("the message");
     assert_eq!(beyond_the_list(&tray).await - before, 0, "the row and its message are the store's");
@@ -3948,7 +3949,7 @@ async fn the_calendars_reminders_come_with_its_bootstrap_and_ask_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bootstrap_kept_without_the_calendars_settings_has_them_read_once_by_the_warm_up() {
     use cera_core::calendar::Reminder;
-    use cera_core::calendar::shown::Shown;
+
     use crate::calendar::next_made;
     let zone = jiff::tz::TimeZone::system();
     let fake = calendar().await;
@@ -4012,7 +4013,7 @@ async fn a_bootstrap_kept_without_the_calendars_settings_has_them_read_once_by_t
 /// asks nothing more, so a calendar like that costs one request, never one for each start.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bootstrap_answered_with_no_settings_is_asked_for_them_once_across_starts() {
-    use cera_core::calendar::shown::Shown;
+
     use crate::calendar::next_made;
     let zone = jiff::tz::TimeZone::system();
     let fake = calendar().await;
@@ -5798,7 +5799,7 @@ async fn two_address_books_read_at_once_ask_nothing() {
 /// two together ask no more than the fill alone (`CALENDAR_FILLED`).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_wider_fill_and_a_window_reading_the_same_weeks_ask_each_part_once() {
-    use cera_core::calendar::shown::Shown;
+
     let zone = jiff::tz::TimeZone::system();
     let fake = FakeProton::new().await;
     two_calendars_listed(&fake).await;
@@ -6372,7 +6373,7 @@ async fn a_search_over_two_accounts_asks_each_proton_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_desktops_search_asks_proton_nothing() {
-    use cera_core::calendar::shown::Shown;
+
     use cera_core::desktop_search::{Kind as Found, matches};
     // As Proton labels every message: its place, All Mail and Almost All Mail.
     let messages = [("d-1", "Quarterly budget", 1_700_000_300), ("d-2", "Lunch on Friday", 1_700_000_200)].map(|(id, subject, time)| {
@@ -6402,7 +6403,7 @@ async fn the_desktops_search_asks_proton_nothing() {
 /// store alone (`linux/cera/src/krunner.rs` answers with exactly this).
 #[tokio::test(flavor = "multi_thread")]
 async fn krunners_search_asks_proton_nothing() {
-    use cera_core::calendar::shown::Shown;
+
     use cera_core::desktop_search::{Kind as Found, matches_query};
     let messages = [("k-1", "Quarterly budget", 1_700_000_300), ("k-2", "Lunch on Friday", 1_700_000_200)].map(|(id, subject, time)| {
         let mut message = inbox_message(id, subject, time, false);
@@ -6863,7 +6864,7 @@ fn spread_events(calendar: &str, count: i64, first_day: i64, last_day: i64) -> V
 /// nothing again, nothing on a later start, and a second calendar made whole after the first asks nothing for it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_calendar_is_filled_whole_once_in_fewer_requests_than_the_web_calendar_asks() {
-    use cera_core::calendar::shown::Shown;
+
     let zone = jiff::tz::TimeZone::system();
     let fake = FakeProton::new().await;
     two_calendars_listed(&fake).await;
@@ -6945,7 +6946,7 @@ async fn a_calendar_is_filled_whole_once_in_fewer_requests_than_the_web_calendar
 /// A calendar shown later starts its own fill and asks nothing again for the one already whole.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_calendar_shown_later_is_filled_alone() {
-    use cera_core::calendar::shown::Shown;
+
     let zone = jiff::tz::TimeZone::system();
     let fake = FakeProton::new().await;
     two_calendars_listed(&fake).await;
@@ -10143,7 +10144,7 @@ const THE_CALENDAR_APPS_REFRESH: Budget = Budget { first: 5, again: 3 };
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_calendar_apps_refresh_asks_what_gnomes_refresh_asks_and_no_more() {
-    use cera_core::calendar::shown::Shown;
+
     use cera_core::refresh::{JUST_ASKED, Refreshed};
     use cera_wire::calendar::{CalendarView, MonthRoom};
     use cera_wire::hello::App;

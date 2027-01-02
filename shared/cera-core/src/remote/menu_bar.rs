@@ -465,9 +465,12 @@ impl Task {
     async fn read(&self, served: &[Served]) -> Summary {
         let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
         let open: Vec<(&Served, &Arc<OpenAccount>)> = served.iter().filter_map(|one| Some((one, one.open.as_ref()?))).collect();
+        // The calendars shown on this computer (D-0099): the choices' file sits beside the preferences'.
+        let shown = crate::calendar::shown::Shown::load(&self.settings.with_file_name(crate::calendar::shown::FILE));
+        let everywhere = Preferences::load(&self.settings).calendars_on_every_device;
         let mut readings = Vec::new();
         for (_, account) in &open {
-            match account.tray_reading(&now).await {
+            match account.tray_reading(&now, &shown, everywhere).await {
                 Ok(reading) => readings.push(reading),
                 Err(error) => tracing::warn!(%error, "the menu bar item could not read the store"),
             }

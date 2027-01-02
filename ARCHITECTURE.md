@@ -2749,9 +2749,9 @@ edits, drags, makes and deletes one, and counts no request on the fake Proton.
   a screen reader says, each change's toast), what a drop means (quarter hours in the hours, days in the all-day row or
   Month, a time gained or lost between them) and how a repeat moves on (a plain daily, weekly, monthly or yearly rule
   moves its date on when rung, as Reminders does; a rule of the store's own is kept as it is and the reminder
-  completed). `cera_calendar::reminder_text` reads and writes a VTODO, as a store that keeps iCalendar would hold
-  it; no platform uses it now that GNOME shows no reminders. It reads and writes no flag: an `X-CERA-FLAGGED` an earlier
-  Cera wrote into a person's task list is left in the text as it was (D-0110).
+  completed). Nothing reads or writes a VTODO any more (`reminder_text` was deleted with its last caller, D-0137), and no
+  flag is read or written: an `X-CERA-FLAGGED` an earlier Cera wrote into a person's task list is left in the text as it
+  was (D-0110).
 - **One service, one store trait.** `cera_core::reminders::Reminders` holds the setting (Show Reminders, off by
   default, in the core process's settings file), reads the store for the days
   laid out, keeps the one Undo of the last change, and rings when anything changed; the window's one Undo takes the
@@ -4932,7 +4932,12 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   bridge's dynamic library: the dependencies alone at level 1 still warned, left 19.0 MB at level 2 and 17.7 MB at
   `"s"`; with Cera's own crates at level 1 as well it is 10.7 MB and the link is quiet. The core's tests on Linux
   run in about 178 s warm, from 273 s, at the cost of one rebuild per worktree (about 6 minutes) (the maintainer,
-  2027-01-02, D-0108: "Approved.", warnings being fixed, D-0073). `mac/build-rust.sh test` runs what only the Mac
+  2027-01-02, D-0108: "Approved.", warnings being fixed, D-0073). For a local debugging session there is a named
+  profile beside it, `debugging` (`cargo build --profile debugging`, binaries in `target/debugging/`): it inherits `dev`
+  with opt-level 0 and full debug information for Cera's own crates (the dependencies unoptimised too, with line
+  tables as in `dev`; `mail-ical` and `jiff` stay at level 3, as recurrence is 20 times slower without), so a debugger
+  steps exactly and nobody edits the shared profile to debug; it is not for the Mac's debug bridge, whose link needs
+  level 1 (the maintainer, 2027-01-02, D-0137). `mac/build-rust.sh test` runs what only the Mac
   can show and the Linux gate already ran elsewhere: the library and binary tests of the crates the Mac links
   (`cera-core`, `cera-wire`, `cera-bridge`, `cera-client`, `cera-dev`), which hold the code under
   `cfg(target_os = "macos")`, in one cargo run (two would unify features differently and build twice), about 10 s on a

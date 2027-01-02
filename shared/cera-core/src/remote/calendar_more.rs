@@ -159,9 +159,11 @@ async fn busy_of(
     let read = open.read_busy_times(emails, &range).await;
     let clock = clock_of(inner, &zone);
     // Find a Time, for a timed event: from the times just read, no request more.
+    // The person's own busy events, from the store (D-0132): no request.
+    let own = if minutes.is_some() { open.own_busy_slots(&range).await } else { Vec::new() };
     let find = minutes.map(|minutes| {
         let hours = inner.serving.data.as_deref().map(|data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default();
-        crate::calendar_busy::find(emails, &read, (minutes, jiff::Timestamp::now().as_second()), (&days, &zone, (hours.day_starts, hours.day_ends)), &clock)
+        crate::calendar_busy::find(emails, &read, &own, (minutes, jiff::Timestamp::now().as_second()), (&days, &zone, (hours.day_starts, hours.day_ends)), &clock)
     });
     CalendarAnswer::Busy { people: crate::calendar_busy::people(emails, &read, taken, &days, &zone, &clock), find }
 }
