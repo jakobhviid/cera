@@ -277,7 +277,15 @@ impl OpenAccount {
     pub async fn notifier(&self, watch: Watch) -> Result<Notifier, MailError> {
         let store = Message::watch(self.context().user_stash()).await.map_err(sdk)?;
         let kept_since = watch.since;
-        Ok(Notifier { context: Arc::clone(self.context()), watch, shown: Notifications::default(), store, look: true, kept_since })
+        Ok(Notifier {
+            context: Arc::clone(self.context()),
+            watch,
+            shown: Notifications::default(),
+            store,
+            look: true,
+            kept_since,
+            earlier: BTreeSet::new(),
+        })
     }
 }
 
@@ -389,6 +397,9 @@ pub struct Notifier {
     look: bool,
     /// Where the next run takes up, as kept.
     kept_since: u64,
+    /// The messages, by Proton's ID, whose notifications an earlier run posted and the system still shows
+    /// ([`Notifier::earlier`]): each withdrawn once the store has it read, out of every place followed, or gone.
+    earlier: BTreeSet<String>,
 }
 
 impl Notifier {
@@ -414,7 +425,14 @@ impl Notifier {
         while self.store.receiver.try_recv().is_ok() {}
         let now = arrivals(&self.context, &self.watch).await?;
         self.look = false;
-        let changes = self.shown.update(&now, &self.watch);
+        let mut changes = self.shown.update(&now, &self.watch);
+        if !self.earlier.is_empty() {
+            let gone = earlier_gone(&self.context, &self.earlier, &self.watch).await?;
+            for remote in gone {
+                self.earlier.remove(&remote);
+                changes.push(Change::Withdraw { id: 0, remote });
+            }
+        }
         tracing::debug!(arrivals = now.len(), unread = now.iter().filter(|arrival| arrival.unread).count(), changes = changes.len(), "new mail looked at");
         // The next run takes up after the newest decided on, not at it, so that one is not posted again.
         if let Some(newest) = self.shown.newest(&now)
@@ -432,6 +450,16 @@ impl Notifier {
         let changed = if muted { self.watch.muted_threads.insert(thread) } else { self.watch.muted_threads.remove(&thread) };
         self.look |= changed;
         Ok(())
+    }
+
+    /// The notifications of mail an earlier run posted that the system still shows, by Proton's message ID (the Mac's,
+    /// which keeps them across runs): this run withdraws each as it would its own, once the message is read (here or
+    /// elsewhere), out of every place followed, or gone. Without it a later run never took them back (9C).
+    #[must_use]
+    pub fn earlier(mut self, remotes: BTreeSet<String>) -> Self {
+        self.look |= !remotes.is_empty();
+        self.earlier = remotes;
+        self
     }
 
     /// Each message its own notification, never a summary ([`Notifications::each_alone`]), from the first look.
@@ -497,6 +525,29 @@ async fn arrivals(context: &MailUserContext, watch: &Watch) -> Result<Vec<Arriva
         }
     }
     Ok(found.into_values().collect())
+}
+
+/// Of `remotes` (Proton's message IDs), those no longer worth the notification an earlier run posted: gone from the
+/// store, read, or in no place `watch` follows. Reads the store only.
+async fn earlier_gone(context: &MailUserContext, remotes: &BTreeSet<String>, watch: &Watch) -> Result<Vec<String>, MailError> {
+    let tether = context.user_stash().connection();
+    let mut gone = Vec::new();
+    for remote in remotes {
+        let mut still = false;
+        for &place in &watch.places {
+            let query = "JOIN message_labels ON messages.local_id = message_labels.local_message_id \
+                         WHERE message_labels.local_label_id = ? AND messages.deleted = 0 AND messages.remote_id = ?";
+            let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(LocalLabelId::from(place)), Box::new(remote.clone())];
+            if Message::find(query, params, &tether).await.map_err(sdk)?.iter().any(|message| message.unread) {
+                still = true;
+                break;
+            }
+        }
+        if !still {
+            gone.push(remote.clone());
+        }
+    }
+    Ok(gone)
 }
 
 #[cfg(test)]

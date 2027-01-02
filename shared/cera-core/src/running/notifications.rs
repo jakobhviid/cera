@@ -115,8 +115,15 @@ pub async fn follow(
         tracing::warn!(%error, "the notification settings could not be read");
         Choices::default()
     });
+    // The mail notifications an earlier run posted that the system still shows (the Mac's keeps them): withdrawn by
+    // this run once read, moved or gone, as its own are.
+    let earlier: BTreeSet<String> = posting
+        .shown
+        .iter()
+        .filter_map(|id| id.strip_prefix(&format!("mail/{user_id}/")).map(str::to_owned))
+        .collect();
     let mut mail = match open.mail_notifier(&choices).await {
-        Ok(mail) if posting.each_alone => mail.each_alone(),
+        Ok(mail) if posting.each_alone => mail.each_alone().earlier(earlier),
         Ok(mail) => mail,
         Err(error) => return tracing::warn!(%error, "new mail cannot notify"),
     };

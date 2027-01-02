@@ -837,6 +837,46 @@ async fn a_notification_follows_mail_in_and_read() {
     assert_eq!(account.kept_watch([inbox.id].into()).await.expect("kept").since, 1_700_000_201);
 }
 
+/// The notifications an earlier run posted and the system still shows (the Mac's keeps them across runs, 9C) are this
+/// run's to take back: one whose message is gone goes at the first look, one still unread in the Inbox stays, and one
+/// read since goes at the look after, as this run's own would. Nothing is asked of Proton for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_runs_notifications_are_withdrawn_once_read_or_gone() {
+    use cera_core::actions::Act;
+    use cera_core::notify::{Change, Watch};
+    let fake = FakeProton::with(inbox_of(2, 2)).await;
+    let read_later = inbox_message("m-read-later", "Read later", "a@example.com", 1_700_000_100, true);
+    let unread = inbox_message("m-unread", "Unread", "b@example.com", 1_700_000_110, true);
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![unread.clone(), read_later.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(10, WAIT).await.expect("the inbox");
+    let places = account.places().await.expect("places");
+    let inbox = places.system.iter().find(|place| place.kind == cera_core::places::Kind::Inbox).expect("an inbox");
+    let watch = Watch { places: [inbox.id].into(), since: 1_700_000_150, ..Watch::default() };
+    let earlier = [read_later.id.to_string(), unread.id.to_string(), "m-gone".to_owned()].into();
+    let before = fake.settled_count().await;
+    let mut notifier = account.notifier(watch).await.expect("a notifier").earlier(earlier);
+    assert_eq!(notifier.next().await.expect("a look"), [Change::Withdraw { id: 0, remote: "m-gone".into() }], "gone, the rest unread");
+
+    let id = rows.iter().find(|row| row.subject == "Read later").expect("its row").id;
+    fake.proton.mock_put_messages_read(vec![read_later.id.clone()], vec![]).await;
+    let read = account.act(Act::Read, &[id]).await.expect("read");
+    let withdrawn = tokio::time::timeout(WAIT, async {
+        loop {
+            let changes = notifier.next().await.expect("a look");
+            if !changes.is_empty() {
+                return changes;
+            }
+        }
+    })
+    .await
+    .expect("withdrawn");
+    assert_eq!(withdrawn, [Change::Withdraw { id: 0, remote: read_later.id.to_string() }]);
+    read.done(WAIT).await.expect("Proton has it");
+    let asked = fake.requests_after(before).await;
+    assert!(asked.iter().all(|request| request.contains("/messages/read")), "only the read itself: {asked:#?}");
+}
+
 /// A first run takes up from now, not from every unread message there is; a muted thread stays muted next time.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_run_takes_up_from_now_and_a_mute_is_kept() {
