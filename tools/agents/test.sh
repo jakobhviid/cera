@@ -467,6 +467,27 @@ hasnt "receipt has no next without effects" "*Next:"
 no "ask refuses a settled record" "$D" ask D-0001
 no "receipt refuses an open record" "$D" receipt D-0002
 
+# 20. The disk guard: no build starts that would fill /var (2027-01-02: 371 MB free, a write failed).
+cat > "$T/bin/free-gb" <<'FREE'
+#!/bin/bash
+# Prints the next line of $FAKE_FREE (the free GB, one a call), the last one again once all are used.
+n=$(cat "$FAKE_FREE.n" 2>/dev/null || echo 1); line=$(sed -n "${n}p" "$FAKE_FREE"); [ -n "$line" ] || line=$(tail -n 1 "$FAKE_FREE")
+echo $((n + 1)) > "$FAKE_FREE.n"; echo "$line"
+FREE
+printf '#!/bin/bash\necho "disk $*" >> "$FAKE_DISK_CALLS"\n' > "$T/bin/fake-worktree.sh"
+chmod +x "$T/bin/free-gb" "$T/bin/fake-worktree.sh"
+export FAKE_FREE=$T/free FAKE_DISK_CALLS=$T/disk-calls
+guard() { rm -f "$FAKE_FREE.n" "$FAKE_DISK_CALLS"; printf '%s\n' "$@" > "$FAKE_FREE"
+    env CERA_FREE_GB_CMD="$T/bin/free-gb" CERA_WORKTREE_SH="$T/bin/fake-worktree.sh" CERA_DISK_POLL=0 bash -c '. "$1/disk.sh"; disk_guard' _ "$HERE"; }
+ok "plenty of space" guard 200; hasnt "plenty of space says nothing" "disk:"
+ok "and drops nothing" test ! -e "$FAKE_DISK_CALLS"
+ok "under 80 GB" guard 60 60; has "under 80 GB says why" "under 80 GB"
+ok "under 80 GB the spares' builds go" grep -qx "disk disk" "$FAKE_DISK_CALLS"; hasnt "above 40 GB it does not wait" "waiting"
+ok "under 40 GB it waits" guard 30 30 35 50; has "it says why it waits" "under 40 GB: waiting"
+has "then builds" "50 GB free on /var: building"; ok "it waited until there was room" test "$(grep -c waiting "$T/out")" -eq 2
+ok "the gate runs the guard before building" grep -q '^disk_guard$' "$HERE/gate.sh"
+ok "the merge train runs it before a gate" grep -q 'disk_guard' "$HERE/merge.sh"
+
 if [ ${#FAILED[@]} -gt 0 ]; then
     printf 'agents-test FAILED: %s\n' "${FAILED[@]}"
     echo "agents-test: ${#FAILED[@]} failed, $PASS passed"

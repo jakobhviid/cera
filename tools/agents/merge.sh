@@ -24,6 +24,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 GATE=${CERA_GATE:-$HERE/gate.sh}
 GREEN=$STATE/green-trees
 mkdir -p "$QUEUE"
+# The disk guard (tools/agents/disk.sh): checked before a gate that builds, as gate.sh checks again.
+. "$HERE/disk.sh"
 
 # The result of the merge of worktree $1, the line $2, kept for the run that asked for it.
 result() { echo "$2" >> "$QUEUE/result-$(basename "$1")"; case $2 in MERGED\ *) printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$2" >> "$STATE/merged.log" ;; esac; echo "$2"; }
@@ -108,6 +110,7 @@ gate_here() {
         [ ! -f tools/agents/test.sh ] || bash tools/agents/test.sh || return 1
         echo "GATE-GREEN (docs only)"; echo "$after" >> "$GREEN"
     else
+        disk_guard
         "$GATE" "$(pwd)"
     fi
 }

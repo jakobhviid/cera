@@ -59,6 +59,10 @@ if base=$(git merge-base HEAD develop 2>/dev/null); then
     exit 1
   fi
 fi
+# No build that would fill the disk (tools/agents/disk.sh): spare worktrees' builds go below 80 GB free, and below 40 GB
+# the gate waits, saying why.
+. "$(dirname "$0")/disk.sh"
+disk_guard
 tb -c "$TB" bash -c 'export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar
 set -e
 # The docs that are checked against the code (AGENTS.md, "The docs"): fast, so first.
