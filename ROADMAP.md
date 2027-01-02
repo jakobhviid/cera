@@ -78,12 +78,6 @@ either (a design question for the maintainer before it is built).
 **From EV1b (the events flow's defects, merged 2026-12-30):**
 - **A zone in the sentence** ("call with Ann 15:00 New York", R8's last line): later, with a pick for a city name
   that is more than one place.
-- **From W23P2 (the Mac's checks, merged 2027-01-02):** the Mac's build of the Rust side warns in `cera-dev` and in
-  `third_party/proton-meet` (`meet-identifiers`, dead code), which Linux's gate does not show: fixed or each left with
-  its reason (D-0073).
-- **From W22P5 (a person's history on the contact card, merged 2027-01-02, wire unchanged):** John Smith's card says
-  "No key: messages to this address are not end-to-end encrypted" for his proton.me address, on both platforms, where
-  a Proton address has keys (not looked into).
 - **From W21P8 (this computer's reminders, merged 2027-01-02):** reminders come out of GNOME, whose own Calendar shows
   no tasks (PRINCIPLES.md, 14; D-0130, approved 2027-01-02): cera_linux::eds_tasks,
   linux/cera/src/calendar/reminders.rs, the sidebar's On This Computer group, GNOME's main-menu New Reminder, the new
@@ -97,22 +91,22 @@ either (a design question for the maintainer before it is built).
   2027-01-02).
 - **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** `ci/mac.sh audit --clean` cannot
   keep a Dev build's records away, macOS registering them again from `build.noindex` within a minute.
-- **From W21P6, W22P7 and W23P2 (the Mac's Cera Mail, merged 2027-01-01 and 02):** on a VM (with W23P2's drag tool,
-  `mac/Checks/vmdrag.sh`): focus rings with Tab and the composer's mention panel with VoiceOver (VoiceOver was seen
-  reading the sidebar); the refused microphone and
+- **From W21P6, W22P7, W23P2 and W24P1 (the Mac's Cera Mail, merged 2027-01-01 and 02):** on a VM: the list's rows
+  draw no focus ring as Tab moves between the list and the message; the composer's mention panel under VoiceOver (it
+  has its label now, but closes when the VoiceOver cursor leaves the text); the refused microphone and
   screen-recording lines in Meet's window (`tccutil reset` for Cera's bundle, then a meeting between lab A and lab B,
-  Don't Allow); the rest of MV's, MM's and MF's checks and the list's one-row replies. An inline picture dragged out
-  lands as `Unknown.png` (WebKit's default) where it should carry its own name. A question's first button is drawn
-  red on the Mac whatever it does: a `destructive` flag on the wire's `Question`, so only a question that destroys
-  something is red (a wire change; W23P2 took Settings' Sync Contacts off red alone). A search's results from Sent,
-  Drafts and Outbox name the recipients, as those lists' rows do, in the core's row words for both platforms, no
-  request more (D-0121, approved 2027-01-02). With the next Mac Mail package.
+  Don't Allow); the rest of MV's, MM's and MF's checks and the list's one-row replies; a search narrowed to Sent,
+  Drafts, Scheduled or Outbox naming the recipients (D-0121, built and unit-tested, not seen). An inline picture
+  dragged out lands as `Unknown.png`: the core now gives its name, but WebKit ignores it for a `cid:` picture, and a
+  file-promise drag of Cera's own ended with operation 0 (reverted). Swift still decides red by the act's name in
+  `ComposerView.swift`, `RecipientsLine.swift`, `MailList.swift` and `ContactsWindow.swift`, where the core's
+  `destructive` flag (W24P1) should decide it. With the next Mac Mail package.
 - **From MR (the frame, merged 2027-01-01, wire protocol 43):** on a Mac VM, the "Updating…" spinner's look in the
   title bar (shown about half a second, too brief for W23P2 to catch; the notification banner covers the corner).
 - **From MP and W22P3 (the system's contacts and the local DAV server on the Mac, merged 2027-01-01 and 02):**
-  Contacts.app's CardDAV account against the local server: Add Account answers "Unable to verify account name or
-  password" with no packet reaching port 8232 (tcpdump on lo0), while `curl --digest` with the same credentials gets a
-  207, so macOS refuses it before any traffic; Restore… of a bond backup unchecked. The build Mac: a Dev build's
+  Contacts.app's CardDAV sheet refuses plain http on every local port tried, and its manual mode tries https and fails
+  (TLS error -9836), so it can add the local server only if the server speaks TLS (W24P1; whether it should waits on
+  D-0134); Restore… of a bond backup unchecked. The build Mac: a Dev build's
   nested apps come back in Launch Services seconds after `ci/mac.sh audit --clean`.
 - **From MG3 (Sync and Folders and Labels on the Mac, merged 2027-01-01):** Inherit Colour from Parent Folder is shown only
   while Use Folder Colours is on, under it, as Proton's web app does: the core's form (cera_core::rules::places) gives
@@ -182,15 +176,11 @@ the package that touches that window. How many run at once follows the week's pa
 
 **W23** merged whole (W23P1 to W23P3, 2027-01-02).
 
-**W24** (cut 2027-01-02, one package while W23 runs: the Mac's Mail leftovers, the keys on a Danish keyboard and the card's key mark share the Mac's windows, the wire's question and key words, and the same VM start-up). Why together: every Mac Mail check left after W23P2's drag tool, the red-button flag the wire needs for both platforms, the Mac build's warnings, the Danish keys on the Mac ("After the basics", 4) and the card's "No key" (shown the same on both platforms, so the core's) are one agent's start-up in `mac/Mail/`, `mac/Shared/`, `cera-wire` and the core's key words.
-
-| ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
-|---|---|---|---|---|---|---|---|
-| W24P1 | 1 of 1 | **The Mac's Mail leftovers, its Danish keys and the card's key mark** | From W21P6, W22P7 and W23P2 (every line); from MR (the spinner); from W23P2 (the Mac build's warnings); from W22P5 (John Smith's "No key"); from MP and W22P3 (Contacts.app's CardDAV sheet); "After the basics", 4 (the Mac on a Danish keyboard) | `mac/Mail/`, `mac/Shared/` outside `Person`, `cera-wire` (the question's flag, `keys`), the core's key words, the local DAV server | | L | Sonnet, high |
+**W24** merged whole (W24P1, 2027-01-02).
 
 **W25** merged whole (W25P1 and W25P2, 2027-01-02).
 
-**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095 (unused), W22P5 0096 to 0097 (unused), W23P1 0098 (0099 unused), W23P2 0100 to 0101 (unused), W23P3 0102 to 0103 (unused), W24P1 0104 to 0105, W25P1 0106 to 0107, W25P2 0108 to 0109; MN8 0088 to 0089 unused; the next free 0110). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
+**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095 (unused), W22P5 0096 to 0097 (unused), W23P1 0098 (0099 unused), W23P2 0100 to 0101 (unused), W23P3 0102 to 0103 (unused), W24P1 0104 to 0105 (unused), W25P1 0106 to 0107 (unused), W25P2 0108 to 0109 (unused); MN8 0088 to 0089 unused; the next free 0110). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
 maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
 clear, from MN2, patched by MN6 (meet/0007), the maintainer reports it to Proton himself, from the draft in review/cera/d-0114-report-to-proton.md; no agent
@@ -642,10 +632,6 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    clock) is left, off by default, per calendar (ARCHITECTURE.md, "The system's calendars and contacts").
 3. **The rest of syncing with the system's own:** contacts and calendars out from Proton, two-way designed before it
    is built.
-4. **Keys native to a Danish keyboard on the Mac** (maintainer, 2026-12-27): built on GNOME and checked on Plasma
-   (`docs/shortcuts.md`, 7), and every Mac key reachable on a Danish keyboard (11C, `keymap::danish_mac_reaches`).
-   Left: the Mac, where AppKit is said to localise the menus' key equivalents for the input source itself; check that
-   on the macOS VM with a Danish input source, and give the Mac the same map from the core where it does not.
 
 ## M3: the Mac
 
@@ -732,7 +718,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72 and W22P6 73; MN8 74, W22P3 75, W22P7 77; W24P1 82, W25P1 83 and W25P2 84 (reserved), W23P2 79, W23P1 80 and W23P3 81 unused; MN8 left 74 unused, W22P4 76, W22P5 78; W21P8's 64 stands; the next free is 85.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72 and W22P6 73; MN8 74, W22P3 75, W22P7 77; W24P1 85 (82 unused), W25P2 84 (W25P1's 83 unused), W23P2 79, W23P1 80 and W23P3 81 unused; MN8 left 74 unused, W22P4 76, W22P5 78; W21P8's 64 stands; the next free is 86.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
