@@ -10474,6 +10474,38 @@ async fn a_held_change_comes_back_drawn_on_the_card_asking_nothing() {
     process.quit();
 }
 
+/// A person added to a single event while the change waits for the account's Undo Send delay shows on the popover's
+/// card (`remote::calendar_edit::pane_of`, seen twice on test VM 2: the invitee was a tile's and never a row of the
+/// card's), read from the store alone, and is gone again after Undo.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitee_added_to_a_single_event_shows_on_the_card_while_held_and_not_after_undo() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, EventEdit};
+    let fake = remote::kept_calendars().await;
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let (_period, key) = the_event_row(&app, "Lab review").await;
+    let invited = |pane: &CalendarAnswer| match pane {
+        CalendarAnswer::Pane { pane } => pane.groups.iter().filter(|group| group.group == "people").flat_map(|group| group.people.iter()).any(|person| person.email == "anna@example.com"),
+        other => panic!("not a pane: {other:?}"),
+    };
+    let shown = app.calendar(CalendarRequest::Pane { key: key.clone() }).await.expect("answer");
+    assert!(!invited(&shown), "before: {shown:?}");
+
+    let added = app.calendar(CalendarRequest::Edit { key: key.clone(), edit: EventEdit::AddPeople { text: "anna@example.com".into() }, scope: None }).await.expect("answer");
+    assert!(matches!(&added, CalendarAnswer::Done { undo: true, .. }), "held: {added:?}");
+    let before = settled_count(&fake).await;
+    let held = app.calendar(CalendarRequest::Pane { key: key.clone() }).await.expect("answer");
+    assert!(invited(&held), "the invitee is on the card while the add is held: {held:?}");
+    assert_eq!(settled_count(&fake).await - before, 0, "the card is read from the store alone");
+
+    let undone = app.calendar(CalendarRequest::Undo).await.expect("answer");
+    assert!(matches!(&undone, CalendarAnswer::Done { .. }), "{undone:?}");
+    let after = app.calendar(CalendarRequest::Pane { key }).await.expect("answer");
+    assert!(!invited(&after), "after Undo: {after:?}");
+    process.quit();
+}
+
 /// The Calendar app's move keys, Copy and Paste over the wire (`remote::calendar_edit`), as GNOME's window makes them: a
 /// burst of two presses one move ([`MOVED_AT_ONCE`]), the first press answered with nothing; Copy read from the store
 /// ([`EVENT_COPIED`]); each Paste one event made ([`EVENT_PASTED`]).

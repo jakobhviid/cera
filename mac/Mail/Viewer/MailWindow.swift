@@ -183,6 +183,8 @@ private struct Sidebar: View {
                         }
                     } header: {
                         Text(heading.name)
+                            // The core's hint, as GNOME's heading carries it: while none is pinned, to say what to drag here.
+                            .help(heading.tip ?? "")
                             // The heading is a place to drop on too: the first where none is pinned yet.
                             .onDrop(of: [PlaceDrag.type], isTargeted: nil) { providers in
                                 pin(providers, at: 0)
