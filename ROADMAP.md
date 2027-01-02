@@ -83,18 +83,9 @@ web calendar's view rather than the calendar's settings (to check with a web ses
 **From 10E3 (the Mac's Calendar, part 3, merged 2026-12-31), left by MI:** the Invitations popover's rows carry no note, the core giving none, and GNOME has none
 either (a design question for the maintainer before it is built).
 
-**From 9C (the Mac's notifications, 2026-12-30), small:** the Dev build's notices show a blank square for the icon
-(8D's icon not found; W22P1's lead: the Dev build ships "AppIcon" where its Debug setting names "AppIconDev").
-
 **From EV1b (the events flow's defects, merged 2026-12-30):**
 - **A zone in the sentence** ("call with Ann 15:00 New York", R8's last line): later, with a pick for a city name
   that is more than one place.
-- **From MA (the Mac's Mail sidebar, merged 2026-12-31), with MB:** the account's problem mark is built but not seen
-  live (the VM could not be taken offline).
-- **From MC (Go To on the Mac's selection, merged 2026-12-31, wire protocol 31):** a list row showed no label chip
-  after Label As though the core had the label (seen once on test VM 2; MB's row height likely fixes it, to see on a VM with MB2).
-- **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** on a Mac VM, Compact and Relaxed, Back to the List and the
-  label chip after Label As (MB2's VM check).
 - **From MN6 (screen share and devices on GNOME, merged 2027-01-02, wire protocol 70):** the in-meeting device menu's
   popover widened to 240 points, not seen after. A Meet store left by an app killed mid-meeting is now removed at the
   next open (it failed with "Database Error: out of memory").
@@ -105,12 +96,6 @@ either (a design question for the maintainer before it is built).
 - **From W22P3 (the Mac's Settings, frame and core app, merged 2027-01-02, wire protocol 75):** `open -a "Cera Mail
   Dev"` opened a New Message composer (twice); the system contacts' alert draws its Sync Contacts confirm in red (look
   whether it should).
-- **From W22P2 (the Mac's composer, the rest, merged 2027-01-02, wire protocol 72):** on a VM, a mention row with a
-  contact's photo (a photo set on a lab contact, removed after), the mention panel with VoiceOver, the key chip's
-  tooltip, and a kept signature drawn twice (a signature set on a lab account, removed after): W22P7's.
-- **From W22P1 (the Mac's Cera Mail gaps, merged 2027-01-02, wire protocol 71):** `one_list::needs` on the Mac (a wire
-  field), not built; a row dragged with ⌘ or ⇧ giving every message's file, built and not dragged on a VM; not reached
-  on a VM: W21P6's checks (above), MB's and MB2's, MA's, MD's and MC's label chip.
 - **From W21P8 and W22P3 (this computer's reminders and calendars, merged 2027-01-02):** `SystemCalendars.swift`
   now remembers an EventKit grant as reminders do (W22P3), not yet seen on a fresh grant on a VM. Flagged and GNOME's
   + wait on D-0110 and D-0111.
@@ -130,15 +115,16 @@ either (a design question for the maintainer before it is built).
 - **From MN7 (following Meet's core, merged 2027-01-01):** `cera-upstream check --clones` finds `shared/cera-core/src/settle.rs`
   recording `project/mail/rust/core/core-common/src/background_work.rs`, absent from the SDK at 2ecb794d (the gate's
   offline check passes). With the next `follow-proton` round.
-- **From W21P6 (the Mac's Cera Mail, the rest, merged 2027-01-01, wire unchanged):** a list
-  row dropped on the Desktop (the VM shows no desktop icons); an inline picture dragged out; `one_list::needs` on the
-  Mac (a wire field); VoiceOver and focus rings in Mail's windows; Safari's page title through Share; adding a toolbar
-  item by drag in Customize Toolbar (unverified); the new-mail notification's buttons (D-0046); the Mail VM checks of
-  MC, MD, MF, MB, MB2, MV and MM, and the list's one-row replies. With the next Mac Mail package.
-- **From MD (the Mac's Mail search, merged 2027-01-01, wire protocol 37):** To check: in Sent, search results show the sender where the Sent
-  list shows the recipients (compare with GNOME). On a VM: message mode's card from Calendar and Contacts, ⌫ taking the
-  last chip off. Search results are not filtered or sorted, as
-  DESIGN.md has it.
+- **From W21P6 and W22P7 (the Mac's Cera Mail, merged 2027-01-01 and 02, wire protocol 77):** checks not reached on a
+  VM, each needing a way W22P7 did not have: drags from Mail's sidebar and list (a place dropped between two Pinned
+  rows, a Pinned row reordered, a row dragged with ⌘ or ⇧ giving every message's file), an inline picture dragged out
+  and adding a toolbar item in Customize Toolbar (synthetic drags started no drag session and left the sheet stuck:
+  a small CGEvent tool sending a real mouse-down, drag and up, as 10B2's does for keys); VoiceOver and focus rings in
+  Mail's windows and on the composer's mention panel (VoiceOver cannot be driven over SSH: find a way on the VM, or
+  say why there is none); Back to the List; the refused microphone and screen-recording lines in Meet's window (MN8:
+  `tccutil reset` for Cera's bundle, then a meeting between lab A and lab B, Don't Allow); the Pinned heading's
+  tooltip beside GNOME's; the rest of MV's, MM's and MF's checks and the list's one-row replies. Whether a search
+  scoped to Sent names the recipients waits on D-0121. With the next Mac Mail package.
 - **From MR (the frame, merged 2027-01-01, wire protocol 43):** on a Mac VM, the "Updating…" spinner's look in the
   title bar (shown about half a second, and the notification banner covers the corner), and Calendar's ⌥⌘R pressed
   (only the View menu's Refresh was seen to run).
@@ -147,11 +133,6 @@ either (a design question for the maintainer before it is built).
   password" with no packet reaching port 8232 (tcpdump on lo0), while `curl --digest` with the same credentials gets a
   207, so macOS refuses it before any traffic; Restore… of a bond backup unchecked. The build Mac: a Dev build's
   nested apps come back in Launch Services seconds after `ci/mac.sh audit --clean`.
-- **From MB2 (Favorites and Colour on the Mac, merged 2027-01-01, wire protocol 39):** On a Mac VM: a
-  place dropped between two Favorites, a Favorite dragged within them, the Colour swatches on a folder or label row
-  (the lab accounts have none: make one, then delete it), ⌃⌘1 itself, the "N Selected" pane's buttons, the
-  list's subtitle count following the sidebar, Move Up and Move Down in a Favorite's row menu, Move to… with the
-  Favorites first, and the Favorites section and its heading's tooltip beside GNOME's (GF).
 - **From MG3 (Sync and Folders and Labels on the Mac, merged 2027-01-01):** Inherit Color from Parent Folder while folder
   colours are off waits on D-0118 (both platforms now draw the core's note row, W22P4 and W22P3).
 - **From MI2 (Recent Mail and Upcoming Events on the card, merged 2027-01-01, wire protocol 41):** the Mac's person
@@ -216,9 +197,8 @@ the package that touches that window. How many run at once follows the week's pa
 | ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|---|
 | W22P5 | 5 of 7 | **A person's history on the contact card, in two columns** | "After the basics", 5 (D-0041 and D-0062, with its designer's pass first); the card's two columns when wide, fields left and history right (D-0072) | `cera_core` (the card's lists), GNOME's contact card, `mac/Contacts/`, `mac/Shared/Person` | | L | Opus, high (the designer's pass, derived lists on both platforms) |
-| W22P7 | 7 of 7 | **The Mac's Cera Mail: the VM round** | From W22P1 (`one_list::needs` on the Mac, built; the checks it did not reach: W21P6's, MB's, MB2's, MA's, MD's, MC's label chip, a modified press's drag); from 9C (the Dev build's blank notice icon); from MN8 (Meet's window: the refused microphone and screen-recording lines, after `tccutil reset` on the VM); from W22P2 (the composer's VM checks: a mention row's photo, VoiceOver on the mention panel, the key chip's tooltip, a kept signature drawn twice) | `mac/Mail/Viewer`, `mac/Mail/Conversation`, `mac/Mail/Composer`, `mac/Mail/Meet`, `mac/Shared/`, `cera-wire` (the needs field) | | M | Sonnet, high |
 
-**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095, W22P5 0096 to 0097; MN8 0088 to 0089 unused; the next free 0098). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
+**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095 (unused), W22P5 0096 to 0097; MN8 0088 to 0089 unused; the next free 0098). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
 maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
 clear, from MN2, patched by MN6 (meet/0007), whether Proton is told waits on D-0114).
@@ -759,7 +739,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72 and W22P6 73; MN8 74, W22P3 75; W22P7 77 and W22P5 78 (reserved); MN8 left 74 unused, W22P4 76; W21P8's 64 stands; the next free is 79.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72 and W22P6 73; MN8 74, W22P3 75, W22P7 77; W22P5 78 (reserved); MN8 left 74 unused, W22P4 76; W21P8's 64 stands; the next free is 79.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
