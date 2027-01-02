@@ -2157,8 +2157,9 @@ dragging mail in.
   agree with what you said to it"): Cera Calendar's window follows Apple's Calendar on macOS 26 in every difference the
   maintainer's screenshots showed. The sidebar a translucent glass panel inset with its own rounded corners, a divider
   above the mini month; the toolbar's controls large glass circles and a glass capsule: by the window's buttons a pair,
-  the calendar list and Invitations with its count, Invitations opening in the sidebar itself (New and Replied, each
-  with the sender's picture and its answer), New Event alone at the sidebar's edge, Day | Week | Month | Year centred
+  the calendar list and Invitations with its count, Invitations opening in the sidebar itself (the invitations
+  waiting for an answer, each with the sender's picture; no Replied list, since an answer is changed from the event's
+  popover and an invitation asked again comes back: the maintainer, 2027-01-02, D-0122: "Approved."), New Event alone at the sidebar's edge, Day | Week | Month | Year centred
   and larger, search one round button that opens its field. The title the month and year, the month bold and the year
   regular, below the toolbar, with ‹ Today › at its line's end, Today never dimmed. With Show Week Numbers, "W53" in
   the corner above the hours on the days' line and a column before the mini month's days with a thin rule after it.
@@ -2207,8 +2208,8 @@ dragging mail in.
   bar onto another calendar's row of the same account (the core's `drag::event_onto`, `own_copy`: the copy moves, its
   time stays the organiser's, and across the days it goes nowhere; two writes, `tests/core/requests.rs`); the event
   popover's time zone picker (Go To's) shown with the popover unseen while it is open, and the popover back as it goes.
-  **Left:** Invitations' Replied list beside New and a count of changes on a shared calendar's row: the core keeps no list
-  of invitations answered, nor which changes of a shared calendar the person has seen (ROADMAP.md, "To decide").
+  **Left:** a count of changes on a shared calendar's row: the core keeps nothing of which changes of a shared
+  calendar the person has seen (ROADMAP.md, "To decide").
   **Decided by W21P7, to confirm:** a week's title is the month of the day it holds, as Apple's titles the week of 28
   December "January 2027" on New Year's Day, not "Dec – Jan"; the mini month follows the day shown (the first day once
   scrolled) and its arrows move it alone; the sidebar's layout is kept per computer, not at Proton; search's field
