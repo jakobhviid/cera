@@ -55,7 +55,7 @@ fn picker(kind: DeviceKind, icon: &str) -> Picker {
     let combo = adw::ComboRow::builder().model(&gtk::StringList::new(&[])).visible(false).build();
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     list.add_css_class("navigation-sidebar");
-    let popover = gtk::Popover::builder().child(&gtk::ScrolledWindow::builder().propagate_natural_height(true).max_content_height(320).hscrollbar_policy(gtk::PolicyType::Never).child(&list).build()).build();
+    let popover = gtk::Popover::builder().child(&gtk::ScrolledWindow::builder().propagate_natural_height(true).propagate_natural_width(true).min_content_width(240).max_content_height(320).hscrollbar_policy(gtk::PolicyType::Never).child(&list).build()).build();
     let button = gtk::MenuButton::builder().icon_name(icon).popover(&popover).visible(false).valign(gtk::Align::Center).build();
     button.add_css_class("flat");
     button.add_css_class("circular");

@@ -189,8 +189,21 @@ fn show_window(meetings: &Meetings, key: &str) {
         return;
     }
     let Some(state) = meetings.watch(key) else { return };
+    // The devices are followed once the meeting is open (its lobby read): GStreamer loads its plugins, and with them the
+    // system's own crypto library, into the process, which raced the opening of Meet's store (SQLCipher on the
+    // OpenSSL built in) and failed it with "out of memory" on the lab's VM (MN6, two opens of five).
     #[cfg(feature = "meet")]
-    crate::meet_devices::watch(meetings, key);
+    {
+        let (meetings, key, mut state) = (meetings.clone(), key.to_owned(), state.clone());
+        glib::spawn_future_local(async move {
+            while state.borrow().phase == cera_core::meeting::Phase::Opening {
+                if state.changed().await.is_err() {
+                    return;
+                }
+            }
+            crate::meet_devices::watch(&meetings, &key);
+        });
+    }
     let Some(app) = gio::Application::default().and_downcast::<adw::Application>() else { return };
     let (acting, key_owned) = (meetings.clone(), key.to_owned());
     let window = crate::meet_window::MeetWindow::new(Some(&app), std::rc::Rc::new(move |act| {

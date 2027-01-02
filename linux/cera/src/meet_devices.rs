@@ -24,6 +24,9 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gtk::glib;
 
+/// How often what the computer lists is read again, besides the device monitor's own messages.
+const RESCAN_SECONDS: u32 = 5;
+
 /// Whether the test tones and patterns stand for the microphone and camera.
 pub fn test_sources() -> bool {
     cfg!(debug_assertions) && std::env::var_os("CERA_MEET_TEST_SOURCES").is_some()
@@ -169,6 +172,9 @@ pub fn watch(meetings: &Meetings, key: &str) {
     let guard = monitor.bus().add_watch_local({
         let (meetings, key, pending) = (meetings.clone(), key.to_owned(), Rc::clone(&pending));
         move |_, message| {
+            if matches!(message.view(), gst::MessageView::DeviceAdded(_) | gst::MessageView::DeviceRemoved(_)) {
+                tracing::info!("a device came or went: {:?}", message.type_());
+            }
             if matches!(message.view(), gst::MessageView::DeviceAdded(_) | gst::MessageView::DeviceRemoved(_)) && !pending.replace(true) {
                 let (meetings, key, pending) = (meetings.clone(), key.clone(), Rc::clone(&pending));
                 glib::timeout_add_local_once(Duration::from_millis(300), move || {
@@ -179,7 +185,24 @@ pub fn watch(meetings: &Meetings, key: &str) {
             glib::ControlFlow::Continue
         }
     });
+    if let Err(why) = &guard {
+        tracing::warn!("the device monitor's bus is not watched: {why}");
+    }
+    // PipeWire's device provider does not always say when a node comes or goes (a source made while the monitor ran was
+    // never told, on the lab's VM), so what the computer lists is read again every few seconds as well while the meeting
+    // lasts; the core takes a list that did not change for no change. Nothing here asks Proton anything.
+    if !test_sources() {
+        let (meetings, key) = (meetings.clone(), key.to_owned());
+        glib::timeout_add_seconds_local(RESCAN_SECONDS, move || {
+            if meetings.watch(&key).is_none_or(|state| state.borrow().ended()) {
+                return glib::ControlFlow::Break;
+            }
+            report(&meetings, &key);
+            glib::ControlFlow::Continue
+        });
+    }
     let started = !test_sources() && monitor.start().is_ok();
+    tracing::info!("the device monitor {}", if started { "runs" } else { "did not start" });
     glib::spawn_future_local(async move {
         while state.changed().await.is_ok() {
             if state.borrow().ended() {

@@ -31,6 +31,10 @@ finish-args:
   # GTK 4 draws its windows with the GPU; without it every frame is drawn on the CPU. Message bodies stay on the CPU
   # unless CERA_WEBKIT_GPU=on, which needs it too.
   - --device=dri
+  # Meet's microphone and speakers (ARCHITECTURE.md, "Proton Meet natively"): PulseAudio's socket, which PipeWire's
+  # pulse server answers. The camera and the shared screen need nothing here: the Camera and ScreenCast portals hand
+  # the app a PipeWire stream once the person has said yes, and GNOME asks them then.
+  - --socket=pulseaudio
   # The top bar icon (StatusNotifierItem): registering with the desktop's tray. The tray calls the item back on the
   # app's own connection, which needs no name.
   - --talk-name=org.kde.StatusNotifierWatcher
