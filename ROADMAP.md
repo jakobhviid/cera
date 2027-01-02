@@ -912,6 +912,7 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
   time (`RUST_BACKTRACE=1`); `cera-dev` prints a backtrace with every panic since W23P1 (2027-01-02).
 - `views::a_feed_says_a_page_is_asked_until_it_comes` (cera-core): failed once in W27P2's gate under load, passed alone three times and in the next two gates (2027-01-02).
+- `preview_player::a_sound_in_memory_plays_seeks_and_ends` (linux/cera, W27P3): the "played to its end" assert timed out at 20 s in W30P1's gate, and failed once in three runs alone in the toolbox (2027-01-02), so it is not load alone: a test that waits on the player's clock, to be driven by a signal of its end.
 
 ## To decide with the maintainer
 

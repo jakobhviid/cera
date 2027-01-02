@@ -292,6 +292,10 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
   and `cera-3` (gate-slot-3.lock), clones of `cera`, so two gates run at once and never beside an agent's own builds (in
   `cera`, where a gate once died of EAGAIN); merges go one at a time under merge.lock. Remake the clones after a package
   is added to `cera` (`podman container commit cera <image>`, `toolbox create -i <image> cera-2`, the same for cera-3).
+- **Memory is the limit before the cores:** the workstation has 22 GB. Two gates at once beside several agents'
+  own builds got rustc SIGKILLed mid-compile on 2027-01-02 (a gate that fails with "could not compile" and no error
+  line, or rustc killed by a signal): three times that day, each time with two or three heavy builds at once. Rerun
+  such a gate alone, and keep the agents building Rust to what memory allows (`free -g`: about 4 GB free is the edge).
 - **A spare worktree keeps its build** (`worktree.sh take` and `release` never delete `target/`; D-0018, measured
   2027-01-01 on a loaded machine, load 4 to 20, 14 cores): a clean gate is 1282 s and about 25 GB of files written
   under `target/` (clippy 213 + 91 + 135 + 29 s, tests 652 + 31 s, the GTK step 131 s; 1696 s and 31 GB with the GTK
