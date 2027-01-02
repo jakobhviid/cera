@@ -1903,13 +1903,14 @@ dragging mail in.
   EventKit exposes none (Reminders' own flag is set there, through Show in Reminders). **Only reminders with a date**, at
   their time as a rounded pill with a ring and the time before the title, or in the all-day row when they have no
   time, in their list's colour; a done one dimmed and struck through with its ring filled, an overdue one's time in
-  red, a high priority's "!!!" before the title, a repeating one with the repeat glyph and shown at its next date
-  only (decided by the agent, 2027-01-02: a reminder is one thing to do, not a series of events). Completed ones are
-  read back a year (decided by the agent). **The ring completes it at once**, with Undo ("Completed “Water the
+  red, a high priority's "!!!" before the title, a repeating one with the repeat glyph, its future instances shown
+  dimmed, the next one completable only once the current one is completed, as Apple's Calendar shows them (the
+  maintainer, 2027-01-02, D-0109: "Approved."). Completed ones are read back a year (D-0109). **The ring completes it at once**, with Undo ("Completed “Water the
   plants”"); a repeating one with a plain rule moves on to its next date instead ("…, next Thursday 7 January, 18:00"),
-  as Reminders does (decided by the agent). **A click on the title opens its popover** (the ring's own click
-  completing it; decided by the agent, as a pill has nothing else to select):
-  title, date, At a Time and its time (09:00 when turned on, `rules::AT_A_TIME`; decided by the agent), list,
+  as Reminders does (D-0109). **A click selects it; a double click, a force click or Return opens its popover**, as
+  Apple's Calendar opens a reminder in Week and Month and as Cera's events open in every view (D-0109), the ring's own
+  click completing it:
+  title, date, At a Time and its time (09:00 when turned on, `rules::AT_A_TIME`; D-0109), list,
   priority, repeat (Never, Every Day, Week, Month, Year, and a rule of the store's own shown as Custom and
   kept), URL and notes, each written as it changes with Undo; then Mark as Completed (or Not Completed), Show in
   Reminders and Delete, with Undo.
