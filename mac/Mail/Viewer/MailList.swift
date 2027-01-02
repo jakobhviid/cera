@@ -374,7 +374,7 @@ private final class ListTable: NSTableView, NSMenuItemValidation {
             let items = coordinator.dragItems(rows: rows, in: self)
             if !items.isEmpty {
                 ownItems = true
-                beginDraggingSession(with: items, event: next, source: self)
+                _ = beginDraggingSession(with: items, event: next, source: self)
                 ownItems = false
             }
             return
