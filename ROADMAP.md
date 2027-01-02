@@ -158,6 +158,9 @@ maintainer says; each with where it is and how it shows):
 - on the Mac VM with a Danish input source, see what System Settings and Safari use for Back and whether ⌘< switches windows (the key left of Z on an ISO keyboard); Settings' Back then uses Apple's own key there (cera_wire::keys::settings_back, docs/shortcuts.md section 7); and widen every_mac_key_is_reached_on_a_danish_mac_keyboard to every key the Mac binds in Swift outside the tables (the maintainer, 2027-01-01, D-0100). Flatpak impact: none.
 - one colour picker for folders and labels on both platforms (New Folder, New Label, the editor, the folder menu): round swatches of about 24 px in Proton's twenty, Automatic first as a multicoloured dot, the chosen one ringed, names in tooltips and for screen readers; in place of the dropdown of names and the editor's small dots (the maintainer, 2027-01-02, D-0104). Flatpak impact: none.
 - Find a Time counts the organiser's own busy events (their own calendars' events that make them busy, from the store, no request more) as busy like an invitee's, in cera_calendar::busy::find_a_time, on both platforms, with a test that a time clashing with the person's own event is not offered and its count unchanged in tests/core/requests.rs (D-0132, approved 2027-01-02).
+- Meet on GNOME, from MN4's details (D-0105, approved with the maintainer's change 2027-01-02): Open Meet Links In's value seen whole (the line under the title shortened further if mn4-three-choices.png's "Defa…" is still so); a choice no longer offered says on its row "Proton Meet is not installed; links open in your browser" (the core's words); your own camera's tile mirrored; keys for mute, camera, chat and leave, in docs/shortcuts.md first (no single letter), before MN4's Mac twin.
+- A Relaxed row's screen-reader label ends with its preview line, after sender, subject and time, on GNOME (the row's accessible label) and the Mac (its accessibilityLabel), the words the core's (D-0106, 2027-01-02).
+- The Mac's Meet window, from MN5's details (D-0107, approved 2027-01-02): the tiles grow to fill the window (16:9, at least 220 points), as GNOME's do; quitting Cera Mail during a meeting asks "Leave the Meeting and Quit?" (the core's words), as Quit While Syncing does; the speaking outline seen live on a VM.
 
 ### The found work's next waves (planned 2027-01-01)
 
@@ -387,6 +390,8 @@ Left of MT1: the Mac's invitation card in Mail routes its Join through it when t
    **The release that first ships native Meet is 3.0.0** (maintainer, 2026-12-31: "once meet is released natively,
    that will be a marker for v3.0"): built with `ci/release.sh build --version 3.0.0`, whatever the commit subjects
    since the last stable would count to.
+   When Meet in Cera is called stable by the maintainer, its Beta comes off and Cera becomes Open Meet Links In's
+   default for anyone who has not chosen, on both platforms (D-0105).
    Later for native Meet: the audio-level header extension (who is speaking), simulcast layers, resuming
    after a dropped signalling socket, LiveKit's protocol 20 (Cera speaks 16, the web client 20); and when Meet's mirror
    moves, `cera-upstream report meet`, then each dependency its lock moved (`pinned_by`), through the `follow-proton`
