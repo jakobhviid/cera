@@ -89,6 +89,8 @@ usage:
                                 discard a draft, here and at Proton
   cera-dev attach-picture <account> <id> <path>
                                 put a picture at the end of a draft's body, and wait until Proton has it
+  cera-dev attach <account> <id> <path>
+                                attach a file to a draft, as a file and not in the body, and wait until Proton has it
   cera-dev files <account> <message> [folder]
                                 the files a message carries; with a folder, each decrypted and copied into it
 
@@ -599,6 +601,10 @@ fn command(args: &[&str]) -> ExitCode {
         },
         ["files", account, id, folder] => match id.parse() {
             Ok(id) => run(files(account, id, Some(folder))),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["attach", account, id, path] => match id.parse() {
+            Ok(id) => run(attach(account, id, path)),
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["attach-picture", account, id, path] => match id.parse() {
@@ -1305,6 +1311,17 @@ async fn discard_draft(which: &str, id: u64) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     account.discard_draft(id).await.map_err(|error| error.to_string())?.done(WAIT).await.map_err(|error| error.to_string())?;
     println!("Discarded draft {id}.");
+    Ok(())
+}
+
+async fn attach(which: &str, id: u64, path: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let draft = account.open_draft(id).await.map_err(|error| error.to_string())?;
+    draft.attach(std::path::Path::new(path)).await.map_err(|error| error.to_string())?.done(WAIT).await.map_err(|error| error.to_string())?;
+    for file in draft.files().await.map_err(|error| error.to_string())? {
+        println!("{}  {} bytes  {:?}{}", file.name, file.size, file.state, if file.inline { "  in the body" } else { "" });
+    }
     Ok(())
 }
 
