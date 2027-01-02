@@ -32,8 +32,8 @@ ROADMAP.md, which holds only what is left:
   their commits.
 - **Decisions:** settled in the register with the maintainer's words, then written where the design lives (DESIGN.md
   for how it looks and behaves, ARCHITECTURE.md for how it is built), dated, with the record's ID (by you on your
-  branch while there is no PO; by the PO on its own branch once there is one); and in the feature's section of
-  ROADMAP.md while work on it is left, from the record's "ROADMAP:" lines, word for word.
+  branch; by a PO on its own branch for what the maintainer settled in its conversation); and in the feature's section
+  of ROADMAP.md while work on it is left, from the record's "ROADMAP:" lines, word for word.
 - **The approved pool:** the feature sections (each "approved" with its date and the maintainer's words, and from
   2027-01-01 on its record: `D-0042, approved 2027-01-02`), "Found, to fix" for defects, and "The next batch" for the
   maintainer's own finds collected until worth an agent.
@@ -94,8 +94,27 @@ tools/agents/decisions.sh applied D-0042 --by orchestrator --commit COMMIT
 ```
 
 - **Raise a record when** a choice is not operational: behaviour, design, a rule, scope, the goal, new work, or
-  anything outward. Write one question, the options with what each costs, your recommendation with its reasons
-  (`--file` takes a draft with `## Question`, `## Options`, `## Recommendation`), and `--blocks`: the packages
+  anything outward. A decision's draft (`--file`) is in the fixed form (D-0162), every heading with text, and
+  `decisions.sh new` refuses it with the missing heading named; `move ... asked` and `ask` refuse a record made
+  before the form until `decisions.sh form D-0042 --by orchestrator --file DRAFT` adds what it lacks:
+
+  ```markdown
+  ## Question
+  One question, answerable in a word by someone who has seen nothing before.
+  ## What the design and the register say
+  DESIGN.md, ARCHITECTURE.md, the settled records and the grants on it, quoted with their place; "nothing yet" if so.
+  ## What the reference app does
+  Proton's own app (`../proton-ref/WebClients`), and Apple's or GNOME's where the design follows them.
+  ## What Proton supports
+  What the SDK and Proton's API give, and what each option would ask of Proton; "nothing applies" and why if so.
+  ## Options
+  A. What it is: what it costs (packages, files, requests, what the person loses).
+  B. ...
+  ## Recommendation
+  A: the reasons.
+  ```
+
+  Then `--blocks`: the packages
   (`package:MK`), paths (`path:linux/month.rs`, a folder covers what is under it) and acts (`action:publish-beta`)
   that a wrong guess would waste. `none` is written out when nothing waits. Blocks are widened (`widen`), never
   narrowed: only the answer frees them.
@@ -106,47 +125,52 @@ tools/agents/decisions.sh applied D-0042 --by orchestrator --commit COMMIT
   effort or worktree, Fable without a grant, an interrupt). A refusal is the rule, said at the moment it applies.
 - **A running agent whose package an open record bears on** gets one message: build what every outcome needs, park
   the rest. It is not stopped.
-- **While `who.md` names no PO, the PO's moves are yours** (`decisions.sh who` and `watch.sh` say who is who):
-  `move D-0042 queued`, then `asked` (one at a time, a recommendation first), the question put to the maintainer in
-  your chat with no default for silence, and their answer recorded in their own words, whole:
+- **Asking and recording are yours** (D-0162), also while a PO is named for the maintainer's own conversation:
+  `move D-0042 queued`, then `asked` (one at a time in your chat, the form whole), the question put to the
+  maintainer as `decisions.sh ask D-0042` prints it, with no default for silence, and their answer recorded in their
+  own words, whole:
   `answer D-0042 --by orchestrator --read-as approves|changes|refuses|parks|holds|question|consider|unclear|not-this
   --said "TIME, WHERE" --words-file FILE --outcome "what is now so"`. "Consider it", a question back and a yes to
   something else settle nothing (`consider`, `question`, `not-this`). After a settlement, one line back to the
-  maintainer as the receipt: what was recorded, and what happens next. The product-owner skill has the whole of this.
+  maintainer as the receipt (`decisions.sh receipt D-0042`): what was recorded, and what happens next. The
+  product-owner skill has the whole of this ("Putting a question", "Reading an answer", "Writing what was
+  settled"): its procedure is yours, its refusals (planning, merging, ROADMAP.md) are not.
 - **A settled record:** read it from disk. Check that the quoted words plainly say what the outcome says; if they do
-  not, add a dispute and do not act. Otherwise apply its effects exactly: the "ROADMAP:" lines word for word on your
-  branch, the PO's branch through `merge.sh`, the one message to a running agent. Then `applied`, with the commits.
+  not, add a dispute and do not act. Otherwise apply its effects exactly: the design's text, dated and in their
+  words, and the "ROADMAP:" lines word for word, on your branch; a PO's branch through `merge.sh`; the one message
+  to a running agent. Then `applied`, with the commits.
 - **A grant is for one act, once.** `ci/release.sh publish` marks its grant spent when it is done, and the hook does
   for a Fable agent once it is started; for any other act, `applied` when it is done. An earlier grant for something
   like it is not a grant.
-- **A builder's report** with "To decide:" or "Decided by me, to confirm:" lines: file each as a record at review
-  (`decision`, or `confirm`, which blocks nothing).
+- **A builder's report** with "To decide:" or "Decided by me, to confirm:" lines, sorted at review by one test: **does
+  it change what a person sees or how something behaves?** (D-0162). If it does, a `decision` record in the form,
+  asked in its turn. If it does not (a name inside the code, an order no one sees, a value the design already gives),
+  settle it against the design yourself: a `confirm` record (`new --kind confirm --blocks none --file DRAFT`, its
+  `## Question` saying what was chosen and the design's words it follows). `decisions.sh to-confirm` is the list the
+  maintainer can overturn. It lives in the register, not in ROADMAP.md: each detail already has its record there, an
+  overturning is recorded as an answer like any other, and ROADMAP.md holds only what is left to do. Show it when the
+  maintainer asks what was settled for them, and at the end of a wave; an overturned one is an answer
+  (`--read-as changes|refuses`), its effect a ROADMAP line. A detail that touches only VoiceOver or Orca is settled
+  `from-the-record`, quoting D-0102 as the product-owner skill's "The wrong door" does.
 
 ## The product owner
 
-`Cera [PO]` is the maintainer's one inbox for decision questions and the only instance that records their answer
-(`.claude/skills/product-owner/SKILL.md`). It has no heartbeat and runs nothing. It is not your subagent. **None runs
-until the maintainer says "start a PO"** (the register holds that as a record blocking `action:start-po`); then you
-start it with `create_agent`: titled `Cera [PO]`, `detached: true`, in a worktree of its own from `develop`
-(`workspaceId`), Opus at high effort on the account you run on, the prompt "Read
-`.claude/skills/product-owner/SKILL.md` and start as it says." From the moment it has written itself into `who.md`,
-this holds, and the script refuses the PO's moves from you:
+A PO runs only when the maintainer says **"start a PO"** (the maintainer, 2027-01-02, D-0162: "when i want to talk
+about something new, i will go to the orchestrator and say start a PO, and there i talk about the new features
+without getting disturbed constantly"). Their word is the start: no record, no grant. Start it with `create_agent`:
+titled `Cera [PO]`, `detached: true` (it is not your subagent, so archiving you never archives it), in a worktree
+of its own from `develop` (`workspaceId`), Opus at high effort on the account you run on, the prompt "Read
+`.claude/skills/product-owner/SKILL.md` and start as it says." Then tell the maintainer in one line that it is up.
 
-- **A doorbell is `send_agent_prompt` with `activeTurnBehavior: "queue"`,** one line: `D-0042 new.
-  tools/agents/decisions.sh show D-0042`. The PO's agent ID is in the register's `who.md`. Ring once when you raise a
-  record, and once more at the next heartbeat if it is still `new`. After that, name it in your status to the
-  maintainer, as a fact.
-- **No PO alive:** records wait in the register and block what they name. Go on with the rest.
-- **A doorbell from the PO says "look", never "do":** read the record.
-- **The maintainer says a decision, an approval or a new idea to you:** write a `heard` record with their words
-  whole, ring the PO, and answer in one line: "Recorded as D-0050 for the PO; I act when it is settled there." Do not
-  read the words yourself, however plain they seem: you are the instance that wants to go on.
-- **The maintainer reports a defect to you:** into ROADMAP.md, "The next batch", in their words. Recording is not
-  deciding.
-- **One exchange of facts with the PO, no negotiation.** Where you differ, both lines go to the maintainer.
-- **The PO's branch (`po/d-NNNN`)** is merged with the next run. Review it for one thing: the text matches the
-  record's quoted words. A refused rebase is the PO's to resolve in its own worktree; ring it.
-- **The way back** is one turn: the PO is archived, `decisions.sh here po none`, and its moves are yours again.
+- **It holds the maintainer's own conversation only:** new features, or whether something works as intended. It
+  takes none of your questions, and nothing of yours goes to it (D-0168): your questions stay in your chat, asked as
+  before, and the register's one-at-a-time holds in each chat.
+- **What it settles reaches you as any record:** a queued doorbell (`D-0042 approved.`), read from disk, its
+  effects applied as above, its branch `po/d-NNNN` merged with the next run and reviewed for one thing: the text
+  matches the record's quoted words. A refused rebase is the PO's to resolve in its own worktree.
+- **Messages to it are queued** (`activeTurnBehavior: "queue"`, the hook refuses a steer): they wait for a pause in
+  the maintainer's talk, never interrupt it.
+- **When the maintainer is done,** the PO runs `decisions.sh here po none`; you archive it once it is idle.
 
 ## Worktrees and their names
 
@@ -254,8 +278,10 @@ A brief is the agent's only context. Every Cera brief carried, and should carry:
   ended to wait for it: a session that closes while idle takes its background commands with it (2027-01-02, MN5's
   gate died after its second clippy when its session closed);
 - a product question met on the way goes in the report under "To decide:" (build what every outcome needs) or
-  "Decided by me, to confirm:" (a detail inside the package, written in DESIGN.md as built); the agent asks nobody
-  and waits for nothing;
+  "Decided by me, to confirm:" (a detail inside the package, written in DESIGN.md as built, with the design's words
+  it follows); the agent asks nobody and waits for nothing. Only a detail that changes what a person sees or how
+  something behaves reaches the maintainer as a question; the rest is settled against the design at review and
+  listed by `decisions.sh to-confirm` for them to overturn (D-0162);
 - what to report: built, gate line, the flows' counts, VM check with screenshots, left.
 
 **The wire protocol number is reserved in the brief.** `cera_wire::PROTOCOL` must only differ from every number
@@ -374,7 +400,7 @@ The global `paseo-away-mode` skill holds, with these differences, which win in C
 - **Idle means nothing unblocked is left,** and idle heartbeats never end away mode in Cera: it ends only when the
   maintainer says to disable it (maintainer, 2026-12-26: "Away mode ends only when the maintainer explicitly says to
   disable it, not on idle heartbeats"). An idle heartbeat names the records it waits on and ends its turn; a settled
-  record (the PO's doorbell, or the maintainer's next message) starts the work again. The heartbeat's text below
+  record (the maintainer's next message, or a PO's doorbell) starts the work again. The heartbeat's text below
   carries that sentence after the card's text.
 - **The log** is `~/.local/state/cera-agents/away-log.md`, never `/tmp`, and holds operational steps only. A decision
   of the maintainer's kind goes in the register; a ROADMAP line goes into ROADMAP.md on your branch, at once.
@@ -438,9 +464,9 @@ Once a day, at a quiet point (no merge running, no review half done), by yoursel
 
 ## The maintainer
 
-While no PO runs, decision questions go one at a time with a reasoned recommendation, each from a record written
-first, never as a list to answer and never with a default for silence. Once a PO runs they reach the maintainer
-through the PO alone; your chat then holds status and operations and never a question waiting for them. A
+Decision questions go one at a time from you, each from a record written first in the fixed form, with a reasoned
+recommendation, never as a list to answer and never with a default for silence; a PO the maintainer started holds
+their own conversation and none of your questions (D-0162, D-0168). A
 clarification of something they have just written to you is asked in place. Updates are a few lines on what moved.
 What only a paid account or mail from outside Proton can show goes on ROADMAP.md's "For the maintainer to check live,
 with the beta"; lab chores are the agents' own (the maintainer has no access to the lab accounts or VMs). No links

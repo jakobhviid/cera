@@ -49,8 +49,30 @@ ok "nothing blocked with no register" "$D" blocked package:C7
 no "nothing granted with no register" "$D" granted action:publish-beta
 hook "no register: a role-less hook passes" 0 "$ORCH" pre "$(bash_json "$T/main" "git commit -m x")"
 
-# 2. A record: what it must say.
-printf '## Question\nShould Month scroll continuously?\n\n## Options\nA. Keep paging.\nB. Scroll.\n' > "$T/draft.md"
+# 2. A record: what it must say. A decision's draft is in the fixed form (D-0162), each heading with text.
+form_draft() { # the draft, leaving out the section named by $1 (or none)
+    local name
+    for name in "Question|Should Month scroll continuously?" \
+        "What the design and the register say|DESIGN.md, Month: nothing is cut. No record bears on it." \
+        "What the reference app does|Apple's Calendar scrolls by weeks." \
+        "What Proton supports|Nothing applies: the events are fetched the same either way." \
+        "Options|A. Keep paging: nothing to build.
+B. Scroll: one package (M)." \
+        "Recommendation|A: paging keeps today's week in view."; do
+        [ "${name%%|*}" = "${1:-}" ] || printf '## %s\n%s\n\n' "${name%%|*}" "${name#*|}"
+    done
+}
+form_draft > "$T/draft.md"
+for left in "What the design and the register say" "What the reference app does" "What Proton supports" "Options" "Recommendation"; do
+    form_draft "$left" > "$T/thin.md"
+    no "a draft with no \"## $left\" is refused" "$D" new --by orchestrator --kind decision --title "Thin" --blocks none --file "$T/thin.md"
+    has "the refusal names \"## $left\"" "no \"## $left\""
+done
+form_draft | sed 's/^B\. Scroll: one package (M)\./B. Scroll./' > "$T/thin.md"
+no "an option with no cost is refused" "$D" new --by orchestrator --kind decision --title "Thin" --blocks none --file "$T/thin.md"; has "the refusal names the option" "has no cost"
+form_draft | sed '/^B\. /d' > "$T/thin.md"
+no "one option is no choice" "$D" new --by orchestrator --kind decision --title "Thin" --blocks none --file "$T/thin.md"; has "the refusal asks for two" "fewer than two options"
+no "a decision with no draft is refused" "$D" new --by orchestrator --kind decision --title "Thin" --blocks none; has "a decision with no draft names the form" "## What Proton supports"
 no "blocks must be written out" "$D" new --by orchestrator --kind decision --title "Month scrolling" --file "$T/draft.md"
 no "a confirm blocks nothing" "$D" new --by orchestrator --kind confirm --title "A chip" --blocks package:C7
 no "a grant names its act" "$D" new --by orchestrator --kind grant --title "A beta" --blocks none
@@ -73,8 +95,7 @@ no "the folder's files are blocked" "$D" blocked path:mac/Month/View.swift
 no "take refuses a blocked package" "$HERE/worktree.sh" take feat/c7 Sonnet "C7 month"; has "take names the record" "D-0001"
 "$HERE/worktree.sh" take feat/c8 Sonnet "C8 week" >"$T/out" 2>&1; has "take goes on for another package" "no spare worktree"
 
-# 4. Stage 1, no PO: the orchestrator makes the PO's moves. One question at a time, a recommendation first.
-no "asked needs a recommendation" "$D" move D-0001 asked --by orchestrator
+# 4. The orchestrator asks and records (D-0162). One question at a time, a recommendation first.
 ok "a recommendation" "$D" recommend D-0001 --by orchestrator "A: paging keeps today's week in view"
 no "a recommendation does not bend" "$D" recommend D-0001 --by orchestrator "B: on second thought"
 ok "it changes with a new fact" "$D" recommend D-0001 --by orchestrator "B: the weeks can keep their height" --fact "the Mac's view scrolls by weeks"
@@ -214,10 +235,9 @@ hook "a builder is renamed freely" 0 "$ORCH" pre "$(tool_json mcp__paseo__update
 hook "a successor is detached" 2 "$ORCH" pre "$(agent '{"title":"Cera [Orchestrator] away mode","provider":"claude-work/claude-opus-5-5","settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}')"
 hook "a successor, detached, in its own workspace" 0 "$ORCH" pre "$(agent '{"title":"Cera [Orchestrator] away mode","provider":"claude-work/claude-opus-5-5","detached":true,"settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}')"
 po_agent='{"title":"Cera [PO]","provider":"claude-work/claude-opus-5-5","workspaceId":"w9","detached":true,"settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}'
-ok "the PO's start, held" "$D" new --by orchestrator --kind decision --title "Starting the PO" --blocks action:start-po --file "$T/draft.md"
-hook "the PO is not started while its record is open" 2 "$ORCH" pre "$(agent "$po_agent")"; has "the PO's record is named" "D-0009"
-ok "start a PO" "$D" answer D-0009 --by orchestrator --read-as approves --said "t, the chat" --words "start a PO" --outcome "The PO is started." --asked "put in the chat"
-hook "the PO is started on their word" 0 "$ORCH" pre "$(agent "$po_agent")"
+hook "a PO is started on \"start a PO\", with no record" 0 "$ORCH" pre "$(agent "$po_agent")"
+hook "a PO is detached" 2 "$ORCH" pre "$(agent '{"title":"Cera [PO]","provider":"claude-work/claude-opus-5-5","workspaceId":"w9","settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}')"
+hook "a PO has a worktree of its own" 2 "$ORCH" pre "$(agent '{"title":"Cera [PO]","provider":"claude-work/claude-opus-5-5","detached":true,"settings":{"thinkingOptionId":"high"},"initialPrompt":"x"}')"
 
 # 13. What the hooks print: the decisions on a prompt, the card after a summary, and not twice in a row.
 hook "a prompt prints the decisions" 0 "$ORCH" prompt '{"hook_event_name":"UserPromptSubmit","prompt":"heartbeat"}'; has "a prompt prints the decisions" "Open records"
@@ -247,23 +267,25 @@ ok "the rest" "$W" rules paseo-orchestrator 2; "$W" rules paseo-orchestrator 3 >
 unset PASEO_AGENT_ID
 ok "a builder's rules" env PASEO_AGENT_ID="$BUILDER" "$W" rules; has "a builder is told it has no role" "no long-running role"
 
-# 15. Stage 2, a PO: the orchestrator records the words and does not read them.
-ok "the PO is written" "$D" here po "$PO"
+# 15. A PO for the maintainer's own conversation (D-0162): the orchestrator's moves go on, refused nothing.
+ok "the PO is written" "$D" here po "$PO"; has "the PO is told what it holds" "here po none"
 ok "a record to settle" "$D" new --by orchestrator --kind decision --title "Smart mailboxes" --blocks none --file "$T/draft.md"
-no "the orchestrator settles nothing" "$D" answer D-0010 --by orchestrator --read-as approves --said "t, the chat" --words "yes" --outcome "x" --asked "y"; has "it is told what to do" "heard"
-no "nor moves a record" "$D" move D-0010 queued --by orchestrator
-no "nor says it is the PO" env PASEO_AGENT_ID="$ORCH" "$D" move D-0010 queued --by po
-ok "it writes the words down" "$D" new --by orchestrator --kind heard --title "Heard: smart mailboxes" --blocks none --words "yes do that" --said "2027-01-03 09:00 UTC, the orchestrator's chat"
-ok "the PO queues it" env PASEO_AGENT_ID="$PO" "$D" move D-0010 queued --by po
-ok "the orchestrator disputes" "$D" note D-0010 --by orchestrator --dispute "the words do not say which mailboxes"
+ok "the orchestrator still moves records" env PASEO_AGENT_ID="$ORCH" "$D" move D-0009 queued --by orchestrator
+no "nor says it is the PO" env PASEO_AGENT_ID="$ORCH" "$D" move D-0009 asked --by po
+no "one question at a time in its chat" env PASEO_AGENT_ID="$ORCH" "$D" move D-0009 asked --by orchestrator; has "one question at a time in its chat" "D-0002 is asked"
+ok "the orchestrator still settles" env PASEO_AGENT_ID="$ORCH" "$D" answer D-0009 --by orchestrator --read-as approves --said "t, the orchestrator's chat" --words "yes" --outcome "Smart mailboxes are built." --asked "put in the orchestrator's chat"
+ok "a record the design answers" "$D" new --by orchestrator --kind decision --title "Month cut short again" --blocks none --file "$T/draft.md"
+ok "the orchestrator still answers from the record" env PASEO_AGENT_ID="$ORCH" "$D" from-the-record D-0010 --by orchestrator --file DESIGN.md --quote "Month pages: nothing is cut." --outcome "Nothing is cut."
+ok "the PO raises one in the maintainer's talk" env PASEO_AGENT_ID="$PO" "$D" new --by po --kind decision --title "Snooze" --blocks none --file "$T/draft.md"
+ok "and asks it in its own chat" env PASEO_AGENT_ID="$PO" "$D" move D-0011 asked --by po
+ok "one asked in each chat is sound" "$D" check
+ok "and settles it on their words" env PASEO_AGENT_ID="$PO" "$D" answer D-0011 --by po --read-as approves --said "t, the PO's chat" --words "yes" --outcome "Snooze is built."
+ok "the orchestrator disputes the reading" "$D" note D-0011 --by orchestrator --dispute "the yes answered another question"
 ok "a dispute shows" "$D" open; has "a dispute shows" "DISPUTED"
-ok "the PO raises another" env PASEO_AGENT_ID="$PO" "$D" new --by po --kind decision --title "Snooze" --blocks none --file "$T/draft.md"
-ok "and settles it on their words" env PASEO_AGENT_ID="$PO" "$D" answer D-0012 --by po --read-as approves --said "t, the PO's chat" --words "yes" --outcome "Snooze is built." --asked "put in the PO's chat"
-ok "the orchestrator disputes the reading" "$D" note D-0012 --by orchestrator --dispute "the yes answered another question"
-no "a disputed record is not applied" "$D" applied D-0012 --by orchestrator --commit abc; has "a disputed record is not applied" "disputed"
-hook "a doorbell to the PO is queued" 2 "$ORCH" pre "$(send "{\"agentId\":\"$PO\",\"prompt\":\"D-0010 new.\"}")"
-hook "a queued doorbell" 0 "$ORCH" pre "$(send "{\"agentId\":\"$PO\",\"prompt\":\"D-0010 new.\",\"activeTurnBehavior\":\"queue\"}")"
-hook "the rule files are the PO's now" 2 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/main/DESIGN.md\"}")"
+no "a disputed record is not applied" "$D" applied D-0011 --by orchestrator --commit abc; has "a disputed record is not applied" "disputed"
+hook "a message to the PO is queued" 2 "$ORCH" pre "$(send "{\"agentId\":\"$PO\",\"prompt\":\"D-0010 new.\"}")"
+hook "a queued message" 0 "$ORCH" pre "$(send "{\"agentId\":\"$PO\",\"prompt\":\"done?\",\"activeTurnBehavior\":\"queue\"}")"
+hook "the orchestrator writes the rule files, with a PO named" 0 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/main/DESIGN.md\"}")"
 hook "a builder's DESIGN.md in its own worktree is merged as before" 0 "$ORCH" pre "$(tool_json Edit "$T" "{\"file_path\":\"$T/worktrees/claude-x/DESIGN.md\"}")"
 
 # 16. The PO: it records, asks and recommends, and runs nothing.
@@ -292,12 +314,27 @@ has "the trial report holds the note" "the trial note is visible"
 has "the trial report names measure 9" "9. packages merged per day"
 
 # 17. The way back, the audit, and the whole still sound; the stand-in main checkout was never written to.
-ok "the PO leaves" "$D" here po none
-ok "a recommendation first" "$D" recommend D-0010 --by orchestrator "A: as asked"
-ok "the orchestrator moves records again" "$D" move D-0002 queued --by orchestrator
-ok "and asks the next" "$D" move D-0010 asked --by orchestrator
-no "one asked at a time, still" "$D" move D-0007 asked --by orchestrator
-ok "the open records as ROADMAP entries" "$D" roadmap; has "the way back lists them" "Smart mailboxes"
+ok "the PO leaves when the maintainer is done" "$D" here po none
+ok "the orchestrator puts its question back" "$D" move D-0002 queued --by orchestrator
+ok "and asks the next" "$D" move D-0007 asked --by orchestrator
+no "one asked at a time, still" "$D" move D-0002 asked --by orchestrator
+ok "what it asks is printed in the form" "$D" ask D-0007; has "the form's blocks are printed" "What the reference app does:"; has "and the options with their costs" "| Scroll | one package (M) |"
+# A record made before the form: not asked until it is completed, a section written once.
+legacy="$T/state/decisions/open/D-0012-legacy.md"
+printf -- '---\nid: D-0012\ntitle: Legacy\nkind: decision\nstate: new\nraised: t\nblocks: []\nreleases: []\n---\n## Question\nOld?\n\n## Options\nA. Yes: x.\nB. No: y.\n\n## Recommendation\nA: as before.\n' > "$legacy"
+git -C "$T/state/decisions" add -A && git -C "$T/state/decisions" -c commit.gpgsign=false commit -q -m "D-0012 legacy (test)"
+ok "a PO queues a record in the maintainer's talk" env PASEO_AGENT_ID="$PO" "$D" move D-0012 queued --by po
+no "a record from before the form is not asked" "$D" move D-0012 asked --by po; has "the refusal names the heading" "no \"## What the reference app does\""
+no "nor printed as a question" "$D" ask D-0012; has "nor printed: the heading named" "no \"## What Proton supports\""
+form_draft | awk '/^## What the design/{p=1} /^## Options/{p=0} p' > "$T/form.md"
+ok "form completes it" "$D" form D-0012 --by orchestrator --file "$T/form.md"; has "form says it is whole" "in the fixed form"
+no "form writes a section once" "$D" form D-0012 --by orchestrator --file "$T/form.md"; has "form names what is there" "holds ## What the design"
+ok "now it prints" "$D" ask D-0012
+# The builder's details settled against the design: the list the maintainer can overturn.
+printf '## Question\nThe chip is blue, as DESIGN.md gives the account colour.\n' > "$T/confirm.md"
+ok "a detail settled against the design" "$D" new --by orchestrator --kind confirm --title "W33P9: the chip's colour" --blocks none --file "$T/confirm.md"
+ok "the list" "$D" to-confirm; has "the list names it" "W33P9: the chip's colour"; has "the list says how to overturn" "yours to overturn"
+ok "the open records as ROADMAP entries" "$D" roadmap; has "the way back lists them" "Week numbers"
 ok "the audit" "$D" audit; has "the audit" "Grants spent"
 ok "the register is sound at the end" "$D" check
 ok "the main checkout is still clean" test -z "$(git -C "$T/main" status --porcelain)"
@@ -458,7 +495,7 @@ has "ask says nothing waits" "Nothing waits on it"
 ok "ask names a block" "$D" ask D-0006
 has "ask uses the last path part" "tray.md"
 has "ask says the block waits" "tray.md waits"
-ok "ask omits an absent options table" "$D" ask D-0011
+ok "ask omits an absent options table" "$D" ask D-0013
 hasnt "ask has no table without options" "| | Option | Cost |"
 ok "receipt prints a settlement" "$D" receipt D-0001
 has "receipt has the recorded heading" "#### Recorded"

@@ -26,9 +26,7 @@ AGENT = os.environ.get("PASEO_AGENT_ID", "")
 LOG = os.path.join(reg.STATE, "hook.log")
 MAIN = os.path.realpath(reg.MAIN)
 REGISTER = os.path.realpath(reg.DIR)
-ROADMAP_TREE = os.path.realpath(os.path.join(reg.STATE, "roadmap"))
 LIMIT = 9000
-RULE_FILES = ("DESIGN.md", "ARCHITECTURE.md", "AGENTS.md", "PRINCIPLES.md", "CLAUDE.md")
 
 
 def log(role, what):
@@ -204,13 +202,6 @@ def pre_edit(role, data):
             raise Refuse("po", "ROADMAP.md has one writer, the orchestrator. Why: one file, one writer ended the "
                          "conflicts of 2026-12-29. End the record with exact \"ROADMAP: add/remove\" lines "
                          "(decisions.sh effect), and the orchestrator applies them word for word.")
-    if role == "orchestrator" and "po" in reg.roles() and base in RULE_FILES:
-        top = os.path.dirname(os.path.realpath(path))
-        if top in (MAIN, ROADMAP_TREE):
-            raise Refuse("rule-files", "%s is not the orchestrator's to edit: decision text is written by the PO, "
-                         "dated and in the maintainer's words, on its branch po/d-NNNN. Why: both unapproved "
-                         "commits of 2027-01-01 were made in these files. Builders' docs with their code are "
-                         "reviewed and merged as before." % base)
 
 
 # Paseo's tools.
@@ -251,10 +242,6 @@ def pre_create_agent(role, data):
             raise Refuse("detached", "A successor or the PO is started detached: true. Why: it is not your "
                          "subagent, and archiving you must never archive it.")
         if model == "PO":
-            hit = blocked_line(["action:start-po"])
-            if hit:
-                raise Refuse("blocked", "Starting the PO waits for the maintainer's word: %s. Silence is not an "
-                             "answer; only their words release a hold." % hit)
             if not t.get("workspaceId"):
                 raise Refuse("worktree", "The PO works in a worktree of its own, never in yours: give workspaceId.")
         return
@@ -278,9 +265,9 @@ def pre_send(role, data):
         if how == "interrupt":
             raise Refuse("interrupt", INTERRUPT)
         if same(target, who.get("po", "")) and how != "queue":
-            raise Refuse("doorbell", "A doorbell to the PO is queued (activeTurnBehavior: \"queue\"), one line: an "
-                         "ID and a state. Why: a steer that is not read is lost, and neither of you interrupts "
-                         "the other. The content is in the record.")
+            raise Refuse("doorbell", "A message to the PO is queued (activeTurnBehavior: \"queue\"), one line. Why: "
+                         "the PO holds the maintainer's own conversation, which nothing of yours interrupts "
+                         "(D-0162, D-0168); your questions are yours to ask in your own chat.")
     if role == "po":
         if same(target, AGENT):
             return

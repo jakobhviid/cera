@@ -9,21 +9,24 @@ on the first write.
   decisions.sh open                      what is open, what each blocks, what is settled and not applied
   decisions.sh show D-0042
   decisions.sh receipt D-0042            the recorded block for a settled record
-  decisions.sh ask D-0042                the question block for an open record
+  decisions.sh ask D-0042                the question block for an open record, refused when the form is not whole
+  decisions.sh form D-0042 --by WHO --file DRAFT
+                                         adds the form's missing sections to a record made before the form
+  decisions.sh to-confirm                the details settled against the design, built, for the maintainer to overturn
   decisions.sh new --by WHO --kind decision|grant|confirm|find|heard --title "..." --blocks TOKENS|none
                    [--releases TOKENS] [--file DRAFT] [--from "where it came from"] [--state queued]
                    [--words-file FILE --said "TIME, WHERE"]
   decisions.sh note D-0042 --by WHO "a fact" | --dispute "why the words do not say this"
   decisions.sh recommend D-0042 --by WHO "A: the reasons" [--fact "the new fact that changes an earlier one"]
   decisions.sh widen D-0042 --by WHO TOKENS            blocks more; nothing narrows but the answer
-  decisions.sh move D-0042 queued|asked|held --by po [--where "the PO's chat"] [--why "..."]
-  decisions.sh answer D-0042 --by po --read-as approves|changes|refuses|parks|holds|releases|question|consider|
+  decisions.sh move D-0042 queued|asked|held --by WHO [--where "the orchestrator's chat"] [--why "..."]
+  decisions.sh answer D-0042 --by WHO --read-as approves|changes|refuses|parks|holds|releases|question|consider|
                    unclear|not-this --said "TIME, WHERE" --words-file FILE|--words "..." [--outcome "..."]
                    [--rules-out "..."] [--asked "when and where the question was put"] [--reading "..."]
-  decisions.sh from-the-record D-0042 --by po --file DESIGN.md --quote "..." --outcome "..."
+  decisions.sh from-the-record D-0042 --by WHO --file DESIGN.md --quote "..." --outcome "..."
   decisions.sh effect D-0042 --by WHO "ROADMAP: add ..."
   decisions.sh applied D-0042 [D-0043 ...] --by orchestrator --commit COMMIT [--note "..."]
-  decisions.sh withdraw D-0042 --by po --why "..." | supersede D-0042 --by po --with D-0050
+  decisions.sh withdraw D-0042 --by WHO --why "..." | supersede D-0042 --by WHO --with D-0050
   decisions.sh blocked TOKEN...          exit 1 and the record's line when an open record blocks one
   decisions.sh granted TOKEN             exit 0 and the record's line for an unspent grant, else exit 1
   decisions.sh here orchestrator|po AGENT-ID|none
@@ -41,8 +44,14 @@ on the first write.
   decisions.sh roadmap                   the open records as ROADMAP.md entries (the way back)
 
 A token is package:<ID>, path:<file or folder> or action:<name>. The role given with --by is not proved: this
-guards against a slip, not against intent. While no PO is written in who.md (stage 1), the orchestrator makes the
-PO's moves.
+guards against a slip, not against intent. The orchestrator makes the moves of asking and recording (D-0162); a PO
+the maintainer asked for ("start a PO") makes them in its own conversation with them, and each asks one question at a
+time in its own chat.
+
+A decision's draft holds the fixed form (FORM), every section with text: the question, what the design and the
+register already say, what the reference app does, what Proton supports, the options each with its cost
+("A. what: cost"), and the recommendation. `new` refuses a draft missing one, and `move ... asked` and `ask` refuse a
+record missing one, naming the heading.
 """
 import argparse
 import datetime
@@ -59,7 +68,9 @@ MAIN = os.environ.get("CERA_MAIN") or "/var/home/jakob/developer/Private/cera"
 BRANCH = "decisions"
 LOCK = os.path.join(STATE, "decisions.lock")
 
-SECTIONS = ["Question", "Options", "Recommendation", "Facts", "Asked", "The maintainer's words", "Outcome",
+FORM = ["Question", "What the design and the register say", "What the reference app does", "What Proton supports",
+        "Options", "Recommendation"]
+SECTIONS = FORM + ["Facts", "Asked", "The maintainer's words", "Outcome",
             "Effects", "Applied", "Disputes"]
 BLOCKING = ["new", "queued", "asked", "parked", "held"]
 SETTLED = ["approved", "changed", "refused", "from-the-record"]
@@ -340,17 +351,13 @@ def who_says(by):
 
 
 def po_right(by, what):
-    """Moves between open states, settlements, withdrawals: the PO's, and the orchestrator's while there is no PO."""
+    """Moves between open states, settlements, withdrawals: the orchestrator's, and a PO's in the maintainer's own
+    conversation (D-0162). A PO written in who.md takes none of them from the orchestrator (D-0168)."""
     who_says(by)
-    if by == "po":
+    if by in ("orchestrator", "po"):
         return
-    if by == "orchestrator" and "po" not in roles():
-        return
-    if by == "orchestrator":
-        raise Refused(
-            "%s is the PO's alone: you are the instance that wants to go on. Write the maintainer's words down "
-            "(new --kind heard --words-file ...), ring the PO, and act when the record is settled there" % what)
-    raise Refused("%s is the PO's alone (--by po), or the orchestrator's while who.md names no PO" % what)
+    raise Refused("%s is the orchestrator's (--by orchestrator), or a PO's in the maintainer's own conversation "
+                  "(--by po); a builder's question goes in its report" % what)
 
 
 def by_name(by):
@@ -518,8 +525,13 @@ def cmd_ask(a):
     if r.state not in BLOCKING:
         print("ask: %s is %s, not open" % (r.id, r.state), file=sys.stderr)
         return 1
+    if r.kind == "decision":
+        refuse_form(form_faults(r.sections), r.id)
     lines = ["---", "", "### %s · one question" % r.id, "",
              "> **%s**" % one_line(r.sections.get("Question", ""))]
+    for name in FORM[1:4]:
+        if r.sections.get(name):
+            lines += ["", "**%s:** %s" % (name, one_line(r.sections[name]))]
     rows = option_rows(r.sections.get("Options", ""))
     if rows:
         lines += ["", "| | Option | Cost |", "|---|---|---|"]
@@ -551,6 +563,11 @@ def cmd_new(a):
     if state == "queued":
         po_right(by, "Queueing a record")
     body = open(a.file).read() if a.file else ""
+    if a.kind == "decision":
+        if not body:
+            raise Refused("a decision is raised from a draft in the fixed form: --file DRAFT with "
+                          + ", ".join("## " + n for n in FORM))
+        refuse_form(form_faults(draft_sections(body)), "the draft")
     private(a.title + body + words, "the record")
     with Locked():
         n = max([int(r.id[2:]) for r in records()] + [0]) + 1
@@ -564,11 +581,57 @@ def cmd_new(a):
         open(path, "w").write("\n".join(head) + "\n" + body.strip() + "\n")
         r = Record(path)
         if words:
-            r.add("The maintainer's words", quote(words, a.said, "not read yet: the PO reads it"
+            r.add("The maintainer's words", quote(words, a.said, "not read yet: read it as an answer"
                                                   if a.kind == "heard" else "recorded with the record"))
         r.save()
         commit("%s new: %s (by %s)" % (rid, a.title, by))
     print(rid)
+    return 0
+
+
+def cmd_form(a):
+    """Completes a record made before the fixed form: adds the sections it lacks, never changes one it has."""
+    by = who_says(a.by)
+    if not a.file:
+        raise Refused("form takes a draft with the sections the record lacks: --file DRAFT")
+    given = {k: v for k, v in draft_sections(open(a.file).read()).items() if v}
+    private("".join(given.values()), "the form")
+    with Locked():
+        r = find(a.id)
+        if r.state not in BLOCKING:
+            raise Refused("%s is %s: only an open record is completed" % (r.id, r.state))
+        had = [k for k in given if r.sections.get(k)]
+        if had:
+            raise Refused("%s holds %s already: a section is written once (a recommendation changes with recommend "
+                          "--fact, a fact goes in note)" % (r.id, ", ".join("## " + k for k in had)))
+        unknown = [k for k in given if k not in FORM]
+        if unknown:
+            raise Refused("form adds only the form's sections, not %s" % ", ".join("## " + k for k in unknown))
+        for k, v in given.items():
+            r.sections[k] = v
+        r.save()
+        commit("%s the form completed (by %s)" % (r.id, by))
+    left = form_faults(r.sections) if r.kind == "decision" else []
+    print("%s: %s" % (r.id, "in the fixed form" if not left else "still lacks " + "; ".join(left)))
+    return 0
+
+
+def cmd_to_confirm(a):
+    """The list the maintainer can overturn (D-0162): a builder's details settled against the design and built, as
+    records of kind confirm, open until the maintainer's words confirm or overturn one."""
+    if not exists():
+        print("No register yet.")
+        return 0
+    rs = [r for r in records(("open",)) if r.kind == "confirm" and r.state in BLOCKING]
+    print("Settled against the design, built, yours to overturn (%d):%s" % (len(rs), "" if rs else " none"))
+    for r in rs:
+        print("  %s %s" % (r.id, r.title))
+        for name in ("Question", "Facts"):
+            if r.sections.get(name):
+                print("      %s" % one_line(r.sections[name])[:200])
+    if rs:
+        print("Each stands as built until your words change it: say which, and it is recorded as an answer "
+              "(decisions.sh answer D-NNNN --read-as changes|refuses ...).")
     return 0
 
 
@@ -625,6 +688,41 @@ def cmd_widen(a):
     return 0
 
 
+def form_faults(sections):
+    """What a decision's question lacks of the fixed form (D-0162), each fault naming its heading."""
+    faults = ["no \"## %s\"" % name for name in FORM if not (sections.get(name) or "").strip()]
+    options = sections.get("Options") or ""
+    if options.strip():
+        rows = [line for line in options.splitlines() if re.match(r"^[A-Z]\. ", line)]
+        if len(rows) < 2:
+            faults.append("\"## Options\" holds fewer than two options, each a line \"A. what: its cost\"")
+        for line in rows:
+            body = line[3:]
+            if ": " not in body or not body.split(": ", 1)[1].strip():
+                faults.append("\"## Options\": \"%s\" has no cost (\"%s. what: its cost\")" % (
+                    one_line(line)[:60], line[0]))
+    return faults
+
+
+def draft_sections(text):
+    out, name = {}, None
+    for line in text.splitlines():
+        h = re.match(r"## (.+)$", line)
+        if h:
+            name = h.group(1).strip()
+            out[name] = []
+        elif name is not None:
+            out[name].append(line)
+    return {k: "\n".join(v).strip() for k, v in out.items()}
+
+
+def refuse_form(faults, what):
+    if faults:
+        raise Refused("%s is not in the fixed form (D-0162): %s. Every question reaches the maintainer reasoned "
+                      "through: %s, each with text (write \"nothing applies\" and why where nothing does)" % (
+                          what, "; ".join(faults), ", ".join("## " + n for n in FORM)))
+
+
 def complete(r, asking=False):
     faults = []
     if not r.sections.get("Question"):
@@ -650,11 +748,15 @@ def cmd_move(a):
             faults = complete(r, asking=a.state == "asked")
             if faults:
                 raise Refused("%s is not complete: %s" % (r.id, ", ".join(faults)))
+        if a.state == "asked" and r.kind == "decision":
+            refuse_form(form_faults(r.sections), r.id)
         if a.state == "asked":
-            others = [x.id for x in records(("open",)) if x.state == "asked"]
+            others = [x.id for x in records(("open",)) if x.state == "asked"
+                      and x.meta.get("asked-by", a.by) == a.by]
             if others:
                 raise Refused("one question at a time: %s is asked and not answered. Nothing else is asked until "
                               "it is answered or the maintainer parks it" % ", ".join(others))
+            r.meta["asked-by"] = a.by
             r.add("Asked", "- %s, %s" % (now(), a.where or "in %s's chat" % by_name(a.by)))
         if a.state == "held":
             if not a.why:
@@ -723,9 +825,7 @@ def cmd_answer(a):
 
 
 def cmd_from_the_record(a):
-    who_says(a.by)
-    if a.by != "po" and not (a.by == "orchestrator" and "po" not in roles()):
-        raise Refused("from-the-record is the PO's alone")
+    po_right(a.by, "Answering from the record")
     if not a.file or not a.quote:
         raise Refused("from-the-record names the file and quotes the words that already answer it")
     shown = subprocess.run(["git", "show", "develop:" + a.file], cwd=MAIN, capture_output=True, text=True)
@@ -877,6 +977,9 @@ def cmd_here(a):
     print(line)
     if a.agent != "none":
         print("Now run tools/agents/watch.sh rules, and read all it prints.")
+    if a.role == "po" and a.agent != "none":
+        print("A PO holds the maintainer's own conversation only and takes none of the orchestrator's questions; "
+              "when they are done: tools/agents/decisions.sh here po none.")
     return 0
 
 
@@ -899,8 +1002,16 @@ def cmd_check(a):
         if ids.count(i) > 1:
             faults.append("%s is used by %d records" % (i, ids.count(i)))
     asked = [r.id for r in rs if r.state == "asked"]
-    if len(asked) > 1:
-        faults.append("more than one record is asked: " + ", ".join(asked))
+    askers = {}
+    for r in rs:
+        if r.state == "asked":
+            askers.setdefault(r.meta.get("asked-by", ""), []).append(r.id)
+    unmarked = askers.pop("", [])
+    for asker, ids in askers.items():
+        if len(ids + unmarked) > 1:
+            faults.append("more than one record is asked by %s: %s" % (by_name(asker), ", ".join(ids + unmarked)))
+    if not askers and len(unmarked) > 1:
+        faults.append("more than one record is asked: " + ", ".join(unmarked))
     for r in rs:
         where = "closed" if "/closed/" in r.path else "open"
         if r.state not in BLOCKING + SETTLED + CLOSED:
@@ -1368,6 +1479,8 @@ def main():
     s = add("new", "--by", "--kind", "--title", "--blocks", "--releases", "--file", "--state", "--words-file",
             "--words", "--said")
     s.add_argument("--from", dest="origin")
+    add("form", "id", "--by", "--file")
+    add("to-confirm")
     add("note", "id", "text", "--by", "--dispute!")
     add("recommend", "id", "text", "--by", "--fact")
     add("widen", "id", "tokens", "--by")
@@ -1414,7 +1527,7 @@ def main():
     if a.cmd == "new" and not a.kind:
         raise Refused("a record has a kind: --kind " + "|".join(KINDS))
     table = {"open": cmd_open, "show": cmd_show, "receipt": cmd_receipt, "ask": cmd_ask,
-             "new": cmd_new, "note": cmd_note, "recommend": cmd_recommend,
+             "new": cmd_new, "note": cmd_note, "form": cmd_form, "to-confirm": cmd_to_confirm, "recommend": cmd_recommend,
              "widen": cmd_widen, "move": cmd_move, "answer": cmd_answer, "from-the-record": cmd_from_the_record,
              "effect": cmd_effect, "applied": cmd_applied, "withdraw": lambda a: cmd_close(a, "withdrawn"),
              "supersede": lambda a: cmd_close(a, "superseded"), "blocked": cmd_blocked, "granted": cmd_granted,

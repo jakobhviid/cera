@@ -21,7 +21,8 @@ getting disturbed constantly"): the orchestrator is again the one long-running i
 PO is started on "start a PO" for the maintainer's own conversation only, takes none of the orchestrator's questions
 (D-0168) and ends when they are done; every question arrives reasoned through in a fixed form, which the register's
 script checks; a builder's detail reaches the maintainer only when it changes what a person sees or how something
-behaves. The register, the checks and the hooks stay as written below.
+behaves. The register, the checks and the hooks stay as written below, with what that change made of them: who
+moves a record and the fixed form (section 2), the stages (section 7) and the hooks (section 8).
 
 ## The short of it
 
@@ -155,6 +156,15 @@ releases: []
 ## Question
 Should Month scroll continuously from one month to the next, instead of paging as it is built?
 
+## What the design and the register say
+DESIGN.md, "The Calendar window", Month: "nothing is cut". No record bears on it.
+
+## What the reference app does
+Proton's web Calendar pages by month; Apple's Calendar scrolls by weeks.
+
+## What Proton supports
+Nothing applies: the events are fetched by the weeks around today either way, no request changes.
+
 ## Options
 A. Keep paging: nothing to build; today's week is always in view.
 B. Scroll continuously: one package (M), `calendar/month.rs` and the Mac's MonthView; the weeks no longer share the
@@ -193,8 +203,9 @@ The fields, and why each is there:
   line, a commit subject and a brief cite.
 - **kind:** `decision` (settles behaviour, design, a rule, scope or the goal); `grant` (permits one named act once:
   publishing one build to one channel, a tag, moving `main`, one Fable instance, anything sent outside; closed as
-  spent when used, so it is neither asked again nor used twice); `confirm` (built already as an agent chose, blocks nothing,
-  asked when nothing blocking is open); `find` (a defect the maintainer reports: recorded, settled at once, its
+  spent when used, so it is neither asked again nor used twice); `confirm` (a builder's detail that changes
+  nothing a person sees or how something behaves, settled against the design by the orchestrator and built, blocks
+  nothing, never asked: `decisions.sh to-confirm` lists them for the maintainer to overturn, D-0162); `find` (a defect the maintainer reports: recorded, settled at once, its
   effect a ROADMAP line in their words); `heard` (the maintainer's words as another instance received them, not yet
   read by the PO).
 - **blocks:** what may not be started, changed or committed while the record is open, as tokens a script can match:
@@ -202,10 +213,13 @@ The fields, and why each is there:
   PO may widen it; nobody narrows it but the maintainer's answer. `[]` must be written out (`--blocks none`), so
   that "nothing" is a choice and not an omission.
 - **releases:** what a settled answer permits, in the same tokens; for a grant, the one act.
-- **Question, Options, Recommendation:** one self-contained question the maintainer can answer with a word; each
-  option with what it costs; the recommendation with its reasons, signed and dated, written before the question is
-  put. A change to it is a new line with the new fact that caused it. If the two instances recommend differently,
-  both lines stand.
+- **The fixed form** (the maintainer, 2027-01-02, D-0162: every question "reasoned through"): **Question** (one
+  self-contained question the maintainer can answer with a word), **What the design and the register say**, **What
+  the reference app does**, **What Proton supports**, **Options** (two at least, each a line "A. what: its cost"),
+  **Recommendation** (its reasons, written before the question is put). Every heading holds text ("nothing applies"
+  and why, where nothing does). `new` refuses a decision's draft missing one and names the heading; `move ... asked`
+  and `ask` refuse a record made before the form until `form` adds what it lacks. A change to the recommendation is
+  a new line with the new fact that caused it. If two instances recommend differently, both lines stand.
 - **The maintainer's words:** every message that bears on the record, whole and unedited, with its time, where it was
   said, and how it was read. Nothing is paraphrased here. Secrets never enter a record; the lab accounts' addresses
   may, since the register is never pushed (the maintainer, 2027-01-02, D-0128).
@@ -222,7 +236,8 @@ any open state -> withdrawn | superseded
 ```
 
 - **Open, and blocking:** `new` (written by whoever raised it; the PO has not taken it), `queued` (complete, waiting
-  its turn), `asked` (put to the maintainer; at most one record is in this state), `parked` (the maintainer said "not
+  its turn), `asked` (put to the maintainer; at most one record in this state in each chat, the orchestrator's and a PO's,
+  written as `asked-by`), `parked` (the maintainer said "not
   now"; the next may be asked), `held` (approved, then made to wait: by the maintainer, or by an instance that told
   the maintainer it would wait).
 - **Settled:** `approved`, `changed` (approved with the maintainer's change, which is part of the outcome), `refused`
@@ -231,12 +246,14 @@ any open state -> withdrawn | superseded
 - **Closed:** `applied` (the effects are on `develop`, or the grant is spent), `withdrawn` (what it concerned is
   gone; it approves nothing), `superseded` (by a named record).
 
-Who may move a record: anyone may write `new` and add a fact or a dispute. Only the PO moves a record between open
-states, settles it, withdraws or supersedes it. The orchestrator writes `applied`. **While `who.md` names no PO, the
-orchestrator makes the PO's moves;** from the moment a PO has written itself there, the script refuses them from the
-orchestrator and says what to do instead (write the words down as a `heard` record and ring the PO). The script
+Who may move a record: anyone may write `new` and add a fact or a dispute. The orchestrator moves a record between
+open states, settles it, withdraws or supersedes it, and writes `applied`; a PO started for the maintainer's own
+conversation makes the same moves for what is raised there (D-0162). With a PO written in `who.md` nothing of this
+is refused the orchestrator: the PO takes none of its questions (D-0168). (From 2027-01-01 to D-0162 the script
+refused these moves from the orchestrator while a PO was named.) The script
 takes the role from `--by`, refuses an agent that `who.md` names as one role writing as the other, and refuses the
-rest: a settlement with no quoted words or of a question never put, a second `asked`, `from-the-record` whose quote
+rest: a settlement with no quoted words or of a question never put, a second `asked` in one chat, a question not in
+the fixed form, `from-the-record` whose quote
 is not word for word in the file on `develop`, a recommendation changed with no new fact, `applied` on a disputed
 record. The role of an unregistered caller is not proved to the script; this guards against a slip, which is the
 failure on record, not against intent.
@@ -333,9 +350,10 @@ instances: no bare `git stash`, branch names under their own prefix (`po/`, `orc
 
 ## 4. The maintainer
 
-**One inbox.** Every decision question reaches the maintainer in the PO's chat, whoever raised it, and at most one is
-asked at a time across both instances. The orchestrator's chat is for status and operations and never holds a
-question waiting for them. A clarification of something they have just written ("MR or MR2?") is asked in place by
+**Who asks** (D-0162, stage 3 of section 7): the orchestrator puts its questions in its own chat and reads the
+answers itself; a PO the maintainer started puts the questions of their own conversation in its chat. Each asks one
+at a time, and neither carries the other's (D-0168). Where this section says "the PO", read whoever asks; it was
+written for stage 2, when every question reached the maintainer in the PO's chat. A clarification of something they have just written ("MR or MR2?") is asked in place by
 whoever they wrote to; it is not a decision.
 
 **How a question is put:**
@@ -345,6 +363,7 @@ D-0042, one question (2 more wait; nothing else is asked until this is answered)
 Should Month scroll continuously from one month to the next, instead of paging as it is built?
 A. Keep paging: nothing to build; today's week is always in view.
 B. Scroll continuously: one package (M); the weeks no longer share the window's height.
+(With each, what the design and the register say, what the reference app does, what Proton supports: section 2.)
 I recommend A: paging is what keeps today's week in view (DESIGN.md, "The Calendar window").
 While this is open: package C7 and month.rs wait. Everything else goes on.
 ```
@@ -389,11 +408,10 @@ the recommendation, and the record holding both is an ordinary state.
 
 **The wrong door.** Neither instance turns the maintainer away or asks them to say it again.
 
-- **A decision, an approval or a new idea said to the orchestrator:** it writes a `heard` record with the words
-  whole, rings the PO, and answers in one line ("Recorded as D-0050 for the PO; I act when it is settled there").
-  The PO reads it as it would in its own chat, settles it or asks, and rings back. A clear yes costs about a minute
-  and none of the maintainer's time. This is the step that would have stopped "consider if it's right" from becoming
-  a commit: the instance that wanted the change could write the words down, and not read them.
+- **A decision, an approval or a new idea said to the orchestrator:** since D-0162 it records the words itself and
+  reads them by the table above, with a receipt, which is the check that is left. A new feature the maintainer wants
+  to talk through is what "start a PO" is for. (In stage 2 it wrote a `heard` record and rang the PO, so the
+  instance that wanted the change wrote the words down and did not read them.)
 - **A defect said to the orchestrator:** recorded in ROADMAP.md, "The next batch", in their words. Recording is not
   deciding. What it should do instead, when the design does not say, is a record.
 - **An operational matter said to the PO** (a stalled agent, the cap, "why is nothing running"): passed to the
@@ -457,7 +475,7 @@ waits for the maintainer, as it should; nothing else waits.
 | The PO drifts: approves on weak words, stretches "from the record", paraphrases, asks two at once, starts planning | A wrong record | The script's refusals; the receipt; the orchestrator disputes a record whose quoted words do not plainly say what the outcome says, and does not act on it; a fresh PO |
 | Both drift the same way | A wrong record that both accept | Only the receipt and the maintainer; this design does not remove it |
 | Everything waits on the maintainer | Builders idle | `blocks` names what waits; the pool holds approved work; questions are ordered by what they block |
-| Too many questions | The maintainer tires | Counted; `confirm` records are asked only when nothing blocking is open; nothing becomes a yes by age |
+| Too many questions | The maintainer tires | Counted; a builder's detail is asked only when it changes what a person sees or how something behaves, the rest `confirm` records the maintainer may overturn (D-0162); every question in the fixed form; nothing becomes a yes by age |
 | The `decisions` worktree is damaged | The script fails loudly | The branch is in the main repository; the worktree is made again from it |
 
 **What to measure,** over one quota week or thirty records, whichever comes later. Most of it is counted from the
@@ -497,23 +515,23 @@ maintainer's words and gives the receipt. Everything else in this note holds for
 the hooks, the role card, the heartbeat's text, its own branch for ROADMAP.md. The register began with what was
 open: each entry of ROADMAP.md's "To decide with the maintainer" as a record, and that section is a pointer.
 
-**Stage 2, built and waiting: the PO.** It starts when the maintainer says "start a PO" to the orchestrator, or
-starts `Cera [PO]` themselves from the Paseo app. Until then a record holds the start (`action:start-po`), and the
-hook refuses the orchestrator a `create_agent` titled `Cera [PO]`.
+**Stage 2, tried from 2027-01-01 to 2027-01-02: a PO all the time.** A PO held every question and the only right to
+record an answer, and the script refused those moves from the orchestrator. Its result is "The trial's result"
+above.
 
-1. The orchestrator records the words on that record (`answer --read-as releases`), makes a worktree from `develop`
-   and starts `Cera [PO]` in it with `detached: true` (it is not the orchestrator's subagent, so archiving one never
-   archives the other), on Opus at high effort on the account the orchestrator runs on. Its first prompt: read
-   `.claude/skills/product-owner/SKILL.md` and start as it says.
-2. The PO writes itself into `who.md`, reads every open record, completes what the import left thin, and posts the
-   queue once and the first question.
-3. From that moment the script refuses the PO's moves from the orchestrator, which tells the maintainer once that
-   questions now come from `Cera [PO]`.
+**Stage 3, in force (D-0162): one instance, a PO on request.** The orchestrator asks, records and gives the receipt,
+every question in the fixed form. When the maintainer says "start a PO", their word is the start (no record, no
+grant): the orchestrator makes a worktree from `develop` and starts `Cera [PO]` in it with `detached: true` (it is
+not the orchestrator's subagent, so archiving one never archives the other), on Opus at high effort on the account
+the orchestrator runs on, its first prompt: read `.claude/skills/product-owner/SKILL.md` and start as it says. The PO
+writes itself into `who.md`, holds the maintainer's own conversation (new features, whether something works as
+intended), takes none of the orchestrator's questions (D-0168), and when the maintainer is done runs `decisions.sh
+here po none`; the orchestrator archives it. Nothing is refused the orchestrator while it runs.
 
 **The way back,** each step undone in one turn:
 
-- **From stage 2 to stage 1:** archive the PO and run `decisions.sh here po none`; the orchestrator makes the PO's
-  moves again. The register, the checks and the heartbeat stay. Open records lose nothing.
+- **Ending a PO's conversation:** `decisions.sh here po none`, and the PO is archived. The register, the checks and
+  the heartbeat stay. Open records lose nothing.
 - **From stage 1 to before:** `decisions.sh roadmap` prints the open records as entries for ROADMAP.md's "To decide
   with the maintainer", which go back in one commit; `.claude/settings.json` is removed (the hooks) and the old
   heartbeat text made again; the skill's and AGENTS.md's changes are reverted with the commit that brought them. With
@@ -561,9 +579,11 @@ in memory, which the maintainer has had to invoke by hand several times.
    not under the merge lock; a push of the register; `ci/release.sh publish`, a GitHub release, a tag or a push of
    `main` without its grant; Paseo's `create_agent` with no worktree, no model named, no effort set, a title outside
    `Cera [Model] task`, a Fable model without a grant, a package an open record blocks, a successor or a PO not
-   `detached`, or a PO while its start is held; `send_agent_prompt` with `interrupt`; `update_agent` changing
-   another agent's model or effort; an edit to a record's file; and, once a PO runs, an edit to DESIGN.md,
-   ARCHITECTURE.md, AGENTS.md or PRINCIPLES.md in the main checkout or its own worktree. For the PO: everything its
+   `detached`, or a PO with no worktree of its own; `send_agent_prompt` with `interrupt`, or a steer to a PO (its
+   messages are queued, so nothing interrupts the maintainer's talk); `update_agent` changing another agent's model
+   or effort; and an edit to a record's file. (Until D-0162 the hook also refused a PO while a record held its
+   start, and the orchestrator's edits to DESIGN.md, ARCHITECTURE.md, AGENTS.md and PRINCIPLES.md while a PO ran:
+   with a PO only for the maintainer's own talk, both are gone.) For the PO: everything its
    skill says it refuses (the main checkout, ROADMAP.md, the train, the gate, the lab, a release, any agent but its
    successor, any message but a doorbell to the orchestrator). The hook finds the role by looking up
    `PASEO_AGENT_ID` in the register's `who.md` and exits at once for an agent with no role, before any other work,
@@ -630,9 +650,9 @@ in memory, which the maintainer has had to invoke by hand several times.
 
 ## 9. What is built, and where
 
-- **`tools/agents/decisions.sh`** (`decisions.py`): the register. `open`, `show`, `new`, `note`, `recommend`,
-  `widen`, `move`, `answer`, `from-the-record`, `effect`, `applied`, `withdraw`, `supersede`, `blocked`, `granted`,
-  `here`, `who`, `check`, `check-commit`, `audit`, `roadmap`; with no argument it lists them. The branch, the
+- **`tools/agents/decisions.sh`** (`decisions.py`): the register. `open`, `show`, `receipt`, `ask`, `new`, `form`,
+  `to-confirm`, `note`, `recommend`, `widen`, `move`, `answer`, `from-the-record`, `effect`, `applied`, `withdraw`,
+  `supersede`, `blocked`, `granted`, `here`, `who`, `check`, `check-commit`, `audit`, `roadmap`, `trial`; with no argument it lists them. The branch, the
   worktree, the lock and the guard against pushing are made on the first write.
 - **`tools/agents/watch.sh`:** the facts of section 8; `brief` (what the hooks print); `rules`, `rules next` and
   `rules NAME` (print and record); `who`.
