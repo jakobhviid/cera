@@ -2087,7 +2087,9 @@ impl Composer {
         let dialog = adw::AlertDialog::builder().heading(&question.title).body(&question.words).build();
         dialog.add_response("cancel", &question.cancel);
         dialog.add_response("plain", &question.confirm);
-        dialog.set_response_appearance("plain", adw::ResponseAppearance::Destructive);
+        if question.destructive {
+            dialog.set_response_appearance("plain", adw::ResponseAppearance::Destructive);
+        }
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
@@ -2417,7 +2419,9 @@ impl Composer {
             dialog.add_response(act, words);
         }
         dialog.add_response("send", &question.confirm);
-        dialog.set_response_appearance("send", adw::ResponseAppearance::Destructive);
+        if question.destructive {
+            dialog.set_response_appearance("send", adw::ResponseAppearance::Destructive);
+        }
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);

@@ -119,6 +119,8 @@ pub struct Question {
     pub cancel: String,
     /// A middle way, by its act (`password`: Set Password…) and words.
     pub other: Option<(String, String)>,
+    /// What the button that does it destroys something (formatting that would be lost), so it is drawn so.
+    pub destructive: bool,
 }
 
 /// What Discard Draft does now that it never asks (maintainer, 2026-12-30): a draft with nothing written, or never
@@ -237,6 +239,7 @@ pub fn unexpiring_question(expiry: Expiry, unreached: &[String]) -> Option<Quest
         confirm: "Send Anyway".to_owned(),
         cancel: "Cancel".to_owned(),
         other: Some(("password".to_owned(), "Set Password…".to_owned())),
+        destructive: false,
     })
 }
 
@@ -250,6 +253,7 @@ pub fn plain_question(plain: bool, loss: &crate::composer::PlainLoss, nothing_wr
         confirm: "Switch to Plain Text".to_owned(),
         cancel: "Cancel".to_owned(),
         other: None,
+        destructive: true,
     })
 }
 
@@ -598,6 +602,7 @@ mod tests {
         assert_eq!(unexpiring_question(Expiry::Never, &["bo@example.com".into()]), None);
         assert_eq!(unexpiring_question(Expiry::OneDay, &[]), None);
         let asked = unexpiring_question(Expiry::OneDay, &["bo@example.com".into()]).unwrap();
+        assert!(!asked.destructive, "Send Anyway loses nothing");
         assert_eq!(asked.title, "Send Without Expiration to 1 Recipient?");
         assert_eq!(asked.other, Some(("password".to_owned(), "Set Password…".to_owned())));
         let two = unexpiring_question(Expiry::OneDay, &["a@x.ch".into(), "b@x.ch".into()]).unwrap();

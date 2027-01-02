@@ -4184,7 +4184,11 @@ buttons. A click opens the right window at the message, event or account.
   changed or deleted in Proton, and Cera asks first when more than a few would be deleted at once. Contacts that are only
   in Proton are never touched. Turn it off to stop; the copies then stay in Proton.", with Sync Contacts and Cancel. On the Mac the first button is
   red only where the core says its act destroys something (`Control::Button.destructive`): Sync Contacts is not, so it is drawn as an
-  ordinary button (W23P2, 2027-01-02; a flag on the wire's `Question` for the other questions is on the roadmap).
+  ordinary button (W23P2, 2027-01-02). Every other question says it the same way: the wire's `Question.destructive`
+  (protocol 82, W24P1), set by the core only where the first button destroys something (Delete Forever, Delete a folder or
+  label, Empty Trash, Delete a contact, a group, a calendar or a booking page, Remove an account or a backup, Restore,
+  Switch to Plain Text, Undo Anyway), and drawn red by the Mac's alerts and in GNOME's destructive style; Import, Merge,
+  Open in Browser, Send Anyway, Try Again and the like are ordinary buttons.
   The row's second line says where the book lives and its last sync ("On This Computer · 3 contacts added", "In step:
   120 contacts", "Syncing: 4 of 13 steps"); opened, it holds what waits for the person:
   - **More than five deletions at once** wait, the contacts still in Proton: "8 contacts were deleted from this address
@@ -5243,8 +5247,8 @@ The full table, with each key's source, status and the clashes it was checked ag
   holds to (`keymap::danish_mac_reaches`), so the core keeps no map for them (D-0075, 2027-01-01; seen on test VM 2
   with the input source switched between U.S. and Danish while the apps ran: the menus, Go To's rows and the Help
   list say the same keys, ⇧⌘7 makes the numbered list, and ⌃⇧7 recorded as Go To's key opens it). The one key an app binds
-  itself that was out of reach is Settings' Back, ⌘[ (⌥8 there): on a Danish input source it is ⌘< (the key left of Z,
-  `cera_wire::keys::settings_back`), read by the apps from the system's active input source and switching with it, no
+  itself that was out of reach is Settings' Back, ⌘[ (⌥8 there): on a Danish input source it is ⌘Æ, the key System Settings and Safari show for Back there (not ⌘<: on an
+  ISO keyboard that is the system's Cycle Through Windows; `cera_wire::keys::settings_back`), read by the apps from the system's active input source and switching with it, no
   setting.
 - Listed in the shortcuts dialog (GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus). GNOME's
   dialog is made from the command tables for the layout in use: each window's keyed commands once, then General (the

@@ -387,7 +387,7 @@ final class ConversationModel {
     func picture(_ id: UInt64, url: String) async -> (Data, String)? {
         guard let view else { return nil }
         let reply = await view.reading(ask: .picture(message: id, url: url))
-        if case .picture(let mime) = reply.answer { return (reply.tail, mime) }
+        if case .picture(let mime, _) = reply.answer { return (reply.tail, mime) }
         return nil
     }
 

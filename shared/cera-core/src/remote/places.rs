@@ -357,7 +357,7 @@ async fn ask(inner: &Inner, key: &str, act: PlaceAct) -> PlaceAnswer {
                 None => 0,
             };
             let (title, words) = menus::delete_question(row.is_label(), &row.title, count);
-            PlaceAnswer::Ask { question: Some(Question { title, words, confirm: "Delete".to_owned(), cancel: "Cancel".to_owned() }), said: None }
+            PlaceAnswer::Ask { question: Some(Question { title, words, confirm: "Delete".to_owned(), cancel: "Cancel".to_owned(), destructive: true }), said: None }
         }
         PlaceAct::Empty => {
             let Some(kind) = row.kind.filter(|kind| matches!(kind, Kind::Spam | Kind::Trash)) else { return refused(GONE) };
@@ -371,7 +371,7 @@ async fn ask(inner: &Inner, key: &str, act: PlaceAct) -> PlaceAnswer {
             match menus::empty_ask(name, &row.title, total, row.in_every_account()) {
                 menus::EmptyAsk::Nothing(said) => PlaceAnswer::Ask { question: None, said: Some(said) },
                 menus::EmptyAsk::Ask { title, body, button } => {
-                    PlaceAnswer::Ask { question: Some(Question { title, words: body, confirm: button, cancel: "Cancel".to_owned() }), said: None }
+                    PlaceAnswer::Ask { question: Some(Question { title, words: body, confirm: button, cancel: "Cancel".to_owned(), destructive: true }), said: None }
                 }
             }
         }

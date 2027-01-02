@@ -241,7 +241,7 @@ pub(super) async fn merge(inner: &Inner, sets: &[Vec<String>], asked: bool, styl
     let title_of = |key: &str| data.as_ref().and_then(|data| data.entry(key)).map(|entry| entry.title(style_of(style))).unwrap_or_default();
     if !asked && sets.len() == 1 {
         let (title, body) = words::merge_question(first.len(), &title_of(&first[0]));
-        return ContactsAnswer::Ask { question: Question { title, words: body, confirm: "Merge".to_owned(), cancel: "Cancel".to_owned() } };
+        return ContactsAnswer::Ask { question: Question { title, words: body, confirm: "Merge".to_owned(), cancel: "Cancel".to_owned(), destructive: false } };
     }
     let name = data.as_ref().map(|data| data.name_of(&first[0])).unwrap_or_default();
     let mut kept: Vec<String> = Vec::new();
@@ -456,7 +456,7 @@ pub(super) fn import_read(inner: &Inner, files: &[ImportFile], hint: Option<&str
         return ContactsAnswer::ImportNothing { note: Note { title: title.to_owned(), words: body } };
     }
     let (title, body) = words::import_question(&cards, &left, None);
-    let question = Question { title, words: body, confirm: "Import".to_owned(), cancel: "Cancel".to_owned() };
+    let question = Question { title, words: body, confirm: "Import".to_owned(), cancel: "Cancel".to_owned(), destructive: false };
     let mut book = imports(inner);
     book.last += 1;
     let session = book.last;
@@ -531,11 +531,11 @@ async fn import_end(inner: &Inner, session: u64, mut held: Session, open: &OpenA
         if made_now > 0 {
             // Some were made: the rest are offered once the person has seen that.
             let (title, body) = words::import_stopped(held.made.len(), total - held.next, error);
-            offer = Some(Question { title: title.to_owned(), words: body, confirm: "Try Again".to_owned(), cancel: "Not Now".to_owned() });
+            offer = Some(Question { title: title.to_owned(), words: body, confirm: "Try Again".to_owned(), cancel: "Not Now".to_owned(), destructive: false });
         } else {
             said = words::import_nothing_made(error);
             retry = true;
-            offer = Some(Question { title: said.clone(), words: String::new(), confirm: "Try Again".to_owned(), cancel: "Not Now".to_owned() });
+            offer = Some(Question { title: said.clone(), words: String::new(), confirm: "Try Again".to_owned(), cancel: "Not Now".to_owned(), destructive: false });
         }
     }
     let told = (offer.is_none() && !refused_lines.is_empty()).then(|| {

@@ -88,7 +88,7 @@ pub mod calendar_settings {
 }
 
 fn question(title: String, words: &str, confirm: &str) -> Question {
-    Question { title, words: words.to_owned(), confirm: confirm.to_owned(), cancel: "Cancel".to_owned() }
+    Question { title, words: words.to_owned(), confirm: confirm.to_owned(), cancel: "Cancel".to_owned(), destructive: false }
 }
 
 /// Show Events in the System Calendar: what it does, then each account with its button and, while on, a switch for
@@ -139,7 +139,7 @@ pub(super) fn mirror_rows(page: &SystemPage) -> Vec<SettingsRow> {
             rows.push(sync_row(&key(&format!(":{at}")), &group, name, &setting, String::new(), one(switch(account.chosen.contains(id)))));
         }
         for asking in &account.asking {
-            let remove = button("Remove…", None, None, true, Some(question(words::REMOVE_TITLE.to_owned(), words::REMOVE_WORDS, "Remove")));
+            let remove = button("Remove…", None, None, true, Some(question(words::REMOVE_TITLE.to_owned(), words::REMOVE_WORDS, "Remove").destroying()));
             let setting = format!("{}{}", names::MIRROR_REMOVE, asking.key);
             rows.push(sync_row(&key(&format!(":asking:{}", asking.key)), &group, &asking.words(), &setting, "Kept in the system calendar until you choose".to_owned(), one(remove)));
         }
@@ -222,7 +222,7 @@ pub(super) fn calendar_rows(page: &SystemPage) -> Vec<SettingsRow> {
         rows.push(sync_row(&key, CALENDARS_FROM_THE_SYSTEM, &source.name, &setting, meaning, one(button("Stop Syncing", None, None, false, None))));
         if !state.held.is_empty() {
             let count = state.held_count();
-            let delete = button("Delete…", None, None, true, Some(question(words::delete_title(count), &words::delete_words(&source.name), "Delete")));
+            let delete = button("Delete…", None, None, true, Some(question(words::delete_title(count), &words::delete_words(&source.name), "Delete").destroying()));
             let setting = format!("{}{}", names::DELETE, source.id);
             rows.push(sync_row(&format!("{key}:held"), CALENDARS_FROM_THE_SYSTEM, &words::held_title(count), &setting, state.held_line(), one(delete)));
         }

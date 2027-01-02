@@ -136,6 +136,7 @@ pub(super) async fn only_in(inner: &Inner, keys: &[String], delete: bool, asked:
                 words: say::DELETE_BODY_HERE.to_owned(),
                 confirm: window::DELETE_CONFIRM.to_owned(),
                 cancel: window::CANCEL.to_owned(),
+                destructive: true,
             },
         };
     }

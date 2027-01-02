@@ -226,7 +226,7 @@ impl Rows {
 
 /// A question asked before an act.
 pub fn question(title: &str, words: &str, confirm: &str) -> Question {
-    Question { title: title.to_owned(), words: words.to_owned(), confirm: confirm.to_owned(), cancel: "Cancel".to_owned() }
+    Question { title: title.to_owned(), words: words.to_owned(), confirm: confirm.to_owned(), cancel: "Cancel".to_owned(), destructive: false }
 }
 
 pub fn choices<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Choice> {

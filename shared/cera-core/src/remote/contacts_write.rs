@@ -234,7 +234,7 @@ async fn delete(inner: &Inner, keys: Vec<String>, asked: bool, style: NameStyle)
     }
     let (heading, body, done) = undo::delete_words(&names);
     if !asked {
-        return ContactsAnswer::Ask { question: Question { title: heading, words: body.to_owned(), confirm: "Delete".to_owned(), cancel: "Cancel".to_owned() } };
+        return ContactsAnswer::Ask { question: Question { title: heading, words: body.to_owned(), confirm: "Delete".to_owned(), cancel: "Cancel".to_owned(), destructive: true } };
     }
     // What Undo would take back of these contacts is gone with them.
     kept(inner).retain(|kept| {
@@ -351,6 +351,7 @@ async fn delete_group(inner: &Inner, group: &str, asked: bool) -> ContactsAnswer
                 words: "The group is removed from your Proton account. Its contacts stay, in no group. This cannot be undone.".to_owned(),
                 confirm: "Delete".to_owned(),
                 cancel: "Cancel".to_owned(),
+                destructive: true,
             },
         };
     }
@@ -375,7 +376,7 @@ async fn take_back(inner: &Inner, anyway: bool) -> ContactsAnswer {
             }
             UndoStanding::Changed => {
                 let (title, words) = undo::ask_words(matches!(last.undo, Undo::Made { .. }));
-                return ContactsAnswer::Ask { question: Question { title: title.to_owned(), words: words.to_owned(), confirm: "Undo Anyway".to_owned(), cancel: "Cancel".to_owned() } };
+                return ContactsAnswer::Ask { question: Question { title: title.to_owned(), words: words.to_owned(), confirm: "Undo Anyway".to_owned(), cancel: "Cancel".to_owned(), destructive: true } };
             }
         }
     }

@@ -159,7 +159,7 @@ pub(super) async fn act(inner: &Arc<Inner>, key: &str, act: &str, confirmed: boo
             if !confirmed {
                 let (title, body) = words::delete_question(&page);
                 return CalendarAnswer::Confirm {
-                    question: Question { title, words: body, confirm: "Delete".into(), cancel: words::CANCEL.into() },
+                    question: Question { title, words: body, confirm: "Delete".into(), cancel: words::CANCEL.into(), destructive: true },
                     link: None,
                     said: None,
                     details: Vec::new(),

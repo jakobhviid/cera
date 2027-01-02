@@ -119,7 +119,7 @@ struct ContactsAlerts: ViewModifier {
                 Text(note.words)
             }
             .alert(contacts.asking?.question.title ?? "", isPresented: Binding(get: { contacts.asking != nil }, set: { if !$0 { contacts.asking = nil } }), presenting: contacts.asking) { asking in
-                Button(asking.question.confirm, role: .destructive) { asking.yes() }
+                Button(asking.question.confirm, role: asking.question.destructive ? .destructive : nil) { asking.yes() }
                 Button(asking.question.cancel, role: .cancel) { asking.no() }
             } message: { asking in
                 Text(asking.question.words)

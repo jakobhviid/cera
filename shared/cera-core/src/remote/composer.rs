@@ -432,7 +432,7 @@ impl Held {
 }
 
 fn question(asked: window::Question) -> Question {
-    Question { title: asked.title, words: asked.words, confirm: asked.confirm, cancel: asked.cancel }
+    Question { title: asked.title, words: asked.words, confirm: asked.confirm, cancel: asked.cancel, destructive: asked.destructive }
 }
 
 /// A question asked before going on, with its third way where it has one.

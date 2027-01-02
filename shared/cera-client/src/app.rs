@@ -807,6 +807,7 @@ pub struct Question {
     pub words: String,
     pub confirm: String,
     pub cancel: String,
+    pub destructive: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -1755,7 +1756,7 @@ pub enum LinkOpening {
 #[uniffi::remote(Enum)]
 pub enum ReadingAnswer {
     Body { body: BodyShown },
-    Picture { mime: String },
+    Picture { mime: String, name: Option<String> },
     File { name: String, mime: String, asks: Option<Question> },
     Text { title: String },
     Link { opening: LinkOpening },

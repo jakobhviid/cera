@@ -1070,20 +1070,6 @@ pub(crate) async fn take_refusals(tether: &mut Tether) -> Result<Vec<Value>, Mai
     Ok(rows.into_iter().filter_map(|row| serde_json::from_str(&row).ok()).collect())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::gaps;
-
-    #[test]
-    fn only_what_is_not_kept_is_asked_for() {
-        assert_eq!(gaps(&[], 0, 100), [(0, 100)]);
-        assert_eq!(gaps(&[(0, 100)], 10, 90), Vec::<(i64, i64)>::new());
-        assert_eq!(gaps(&[(0, 100)], 10, 130), [(100, 130)], "a range a little past the kept one asks for the little");
-        assert_eq!(gaps(&[(20, 40), (60, 80)], 0, 100), [(0, 20), (40, 60), (80, 100)]);
-        assert_eq!(gaps(&[(20, 40), (60, 80)], 30, 70), [(40, 60)]);
-    }
-}
-
 /// How far the fill of a whole calendar has come (`calendar::whole`): the events Proton listed at its last listing and
 /// whether every one is in the store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1260,4 +1246,18 @@ pub(crate) async fn kept_rows(tether: &mut Tether, calendar_id: &str) -> Result<
         )
         .await
         .map_err(sdk)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gaps;
+
+    #[test]
+    fn only_what_is_not_kept_is_asked_for() {
+        assert_eq!(gaps(&[], 0, 100), [(0, 100)]);
+        assert_eq!(gaps(&[(0, 100)], 10, 90), Vec::<(i64, i64)>::new());
+        assert_eq!(gaps(&[(0, 100)], 10, 130), [(100, 130)], "a range a little past the kept one asks for the little");
+        assert_eq!(gaps(&[(20, 40), (60, 80)], 0, 100), [(0, 20), (40, 60), (80, 100)]);
+        assert_eq!(gaps(&[(20, 40), (60, 80)], 30, 70), [(40, 60)]);
+    }
 }

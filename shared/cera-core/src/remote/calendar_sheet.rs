@@ -452,12 +452,12 @@ fn import(inner: &Arc<Inner>, session: u64, opened: &mut Opened, asked: u32) -> 
     let name = opened.form.file.as_ref().map(|(name, _)| name.clone()).unwrap_or_default();
     let mut questions: Vec<CalendarAnswer> = Vec::new();
     if let Some((title, words_)) = file.invitation_question() {
-        let question = Question { title: title.into(), words: words_, confirm: words::IMPORT.into(), cancel: words::CANCEL.into() };
+        let question = Question { title: title.into(), words: words_, confirm: words::IMPORT.into(), cancel: words::CANCEL.into(), destructive: false };
         questions.push(CalendarAnswer::Confirm { question, link: None, said: None, details: Vec::new() });
     }
     if let Some((title, line)) = file.partial_question() {
         let confirm = if file.to_import() > 0 { words::CONTINUE_IMPORT } else { "" };
-        let question = Question { title: title.into(), words: words::partial_body(&name), confirm: confirm.into(), cancel: words::CANCEL.into() };
+        let question = Question { title: title.into(), words: words::partial_body(&name), confirm: confirm.into(), cancel: words::CANCEL.into(), destructive: false };
         let mut details = vec![line];
         details.extend(file.problems.iter().map(cera_calendar::import::Problem::text));
         questions.push(CalendarAnswer::Confirm { question, link: None, said: None, details });
@@ -505,7 +505,7 @@ async fn delete(inner: &Inner, key: &str, confirmed: bool) -> CalendarAnswer {
         if !confirmed {
             let (title, body) = words::remove_holidays_question(&calendar.name);
             return CalendarAnswer::Confirm {
-                question: Question { title, words: body.into(), confirm: words::DELETE.into(), cancel: words::CANCEL.into() },
+                question: Question { title, words: body.into(), confirm: words::DELETE.into(), cancel: words::CANCEL.into(), destructive: true },
                 link: None,
                 said: None,
                 details: Vec::new(),
@@ -521,7 +521,7 @@ async fn delete(inner: &Inner, key: &str, confirmed: bool) -> CalendarAnswer {
     }
     let (title, body) = words::delete_question(&calendar.name);
     CalendarAnswer::Confirm {
-        question: Question { title, words: body.into(), confirm: words::OPEN_IN_BROWSER.into(), cancel: words::CANCEL.into() },
+        question: Question { title, words: body.into(), confirm: words::OPEN_IN_BROWSER.into(), cancel: words::CANCEL.into(), destructive: false },
         link: Some(crate::calendar::settings_page(&calendar.id)),
         said: Some(crate::account_pages::OPENED.to_owned()),
         details: Vec::new(),

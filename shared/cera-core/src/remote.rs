@@ -1135,7 +1135,7 @@ fn trouble_page(keeper: Keeper, trouble: Trouble, problem: &str, tries: u32, acc
             destructive: true,
             asks: Some({
                 let (title, words, confirm) = crate::keyring_page::confirmation(keeper, accounts);
-                cera_wire::messages::Question { title: title.to_owned(), words: words.to_owned(), confirm: confirm.to_owned(), cancel: "Cancel".to_owned() }
+                cera_wire::messages::Question { title: title.to_owned(), words: words.to_owned(), confirm: confirm.to_owned(), cancel: "Cancel".to_owned(), destructive: true }
             }),
             ..Offer::default()
         });

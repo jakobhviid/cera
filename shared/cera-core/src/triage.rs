@@ -555,7 +555,7 @@ pub fn delete_words(count: usize, threads: bool) -> (&'static str, String) {
 /// GNOME's dialog asks it.
 pub fn delete_question(count: usize, threads: bool) -> cera_wire::messages::Question {
     let (title, words) = delete_words(count, threads);
-    cera_wire::messages::Question { title: title.to_owned(), words, confirm: "Delete Forever".to_owned(), cancel: "Cancel".to_owned() }
+    cera_wire::messages::Question { title: title.to_owned(), words, confirm: "Delete Forever".to_owned(), cancel: "Cancel".to_owned(), destructive: true }
 }
 
 /// A move's toast and the name its undo says: "Conversation archived" and "Archive", "3 messages moved to Work" and
@@ -662,6 +662,13 @@ mod tests {
     use crate::mail::MessageRow;
 
     use super::*;
+
+    /// Delete Forever destroys what it deletes, and says so on the wire: the Mac draws its button red from it.
+    #[test]
+    fn delete_forever_is_asked_as_destroying() {
+        assert!(delete_question(2, false).destructive);
+        assert!(!crate::rules::question("Apply Filter?", "w", "Apply").destructive, "a question asks, and destroys nothing unless it says");
+    }
 
     /// Unstar in Starred or under the Starred filter and Mark as Read under the Unread filter take the row out of the
     /// list, so they follow After Archiving or Deleting as a move does; nothing else, and nothing in search results.

@@ -205,7 +205,7 @@ fn link_row(link: &SharedLink) -> ShareRow {
             save: SAVE.into(),
             cancel: CANCEL.into(),
         }),
-        confirm: Some(Question { title: DELETE_TITLE.into(), words: DELETE_BODY.into(), confirm: DELETE_CONFIRM.into(), cancel: CANCEL.into() }),
+        confirm: Some(Question { title: DELETE_TITLE.into(), words: DELETE_BODY.into(), confirm: DELETE_CONFIRM.into(), cancel: CANCEL.into(), destructive: true }),
         link: link.link.clone(),
         ..ShareRow::default()
     }

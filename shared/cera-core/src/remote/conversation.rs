@@ -588,7 +588,10 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
             (ReadingAnswer::Body { body }, html.into_bytes())
         }
         ReadingRequest::Picture { url, .. } => match open.picture(message, &url).await {
-            Ok(picture) => (ReadingAnswer::Picture { mime: picture.mime }, picture.data),
+            Ok(picture) => {
+                let name = open.picture_name(message, &url).await;
+                (ReadingAnswer::Picture { mime: picture.mime, name }, picture.data)
+            }
             Err(error) => refused(error.to_string(), false),
         },
         ReadingRequest::File { file, .. } => {
@@ -603,7 +606,7 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
                 Ok(bytes) => {
                     let asks = crate::files::risk(&found.name, &bytes).map(|risk| {
                         let (title, cancel, confirm, _) = reading::OPEN_RISKY;
-                        Question { title: title.to_owned(), words: risk.words(&found.name), confirm: confirm.to_owned(), cancel: cancel.to_owned() }
+                        Question { title: title.to_owned(), words: risk.words(&found.name), confirm: confirm.to_owned(), cancel: cancel.to_owned(), destructive: false }
                     });
                     let name = crate::files::safe_name(&found.name);
                     (ReadingAnswer::File { name, mime: found.mime.clone(), asks }, bytes)
@@ -935,7 +938,7 @@ fn notice_offer(act: reading::NoticeAct, showing: &BodyShowing) -> BodyOffer {
         NoticeAct::SendReadReceipt => {}
         NoticeAct::EditScheduled => {
             let (title, words, cancel, confirm) = reading::EDIT_SCHEDULED;
-            offer.asks = Some(Question { title: title.to_owned(), words: words.to_owned(), confirm: confirm.to_owned(), cancel: cancel.to_owned() });
+            offer.asks = Some(Question { title: title.to_owned(), words: words.to_owned(), confirm: confirm.to_owned(), cancel: cancel.to_owned(), destructive: false });
         }
     }
     offer

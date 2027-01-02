@@ -494,6 +494,25 @@ impl OpenAccount {
         self.kept_pictures().get_or_fetch(url, load).await
     }
 
+    /// The name of the file a picture of message `id` at `url` is, for a picture sent inside the message (`cid:`): the
+    /// attachment's own, by its Content-ID, so a picture dragged out of the body lands under it and not under a name the
+    /// web view makes up ("Unknown.png"). None for a picture from the web, or one the message has no file for. Reads the
+    /// store alone.
+    pub async fn picture_name(&self, id: u64, url: &str) -> Option<String> {
+        let wanted = url.strip_prefix("cid:")?.trim().trim_matches(['<', '>']).to_owned();
+        let (_, body) = Message::message_body_with_sender(self.context(), LocalMessageId::from(id)).await.ok()?;
+        let tether = self.context().user_stash().connection();
+        for file in &body.metadata.attachments {
+            let Some(local) = file.local_id else { continue };
+            let Ok(Some(stored)) = Attachment::load(local, &tether).await else { continue };
+            let Some(cid) = stored.content_id.as_ref() else { continue };
+            if cid.as_str().trim().trim_matches(['<', '>']).eq_ignore_ascii_case(&wanted) && !file.filename.trim().is_empty() {
+                return Some(file.filename.clone());
+            }
+        }
+        None
+    }
+
     /// A message's body, cleaned, with its notices; fetched from Proton when the SDK has not got it yet.
     pub async fn open(&self, id: u64, showing: Showing) -> Result<Opened, MailError> {
         let context = self.context();

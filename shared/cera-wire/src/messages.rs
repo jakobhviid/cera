@@ -266,7 +266,13 @@ impl ReadingRequest {
 #[serde(tag = "answer", rename_all = "kebab-case")]
 pub enum ReadingAnswer {
     Body { body: BodyShown },
-    Picture { mime: String },
+    /// A picture of the body: its type, and the name of the file it is where the message sent it inside itself (`cid:`),
+    /// which the app gives the web view so a picture dragged out keeps it.
+    Picture {
+        mime: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// A file's bytes, its name to keep it by, and the question to ask before it is opened, where it runs when opened.
     File {
         name: String,
@@ -1031,6 +1037,20 @@ pub struct Question {
     pub words: String,
     pub confirm: String,
     pub cancel: String,
+    /// What the first button does destroys something (Delete Forever, Remove Account): the core says so, only then, and
+    /// the apps draw that button in their destructive look (red). A question that asks and destroys nothing (Import,
+    /// Open in Browser, Try Again) leaves it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub destructive: bool,
+}
+
+impl Question {
+    /// The same question, its first button destroying something.
+    #[must_use]
+    pub fn destroying(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
 }
 
 /// How a sign-in ended.
@@ -1199,213 +1219,6 @@ pub enum Route {
         href: String,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_command_is_its_name_and_what_it_is_for() {
-        let ask = ToCore::Command {
-            ask: 7,
-            command: Command { name: "mark-read".into(), account: Some("u1".into()), ids: vec![3, 4], ..Command::default() },
-        };
-        let json = serde_json::to_value(&ask).expect("JSON");
-        assert_eq!(
-            json,
-            serde_json::json!({ "type": "command", "ask": 7, "command": { "name": "mark-read", "account": "u1", "ids": [3, 4] } })
-        );
-        assert_eq!(serde_json::from_value::<ToCore>(json).expect("read"), ask);
-    }
-
-    #[test]
-    fn a_change_is_its_setting_its_account_and_its_value() {
-        let ask = ToCore::Change {
-            ask: 2,
-            change: Change { setting: "undo-send".into(), account: Some("u1".into()), value: Value::Choice("10".into()) },
-        };
-        let json = serde_json::to_value(&ask).expect("JSON");
-        assert_eq!(
-            json,
-            serde_json::json!({ "type": "change", "ask": 2, "change": { "setting": "undo-send", "account": "u1", "value": { "kind": "choice", "value": "10" } } })
-        );
-        assert_eq!(serde_json::from_value::<ToCore>(json).expect("read"), ask);
-        let press = ToCore::Change { ask: 3, change: Change { setting: "sign-out".into(), account: None, value: Value::Press } };
-        assert_eq!(serde_json::from_str::<ToCore>(&serde_json::to_string(&press).expect("JSON")).expect("read"), press);
-    }
-
-    #[test]
-    fn a_conversations_asks_and_answers_read_back() {
-        let showing = BodyShowing { background: "standard".into(), link_light: Some("#0a84ff".into()), ..BodyShowing::default() };
-        let asked = ToCore::Reading { ask: 4, request: ReadingRequest::Body { view: 2, message: 9, showing: showing.clone() } };
-        let json = serde_json::to_value(&asked).expect("JSON");
-        assert_eq!(
-            json,
-            serde_json::json!({ "type": "reading", "ask": 4, "request": { "asks": "body", "view": 2, "message": 9,
-                "showing": { "quote": false, "background": "standard", "link_light": "#0a84ff" } } })
-        );
-        assert_eq!(serde_json::from_value::<ToCore>(json).expect("read"), asked);
-        let ToCore::Reading { request, .. } = &asked else { unreachable!() };
-        assert_eq!((request.view(), request.message()), (2, 9));
-        for said in [
-            ToCore::Showing { view: 2, message: 9, shown: true },
-            ToCore::Front { conversation: Some("u1/3/c7".into()) },
-            ToCore::Front { conversation: None },
-            ToCore::Reading { ask: 5, request: ReadingRequest::Link { view: 2, message: 9, href: "https://example.org/".into() } },
-            ToCore::Reading { ask: 6, request: ReadingRequest::Invitation { view: 2, message: 9, afresh: true } },
-            ToCore::Reading { ask: 7, request: ReadingRequest::InvitationAnswer { view: 2, message: 9, answer: "accept".into(), note: Some("Running late".into()) } },
-            ToCore::Reading { ask: 11, request: ReadingRequest::InvitationNote { view: 2, message: 9, note: "Running late".into(), answer: Some("accept".into()) } },
-            ToCore::Reading { ask: 8, request: ReadingRequest::InvitationSettle { view: 2, message: 9, hold: 3 } },
-            ToCore::Reading { ask: 9, request: ReadingRequest::InvitationUndo { view: 2, message: 9, hold: 3 } },
-            ToCore::Reading { ask: 10, request: ReadingRequest::InvitationRemove { view: 2, message: 9 } },
-        ] {
-            assert_eq!(serde_json::from_value::<ToCore>(serde_json::to_value(&said).expect("JSON")).expect("read"), said);
-        }
-        let card = crate::invitation::InvitationCard {
-            message: 9,
-            title: "Lunch".into(),
-            strip: Some(crate::invitation::DayStrip {
-                from: "12:00".into(),
-                to: "17:00".into(),
-                hours: vec![0, 200],
-                blocks: vec![crate::invitation::StripBlock { colour: "#ff0000".into(), start: 0, end: 200, clash: true }],
-                own_start: 400,
-                own_end: 600,
-                ..crate::invitation::DayStrip::default()
-            }),
-            answers: vec![crate::calendar::PaneAct { act: "accept".into(), title: "Accept".into(), on: true, served: true, ..crate::calendar::PaneAct::default() }],
-            show_route: Some(Route::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 1_800_000_000, all_day: false }),
-            ..crate::invitation::InvitationCard::default()
-        };
-        for answer in [
-            ReadingAnswer::Body {
-                body: BodyShown {
-                    lines: vec![NoticeShown {
-                        words: "Remote content is hidden".into(),
-                        offers: vec![BodyOffer { title: "Load".into(), act: "load-remote".into(), showing: Some(showing), ..BodyOffer::default() }],
-                    }],
-                    files: vec![FileCard { id: 1, name: "a.pdf".into(), mime: "application/pdf".into(), size: "2 KB".into(), ..FileCard::default() }],
-                    ..BodyShown::default()
-                },
-            },
-            ReadingAnswer::Link {
-                opening: LinkOpening::Ask {
-                    href: "https://example.org/".into(),
-                    title: "Open This Link?".into(),
-                    words: "Why".into(),
-                    before: "https://".into(),
-                    host: "example.org".into(),
-                    after: "/".into(),
-                    cancel: "Cancel".into(),
-                    copy: "Copy Link".into(),
-                    open: "Open Anyway".into(),
-                },
-            },
-            ReadingAnswer::Refused { words: "No.".into(), retry: true },
-            ReadingAnswer::Invitation { card: None, line: Some("Anna accepted “Lunch”".into()) },
-            ReadingAnswer::Invitation { card: Some(card.clone()), line: None },
-            ReadingAnswer::InvitationNote { count: "12/128".into(), ready: true },
-            ReadingAnswer::InvitationHeld { said: "Accepted “Lunch”. Jane Doe is told in 10 s".into(), seconds: 10, hold: 3, card: card.clone() },
-            ReadingAnswer::InvitationSettled { outcome: crate::invitation::Settled::Refused, card, said: Some("It is as it was".into()) },
-        ] {
-            let message = FromCore::Reading { ask: 4, answer };
-            assert_eq!(serde_json::from_value::<FromCore>(serde_json::to_value(&message).expect("JSON")).expect("read"), message);
-        }
-    }
-
-    #[test]
-    fn an_offer_says_only_what_it_has() {
-        let offer = Offer { title: "Copy Link".into(), act: Some("copy-link".into()), ..Offer::default() };
-        assert_eq!(serde_json::to_value(&offer).expect("JSON"), serde_json::json!({ "title": "Copy Link", "act": "copy-link" }));
-        assert_eq!(serde_json::to_value(ToCore::SignIn { ask: 3 }).expect("JSON"), serde_json::json!({ "type": "sign-in", "ask": 3 }));
-    }
-
-    #[test]
-    fn the_cores_messages_read_back() {
-        for message in [
-            FromCore::Answer { ask: 1, outcome: Outcome::Done { changed: vec![2] } },
-            FromCore::Answer { ask: 2, outcome: Outcome::Refused { words: "No.".into() } },
-            FromCore::Routed { route: Route::Present, needs: Needs::Window },
-            FromCore::Routed { route: Route::Quit, needs: Needs::Window },
-            FromCore::Routed { route: Route::Inbox, needs: Needs::Window },
-            FromCore::Routed { route: Route::Message { account: "u1".into(), id: 9 }, needs: Needs::Window },
-            FromCore::Routed { route: Route::Reply { account: "u1".into(), id: 9 }, needs: Needs::Window },
-            FromCore::Routed {
-                route: Route::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 1_800_000_000, all_day: false },
-                needs: Needs::Window,
-            },
-            FromCore::Routed { route: Route::NewMessageTo { account: "u1".into(), to: vec!["a@example.com".into()], subject: String::new() }, needs: Needs::Composer },
-            FromCore::Routed { route: Route::Tomorrow, needs: Needs::Window },
-            FromCore::Routed { route: Route::Invitations, needs: Needs::Window },
-            FromCore::Routed { route: Route::NewMessage, needs: Needs::Window },
-            FromCore::Routed { route: Route::NewEvent, needs: Needs::Window },
-            FromCore::Routed { route: Route::NewContact, needs: Needs::Window },
-            FromCore::Routed { route: Route::SignIn { account: "u1".into() }, needs: Needs::Window },
-            FromCore::Routed { route: Route::Settings, needs: Needs::Window },
-            FromCore::Holding {
-                page: Page {
-                    words: "Held.".into(),
-                    offers: vec![Offer { title: "Try Again".into(), command: Some("try-again".into()), ..Offer::default() }],
-                    ..Page::default()
-                },
-            },
-            FromCore::SignInPage {
-                ask: 3,
-                page: "https://account.proton.me/desktop/login".into(),
-                code: "ABCD2345".into(),
-                spoken: "Sign-in code A B C D 2 3 4 5".into(),
-                shown: Page { title: Some("Check".into()), ..Page::default() },
-            },
-            FromCore::SignInEnded { ask: 3, end: SignInEnd::SignedIn { account: "u1".into() } },
-            FromCore::SignInEnded { ask: 4, end: SignInEnd::Ended { page: Page { words: "No.".into(), ..Page::default() } } },
-            FromCore::SignInEnded { ask: 5, end: SignInEnd::Already { account: "u1".into(), page: Page::default() } },
-            FromCore::Snapshot { view: 1, rows: Rows::Places(vec![]) },
-            FromCore::Snapshot { view: 2, rows: Rows::Settings(vec![]) },
-            FromCore::Said { words: "Cera stopped asking Proton.".into() },
-            FromCore::Look { ask: 5, look: Look::Windows { seen: vec!["u1".into()] } },
-            FromCore::Look { ask: 6, look: Look::Picture { window: "front".into() } },
-        ] {
-            let json = serde_json::to_string(&message).expect("JSON");
-            assert_eq!(serde_json::from_str::<FromCore>(&json).expect("read"), message, "{json}");
-        }
-    }
-
-    #[test]
-    fn an_agents_look_and_the_apps_answers_have_these_shapes() {
-        use serde_json::json;
-        assert_eq!(
-            serde_json::to_value(FromCore::Look { ask: 5, look: Look::Windows { seen: vec!["u1".into()] } }).expect("JSON"),
-            json!({ "type": "look", "ask": 5, "look": { "look": "windows", "seen": ["u1"] } })
-        );
-        assert_eq!(
-            serde_json::to_value(FromCore::Look { ask: 6, look: Look::Picture { window: "mail".into() } }).expect("JSON"),
-            json!({ "type": "look", "ask": 6, "look": { "look": "picture", "window": "mail" } })
-        );
-        let shown = ToCore::Shown {
-            ask: 5,
-            windows: vec![Window { window: "mail".into(), width: 900, height: 600, front: true, shows: json!({}) }],
-        };
-        assert_eq!(
-            serde_json::to_value(&shown).expect("JSON"),
-            json!({ "type": "shown", "ask": 5, "windows": [{ "window": "mail", "width": 900, "height": 600, "front": true, "shows": {} }] })
-        );
-        let drawn = ToCore::Drawn { ask: 6, drawn: Drawn::Picture { window: "mail".into(), width: 900, height: 600 } };
-        assert_eq!(
-            serde_json::to_value(&drawn).expect("JSON"),
-            json!({ "type": "drawn", "ask": 6, "drawn": { "drawn": "picture", "window": "mail", "width": 900, "height": 600 } })
-        );
-        let nothing = ToCore::Drawn { ask: 7, drawn: Drawn::Nothing { words: "None.".into() } };
-        assert_eq!(
-            serde_json::to_value(&nothing).expect("JSON"),
-            json!({ "type": "drawn", "ask": 7, "drawn": { "drawn": "nothing", "words": "None." } })
-        );
-        for message in [shown, drawn, nothing] {
-            let json = serde_json::to_string(&message).expect("JSON");
-            assert_eq!(serde_json::from_str::<ToCore>(&json).expect("read"), message, "{json}");
-        }
-    }
-}
-
 /// What the Contacts app asks of the core when the person changes a contact or a group (DESIGN.md, "The Contacts
 /// window"). Contacts and groups are named by the keys the views carry (`ContactRow::key`, `SidebarRow::key`); the core
 /// decides every word, what is kept to undo and what Proton is asked, the app shows.
@@ -2107,4 +1920,224 @@ pub enum CalendarAnswer {
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A question says it destroys something only when it does: the flag is absent from the wire otherwise, so an older
+    /// app reads a question as it always did.
+    #[test]
+    fn a_question_says_so_only_when_it_destroys() {
+        let plain = Question { title: "Import?".into(), words: "w".into(), confirm: "Import".into(), cancel: "Cancel".into(), destructive: false };
+        assert!(serde_json::to_value(&plain).expect("JSON").get("destructive").is_none());
+        let deleting = plain.clone().destroying();
+        let json = serde_json::to_value(&deleting).expect("JSON");
+        assert_eq!(json["destructive"], true);
+        assert_eq!(serde_json::from_value::<Question>(json).expect("read"), deleting);
+        let old: Question = serde_json::from_str(r#"{"title":"t","words":"w","confirm":"c","cancel":"x"}"#).expect("an older sender's");
+        assert!(!old.destructive);
+    }
+
+    #[test]
+    fn a_command_is_its_name_and_what_it_is_for() {
+        let ask = ToCore::Command {
+            ask: 7,
+            command: Command { name: "mark-read".into(), account: Some("u1".into()), ids: vec![3, 4], ..Command::default() },
+        };
+        let json = serde_json::to_value(&ask).expect("JSON");
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "command", "ask": 7, "command": { "name": "mark-read", "account": "u1", "ids": [3, 4] } })
+        );
+        assert_eq!(serde_json::from_value::<ToCore>(json).expect("read"), ask);
+    }
+
+    #[test]
+    fn a_change_is_its_setting_its_account_and_its_value() {
+        let ask = ToCore::Change {
+            ask: 2,
+            change: Change { setting: "undo-send".into(), account: Some("u1".into()), value: Value::Choice("10".into()) },
+        };
+        let json = serde_json::to_value(&ask).expect("JSON");
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "change", "ask": 2, "change": { "setting": "undo-send", "account": "u1", "value": { "kind": "choice", "value": "10" } } })
+        );
+        assert_eq!(serde_json::from_value::<ToCore>(json).expect("read"), ask);
+        let press = ToCore::Change { ask: 3, change: Change { setting: "sign-out".into(), account: None, value: Value::Press } };
+        assert_eq!(serde_json::from_str::<ToCore>(&serde_json::to_string(&press).expect("JSON")).expect("read"), press);
+    }
+
+    #[test]
+    fn a_conversations_asks_and_answers_read_back() {
+        let showing = BodyShowing { background: "standard".into(), link_light: Some("#0a84ff".into()), ..BodyShowing::default() };
+        let asked = ToCore::Reading { ask: 4, request: ReadingRequest::Body { view: 2, message: 9, showing: showing.clone() } };
+        let json = serde_json::to_value(&asked).expect("JSON");
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "reading", "ask": 4, "request": { "asks": "body", "view": 2, "message": 9,
+                "showing": { "quote": false, "background": "standard", "link_light": "#0a84ff" } } })
+        );
+        assert_eq!(serde_json::from_value::<ToCore>(json).expect("read"), asked);
+        let ToCore::Reading { request, .. } = &asked else { unreachable!() };
+        assert_eq!((request.view(), request.message()), (2, 9));
+        for said in [
+            ToCore::Showing { view: 2, message: 9, shown: true },
+            ToCore::Front { conversation: Some("u1/3/c7".into()) },
+            ToCore::Front { conversation: None },
+            ToCore::Reading { ask: 5, request: ReadingRequest::Link { view: 2, message: 9, href: "https://example.org/".into() } },
+            ToCore::Reading { ask: 6, request: ReadingRequest::Invitation { view: 2, message: 9, afresh: true } },
+            ToCore::Reading { ask: 7, request: ReadingRequest::InvitationAnswer { view: 2, message: 9, answer: "accept".into(), note: Some("Running late".into()) } },
+            ToCore::Reading { ask: 11, request: ReadingRequest::InvitationNote { view: 2, message: 9, note: "Running late".into(), answer: Some("accept".into()) } },
+            ToCore::Reading { ask: 8, request: ReadingRequest::InvitationSettle { view: 2, message: 9, hold: 3 } },
+            ToCore::Reading { ask: 9, request: ReadingRequest::InvitationUndo { view: 2, message: 9, hold: 3 } },
+            ToCore::Reading { ask: 10, request: ReadingRequest::InvitationRemove { view: 2, message: 9 } },
+        ] {
+            assert_eq!(serde_json::from_value::<ToCore>(serde_json::to_value(&said).expect("JSON")).expect("read"), said);
+        }
+        let card = crate::invitation::InvitationCard {
+            message: 9,
+            title: "Lunch".into(),
+            strip: Some(crate::invitation::DayStrip {
+                from: "12:00".into(),
+                to: "17:00".into(),
+                hours: vec![0, 200],
+                blocks: vec![crate::invitation::StripBlock { colour: "#ff0000".into(), start: 0, end: 200, clash: true }],
+                own_start: 400,
+                own_end: 600,
+                ..crate::invitation::DayStrip::default()
+            }),
+            answers: vec![crate::calendar::PaneAct { act: "accept".into(), title: "Accept".into(), on: true, served: true, ..crate::calendar::PaneAct::default() }],
+            show_route: Some(Route::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 1_800_000_000, all_day: false }),
+            ..crate::invitation::InvitationCard::default()
+        };
+        for answer in [
+            ReadingAnswer::Body {
+                body: BodyShown {
+                    lines: vec![NoticeShown {
+                        words: "Remote content is hidden".into(),
+                        offers: vec![BodyOffer { title: "Load".into(), act: "load-remote".into(), showing: Some(showing), ..BodyOffer::default() }],
+                    }],
+                    files: vec![FileCard { id: 1, name: "a.pdf".into(), mime: "application/pdf".into(), size: "2 KB".into(), ..FileCard::default() }],
+                    ..BodyShown::default()
+                },
+            },
+            ReadingAnswer::Link {
+                opening: LinkOpening::Ask {
+                    href: "https://example.org/".into(),
+                    title: "Open This Link?".into(),
+                    words: "Why".into(),
+                    before: "https://".into(),
+                    host: "example.org".into(),
+                    after: "/".into(),
+                    cancel: "Cancel".into(),
+                    copy: "Copy Link".into(),
+                    open: "Open Anyway".into(),
+                },
+            },
+            ReadingAnswer::Refused { words: "No.".into(), retry: true },
+            ReadingAnswer::Invitation { card: None, line: Some("Anna accepted “Lunch”".into()) },
+            ReadingAnswer::Invitation { card: Some(card.clone()), line: None },
+            ReadingAnswer::InvitationNote { count: "12/128".into(), ready: true },
+            ReadingAnswer::InvitationHeld { said: "Accepted “Lunch”. Jane Doe is told in 10 s".into(), seconds: 10, hold: 3, card: card.clone() },
+            ReadingAnswer::InvitationSettled { outcome: crate::invitation::Settled::Refused, card, said: Some("It is as it was".into()) },
+        ] {
+            let message = FromCore::Reading { ask: 4, answer };
+            assert_eq!(serde_json::from_value::<FromCore>(serde_json::to_value(&message).expect("JSON")).expect("read"), message);
+        }
+    }
+
+    #[test]
+    fn an_offer_says_only_what_it_has() {
+        let offer = Offer { title: "Copy Link".into(), act: Some("copy-link".into()), ..Offer::default() };
+        assert_eq!(serde_json::to_value(&offer).expect("JSON"), serde_json::json!({ "title": "Copy Link", "act": "copy-link" }));
+        assert_eq!(serde_json::to_value(ToCore::SignIn { ask: 3 }).expect("JSON"), serde_json::json!({ "type": "sign-in", "ask": 3 }));
+    }
+
+    #[test]
+    fn the_cores_messages_read_back() {
+        for message in [
+            FromCore::Answer { ask: 1, outcome: Outcome::Done { changed: vec![2] } },
+            FromCore::Answer { ask: 2, outcome: Outcome::Refused { words: "No.".into() } },
+            FromCore::Routed { route: Route::Present, needs: Needs::Window },
+            FromCore::Routed { route: Route::Quit, needs: Needs::Window },
+            FromCore::Routed { route: Route::Inbox, needs: Needs::Window },
+            FromCore::Routed { route: Route::Message { account: "u1".into(), id: 9 }, needs: Needs::Window },
+            FromCore::Routed { route: Route::Reply { account: "u1".into(), id: 9 }, needs: Needs::Window },
+            FromCore::Routed {
+                route: Route::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 1_800_000_000, all_day: false },
+                needs: Needs::Window,
+            },
+            FromCore::Routed { route: Route::NewMessageTo { account: "u1".into(), to: vec!["a@example.com".into()], subject: String::new() }, needs: Needs::Composer },
+            FromCore::Routed { route: Route::Tomorrow, needs: Needs::Window },
+            FromCore::Routed { route: Route::Invitations, needs: Needs::Window },
+            FromCore::Routed { route: Route::NewMessage, needs: Needs::Window },
+            FromCore::Routed { route: Route::NewEvent, needs: Needs::Window },
+            FromCore::Routed { route: Route::NewContact, needs: Needs::Window },
+            FromCore::Routed { route: Route::SignIn { account: "u1".into() }, needs: Needs::Window },
+            FromCore::Routed { route: Route::Settings, needs: Needs::Window },
+            FromCore::Holding {
+                page: Page {
+                    words: "Held.".into(),
+                    offers: vec![Offer { title: "Try Again".into(), command: Some("try-again".into()), ..Offer::default() }],
+                    ..Page::default()
+                },
+            },
+            FromCore::SignInPage {
+                ask: 3,
+                page: "https://account.proton.me/desktop/login".into(),
+                code: "ABCD2345".into(),
+                spoken: "Sign-in code A B C D 2 3 4 5".into(),
+                shown: Page { title: Some("Check".into()), ..Page::default() },
+            },
+            FromCore::SignInEnded { ask: 3, end: SignInEnd::SignedIn { account: "u1".into() } },
+            FromCore::SignInEnded { ask: 4, end: SignInEnd::Ended { page: Page { words: "No.".into(), ..Page::default() } } },
+            FromCore::SignInEnded { ask: 5, end: SignInEnd::Already { account: "u1".into(), page: Page::default() } },
+            FromCore::Snapshot { view: 1, rows: Rows::Places(vec![]) },
+            FromCore::Snapshot { view: 2, rows: Rows::Settings(vec![]) },
+            FromCore::Said { words: "Cera stopped asking Proton.".into() },
+            FromCore::Look { ask: 5, look: Look::Windows { seen: vec!["u1".into()] } },
+            FromCore::Look { ask: 6, look: Look::Picture { window: "front".into() } },
+        ] {
+            let json = serde_json::to_string(&message).expect("JSON");
+            assert_eq!(serde_json::from_str::<FromCore>(&json).expect("read"), message, "{json}");
+        }
+    }
+
+    #[test]
+    fn an_agents_look_and_the_apps_answers_have_these_shapes() {
+        use serde_json::json;
+        assert_eq!(
+            serde_json::to_value(FromCore::Look { ask: 5, look: Look::Windows { seen: vec!["u1".into()] } }).expect("JSON"),
+            json!({ "type": "look", "ask": 5, "look": { "look": "windows", "seen": ["u1"] } })
+        );
+        assert_eq!(
+            serde_json::to_value(FromCore::Look { ask: 6, look: Look::Picture { window: "mail".into() } }).expect("JSON"),
+            json!({ "type": "look", "ask": 6, "look": { "look": "picture", "window": "mail" } })
+        );
+        let shown = ToCore::Shown {
+            ask: 5,
+            windows: vec![Window { window: "mail".into(), width: 900, height: 600, front: true, shows: json!({}) }],
+        };
+        assert_eq!(
+            serde_json::to_value(&shown).expect("JSON"),
+            json!({ "type": "shown", "ask": 5, "windows": [{ "window": "mail", "width": 900, "height": 600, "front": true, "shows": {} }] })
+        );
+        let drawn = ToCore::Drawn { ask: 6, drawn: Drawn::Picture { window: "mail".into(), width: 900, height: 600 } };
+        assert_eq!(
+            serde_json::to_value(&drawn).expect("JSON"),
+            json!({ "type": "drawn", "ask": 6, "drawn": { "drawn": "picture", "window": "mail", "width": 900, "height": 600 } })
+        );
+        let nothing = ToCore::Drawn { ask: 7, drawn: Drawn::Nothing { words: "None.".into() } };
+        assert_eq!(
+            serde_json::to_value(&nothing).expect("JSON"),
+            json!({ "type": "drawn", "ask": 7, "drawn": { "drawn": "nothing", "words": "None." } })
+        );
+        for message in [shown, drawn, nothing] {
+            let json = serde_json::to_string(&message).expect("JSON");
+            assert_eq!(serde_json::from_str::<ToCore>(&json).expect("read"), message, "{json}");
+        }
+    }
 }

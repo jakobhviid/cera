@@ -400,6 +400,7 @@ final class ComposerModel {
         alert.messageText = question.title
         alert.informativeText = question.words
         alert.addButton(withTitle: question.confirm)
+        alert.buttons[0].hasDestructiveAction = question.destructive
         alert.addButton(withTitle: question.cancel)
         if let other { alert.addButton(withTitle: other) }
         switch alert.runModal() {

@@ -149,7 +149,7 @@ impl List {
                     "Delete…",
                     true,
                     true,
-                    Some(question("Delete filter?", "Are you sure you want to delete this filter?", "Delete")),
+                    Some(question("Delete filter?", "Are you sure you want to delete this filter?", "Delete").destroying()),
                     false,
                 ),
             ];

@@ -321,3 +321,17 @@ async fn the_links_cleaned_are_read_for_the_shield() {
     assert_eq!(privacy.links_words(), "1 link cleaned");
     assert!(privacy.trackers.is_empty(), "no pictures, no trackers");
 }
+
+/// A picture sent inside a message is named by its file, so the Mac's web view names a picture dragged out of the body
+/// by it (not "Unknown.png"): by its Content-ID, from the store alone, none for a picture from the web.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_inline_picture_is_named_by_its_file() {
+    let fake = crate::guard::inbox_with_inline_pictures().await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    account.open(inbox[0].id, Showing::default()).await.expect("opened");
+    assert_eq!(account.picture_name(inbox[0].id, "cid:two").await.as_deref(), Some("two.png"));
+    assert_eq!(account.picture_name(inbox[0].id, "cid:<three>").await.as_deref(), Some("three.png"), "the brackets a Content-ID has");
+    assert_eq!(account.picture_name(inbox[0].id, "cid:nobody").await, None);
+    assert_eq!(account.picture_name(inbox[0].id, PICTURE).await, None, "a picture from the web has no file of the message's");
+}

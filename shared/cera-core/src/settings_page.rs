@@ -474,6 +474,7 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
                     words: learned::FORGET_WORDS.to_owned(),
                     confirm: learned::FORGET_CONFIRM.to_owned(),
                     cancel: learned::FORGET_CANCEL.to_owned(),
+                    destructive: true,
                 }),
             }
         }
@@ -549,6 +550,7 @@ fn copy_contacts_rows(id: SettingId, inputs: &Inputs<'_>) -> Vec<SettingsRow> {
                         words: say::DELETE_BODY.to_owned(),
                         confirm: delete_words.clone(),
                         cancel: "Cancel".to_owned(),
+                        destructive: true,
                     };
                     let mut deleting = plain_row(&format!("bond-delete:{}", follower.user_id), COPY_CONTACTS_TO, "", Vec::new());
                     deleting.setting = format!("{}{}:{ids}", names::BOND_DELETE, follower.user_id);
@@ -592,12 +594,13 @@ fn copy_contacts_rows(id: SettingId, inputs: &Inputs<'_>) -> Vec<SettingsRow> {
                                 words: say::restore_body(label),
                                 confirm: "Restore".to_owned(),
                                 cancel: "Cancel".to_owned(),
+                                destructive: true,
                             };
                             alone(button("Restore…", None, None, true, Some(ask)))
                         }
                     };
                     rows.push(row);
-                    let ask = Question { title: say::REMOVE_HEADING.to_owned(), words: say::remove_body(&backup.file), confirm: "Remove".to_owned(), cancel: "Cancel".to_owned() };
+                    let ask = Question { title: say::REMOVE_HEADING.to_owned(), words: say::remove_body(&backup.file), confirm: "Remove".to_owned(), cancel: "Cancel".to_owned(), destructive: true };
                     let mut removing = plain_row(&format!("bond-remove:{name}"), group, "", alone(button("Remove", None, None, true, Some(ask))));
                     removing.setting = format!("{}{name}", names::BOND_REMOVE);
                     rows.push(removing);
@@ -676,6 +679,7 @@ fn serve_rows(page: &SystemPage) -> Vec<SettingsRow> {
                 words: local::NEW_PASSWORD_WORDS.to_owned(),
                 confirm: local::NEW_PASSWORD.to_owned(),
                 cancel: "Cancel".to_owned(),
+                destructive: false,
             }),
         };
         rows.push(sync_row(&key("new-password"), &group, "", system_settings::NEW_PASSWORD, String::new(), one(renew)));
@@ -736,6 +740,7 @@ fn book_rows(page: &SystemPage) -> Vec<SettingsRow> {
                                 words: words::ask_words(&into),
                                 confirm: words::SYNC_CONTACTS.to_owned(),
                                 cancel: "Cancel".to_owned(),
+                                destructive: false,
                             }),
                         },
                     }
@@ -767,6 +772,7 @@ fn book_rows(page: &SystemPage) -> Vec<SettingsRow> {
                     words: words::delete_words(&book.name),
                     confirm: "Delete".to_owned(),
                     cancel: "Cancel".to_owned(),
+                    destructive: true,
                 }),
             };
             let setting = format!("{}{}", system_settings::BOOK_DELETE, book.id);
@@ -826,7 +832,7 @@ fn content_rows(accounts: &[&AccountInput]) -> Vec<SettingsRow> {
                 url: None,
                 words: Some("On".to_owned()),
                 destructive: true,
-                asks: Some(Question { title: OFF_TITLE.to_owned(), words: OFF_WORDS.to_owned(), confirm: OFF_CONFIRM.to_owned(), cancel: "Cancel".to_owned() }),
+                asks: Some(Question { title: OFF_TITLE.to_owned(), words: OFF_WORDS.to_owned(), confirm: OFF_CONFIRM.to_owned(), cancel: "Cancel".to_owned(), destructive: true }),
             },
             Some(_) => Control::Switch { on: false, words: None },
             None => Control::Note { words: NOT_READ.to_owned() },
@@ -942,12 +948,12 @@ fn new_mail_rows(accounts: &[&AccountInput]) -> Vec<SettingsRow> {
 
 fn question_sign_out(who: &str) -> Question {
     let (title, words, confirm, cancel) = crate::account_pages::sign_out_question(who);
-    Question { title, words, confirm, cancel }
+    Question { title, words, confirm, cancel, destructive: true }
 }
 
 fn question_remove(who: &str) -> Question {
     let (title, words, confirm, cancel) = crate::account_pages::remove_question(who);
-    Question { title, words, confirm, cancel }
+    Question { title, words, confirm, cancel, destructive: true }
 }
 
 /// The last `count` rows put in `group` on the account's page.

@@ -186,7 +186,7 @@ impl Editor {
         rows.save(SAVE);
         if self.id.is_some() {
             let (title, words) = delete_question(self.label(), &self.name, self.messages);
-            let question = super::question(&title, &words, "Delete");
+            let question = super::question(&title, &words, "Delete").destroying();
             rows.answer_asking("delete", if self.label() { "Delete Label…" } else { "Delete Folder…" }, true, Some(question));
         }
         rows.finish()

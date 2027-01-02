@@ -317,7 +317,7 @@ struct CalendarConfirmView: View {
                 Button(confirming.question.cancel, role: .cancel) { sheets.confirm = nil }
                     .keyboardShortcut(.defaultAction)
                 if !confirming.question.confirm.isEmpty {
-                    Button(confirming.question.confirm) {
+                    Button(confirming.question.confirm, role: confirming.question.destructive ? .destructive : nil) {
                         sheets.confirm = nil
                         confirming.yes()
                     }

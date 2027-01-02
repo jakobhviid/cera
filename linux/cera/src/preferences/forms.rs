@@ -51,7 +51,7 @@ pub(super) fn control(row: &SettingsRow) -> Option<&Control> {
 pub(super) fn ask(over: &impl IsA<gtk::Widget>, question: &Question, destructive: bool, then: impl Fn() + 'static) {
     let dialog = adw::AlertDialog::new(Some(&question.title), Some(&question.words));
     dialog.add_responses(&[("cancel", &question.cancel), ("confirm", &question.confirm)]);
-    if destructive {
+    if destructive || question.destructive {
         dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
     }
     dialog.set_close_response("cancel");

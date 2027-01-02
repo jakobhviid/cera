@@ -164,6 +164,9 @@ final class MentionController {
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.contentView = NSHostingView(rootView: MentionListView(model: model))
+        // VoiceOver names a panel nothing says anything of "system dialog"; this is the list of people an "@" offers.
+        panel.setAccessibilityLabel("People")
+        panel.setAccessibilitySubrole(.floatingWindow)
         return panel
     }
 

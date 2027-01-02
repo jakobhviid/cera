@@ -366,7 +366,7 @@ pub fn undo_told(undo: &Undo, name_of: impl Fn(&str) -> String) -> (Shown, Vec<S
             (Shown::Changed { calendar_id: calendar_id.clone(), event_id: event_id.clone(), fields: fields.clone(), times }, named(fields), (calendar_id.clone(), event_id.clone()))
         }
         Undo::Remake { calendar_id, fields } => (Shown::Made { calendar_id: calendar_id.clone(), fields: fields.clone() }, named(fields), (calendar_id.clone(), String::new())),
-        Undo::Restore { calendar_id, edit, .. } => (Shown::Nothing, edit.as_ref().map(&named).unwrap_or_default(), (calendar_id.clone(), String::new())),
+        Undo::Restore { calendar_id, edit, .. } => (Shown::Nothing, edit.as_ref().map(named).unwrap_or_default(), (calendar_id.clone(), String::new())),
         Undo::Delete { calendar_id, event_id } | Undo::MoveBack { calendar_id, event_id, .. } | Undo::OwnReminders { calendar_id, event_id, .. } => {
             (Shown::Nothing, Vec::new(), (calendar_id.clone(), event_id.clone()))
         }

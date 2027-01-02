@@ -83,7 +83,7 @@ impl Ink {
                 opacity += alpha;
             }
         }
-        (count > 0 && opacity > 0.0).then(|| Self { luminance: weighted / opacity, coverage: opacity / count as f64 })
+        (count > 0 && opacity > 0.0).then_some(Self { luminance: weighted / opacity, coverage: opacity / count as f64 })
     }
 }
 

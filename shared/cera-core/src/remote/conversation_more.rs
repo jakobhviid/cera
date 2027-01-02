@@ -189,7 +189,7 @@ pub(super) async fn answer(
         ReadingRequest::SaveAsFile { confirmed, .. } => {
             if !confirmed && open.message_expires(message).await.ok().flatten().is_some() {
                 let (title, words, cancel, save) = reading::SAVE_A_COPY;
-                let question = Question { title: title.to_owned(), words: words.to_owned(), confirm: save.to_owned(), cancel: cancel.to_owned() };
+                let question = Question { title: title.to_owned(), words: words.to_owned(), confirm: save.to_owned(), cancel: cancel.to_owned(), destructive: false };
                 return (ReadingAnswer::Asks { question }, Vec::new());
             }
             match open.message_as_eml(message).await {
@@ -221,7 +221,7 @@ async fn settle(pending: Vec<crate::actions::Pending>) -> Result<(), crate::mail
 /// Report Phishing… and Block Sender… on message `message`'s sender, asked first unless `confirmed`.
 async fn sender(inner: &Inner, open: &Arc<OpenAccount>, message: u64, act: &str, confirmed: bool) -> (ReadingAnswer, Vec<u8>) {
     let asks = |title: &str, words: String, confirm: &str| {
-        let question = Question { title: title.to_owned(), words, confirm: sender_actions::plain(confirm), cancel: "Cancel".to_owned() };
+        let question = Question { title: title.to_owned(), words, confirm: sender_actions::plain(confirm), cancel: "Cancel".to_owned(), destructive: false };
         (ReadingAnswer::Asks { question }, Vec::new())
     };
     match act {
