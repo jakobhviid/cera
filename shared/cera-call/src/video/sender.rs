@@ -53,6 +53,8 @@ struct Slot {
 /// One video source's encoders.
 pub struct VideoSource {
     ceiling_kbps: u32,
+    /// The frames a second its encoders are made for (Cera: the camera's 15, the screen's 10).
+    fps: u32,
     factory: Option<EncoderFactory>,
     slots: HashMap<VideoCodec, Slot>,
     /// Codecs whose encoders failed in this call: not tried again.
@@ -62,7 +64,12 @@ pub struct VideoSource {
 impl VideoSource {
     /// `ceiling_kbps`: the most this source sends (800 for the camera, 1500 for the screen's text).
     pub fn new(ceiling_kbps: u32, factory: Option<EncoderFactory>) -> Self {
-        Self { ceiling_kbps, factory, slots: HashMap::new(), failed: HashSet::new() }
+        Self::with_fps(ceiling_kbps, FPS, factory)
+    }
+
+    /// The same, its encoders made for `fps` frames a second, so the bit rate is what a second of them takes.
+    pub fn with_fps(ceiling_kbps: u32, fps: u32, factory: Option<EncoderFactory>) -> Self {
+        Self { ceiling_kbps, fps: fps.max(1), factory, slots: HashMap::new(), failed: HashSet::new() }
     }
 
     /// The encoder of a codec in use: its name, and whether it is in hardware.
@@ -95,7 +102,7 @@ impl VideoSource {
                 continue;
             }
             let can_switch = links.iter().all(|link| link.can_switch);
-            let settings = EncoderSettings { width: frame.width, height: frame.height, bitrate_kbps: self.ceiling_kbps, fps: FPS };
+            let settings = EncoderSettings { width: frame.width, height: frame.height, bitrate_kbps: self.ceiling_kbps, fps: self.fps };
             let size_changed = self.slots.get(&codec).is_some_and(|slot| (slot.settings.width, slot.settings.height) != (frame.width, frame.height));
             let mut fresh = false;
             if size_changed || !self.slots.contains_key(&codec) {

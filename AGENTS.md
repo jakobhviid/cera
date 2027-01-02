@@ -128,7 +128,7 @@ The repository is sorted by where the code runs: `shared/` (`cera-core`, `cera-c
 
 Build in the Fedora 44 toolbox `cera` (`toolbox create -r 44 cera`), with `rust`, `cargo`, `clippy`, `gcc`,
 `gcc-c++`, `cmake`, `make`, `perl`, `sqlite-devel`, `libvpx-devel` and `dbus-daemon` (the gate's GTK tests run on a session bus of their own, `dbus-run-session`) (the SDK's SQLite is built as SQLCipher, on an OpenSSL built
-from source with perl and make and linked in: ARCHITECTURE.md, "Linux"), and for the window `gtk4-devel`, `libadwaita-devel`, `webkitgtk6.0-devel`, `gstreamer1-devel` and `gstreamer1-plugins-base-devel` (Meet's microphone, speakers and camera). The window runs
+from source with perl and make and linked in: ARCHITECTURE.md, "Linux"), and for the window `gtk4-devel`, `libadwaita-devel`, `webkitgtk6.0-devel`, `gstreamer1-devel` and `gstreamer1-plugins-base-devel` (Meet's microphone, speakers and camera), `webrtc-audio-processing-devel` and `clang-devel` (Meet's echo canceller and its bindings), and for the tarball, which builds the echo canceller in, `meson` and `ninja-build`. The window runs
 on Erebus's GNOME VMs (`lab/gnome-vm/`, the `lab-desktop-vm` skill), since this machine has no desktop or Secret
 Service. A global cargo linker the toolbox lacks is overridden with
 the environment, as in Vox Nubis:
@@ -181,7 +181,7 @@ code that leans on one (`ApiConfig::default`) passes the first and breaks the re
 (`third_party/proton-meet/`, cera-meet's feature `meet`) and Meet's call engine with video (`shared/cera-call`,
 webrtc-rs, libopus and the system's libvpx, its features `engine` and `video`) are in all three: the app `cera` turns
 them on by default for GNOME's Meet window, and a workspace run builds one set of features. The toolbox needs
-`libvpx-devel`, `gstreamer1-devel` and `gstreamer1-plugins-base-devel` for them.
+`libvpx-devel`, `gstreamer1-devel`, `gstreamer1-plugins-base-devel`, `webrtc-audio-processing-devel` and `clang-devel` for them.
 
 **Warnings are fixed, on every platform** (the maintainer, 2027-01-01, D-0073): "warnings are clear indicators of being
 lazy or that something is wrong that should be fixed, so there must be good and strong reasons to not fix a warning."

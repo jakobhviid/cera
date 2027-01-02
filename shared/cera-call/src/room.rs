@@ -19,6 +19,15 @@
 //! tracks come and go, carrying every remote track; each remote track is told by the IDs LiveKit gives its stream
 //! (`<participant>|<track>`). LiveKit's media server is ICE-lite and completes DTLS only as the server, so the engine
 //! answers its offers as the DTLS client ([`RoomOptions::answering_dtls_role`]; MN1's try edited the offer instead).
+//!
+//! **Codecs** (ARCHITECTURE.md, "Proton Meet natively", the codecs): the camera and the screen go in one primary codec
+//! each ([`RoomOptions::video_codec`]: VP8, VP9 or H.264, never AV1, which LiveKit's encryption refuses), announced with
+//! LiveKit's backup codec, VP8 ([`RoomOptions::backup_codec`]), as the track's second simulcast codec. When a subscriber
+//! cannot take the primary, LiveKit asks for the backup (`SubscribedQualityUpdate`): the room then publishes it as a
+//! lane of its own beside the primary (an `AddTrackRequest` naming the track's ID, a second sender on the publisher), and
+//! says which codecs each source should now be encoded in ([`Room::codecs_wanted`]), so the caller encodes the backup
+//! too, and stops the primary where LiveKit has moved everyone to the backup. Livekit-client 2.25 publishes no backup
+//! under encryption; the server makes none of that difference.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -51,6 +60,9 @@ const STREAM: &str = "cera";
 const AUDIO_CID: &str = "cera-microphone";
 const VIDEO_CID: &str = "cera-camera";
 const SCREEN_CID: &str = "cera-screen";
+/// The backup codec's lanes: the camera's and the screen's.
+const VIDEO_BACKUP_CID: &str = "cera-camera-backup";
+const SCREEN_BACKUP_CID: &str = "cera-screen-backup";
 /// The least time between two keyframe requests for one track.
 const KEYFRAME_ASK: Duration = Duration::from_secs(1);
 /// How long the publisher may take to connect before the room gives up.
@@ -100,8 +112,14 @@ impl Source {
 pub struct RoomOptions {
     pub publish_audio: bool,
     pub publish_video: bool,
-    /// The codec this client's video goes in: VP8, Meet's default, or VP9. H.264 and AV1 are not sealed.
+    /// The codec this client's video goes in: VP8 (Meet's default), VP9 or H.264. AV1 is not sealed (LiveKit's
+    /// encryption refuses it).
     pub video_codec: VideoCodec,
+    /// LiveKit's backup codec, announced with each video track and published when a subscriber asks for it: VP8,
+    /// where the primary is another.
+    pub backup_codec: Option<VideoCodec>,
+    /// The codecs this client takes on the subscriber connection, best first (what it decodes; never AV1).
+    pub receive_codecs: Vec<VideoCodec>,
     /// The camera's size, as announced.
     pub video_size: (u32, u32),
     /// Only relayed candidates (through LiveKit's TURN).
@@ -117,6 +135,8 @@ impl Default for RoomOptions {
             publish_audio: true,
             publish_video: true,
             video_codec: VideoCodec::Vp8,
+            backup_codec: None,
+            receive_codecs: vec![VideoCodec::Vp8, VideoCodec::Vp9],
             video_size: (640, 360),
             relay_only: false,
             answering_dtls_role: DtlsRole::Client,
@@ -233,6 +253,9 @@ pub struct OutgoingVideo<'a> {
     pub data: &'a [u8],
     pub keyframe: bool,
     pub size: Option<(u16, u16)>,
+    /// Its codec: the room's primary (on the track's own sender) or its backup (on the backup's lane, once
+    /// published).
+    pub codec: VideoCodec,
 }
 
 /// What the room did, counted.
@@ -292,6 +315,9 @@ pub enum RoomEvent {
     Speakers(Vec<Speaker>),
     /// LiveKit muted or unmuted one of this client's tracks.
     MutedByServer { source: Source, muted: bool },
+    /// The codecs one of this client's video sources should be encoded in changed (LiveKit asked for the backup, or
+    /// moved every subscriber to it): as [`Room::codecs_wanted`] says from now.
+    Codecs { source: Source, codecs: Vec<VideoCodec> },
     /// The room is over for this client: left, sent away, or the signalling lost. Always the last event.
     Left { reason: String, can_reconnect: bool },
 }
@@ -319,6 +345,10 @@ struct Shared {
     stats: Mutex<RoomStats>,
     /// The screen share's track is published and on the publisher: its frames may go.
     screen: std::sync::atomic::AtomicBool,
+    /// The codecs each video source is encoded in now ([`Room::codecs_wanted`]); the primary alone where not said.
+    wanted: Mutex<HashMap<Source, Vec<VideoCodec>>>,
+    /// The primary and backup codecs: the options', or VP8 alone where LiveKit's join does not enable the primary.
+    publishing: RwLock<(VideoCodec, Option<VideoCodec>)>,
 }
 
 impl Shared {
@@ -335,6 +365,60 @@ impl Shared {
     fn muted(&self, source: Source) -> bool {
         self.muted.lock().ok().and_then(|muted| muted.get(&source).copied()).unwrap_or(false)
     }
+
+    /// The primary codec and the backup.
+    fn publishing(&self) -> (VideoCodec, Option<VideoCodec>) {
+        self.publishing.read().map(|publishing| *publishing).unwrap_or((VideoCodec::Vp8, None))
+    }
+
+    fn codecs_wanted(&self, source: Source) -> Vec<VideoCodec> {
+        self.wanted.lock().ok().and_then(|wanted| wanted.get(&source).cloned()).unwrap_or_else(|| vec![self.publishing().0])
+    }
+
+    /// The lane a source's frames of `codec` go on: none for the primary (the track's own sender), the backup's lane
+    /// for the backup; `None` for a codec the room does not send.
+    fn lane(&self, source: Source, codec: VideoCodec) -> Option<Option<&'static str>> {
+        let (primary, backup) = self.publishing();
+        if codec == primary {
+            return Some(match source {
+                Source::ScreenShare => Some(SCREEN_CID),
+                _ => None,
+            });
+        }
+        (Some(codec) == backup).then_some(Some(match source {
+            Source::ScreenShare => SCREEN_BACKUP_CID,
+            _ => VIDEO_BACKUP_CID,
+        }))
+    }
+}
+
+/// The codecs a `SubscribedQualityUpdate` asks a track to be sent in: each with any quality enabled, in the room's order
+/// (primary, backup). Where it enables nothing at all (no one watching, or an update that says nothing of codecs), the
+/// primary alone: a source is never stopped on LiveKit's word that no one watches, since a newcomer's first picture
+/// would then wait for the next update.
+fn wanted_codecs(update: &proto::SubscribedQualityUpdate, primary: VideoCodec, backup: Option<VideoCodec>) -> Vec<VideoCodec> {
+    let enabled = |codec: VideoCodec| {
+        update.subscribed_codecs.iter().any(|subscribed| {
+            VideoCodec::from_token(subscribed.codec.trim_start_matches("video/")) == Some(codec) && subscribed.qualities.iter().any(|quality| quality.enabled)
+        })
+    };
+    let wanted: Vec<VideoCodec> = std::iter::once(primary).chain(backup).filter(|codec| enabled(*codec)).collect();
+    if wanted.is_empty() { vec![primary] } else { wanted }
+}
+
+/// A video track's simulcast codecs as announced: the primary, with the track's own ID, and the backup with none (it
+/// is published later, on its own lane, if a subscriber asks for it), as LiveKit's web client announces them.
+fn simulcast_codecs(cid: &str, primary: VideoCodec, backup: Option<VideoCodec>) -> Vec<proto::SimulcastCodec> {
+    let mut codecs = vec![proto::SimulcastCodec { codec: primary.token().to_owned(), cid: cid.to_owned(), ..Default::default() }];
+    codecs.extend(backup.map(|backup| proto::SimulcastCodec { codec: backup.token().to_owned(), cid: String::new(), ..Default::default() }));
+    codecs
+}
+
+/// A video track's one layer, as LiveKit's web client describes a track sent without simulcast: its size, at high
+/// quality. LiveKit maps what its subscribers ask for onto the track's layers, so a track announced with none is told
+/// every codec's qualities as off (seen against Meet's LiveKit, W27P1), and a backup asked for would read as unwatched.
+fn one_layer(width: u32, height: u32) -> Vec<proto::VideoLayer> {
+    vec![proto::VideoLayer { quality: proto::VideoQuality::High as i32, width, height, ..Default::default() }]
 }
 
 /// A LiveKit room joined. Dropping it leaves the room.
@@ -405,19 +489,27 @@ impl Room {
     /// Joins the room at `url` with `token` (Meet's API gives both, `access-tokens`): opens the signalling and
     /// starts the room's tasks. [`RoomEvent::Joined`] follows, or [`RoomEvent::Left`].
     pub async fn connect(url: &str, token: &str, options: RoomOptions) -> Result<(Room, mpsc::UnboundedReceiver<RoomEvent>), RoomError> {
-        if !matches!(options.video_codec, VideoCodec::Vp8 | VideoCodec::Vp9) {
+        if crate::assemble::kind(options.video_codec).is_none() {
             return Err(RoomError::Engine(EngineError::WebRtc(format!("{} is not sent sealed", options.video_codec))));
+        }
+        let mut options = options;
+        options.backup_codec = options.backup_codec.filter(|backup| *backup != options.video_codec && crate::assemble::kind(*backup).is_some());
+        options.receive_codecs.retain(|codec| crate::assemble::kind(*codec).is_some());
+        if options.receive_codecs.is_empty() {
+            options.receive_codecs.push(VideoCodec::Vp8);
         }
         let socket = open_socket(&address(url, token)?).await?;
         let shared = Arc::new(Shared {
             keys: KeyRing::new(),
-            options,
             publisher: RwLock::new(None),
             sif_trailer: RwLock::new(Vec::new()),
             muted: Mutex::new(HashMap::new()),
             ivs: Mutex::new(Ivs::new()),
             stats: Mutex::new(RoomStats { websockets: 1, ..Default::default() }),
             screen: std::sync::atomic::AtomicBool::new(false),
+            wanted: Mutex::new(HashMap::new()),
+            publishing: RwLock::new((options.video_codec, options.backup_codec)),
+            options,
         });
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (events, events_rx) = mpsc::unbounded_channel();
@@ -464,21 +556,48 @@ impl Room {
         sent
     }
 
-    /// Sends one encoded frame of the camera in [`RoomOptions::video_codec`], sealed; false where it did not go.
+    /// Sends one encoded frame of the camera, sealed: in [`RoomOptions::video_codec`] on the track's own sender, or in
+    /// the backup codec on its lane once LiveKit asked for it; false where it did not go.
     pub async fn send_video(&self, frame: OutgoingVideo<'_>) -> bool {
         if !self.shared.options.publish_video || self.shared.muted(Source::Camera) {
             return false;
         }
-        let codec = self.shared.options.video_codec;
+        self.send_frame(Source::Camera, frame).await
+    }
+
+    async fn send_frame(&self, source: Source, frame: OutgoingVideo<'_>) -> bool {
+        let codec = frame.codec;
+        let Some(lane) = self.shared.lane(source, codec) else { return false };
         let Some(kind) = crate::assemble::kind(codec) else { return false };
         let Some(link) = self.shared.publisher() else { return false };
         let Some(sealed) = self.seal(kind, frame.data) else { return false };
         let info = FrameInfo { keyframe: frame.keyframe, size: frame.size };
-        let sent = link.send_video_frame(codec, &sealed, Some(info)).await.is_ok_and(|packets| packets > 0);
+        let sent = match lane {
+            None => link.send_video_frame(codec, &sealed, Some(info)).await,
+            Some(lane) => link.send_lane_frame(lane, codec, &sealed, Some(info)).await,
+        };
+        let sent = sent.is_ok_and(|packets| packets > 0);
         if sent {
             self.shared.count(|stats| stats.video_sent += 1);
         }
         sent
+    }
+
+    /// The codecs a video source should be encoded in now, primary first: the primary alone, until LiveKit asks for
+    /// the backup too, or moves every subscriber to it ([`RoomEvent::Codecs`] tells each change).
+    pub fn codecs_wanted(&self, source: Source) -> Vec<VideoCodec> {
+        self.shared.codecs_wanted(source)
+    }
+
+    /// What the receivers of a source's video in `codec` said since the last call: keyframes asked, the bit rate they
+    /// take, their losses.
+    pub fn video_feedback(&self, source: Source, codec: VideoCodec) -> crate::engine::VideoFeedback {
+        let Some(link) = self.shared.publisher() else { return Default::default() };
+        match self.shared.lane(source, codec) {
+            Some(None) => link.take_video_feedback(),
+            Some(Some(lane)) => link.take_lane_feedback(lane),
+            None => Default::default(),
+        }
     }
 
     /// Starts publishing a screen share of `size` (width, height), a second video track beside the camera's, in the
@@ -499,32 +618,23 @@ impl Room {
         let _ = self.commands.send(Command::StopScreen);
     }
 
-    /// Sends one encoded frame of the screen share, sealed as the camera's are; false where it did not go (the track
-    /// is not up yet, no key yet).
+    /// Sends one encoded frame of the screen share, sealed as the camera's are, in the primary or the backup codec;
+    /// false where it did not go (the track is not up yet, no key yet).
     pub async fn send_screen(&self, frame: OutgoingVideo<'_>) -> bool {
         if !self.shared.screen.load(std::sync::atomic::Ordering::Relaxed) {
             return false;
         }
-        let codec = self.shared.options.video_codec;
-        let Some(kind) = crate::assemble::kind(codec) else { return false };
-        let Some(link) = self.shared.publisher() else { return false };
-        let Some(sealed) = self.seal(kind, frame.data) else { return false };
-        let info = FrameInfo { keyframe: frame.keyframe, size: frame.size };
-        let sent = link.send_screen_frame(codec, &sealed, Some(info)).await.is_ok_and(|packets| packets > 0);
-        if sent {
-            self.shared.count(|stats| stats.video_sent += 1);
-        }
-        sent
+        self.send_frame(Source::ScreenShare, frame).await
     }
 
-    /// Whether the receivers of the screen share asked for a keyframe since the last call.
+    /// Whether the receivers of the screen share in the primary codec asked for a keyframe since the last call.
     pub fn screen_keyframe_wanted(&self) -> bool {
-        self.shared.publisher().is_some_and(|link| link.take_screen_feedback().keyframe)
+        self.video_feedback(Source::ScreenShare, self.shared.publishing().0).keyframe
     }
 
-    /// Whether the receivers of this client's video asked for a keyframe since the last call.
+    /// Whether the receivers of this client's camera in the primary codec asked for a keyframe since the last call.
     pub fn keyframe_wanted(&self) -> bool {
-        self.shared.publisher().is_some_and(|link| link.take_video_feedback().keyframe)
+        self.video_feedback(Source::Camera, self.shared.publishing().0).keyframe
     }
 
     /// Sends a data packet on the publisher's `_reliable` or `_lossy` channel; it waits there until the channel is
@@ -582,8 +692,16 @@ fn link_config(shared: &Shared, ice_servers: Vec<IceServer>) -> LinkConfig {
             DataChannelSpec { label: RELIABLE.into(), ordered: true, max_retransmits: None },
             DataChannelSpec { label: LOSSY.into(), ordered: false, max_retransmits: Some(0) },
         ],
-        track_names: TrackNames { stream: Some(STREAM.into()), audio: Some(AUDIO_CID.into()), video: Some(VIDEO_CID.into()), screen: Some(SCREEN_CID.into()) },
+        track_names: TrackNames { stream: Some(STREAM.into()), audio: Some(AUDIO_CID.into()), video: Some(VIDEO_CID.into()) },
         no_receivers: true,
+        // The camera offers its primary codec first and the backup after it, as a browser offers every codec with the
+        // chosen one first: the camera's sender sends the primary, and the backup is negotiated from the first offer on,
+        // which a backup lane added later needs (webrtc-rs keeps only the codecs negotiated). The backup goes on a lane of
+        // its own, as LiveKit publishes it.
+        camera_codecs: Some({
+            let (primary, backup) = shared.publishing();
+            std::iter::once(primary).chain(backup).collect()
+        }),
     }
 }
 
@@ -632,6 +750,9 @@ async fn drive(
     let mut me: Option<Participant> = None;
     // This client's tracks: the cid each was announced by, its source, and LiveKit's ID once published.
     let mut tracks: Vec<(&'static str, Source, Option<String>)> = Vec::new();
+    // The backup codec's lanes published so far, and the screen share's size as announced.
+    let mut backups: Vec<&'static str> = Vec::new();
+    let mut screen_size = (0u32, 0u32);
     let mut offered = false;
     // The publisher is offered again when its tracks change (the screen share's): one offer at a time, the next after
     // LiveKit's answer to the last.
@@ -644,7 +765,7 @@ async fn drive(
     let started = Instant::now();
     let mut publisher_connected = false;
 
-    let (reason, can_reconnect, we_left) = loop {
+    let (reason, can_reconnect, we_left) = 'signalling: loop {
         tokio::select! {
             message = socket.next() => {
                 let message = match message {
@@ -677,7 +798,22 @@ async fn drive(
                         let room = join.room.as_ref().map(|room| room.name.clone()).unwrap_or_default();
                         let _ = events.send(RoomEvent::Joined { room, me: own.unwrap_or_else(|| Participant::from_proto(&Default::default())), others });
                         let (audio, video) = (shared.options.publish_audio, shared.options.publish_video);
-                        let codecs = [shared.options.video_codec];
+                        // What LiveKit's server takes from this client (its `enabled_publish_codecs`, empty where it
+                        // says nothing): a primary it does not take falls back to VP8, as it would fall back itself.
+                        let enabled: Vec<&str> = join.enabled_publish_codecs.iter().map(|codec| codec.mime.as_str()).collect();
+                        let takes = |codec: VideoCodec| enabled.is_empty() || enabled.iter().any(|mime| mime.eq_ignore_ascii_case(codec.mime_type()));
+                        let (mut primary, mut backup) = shared.publishing();
+                        if !takes(primary) {
+                            tracing::info!(primary = %primary, "LiveKit does not take the primary codec: VP8");
+                            (primary, backup) = (VideoCodec::Vp8, None);
+                            if let Ok(mut publishing) = shared.publishing.write() {
+                                *publishing = (primary, backup);
+                            }
+                            let _ = events.send(RoomEvent::Codecs { source: Source::Camera, codecs: vec![primary] });
+                        }
+                        config = link_config(&shared, config.ice_servers.clone());
+                        tracing::info!(primary = %primary, backup = ?backup, enabled = ?enabled, "publishing video");
+                        let codecs: Vec<VideoCodec> = std::iter::once(primary).chain(backup).collect();
                         let link = match PeerLink::new(PeerKey::new(PUBLISHER, ROOM_TYPE), &config, audio, video, &codecs, link_tx.clone(), media_tx.clone()).await {
                             Ok(link) => Arc::new(link),
                             Err(why) => break (why.to_string(), false, true),
@@ -700,6 +836,8 @@ async fn drive(
                                 height: if kind == proto::TrackType::Video { height } else { 0 },
                                 disable_red: true,
                                 encryption: proto::encryption::Type::Gcm as i32,
+                                simulcast_codecs: if kind == proto::TrackType::Video { simulcast_codecs(cid, primary, backup) } else { Vec::new() },
+                                layers: if kind == proto::TrackType::Video { one_layer(width, height) } else { Vec::new() },
                                 ..Default::default()
                             };
                             tracks.push((cid, source, None));
@@ -715,7 +853,9 @@ async fn drive(
                             // The screen share's track goes on the publisher, which is offered again with it.
                             if source == Source::ScreenShare {
                                 if let Some(link) = &publisher.link {
-                                    if let Err(why) = link.add_screen().await {
+                                    let (primary, backup) = shared.publishing();
+                                    let codecs: Vec<VideoCodec> = std::iter::once(primary).chain(backup).collect();
+                                    if let Err(why) = link.add_lane(SCREEN_CID, &codecs).await {
                                         break (why.to_string(), false, true);
                                     }
                                     wants_offer = true;
@@ -736,7 +876,7 @@ async fn drive(
                     }
                     Some(Response::Offer(offer)) => {
                         if subscriber.link.is_none() {
-                            let codecs = [VideoCodec::Vp8, VideoCodec::Vp9];
+                            let codecs = shared.options.receive_codecs.clone();
                             match PeerLink::new(PeerKey::new(SUBSCRIBER, ROOM_TYPE), &config, false, false, &codecs, link_tx.clone(), media_tx.clone()).await {
                                 Ok(link) => subscriber.link = Some(Arc::new(link)),
                                 Err(why) => break (why.to_string(), false, true),
@@ -778,6 +918,49 @@ async fn drive(
                                 known.insert(*source, mute.muted);
                             }
                             let _ = events.send(RoomEvent::MutedByServer { source: *source, muted: mute.muted });
+                        }
+                    }
+                    Some(Response::SubscribedQualityUpdate(update)) => {
+                        tracing::debug!(
+                            track = %update.track_sid,
+                            codecs = ?update.subscribed_codecs.iter().map(|codec| (codec.codec.as_str(), codec.qualities.iter().filter(|quality| quality.enabled).count())).collect::<Vec<_>>(),
+                            "LiveKit's subscribed qualities"
+                        );
+                        let Some((_, source, Some(sid))) = tracks.iter().find(|(_, _, sid)| sid.as_deref() == Some(update.track_sid.as_str())).cloned() else { continue };
+                        let (primary, backup) = shared.publishing();
+                        let codecs = wanted_codecs(&update, primary, backup);
+                        // The backup asked for the first time: its lane published beside the track, as LiveKit's web
+                        // client publishes an additional codec (the track's ID, the lane's own client ID).
+                        if let Some(backup) = backup.filter(|backup| codecs.contains(backup)) {
+                            let lane = if source == Source::ScreenShare { SCREEN_BACKUP_CID } else { VIDEO_BACKUP_CID };
+                            if !backups.contains(&lane) {
+                                if let Some(link) = &publisher.link {
+                                    backups.push(lane);
+                                    let (width, height) = if source == Source::ScreenShare { screen_size } else { shared.options.video_size };
+                                    let add = proto::AddTrackRequest {
+                                        cid: lane.to_owned(),
+                                        sid: sid.clone(),
+                                        r#type: proto::TrackType::Video as i32,
+                                        source: if source == Source::ScreenShare { proto::TrackSource::ScreenShare } else { proto::TrackSource::Camera } as i32,
+                                        width,
+                                        height,
+                                        encryption: proto::encryption::Type::Gcm as i32,
+                                        simulcast_codecs: vec![proto::SimulcastCodec { codec: backup.token().to_owned(), cid: lane.to_owned(), ..Default::default() }],
+                                        layers: one_layer(width, height),
+                                        ..Default::default()
+                                    };
+                                    let _ = socket.send(request(Request::AddTrack(add))).await;
+                                    if let Err(why) = link.add_lane(lane, &[backup]).await {
+                                        break (why.to_string(), false, true);
+                                    }
+                                    wants_offer = true;
+                                }
+                            }
+                        }
+                        let changed = shared.wanted.lock().ok().map(|mut wanted| wanted.insert(source, codecs.clone()) != Some(codecs.clone())).unwrap_or(false);
+                        if changed {
+                            tracing::info!(?source, codecs = ?codecs, "LiveKit asked for these codecs");
+                            let _ = events.send(RoomEvent::Codecs { source, codecs });
                         }
                     }
                     Some(Response::SpeakersChanged(changed)) => {
@@ -869,6 +1052,7 @@ async fn drive(
                     if tracks.iter().any(|(_, source, _)| *source == Source::ScreenShare) {
                         continue;
                     }
+                    screen_size = (width, height);
                     tracks.push((SCREEN_CID, Source::ScreenShare, None));
                     let add = proto::AddTrackRequest {
                         cid: SCREEN_CID.to_owned(),
@@ -879,6 +1063,11 @@ async fn drive(
                         height,
                         disable_red: true,
                         encryption: proto::encryption::Type::Gcm as i32,
+                        simulcast_codecs: {
+                            let (primary, backup) = shared.publishing();
+                            simulcast_codecs(SCREEN_CID, primary, backup)
+                        },
+                        layers: one_layer(width, height),
                         ..Default::default()
                     };
                     let _ = socket.send(request(Request::AddTrack(add))).await;
@@ -888,8 +1077,15 @@ async fn drive(
                     tracks.retain(|(_, source, _)| *source != Source::ScreenShare);
                     if let Some(link) = &publisher.link {
                         if had {
-                            if let Err(why) = link.remove_screen().await {
-                                break (why.to_string(), false, true);
+                            // The share's lane, and its backup's where LiveKit had asked for it.
+                            backups.retain(|lane| *lane != SCREEN_BACKUP_CID);
+                            if let Ok(mut wanted) = shared.wanted.lock() {
+                                wanted.remove(&Source::ScreenShare);
+                            }
+                            for lane in [SCREEN_CID, SCREEN_BACKUP_CID] {
+                                if let Err(why) = link.remove_lane(lane).await {
+                                    break 'signalling (why.to_string(), false, true);
+                                }
                             }
                             wants_offer = true;
                         }

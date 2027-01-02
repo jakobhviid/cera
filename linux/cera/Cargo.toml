@@ -24,6 +24,8 @@ cera-meet = { path = "../../shared/cera-meet", optional = true }
 cera-call = { path = "../../shared/cera-call", optional = true }
 gstreamer = { version = "0.25", optional = true }
 gstreamer-app = { version = "0.25", optional = true }
+# Meet's video encoders and decoders through GStreamer (`meet_video`, Vox Nubis's): the keyframe asked of an encoder.
+gstreamer-video = { version = "0.25", optional = true }
 # Screen share and the camera in a Flatpak: the ScreenCast and Camera portals, which hand over PipeWire streams, as
 # Vox Nubis's call window uses them (`meet_screen`, `meet_devices`).
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "camera"], optional = true }
@@ -40,7 +42,13 @@ serde_json = { workspace = true }
 
 [features]
 default = ["meet"]
-meet = ["dep:cera-meet", "cera-meet/media", "dep:cera-call", "cera-call/video", "dep:gstreamer", "dep:gstreamer-app", "dep:ashpd"]
+# Echo cancellation (`cera-call/apm`): Google's audio processing module, the system's (Fedora's, Debian's and Arch's
+# webrtc-audio-processing 2, and the Flatpak's runtime's), or built in with `apm-bundled` (the release tarball), as
+# Vox Nubis's window links it.
+meet = ["dep:cera-meet", "cera-meet/media", "dep:cera-call", "cera-call/video", "cera-call/apm", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video", "dep:ashpd"]
+# Google's audio processing module built from source and linked in, for systems without it (the release tarball,
+# linux/packaging/cera-tarball.sh). Needs meson, ninja and clang.
+apm-bundled = ["meet", "cera-call/apm-bundled"]
 
 [dev-dependencies]
 tempfile = { workspace = true }

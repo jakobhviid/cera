@@ -13,7 +13,13 @@
 #
 # The window links the system's GTK 4, libadwaita and WebKitGTK 6.0, as the desktop's own, so none is carried; the
 # SDK's SQLCipher has its OpenSSL built in, since systems ship OpenSSL 3 or 4, not both (ARCHITECTURE.md, "Linux").
-# Run in the Fedora 44 toolbox `cera`, from the repository's root: linux/packaging/cera-tarball.sh OUT_DIR.
+# Google's audio processing module (Meet's echo cancellation, ARCHITECTURE.md, "Proton Meet natively") is built in
+# too, from the source the webrtc-audio-processing-sys crate ships (`apm-bundled`), as Vox Nubis's tarball builds it:
+# Ubuntu 24.04 and Fedora's Atomic desktops, for two, do not have webrtc-audio-processing 2. Its build takes abseil
+# from meson's wrap, verified by its checksum and built static, because the system's abseil (Fedora's has a new soname
+# each release) would make the window need that one's .so; its symbols stay its own (the crate renames them).
+# Run in the Fedora 44 toolbox `cera`, from the repository's root: linux/packaging/cera-tarball.sh OUT_DIR. The audio
+# processing module's build needs meson, ninja, clang (bindgen) and the network (abseil's wrap).
 #
 # Its version is CERA_VERSION where given (ci/release.sh build), else the tree's (ci/version.sh), and its build number
 # CERA_BUILD where given (none for a tarball of one's own), both built into the window (`cera_core::product`, which
@@ -33,8 +39,32 @@ export CERA_VERSION CERA_BUILD
 target=${CERA_TARGET_ROOT:-$PWD/target}
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ \
     AR_x86_64_unknown_linux_gnu=ar
-CARGO_TARGET_DIR=$target cargo build --release --locked -p cera
+# The audio processing module's build (webrtc-audio-processing-sys, `bundled`) needs two things a plain Fedora toolchain
+# lacks (Vox Nubis's linux/packaging/vox-nubis-tarball.sh). A pkg-config that does not see the system's abseil, so
+# meson builds abseil from its wrap.
+tools=$target/apm-tools
+mkdir -p "$tools"
+printf '#!/bin/sh\nfor argument; do case $argument in absl_*) exit 1 ;; esac; done\nexec %s "$@"\n' \
+    "$(command -v pkg-config)" >"$tools/pkg-config"
+chmod +x "$tools/pkg-config"
+# And rust-objcopy, which the crate renames the module's symbols with, looked for in rustc's sysroot: rustup's
+# llvm-tools has it, Fedora's Rust does not. Where it is missing, rustc is asked through a wrapper that names a sysroot
+# whose rust-objcopy is binutils' objcopy (the same options); rustc is otherwise the same.
+host=$(rustc -vV | sed -n 's/^host: //p')
+if [ ! -x "$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-objcopy" ]; then
+    mkdir -p "$tools/sysroot/lib/rustlib/$host/bin"
+    ln -sf "$(command -v objcopy)" "$tools/sysroot/lib/rustlib/$host/bin/rust-objcopy"
+    printf '#!/bin/sh\n[ "$#" = 2 ] && [ "$1" = --print ] && [ "$2" = sysroot ] && { echo %s; exit 0; }\nexec %s "$@"\n' \
+        "$tools/sysroot" "$(command -v rustc)" >"$tools/rustc"
+    chmod +x "$tools/rustc"
+    export RUSTC=$tools/rustc
+fi
+CARGO_TARGET_DIR=$target PKG_CONFIG=$tools/pkg-config cargo build --release --locked -p cera --features apm-bundled
 programs=$target/release
+# abseil's license, from the source meson fetched into the module's build (the newest build's, should there be more).
+abseil_license=$(find "$target/release/build" -path '*/webrtc-audio-processing/subprojects/abseil-cpp-*/LICENSE' \
+    -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+[ -f "$abseil_license" ] || { echo "abseil's license is not in the audio processing module's build" >&2; exit 1; }
 
 stage=$out/cera
 rm -rf "$stage"
@@ -80,10 +110,21 @@ openssl_src=$(cargo metadata --format-version 1 --locked | python3 -c 'import js
 print(*{os.path.dirname(p["manifest_path"]) + " " + p["version"].partition("+")[2] for p in json.load(sys.stdin)["packages"] if p["name"] == "openssl-src"})')
 [ -f "${openssl_src% *}/openssl/LICENSE.txt" ] || { echo "no single openssl-src with OpenSSL's license: $openssl_src" >&2; exit 1; }
 python3 linux/packaging/third-party-licenses.py "$stage/share/doc/cera/THIRD-PARTY-LICENSES.md" cera \
-    --library "OpenSSL ${openssl_src##* } (Apache-2.0), built from source and linked in=${openssl_src% *}/openssl/LICENSE.txt"
+    --library "OpenSSL ${openssl_src##* } (Apache-2.0), built from source and linked in=${openssl_src% *}/openssl/LICENSE.txt" \
+    --library "abseil (Apache-2.0), built from source into the echo canceller=$abseil_license"
 
 # The window finds every library on this system, and says the version it was built as.
 if ldd "$stage/libexec/cera" | grep -E 'not found'; then
+    exit 1
+fi
+# The audio processing module and abseil are in the window, not .so files a system may lack, and their symbols stay
+# its own.
+if readelf -d "$stage/libexec/cera" | grep -E 'NEEDED.*\[lib(webrtc-audio-processing|absl)'; then
+    echo "the window links the audio processing module or abseil as a .so, where both are to be built in" >&2
+    exit 1
+fi
+if nm -D --defined-only "$stage/libexec/cera" | grep -E 'webrtc|absl'; then
+    echo "the window exports the audio processing module's symbols" >&2
     exit 1
 fi
 # It needs no OpenSSL of the system's (the system's own libraries load theirs), and exports none of its own, so the

@@ -55,6 +55,9 @@ fn participant(sid: &str, identity: &str) -> proto::ParticipantInfo {
 enum Control {
     /// Seal with epoch 2's key from now on.
     Rotate,
+    /// Ask for the camera's backup codec and move every subscriber to it, as LiveKit does for a subscriber that cannot
+    /// take the primary (`SubscribedQualityUpdate`).
+    AskBackup,
     /// Send a data packet to the client.
     Data(Vec<u8>),
 }
@@ -72,6 +75,12 @@ struct Seen {
     screen_opened: Vec<u32>,
     screen_begun: usize,
     screen_ended: usize,
+    /// The camera's backup lane's frames opened, and the codec each of the camera's own frames came in.
+    backup_opened: Vec<u32>,
+    camera_codecs: Vec<VideoCodec>,
+    /// The camera's announcement, and the backup's.
+    camera_add: Option<proto::AddTrackRequest>,
+    backup_add: Option<proto::AddTrackRequest>,
     offers: usize,
     not_opened: usize,
     data: Vec<proto::DataPacket>,
@@ -122,7 +131,7 @@ async fn fake_livekit(listener: tokio::net::TcpListener, mut control: mpsc::Unbo
     // The subscriber connection, offered by the fake: the remote participant's two tracks, and a reliable channel.
     let subscriber_config = LinkConfig {
         data_channels: vec![DataChannelSpec { label: "_reliable".into(), ordered: true, max_retransmits: None }],
-        track_names: TrackNames { stream: Some("PA_web|stream".into()), audio: Some("TR_webmic".into()), video: Some("TR_webcam".into()), screen: None },
+        track_names: TrackNames { stream: Some("PA_web|stream".into()), audio: Some("TR_webmic".into()), video: Some("TR_webcam".into()) },
         ..Default::default()
     };
     let subscriber = PeerLink::new(PeerKey::new("subscriber", "fake"), &subscriber_config, true, true, &[VideoCodec::Vp8], events_tx.clone(), media_tx.clone()).await.unwrap();
@@ -140,12 +149,13 @@ async fn fake_livekit(listener: tokio::net::TcpListener, mut control: mpsc::Unbo
         no_receivers: true,
         ..Default::default()
     };
-    let publisher = PeerLink::new(PeerKey::new("publisher", "fake"), &publisher_config, false, false, &[VideoCodec::Vp8], events_tx.clone(), media_tx.clone()).await.unwrap();
+    let publisher = PeerLink::new(PeerKey::new("publisher", "fake"), &publisher_config, false, false, &[VideoCodec::Vp8, VideoCodec::Vp9], events_tx.clone(), media_tx.clone()).await.unwrap();
     let mut remote_set: HashMap<&str, bool> = HashMap::new();
     let mut pending: HashMap<&str, Vec<Candidate>> = HashMap::new();
     let mut subscriber_connected = false;
     let mut assemblers: HashMap<u64, Assembler> = HashMap::new();
     let mut screens: Vec<u64> = Vec::new();
+    let mut backups: Vec<u64> = Vec::new();
     let mut capture = CapturePipeline::new(Box::new(Passthrough)).unwrap();
     let mut tone = Tone::new(330.0, 0.4);
     let mut audio_tick = tokio::time::interval(Duration::from_millis(10));
@@ -166,6 +176,16 @@ async fn fake_livekit(listener: tokio::net::TcpListener, mut control: mpsc::Unbo
                 }
                 match message {
                     Request::AddTrack(add) => {
+                        if add.cid == "cera-camera" {
+                            seen.lock().unwrap().camera_add = Some(add.clone());
+                        }
+                        if !add.sid.is_empty() {
+                            // An additional codec for a published track: LiveKit answers with the track as it is.
+                            seen.lock().unwrap().backup_add = Some(add.clone());
+                            let track = proto::TrackInfo { sid: add.sid.clone(), r#type: add.r#type, source: add.source, ..Default::default() };
+                            socket.send(response(Response::TrackPublished(proto::TrackPublishedResponse { cid: add.cid, track: Some(track) }))).await.unwrap();
+                            continue;
+                        }
                         let sid = if add.cid.contains("microphone") { "TR_mic" } else if add.cid.contains("screen") { "TR_screen" } else { "TR_cam" };
                         let track = proto::TrackInfo { sid: sid.into(), name: add.name, r#type: add.r#type, source: add.source, encryption: add.encryption, ..Default::default() };
                         socket.send(response(Response::TrackPublished(proto::TrackPublishedResponse { cid: add.cid, track: Some(track) }))).await.unwrap();
@@ -234,20 +254,28 @@ async fn fake_livekit(listener: tokio::net::TcpListener, mut control: mpsc::Unbo
                         screens.push(track);
                         seen.lock().unwrap().screen_begun += 1;
                     }
+                    if track_id == "cera-camera-backup" {
+                        backups.push(track);
+                    }
                 }
                 LinkEvent::TrackEnded { track, .. } => {
                     if screens.contains(&track) {
                         seen.lock().unwrap().screen_ended += 1;
                     }
                 }
-                LinkEvent::Video { track, packet, .. } => {
-                    let assembler = assemblers.entry(track).or_insert_with(|| Assembler::new(VideoCodec::Vp8).unwrap());
+                LinkEvent::Video { track, packet, codec, .. } => {
+                    let codec = codec.unwrap_or(VideoCodec::Vp8);
+                    let assembler = assemblers.entry(track).or_insert_with(|| Assembler::new(codec).unwrap());
                     for assembled in assembler.push(*packet, &keys, b"") {
                         let mut seen = seen.lock().unwrap();
                         match assembled {
                             Assembled::Frame(frame) => match frame_index(&frame.data) {
                                 Some(index) if screens.contains(&track) => seen.screen_opened.push(index),
-                                Some(index) => seen.video_opened.push(index),
+                                Some(index) if backups.contains(&track) => seen.backup_opened.push(index),
+                                Some(index) => {
+                                    seen.camera_codecs.push(frame.codec);
+                                    seen.video_opened.push(index)
+                                }
                                 None => seen.not_opened += 1,
                             },
                             _ => seen.not_opened += 1,
@@ -258,6 +286,18 @@ async fn fake_livekit(listener: tokio::net::TcpListener, mut control: mpsc::Unbo
             },
             Some(control) = control.recv() => match control {
                 Control::Rotate => keys.install(FrameKey::derive(EPOCH_2, 2).unwrap()),
+                Control::AskBackup => {
+                    let quality = |enabled: bool| vec![proto::SubscribedQuality { quality: proto::VideoQuality::High as i32, enabled }];
+                    let update = proto::SubscribedQualityUpdate {
+                        track_sid: "TR_cam".into(),
+                        subscribed_codecs: vec![
+                            proto::SubscribedCodec { codec: "vp9".into(), qualities: quality(false) },
+                            proto::SubscribedCodec { codec: "vp8".into(), qualities: quality(true) },
+                        ],
+                        ..Default::default()
+                    };
+                    socket.send(response(Response::SubscribedQualityUpdate(update))).await.unwrap();
+                }
                 Control::Data(payload) => {
                     let user = proto::UserPacket { payload, topic: Some("chat".into()), ..Default::default() };
                     let packet = proto::DataPacket { participant_identity: "web".into(), participant_sid: "PA_web".into(), value: Some(proto::data_packet::Value::User(user)), ..Default::default() };
@@ -337,7 +377,7 @@ async fn a_room_joins_publishes_receives_and_leaves() {
                     }
                     if tick % 7 == 0 {
                         let frame = vp8_frame(sent_video);
-                        if room.send_video(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((640, 360)) }).await {
+                        if room.send_video(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((640, 360)), codec: VideoCodec::Vp8 }).await {
                             sent_video += 1;
                         }
                     }
@@ -500,7 +540,7 @@ async fn a_room_shares_a_screen_as_a_second_track_and_stops() {
                     continue;
                 }
                 let frame = vp8_frame(sent_camera);
-                if tick % 2 == 0 && room.send_video(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((640, 360)) }).await {
+                if tick % 2 == 0 && room.send_video(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((640, 360)), codec: VideoCodec::Vp8 }).await {
                     sent_camera += 1;
                 }
                 if started_at.is_none() && sent_camera >= 5 {
@@ -509,7 +549,7 @@ async fn a_room_shares_a_screen_as_a_second_track_and_stops() {
                 }
                 if started_at.is_some() && stopped_at.is_none() {
                     let frame = vp8_frame(1000 + sent_screen);
-                    if room.send_screen(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((1280, 720)) }).await {
+                    if room.send_screen(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((1280, 720)), codec: VideoCodec::Vp8 }).await {
                         sent_screen += 1;
                     }
                     let opened = seen.lock().unwrap().screen_opened.len();
@@ -525,7 +565,7 @@ async fn a_room_shares_a_screen_as_a_second_track_and_stops() {
                 }
                 if let Some(at) = again_at {
                     let frame = vp8_frame(2000 + again_sent);
-                    if room.send_screen(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((1280, 720)) }).await {
+                    if room.send_screen(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((1280, 720)), codec: VideoCodec::Vp8 }).await {
                         again_sent += 1;
                     }
                     // Its frames are not counted: the far side here is the engine's own link, which reuses the first
@@ -554,4 +594,71 @@ async fn a_room_shares_a_screen_as_a_second_track_and_stops() {
     assert!(!seen.video_opened.is_empty());
     assert_eq!(seen.not_opened, 0, "every frame opened: {seen:?}");
     assert!(seen.left);
+}
+
+/// The backup codec: the camera in VP9 announced with VP8 behind it; LiveKit asks for VP8 and moves everyone to it (a
+/// subscriber that cannot take VP9), and the room publishes the backup's lane on the track's ID, says the camera is
+/// now wanted in VP8 alone, and its VP8 frames reach the far side on that lane.
+#[tokio::test]
+async fn a_room_publishes_the_backup_codec_when_livekit_asks() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let (control, control_rx) = mpsc::unbounded_channel();
+    let fake = tokio::spawn(fake_livekit(listener, control_rx, seen.clone()));
+
+    let options = RoomOptions { video_codec: VideoCodec::Vp9, backup_codec: Some(VideoCodec::Vp8), ..RoomOptions::default() };
+    let (room, mut events) = Room::connect(&url, "the-token", options).await.expect("connected");
+    assert_eq!(room.codecs_wanted(Source::Camera), vec![VideoCodec::Vp9], "the primary alone at first");
+    let mut ticker = tokio::time::interval(Duration::from_millis(33));
+    let (mut publisher_connected, mut sent, mut asked, mut told) = (false, 0u32, false, None);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    let mut left = None;
+    while tokio::time::Instant::now() < deadline && left.is_none() {
+        tokio::select! {
+            Some(event) = events.recv() => match event {
+                RoomEvent::Joined { .. } => room.set_group_key(EPOCH_1.to_owned(), 1).await.unwrap(),
+                RoomEvent::Connection { subscriber: false, state: LinkState::Connected } => publisher_connected = true,
+                RoomEvent::Codecs { source, codecs } => told = Some((source, codecs)),
+                RoomEvent::Left { reason, .. } => left = Some(reason),
+                _ => {}
+            },
+            _ = ticker.tick() => {
+                if !publisher_connected {
+                    continue;
+                }
+                for codec in room.codecs_wanted(Source::Camera) {
+                    let frame = vp8_frame(if codec == VideoCodec::Vp8 { 5000 + sent } else { sent });
+                    if room.send_video(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((640, 360)), codec }).await {
+                        sent += 1;
+                    }
+                }
+                if !asked && seen.lock().unwrap().video_opened.len() >= 10 {
+                    asked = true;
+                    control.send(Control::AskBackup).unwrap();
+                }
+                if seen.lock().unwrap().backup_opened.len() >= 10 {
+                    room.leave();
+                }
+            }
+        }
+    }
+    room.ended().await;
+    let _ = tokio::time::timeout(Duration::from_secs(10), fake).await;
+    let seen = seen.lock().unwrap();
+    assert_eq!(left.as_deref(), Some("left"), "{seen:?}");
+    let camera = seen.camera_add.clone().expect("the camera announced");
+    let announced: Vec<(String, String)> = camera.simulcast_codecs.iter().map(|codec| (codec.codec.clone(), codec.cid.clone())).collect();
+    assert_eq!(announced, [("vp9".to_owned(), "cera-camera".to_owned()), ("vp8".to_owned(), String::new())], "VP9 with VP8 behind it");
+    let layers: Vec<(i32, u32, u32)> = camera.layers.iter().map(|layer| (layer.quality, layer.width, layer.height)).collect();
+    assert_eq!(layers, [(proto::VideoQuality::High as i32, camera.width, camera.height)], "one layer at the track's size, which LiveKit maps its subscribers onto");
+    let backup = seen.backup_add.clone().expect("the backup asked of LiveKit");
+    assert_eq!(backup.layers.len(), 1, "the backup's lane has its layer too");
+    assert_eq!((backup.sid.as_str(), backup.cid.as_str()), ("TR_cam", "cera-camera-backup"));
+    assert_eq!(backup.simulcast_codecs.iter().map(|codec| codec.codec.as_str()).collect::<Vec<_>>(), ["vp8"]);
+    assert_eq!(told, Some((Source::Camera, vec![VideoCodec::Vp8])), "everyone moved to VP8: the primary stops");
+    assert!(seen.camera_codecs.iter().all(|codec| *codec == VideoCodec::Vp9), "the camera's own sender carries VP9 alone");
+    assert!(seen.backup_opened.len() >= 10 && seen.backup_opened.iter().all(|index| *index >= 5000), "{:?}", seen.backup_opened);
+    assert_eq!(seen.offers, 2, "the first offer, and the one with the backup's lane");
+    assert_eq!(seen.not_opened, 0, "{seen:?}");
 }

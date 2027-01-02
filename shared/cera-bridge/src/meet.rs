@@ -230,7 +230,7 @@ pub(crate) fn meetings(cache: &Path, settings: &Path, devices: Arc<dyn CallDevic
     let test = cfg!(debug_assertions) && std::env::var_os("CERA_MEET_TEST_SOURCES").is_some();
     let made = Arc::new(OnceLock::new());
     let sink = cera_meet::media::sink(Arc::clone(&devices), Arc::clone(&made), runtime.clone(), test);
-    let calls = cera_meet::live::RoomCalls { media: Some(sink) };
+    let calls = cera_meet::live::RoomCalls { media: Some(sink), ..Default::default() };
     let find: cera_meet::live::Accounts = Arc::new(move |user_id: &str| {
         let served = accounts.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|watched| Arc::clone(&watched.borrow()))?;
         let one = served.iter().find(|served| served.account.user_id == user_id)?;

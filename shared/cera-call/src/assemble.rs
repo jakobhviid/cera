@@ -41,12 +41,14 @@ pub enum Assembled {
     NotOpened(OpenError),
 }
 
-/// The kind of frame encryption a codec's frames carry; `None` where the room neither sends nor opens the codec.
+/// The kind of frame encryption a codec's frames carry; `None` where the room neither sends nor opens the codec (AV1,
+/// which LiveKit's encryption refuses).
 pub fn kind(codec: VideoCodec) -> Option<Kind> {
     match codec {
         VideoCodec::Vp8 => Some(Kind::Vp8),
         VideoCodec::Vp9 => Some(Kind::Vp9),
-        VideoCodec::H264 | VideoCodec::Av1 => None,
+        VideoCodec::H264 => Some(Kind::H264),
+        VideoCodec::Av1 => None,
     }
 }
 
@@ -60,7 +62,7 @@ pub struct Assembler {
 }
 
 impl Assembler {
-    /// An assembler for `codec`; `None` for a codec the room does not open (H.264, AV1).
+    /// An assembler for `codec`; `None` for a codec the room does not open (AV1).
     pub fn new(codec: VideoCodec) -> Option<Self> {
         Some(Self { codec, kind: kind(codec)?, builder: SampleBuilder::new(MAX_LATE, VideoDepacketizer::new(codec), 90_000), lost: false })
     }
@@ -249,9 +251,41 @@ mod tests {
     }
 
     #[test]
-    fn only_vp8_and_vp9_are_opened() {
+    fn av1_is_never_opened() {
         assert!(Assembler::new(VideoCodec::Vp9).is_some());
-        assert!(Assembler::new(VideoCodec::H264).is_none());
-        assert!(Assembler::new(VideoCodec::Av1).is_none());
+        assert!(Assembler::new(VideoCodec::H264).is_some());
+        assert!(Assembler::new(VideoCodec::Av1).is_none(), "LiveKit's encryption refuses AV1");
+    }
+
+    /// An H.264 keyframe as an encoder writes it (a delimiter, three-byte start codes), sealed, put in RTP by
+    /// webrtc-rs's payloader (the parameter sets in a STAP-A, the slice in fragments), and rebuilt and opened here: the
+    /// access unit as sealed, a keyframe.
+    #[test]
+    fn a_sealed_h264_keyframe_goes_through_rtp_and_opens() {
+        let keys = KeyRing::new();
+        keys.install(FrameKey::derive(GROUP_KEY, 1).expect("a key"));
+        let mut frame = vec![0, 0, 1, 0x09, 0xf0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 1, 0x65, 0x88, 0x80, 0x40];
+        frame.extend((0..3000).map(|at| if at % 5 < 2 { 0 } else { at as u8 }));
+        let sealed = keys.seal(Kind::H264, &frame, &mut Ivs::new()).expect("sealed");
+        let mut payloader = rtc::rtp::codec::h264::H264Payloader::default();
+        let payloads = payloader.payload(1200, &Bytes::from(sealed)).expect("packetized");
+        assert!(payloads.len() > 3);
+        let mut assembler = Assembler::new(VideoCodec::H264).expect("H.264 opens");
+        let mut out = Vec::new();
+        let count = payloads.len();
+        for (index, payload) in payloads.into_iter().enumerate() {
+            let header = rtc::rtp::header::Header { version: 2, marker: index + 1 == count, payload_type: 102, sequence_number: 100 + index as u16, timestamp: 9000, ssrc: 7, ..Default::default() };
+            out.extend(assembler.push(rtc::rtp::Packet { header, payload }, &keys, b""));
+        }
+        // The builder hands a frame on once the next frame's first packet shows its end.
+        let header = rtc::rtp::header::Header { version: 2, marker: true, payload_type: 102, sequence_number: 100 + count as u16, timestamp: 12000, ssrc: 7, ..Default::default() };
+        out.extend(assembler.push(rtc::rtp::Packet { header, payload: Bytes::from_static(&[0x41, 0x9a, 0x00]) }, &keys, b""));
+        match out.first() {
+            Some(Assembled::Frame(opened)) => {
+                assert_eq!(opened.data.as_ref(), crate::frames::h264::for_sealing(&frame).as_slice());
+                assert!(opened.keyframe);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

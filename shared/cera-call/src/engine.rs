@@ -36,7 +36,7 @@ use rtc::rtp_transceiver::rtp_sender::{RTCPFeedback, RTCRtpCodec, RTCRtpCodecPar
 use rtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{mpsc, Mutex};
@@ -250,8 +250,6 @@ pub struct TrackNames {
     pub stream: Option<String>,
     pub audio: Option<String>,
     pub video: Option<String>,
-    /// The screen share's, where the link sends one ([`PeerLink::add_screen`]).
-    pub screen: Option<String>,
 }
 
 /// How links are made.
@@ -270,6 +268,10 @@ pub struct LinkConfig {
     /// however many (LiveKit's subscriber connection carries every remote track). Without it a link that sends
     /// no audio or no video adds one receiving transceiver for it, as Vox Nubis's links do.
     pub no_receivers: bool,
+    /// The codecs the camera's sender offers, best first, where they are fewer than the link's (Cera: LiveKit's
+    /// publisher, whose camera goes in one codec and whose backup lane in VP8, [`PeerLink::add_lane`]); the link's
+    /// where not given.
+    pub camera_codecs: Option<Vec<VideoCodec>>,
 }
 
 /// A link's incoming video tracks, by number.
@@ -394,22 +396,25 @@ pub struct VideoFeedback {
     pub loss: Option<f32>,
 }
 
-/// Reads the RTCP that arrives for the video a link sends (`ssrc`) into its [`VideoFeedback`], and passes every
-/// packet on unchanged to the interceptors that act on them (NACK, reports).
+/// The video streams a link's lanes send ([`PeerLink::add_lane`]), each with its feedback.
+type LaneFeedback = Arc<std::sync::Mutex<Vec<(u32, Arc<std::sync::Mutex<VideoFeedback>>)>>>;
+
+/// Reads the RTCP that arrives for the video a link sends (`ssrc`, and each lane's) into its [`VideoFeedback`], and
+/// passes every packet on unchanged to the interceptors that act on them (NACK, reports).
 struct FeedbackInterceptor {
     ssrc: u32,
     feedback: Arc<std::sync::Mutex<VideoFeedback>>,
-    /// The screen share's stream, once one is added (Cera: a second video track on the publisher), and its feedback.
-    screen_ssrc: Arc<AtomicU32>,
-    screen_feedback: Arc<std::sync::Mutex<VideoFeedback>>,
+    /// The lanes' streams, as they are added and removed (Cera: the screen share and the backup codecs on the
+    /// publisher), and their feedback.
+    lanes: LaneFeedback,
     reads: VecDeque<TaggedPacket>,
     writes: VecDeque<TaggedPacket>,
 }
 
 impl FeedbackInterceptor {
     fn read(&self, packets: &[Box<dyn rtc::rtcp::Packet>]) {
-        let screen = self.screen_ssrc.load(Ordering::Relaxed);
-        for (ssrc, feedback) in [(self.ssrc, &self.feedback), (screen, &self.screen_feedback)] {
+        let lanes = self.lanes.lock().map(|lanes| lanes.clone()).unwrap_or_default();
+        for (ssrc, feedback) in std::iter::once((self.ssrc, self.feedback.clone())).chain(lanes) {
             if ssrc == 0 {
                 continue;
             }
@@ -579,10 +584,11 @@ pub struct PeerLink {
     connection: Arc<dyn PeerConnection>,
     audio: Option<MediaSender>,
     video: Option<VideoOut>,
-    /// A screen share's track, added while the link runs ([`PeerLink::add_screen`]).
-    screen: Mutex<Option<VideoOut>>,
-    screen_ssrc: Arc<AtomicU32>,
-    screen_feedback: Arc<std::sync::Mutex<VideoFeedback>>,
+    /// Video tracks added while the link runs, by name ([`PeerLink::add_lane`]).
+    lanes: Mutex<HashMap<String, VideoOut>>,
+    lane_feedback: LaneFeedback,
+    /// Each lane's feedback by its name, read without waiting for the lanes' lock.
+    lane_feedback_by_name: std::sync::Mutex<HashMap<String, Arc<std::sync::Mutex<VideoFeedback>>>>,
     names: TrackNames,
     video_tracks: RemoteTracks,
     video_formats: Arc<std::sync::Mutex<HashMap<u8, VideoCodec>>>,
@@ -687,16 +693,8 @@ impl PeerLink {
         media_engine.register_feedback(RTCPFeedback { typ: "goog-remb".into(), parameter: String::new() }, RtpCodecKind::Video);
         let video_ssrc = random_u32();
         let feedback = Arc::new(std::sync::Mutex::new(VideoFeedback::default()));
-        let screen_ssrc = Arc::new(AtomicU32::new(0));
-        let screen_feedback = Arc::new(std::sync::Mutex::new(VideoFeedback::default()));
-        let interceptor = FeedbackInterceptor {
-            ssrc: video_ssrc,
-            feedback: feedback.clone(),
-            screen_ssrc: screen_ssrc.clone(),
-            screen_feedback: screen_feedback.clone(),
-            reads: VecDeque::new(),
-            writes: VecDeque::new(),
-        };
+        let lane_feedback: LaneFeedback = Arc::default();
+        let interceptor = FeedbackInterceptor { ssrc: video_ssrc, feedback: feedback.clone(), lanes: lane_feedback.clone(), reads: VecDeque::new(), writes: VecDeque::new() };
         let registry = register_default_interceptors(Registry::new(), &mut media_engine).map_err(webrtc_error)?.with(Slot::from(14_000), interceptor);
         let ice_servers = config
             .ice_servers
@@ -754,7 +752,8 @@ impl PeerLink {
             None
         };
         let video = if send_video {
-            Some(add_video_sender(&connection, &key, &config.track_names, video_ssrc, &codecs, feedback).await?)
+            let camera = config.camera_codecs.clone().filter(|camera| !camera.is_empty()).unwrap_or_else(|| codecs.clone());
+            Some(add_video_sender(&connection, &key, &config.track_names, video_ssrc, &camera, feedback).await?)
         } else {
             if !config.no_receivers {
                 receive_only(&connection, RtpCodecKind::Video).await?;
@@ -768,9 +767,9 @@ impl PeerLink {
             connection,
             audio,
             video,
-            screen: Mutex::new(None),
-            screen_ssrc,
-            screen_feedback,
+            lanes: Mutex::new(HashMap::new()),
+            lane_feedback,
+            lane_feedback_by_name: std::sync::Mutex::default(),
             names: config.track_names.clone(),
             video_tracks,
             video_formats,
@@ -786,19 +785,20 @@ impl PeerLink {
         &self.codecs
     }
 
-    /// Offers every codec of the link's list, in its order: adding the camera's track left only its first.
+    /// Offers every codec of each video sender's list, in its order: adding a track left only its first.
     async fn offer_every_codec(&self) -> Result<(), EngineError> {
-        let mut ssrcs: Vec<u32> = self.video.iter().map(|video| video.ssrc).collect();
-        ssrcs.extend(self.screen.lock().await.iter().map(|screen| screen.ssrc));
-        if ssrcs.is_empty() {
+        let mut senders: Vec<(u32, Vec<VideoCodec>)> = self.video.iter().map(|video| (video.ssrc, video.codecs.clone())).collect();
+        senders.extend(self.lanes.lock().await.values().map(|lane| (lane.ssrc, lane.codecs.clone())));
+        if senders.is_empty() {
             return Ok(());
         }
-        let preferences: Vec<RTCRtpCodecParameters> = self.codecs.iter().map(|codec| codec.rtp_codec()).collect();
         for transceiver in self.connection.get_transceivers().await {
             let Ok(Some(sender)) = transceiver.sender().await else { continue };
             let Ok(parameters) = sender.get_parameters().await else { continue };
-            if parameters.encodings.iter().any(|encoding| encoding.rtp_coding_parameters.ssrc.is_some_and(|ssrc| ssrcs.contains(&ssrc))) {
-                transceiver.set_codec_preferences(preferences.clone()).await.map_err(webrtc_error)?;
+            let codecs = senders.iter().find(|(ssrc, _)| parameters.encodings.iter().any(|encoding| encoding.rtp_coding_parameters.ssrc == Some(*ssrc)));
+            if let Some((_, codecs)) = codecs {
+                let preferences: Vec<RTCRtpCodecParameters> = codecs.iter().map(|codec| codec.rtp_codec()).collect();
+                transceiver.set_codec_preferences(preferences).await.map_err(webrtc_error)?;
             }
         }
         Ok(())
@@ -815,8 +815,8 @@ impl PeerLink {
         if let Some(video) = &self.video {
             video.negotiated().await;
         }
-        if let Some(screen) = self.screen.lock().await.as_ref() {
-            screen.negotiated().await;
+        for lane in self.lanes.lock().await.values() {
+            lane.negotiated().await;
         }
     }
 
@@ -942,50 +942,63 @@ impl PeerLink {
         }
     }
 
-    /// Adds a screen share's video track to this link, beside the camera's (a second sender, its stream its own). The
-    /// link must be offered again ([`PeerLink::create_offer`]) for the other side to have it. Where one is already
-    /// added, nothing changes.
-    pub async fn add_screen(&self) -> Result<(), EngineError> {
-        let mut screen = self.screen.lock().await;
-        if screen.is_some() {
+    /// Adds a video track to this link beside the camera's, named `name` (its track's ID in the descriptions, which
+    /// LiveKit matches to its `AddTrackRequest`), offering `codecs`, best first (the link's where empty): a second
+    /// sender, its stream and its feedback its own (Cera: a screen share, and the camera's or the screen's backup
+    /// codec). The link must be offered again ([`PeerLink::create_offer`]) for the other side to have it. Where a lane
+    /// of that name is added already, nothing changes.
+    pub async fn add_lane(&self, name: &str, codecs: &[VideoCodec]) -> Result<(), EngineError> {
+        let mut lanes = self.lanes.lock().await;
+        if lanes.contains_key(name) {
             return Ok(());
         }
         let ssrc = random_u32().max(1);
-        let out = add_video_sender(&self.connection, &self.key, &TrackNames { video: self.names.screen.clone(), ..self.names.clone() }, ssrc, &self.codecs, self.screen_feedback.clone()).await?;
-        self.screen_ssrc.store(ssrc, Ordering::Relaxed);
-        if let Ok(mut feedback) = self.screen_feedback.lock() {
-            *feedback = VideoFeedback::default();
+        let codecs: Vec<VideoCodec> = if codecs.is_empty() { self.codecs.clone() } else { codecs.iter().copied().filter(|codec| self.codecs.contains(codec)).collect() };
+        let feedback = Arc::new(std::sync::Mutex::new(VideoFeedback::default()));
+        let names = TrackNames { video: Some(name.to_owned()), ..self.names.clone() };
+        let out = add_video_sender(&self.connection, &self.key, &names, ssrc, &codecs, feedback.clone()).await?;
+        if let Ok(mut known) = self.lane_feedback.lock() {
+            known.push((ssrc, feedback.clone()));
         }
-        *screen = Some(out);
+        if let Ok(mut known) = self.lane_feedback_by_name.lock() {
+            known.insert(name.to_owned(), feedback);
+        }
+        lanes.insert(name.to_owned(), out);
         Ok(())
     }
 
-    /// Takes the screen share's track off this link (offer again for the other side to know).
-    pub async fn remove_screen(&self) -> Result<(), EngineError> {
-        let Some(out) = self.screen.lock().await.take() else { return Ok(()) };
-        self.screen_ssrc.store(0, Ordering::Relaxed);
+    /// Takes a lane's track off this link (offer again for the other side to know).
+    pub async fn remove_lane(&self, name: &str) -> Result<(), EngineError> {
+        let Some(out) = self.lanes.lock().await.remove(name) else { return Ok(()) };
+        if let Ok(mut known) = self.lane_feedback.lock() {
+            known.retain(|(ssrc, _)| *ssrc != out.ssrc);
+        }
+        if let Ok(mut known) = self.lane_feedback_by_name.lock() {
+            known.remove(name);
+        }
         self.connection.remove_track(&out.sender).await.map_err(webrtc_error)
     }
 
-    /// Whether a screen share's track is on this link and a codec is negotiated for it.
-    pub async fn sends_screen(&self) -> bool {
-        match self.screen.lock().await.as_ref() {
-            Some(screen) => screen.state.lock().await.current().is_some(),
+    /// Whether a lane of that name is on this link and a codec is negotiated for it.
+    pub async fn sends_lane(&self, name: &str) -> bool {
+        match self.lanes.lock().await.get(name) {
+            Some(lane) => lane.state.lock().await.current().is_some(),
             None => false,
         }
     }
 
-    /// Sends one encoded frame of the screen share, as [`PeerLink::send_video_frame`] does the camera's.
-    pub async fn send_screen_frame(&self, codec: VideoCodec, frame: &[u8], info: Option<FrameInfo>) -> Result<usize, EngineError> {
-        match self.screen.lock().await.as_ref() {
-            Some(screen) => screen.send(codec, frame, info).await,
+    /// Sends one encoded frame on a lane, as [`PeerLink::send_video_frame`] does the camera's.
+    pub async fn send_lane_frame(&self, name: &str, codec: VideoCodec, frame: &[u8], info: Option<FrameInfo>) -> Result<usize, EngineError> {
+        match self.lanes.lock().await.get(name) {
+            Some(lane) => lane.send(codec, frame, info).await,
             None => Ok(0),
         }
     }
 
-    /// What the other side said about the screen share's video since the last call.
-    pub fn take_screen_feedback(&self) -> VideoFeedback {
-        self.screen_feedback.lock().map(|mut feedback| std::mem::take(&mut *feedback)).unwrap_or_default()
+    /// What the other side said about a lane's video since the last call.
+    pub fn take_lane_feedback(&self, name: &str) -> VideoFeedback {
+        let feedback = self.lane_feedback_by_name.lock().ok().and_then(|known| known.get(name).cloned());
+        feedback.and_then(|feedback| feedback.lock().ok().map(|mut feedback| std::mem::take(&mut *feedback))).unwrap_or_default()
     }
 
     /// Sends a message on the data channel `label` (one of [`LinkConfig::data_channels`]); before the channel
@@ -1237,7 +1250,7 @@ mod tests {
         for (role, setup) in [(DtlsRole::Client, "a=setup:active")] {
             let (offer_events, mut offer_rx) = mpsc::unbounded_channel();
             let (answer_events, mut answer_rx) = mpsc::unbounded_channel();
-            let names = TrackNames { stream: Some("PA_one|TR_mic".into()), audio: Some("TR_mic".into()), video: None, screen: None };
+            let names = TrackNames { stream: Some("PA_one|TR_mic".into()), audio: Some("TR_mic".into()), video: None };
             let offerer_config = LinkConfig { track_names: names, ..Default::default() };
             let answerer_config = LinkConfig { answering_dtls_role: role, no_receivers: true, ..Default::default() };
             let offerer = PeerLink::new(PeerKey::new("server", "sub"), &offerer_config, true, false, &[], offer_events.clone(), offer_events).await.unwrap();

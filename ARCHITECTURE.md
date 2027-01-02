@@ -3282,8 +3282,14 @@ under Open Meet Links In:
     two connections' states, and the end, always last.
   - *Frame encryption* (`cera_call::frames`, built without the feature too): LiveKit's as Meet uses it, AES-GCM-128
     under a PBKDF2-SHA-256 key per epoch, the key index the epoch modulo 256, a few bytes of each frame clear (an
-    Opus packet's first, a VP8 keyframe's ten and a delta frame's three, none of VP9's), the IV and index in a
-    trailer. A frame is sealed after its encoder and before the payloader, never sent unsealed (none goes before the
+    Opus packet's first, a VP8 keyframe's ten and a delta frame's three, none of VP9's, an H.264 frame's up to its first
+    slice's NAL unit and two bytes of it), the IV and index in a trailer. H.264 is sealed as livekit-client 2.25's
+    `FrameCryptor` seals it (`frames::h264`, its vectors in the tests): access unit delimiters and filler dropped and
+    the start codes made four bytes before sealing, the IV drawn again (16 tries at most) until a keyframe's slice
+    still reads its PPS ID, and the sealed part escaped (`00 00 0x` made `00 00 03 0x`) so no start code appears in it;
+    opening finds the clear part in the frame received and unescapes. AV1 is never sealed or opened:
+    livekit-client refuses it under end-to-end encryption ("av1 is not yet supported"), so Proton's clients can
+    neither send nor read it. A frame is sealed after its encoder and before the payloader, never sent unsealed (none goes before the
     first key), and opened after it is rebuilt and before its decoder; a frame the server injected (the join's
     `sif_trailer`) is dropped. The VP9 payloader takes keyframe and size from the encoder, since a sealed VP9 frame
     shows neither.
@@ -3291,10 +3297,53 @@ under Open Meet Links In:
     named (two rustls providers are linked once Meet's core is in); a publisher this client offers (its tracks
     announced first, its data channels) and one subscriber LiveKit offers and renegotiates, carrying every remote
     track, answered as the DTLS client; a keyframe asked of one remote track at most once a second.
-  - *Video* (feature `video`, Vox Nubis's `video` module on the system's libvpx): VP8 and VP9 encoders and decoders,
-    and `video::FrameDecoder`, which decodes the room's opened frames (`ReceivedFrame`) for one remote track: it
-    waits for a keyframe at the start and after a loss (the assembler marks a frame after a gap), says when it wants
-    one (`wants_keyframe`, for the room's keyframe request), and counts what it skipped.
+  - *Video* (feature `video`, Vox Nubis's `video` module on the system's libvpx): VP8 and VP9 encoders and decoders
+    in software, the traits a platform's encoders and decoders come in by (`video::EncoderFactory`,
+    `DecoderFactory`, and `video::probe`'s checks that one really encodes, with keyframes on request, and decodes),
+    and `video::FrameDecoder`, which decodes the room's opened frames (`ReceivedFrame`) for one remote track through
+    the platform's decoder for its codec where one is given, falling back to libvpx or the platform's software decoder
+    after three failures in a row: it waits for a keyframe at the start and after a loss (the assembler marks a frame
+    after a gap), says when it wants one (`wants_keyframe`, for the room's keyframe request), and counts what it
+    skipped.
+  - *Codecs* (W27P1, D-0136: "we want hardware support and fail downwards if needed"; battery in a call is why):
+    `codecs::MeetCodecs::choose` takes what the platform's probe found (each codec's encoders and decoders, hardware
+    or software) and gives the codec sent, its backup and the codecs received. **Sent: the first of VP9 and H.264 with
+    a hardware encoder, else VP8 in software, with VP8 as the backup whenever the codec sent is not VP8.** AV1 is left
+    out, since Proton's clients cannot read it (above); VP9 and AV1 are never encoded in software, and H.264 only ever
+    through the system (GStreamer on GNOME, VideoToolbox on the Mac), never a codec of Cera's own. **Received:
+    everything Proton's clients send (VP8, VP9, H.264)**, the hardware's first. `CERA_VIDEO_CODECS` (a list such as
+    `h264,vp8`) forces the codec sent, for a check; `CERA_VIDEO=software` on GNOME leaves the hardware out. Choosing
+    changes no request to Proton: it is between this client and LiveKit's media server.
+  - *What Proton's web client sends and takes* (read at WebClients 321ec530 and livekit-client 2.25.0, which Meet pins
+    in `pnpm-workspace.yaml`): `WrappedProtonMeetContainer.tsx` publishes VP8, or H.264 behind Proton's `MeetH264`
+    flag, or VP9 behind `MeetVp9`, with `backupCodec: true` and end-to-end encryption on. livekit-client publishes a
+    backup codec only for a track that is not encrypted (`room/video/publisher.ts`, "TODO remove this once e2ee is
+    supported for backup codecs"; `publishAdditionalCodecForTrack` returns early under E2EE), so **Proton's web client
+    never sends a backup: it sends one codec, VP8 unless a flag says otherwise**, and a browser decodes whichever of
+    VP8, VP9 and H.264 another client sends. LiveKit's server keeps a track's backup independent of encryption
+    (`pkg/rtc/participant.go`, `addPendingTrack`, at 924be2d) and moves a subscriber who cannot take the codec sent to
+    the backup (`HandleReceiverCodecChange`).
+  - *The backup, as LiveKit asks for it:* the camera's `AddTrackRequest` names the codec sent and its backup
+    (`simulcast_codecs`), as LiveKit's clients announce a backup; the publisher offers both codecs from the first
+    negotiation (webrtc-rs keeps only the codecs of the first, so a sender added later could use none other). The
+    backup is sent only when LiveKit says someone wants it (`SubscribedQualityUpdate` naming the backup's codec): then
+    a second sender ("lane") joins the publisher under the same track's SID (`AddTrackRequest` with the `sid` and the
+    backup's client ID, `cera-camera-backup`). Each codec is encoded only while LiveKit says someone watches it (a
+    quality enabled); where it enables none, the codec sent goes on, so a newcomer's first picture never waits for
+    the next update. Every video track is announced with one layer at its size (`VideoLayer`, high quality), as
+    LiveKit's web client announces a track without simulcast: LiveKit maps its subscribers onto a track's layers, and
+    against Meet's LiveKit a track announced with none was told every codec's qualities as off, so a backup asked for
+    read as unwatched. The join reads LiveKit's `enabled_publish_codecs`: a codec
+    sent that the server does not take falls back to VP8. The screen share chooses as the camera does, with its own
+    backup lane (`cera-screen-backup`). `RoomEvent::Codecs` says which codecs a source is asked for; the media encode
+    for each (`Room::codecs_wanted`). Tested on the fake LiveKit (`a_room_publishes_the_backup_codec_when_livekit_asks`:
+    VP9 sent, VP8 asked, a second offer, both opened). **Seen against Proton's web client** (W27P1, 2027-01-02, a
+    GNOME VM with lab A in Cera and the web client as a guest in a headless Chromium in lab B's Personal room, LiveKit
+    1.14.0): the web client sent VP8 alone, three simulcast layers, no backup, and took Cera's VP8, H.264 (sealed by
+    `frames::h264`, decoded by the browser's FFmpeg) and VP9, each with its picture and nothing dropped once running;
+    a browser made to lack H.264 was given Cera's VP8 backup, asked for by LiveKit and published on its lane within a
+    second. The web client's livekit-client joins with protocol 20 on one peer connection for both ways; Cera's two
+    (protocol 16) are as valid to LiveKit.
   - *Screen share* (MN6): a second video track beside the camera's on the publisher, as LiveKit's web client sends a
     share (`setScreenShareEnabled`: source `ScreenShare`, no simulcast; Meet's web client, `useCurrentScreenShare.ts`).
     `Room::start_screen` asks LiveKit to take the track (`AddTrackRequest`, client ID `cera-screen`), and on its
@@ -3315,8 +3364,8 @@ under Open Meet Links In:
   pickers of the core's `DevicePicker` rows, a pick is `Act::Choose`. **The media are `cera_meet::media`'s, the same
   loop the Mac's core process runs** (W23P3): `meeting.rs` gives it GNOME's devices (`meet_media::devices`, an
   implementation of `cera_meet::media::Devices`), and `media::sink` and `media::following` do the rest: what the
-  microphone's 10 ms frames go through (RNNoise, Opus), the voices decoded and mixed, the camera and the screen through
-  VP8 (a keyframe first and whenever LiveKit asks), each remote track through its `FrameDecoder`, the screen put into
+  microphone's 10 ms frames go through (the echo canceller, RNNoise, Opus; below), the voices decoded and mixed, the camera and the screen through
+  the call's codecs (a keyframe first and whenever LiveKit asks), each remote track through its `FrameDecoder`, the screen put into
   1280 by 720 with borders at 10 frames a second and 1500 kbit/s, the meeting told `Started` with the first frame that
   went and `Failed` if none did in 20 s, which device each kind uses followed from the state (a device is started
   when the state first wants it and again when what it wants changes: the chosen ID, or the computer gaining a first
@@ -3355,6 +3404,27 @@ under Open Meet Links In:
   the camera and the test screen shown, the device menu (the list 240 wide now) and a second meeting in the same
   process; lab B opened 2569 of lab A's audio and 859 video frames before and 4910 and 1550 after (A joined earlier), none
   lost or failed, and the request rate stayed at the event loop's two or three a minute.
+- **GNOME's encoders and decoders** (`linux/cera/src/meet_video.rs`, W27P1; Vox Nubis's probe, MIT, cut to Meet's
+  codecs): as a meeting window opens, a thread tries GStreamer's elements for AV1, VP9, H.264 and VP8, each direction,
+  in Vox Nubis's order (VA-API's low-power encoders, then VA-API's, NVIDIA's `nvcodec`, then software), each with a
+  real picture through `video::probe`'s checks (an encoder must give a keyframe when asked; an H.264 encoder must
+  make constrained baseline, which every browser decodes). The first that works of each is kept for the process, the
+  result logged (`meet-video`: the codecs, each backend and why one was left out). The meeting's codecs are chosen
+  from it (`MeetCodecs`) and its encoders and decoders given to the media as factories (`Devices::video`). The
+  hardware decodes AV1 and H.264 to memory; VP8 and VP9 stay on libvpx, which is fast enough on any CPU and
+  never fails a driver's way. H.264 received with no hardware decoder is decoded by the system's software decoder
+  (`avdec_h264`, `openh264dec`), none built in. **Flatpak impact:** GStreamer's `va` plugin, its parsers and FFmpeg's
+  decoders (`codecs-extra`) are the GNOME runtime's and its extensions', as in Vox Nubis's Flatpak; `--device=dri`
+  was granted already for GTK. What only other hardware shows (NVIDIA, an AV1 or H.264 encoder) is unseen on the lab.
+- **Echo cancellation and noise suppression on GNOME** (W27P1): the microphone goes through WebRTC's audio processing
+  module (AEC3, `webrtc-audio-processing` 2, `cera-call`'s `apm` feature, Vox Nubis's `audio::processor_for`), which
+  hears the mix the speakers play (`Feed::far_end`), then RNNoise, then Opus. Two switches in Preferences, both on by
+  default, as Vox Nubis has them (`Preferences::meet_echo_cancellation`, `meet_noise_suppression`; the file's
+  `meetEchoCancellation` and `meetNoiseSuppression`), read as a meeting starts (`Devices::processing`). The Mac keeps
+  macOS's voice processing for the echo (the audio engine's) and RNNoise. The window links the system's
+  webrtc-audio-processing; the tarball builds it in (`apm-bundled`, abseil from meson's wrap), since Ubuntu 24.04 and
+  Fedora's Atomic desktops lack it. **Flatpak impact:** the library is the GNOME runtime's; the build adds the llvm22
+  SDK extension (libclang, for its bindings) and C++20 flags, as Vox Nubis's manifest does.
 - **The Mac's media path** (MN5): **the call and all its media run in the core process; the window is Cera Mail's,
   and only the tiles' pictures cross the wire.** The core process runs the meeting (`MeetHost`, as on GNOME), the
   room, the microphone and speakers (one `AVAudioEngine` that records and plays, Vox Nubis's `CallAudio`, so macOS's

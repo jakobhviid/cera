@@ -72,6 +72,8 @@ mod meet_devices;
 mod meet_media;
 #[cfg(feature = "meet")]
 mod meet_screen;
+#[cfg(feature = "meet")]
+mod meet_video;
 mod settings;
 mod site_icons;
 mod shortcuts;

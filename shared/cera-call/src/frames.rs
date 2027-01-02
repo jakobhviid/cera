@@ -22,26 +22,34 @@ const IV_LENGTH: usize = 12;
 const TRAILER: usize = IV_LENGTH + 2;
 
 /// What a frame is, for how much of it stays clear (LiveKit's `FrameCryptor`, `getUnencryptedBytes`): an Opus
-/// packet's first byte (its TOC), a VP8 keyframe's first 10 bytes and a delta frame's 3, nothing of a VP9 frame.
-/// H.264 (its slice headers left clear, emulation prevention added after sealing) and AV1 (which LiveKit's
-/// encryption refuses) are not sent or opened.
+/// packet's first byte (its TOC), a VP8 keyframe's first 10 bytes and a delta frame's 3, nothing of a VP9 frame, and
+/// an H.264 access unit up to its first slice's header's first two bytes, the sealed rest escaped as a NAL unit's
+/// payload ([`h264`]). AV1 is not sent or opened: LiveKit's encryption refuses it ("av1 is not yet supported for end
+/// to end encryption", livekit-client 2.25's `FrameCryptor`), so no Proton client could open it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Audio,
     Vp8,
     Vp9,
+    H264,
 }
 
-/// How many bytes of `frame` stay clear.
-fn clear_bytes(kind: Kind, frame: &[u8]) -> usize {
+/// How many bytes of `frame` stay clear, and whether the rest is a NAL unit's payload (escaped after sealing).
+fn clear_bytes(kind: Kind, frame: &[u8]) -> (usize, bool) {
     let wanted = match kind {
         Kind::Audio => 1,
         // VP8's frame tag: the low bit of the first byte is 0 on a keyframe.
         Kind::Vp8 if frame.first().is_some_and(|byte| byte & 1 == 0) => 10,
         Kind::Vp8 => 3,
         Kind::Vp9 => 0,
+        Kind::H264 => match h264::clear_bytes(frame) {
+            Some(clear) => return (clear.min(frame.len()), true),
+            // No slice, or bytes before the first start code: LiveKit falls back to VP8's rule (a delta frame's, as an
+            // access unit with no slice is no keyframe).
+            None => 3,
+        },
     };
-    wanted.min(frame.len())
+    (wanted.min(frame.len()), false)
 }
 
 /// Why a key could not be made.
@@ -95,17 +103,45 @@ impl FrameKey {
         self.epoch
     }
 
-    /// Seals one encoded frame with `iv`, which must be unique under this key.
-    fn seal(&self, kind: Kind, frame: &[u8], iv: [u8; IV_LENGTH]) -> Option<Vec<u8>> {
-        let clear = clear_bytes(kind, frame);
+    /// Seals one encoded frame with the IVs of `ivs`, each unique under this key. An H.264 access unit is sealed as
+    /// LiveKit seals one: its delimiters and filler left out and its start codes made four bytes long first (what a
+    /// receiver's depacketizer rebuilds, so the clear header it authenticates is the one sent); an IDR slice's
+    /// picture parameter set's ID, which a browser reads before it opens the frame, kept readable by sealing again
+    /// with a fresh IV (at most [`h264::PPS_ATTEMPTS`] times); the sealed rest and the trailer escaped, so no start
+    /// code shows in them.
+    fn seal(&self, kind: Kind, frame: &[u8], ivs: &mut Ivs) -> Option<Vec<u8>> {
+        let normalized;
+        let frame = if kind == Kind::H264 {
+            normalized = h264::for_sealing(frame);
+            normalized.as_slice()
+        } else {
+            frame
+        };
+        let (clear, nal) = clear_bytes(kind, frame);
         let (header, rest) = frame.split_at(clear);
-        let sealed = self.cipher.encrypt(Nonce::from_slice(&iv), Payload { msg: rest, aad: header }).ok()?;
-        let mut out = Vec::with_capacity(frame.len() + 16 + TRAILER);
+        let pps = if nal { h264::idr_pps_id(&frame[clear - 2..]) } else { None };
+        let mut iv = ivs.next();
+        let mut sealed = self.cipher.encrypt(Nonce::from_slice(&iv), Payload { msg: rest, aad: header }).ok()?;
+        if let Some(pps) = pps {
+            for _ in 1..h264::PPS_ATTEMPTS {
+                let mut sent = frame[clear - 2..clear].to_vec();
+                sent.extend_from_slice(&h264::escape(&sealed[..16.min(sealed.len())]));
+                if h264::idr_pps_id(&sent) == Some(pps) {
+                    break;
+                }
+                iv = ivs.next();
+                sealed = self.cipher.encrypt(Nonce::from_slice(&iv), Payload { msg: rest, aad: header }).ok()?;
+            }
+        }
+        let mut body = Vec::with_capacity(sealed.len() + TRAILER);
+        body.extend_from_slice(&sealed);
+        body.extend_from_slice(&iv);
+        body.push(IV_LENGTH as u8);
+        body.push(self.index);
+        let body = if nal { h264::escape(&body) } else { body };
+        let mut out = Vec::with_capacity(header.len() + body.len());
         out.extend_from_slice(header);
-        out.extend_from_slice(&sealed);
-        out.extend_from_slice(&iv);
-        out.push(IV_LENGTH as u8);
-        out.push(self.index);
+        out.extend_from_slice(&body);
         Some(out)
     }
 }
@@ -181,7 +217,7 @@ impl KeyRing {
     /// Seals one frame with the current key; `None` before a key is in (nothing goes unsealed).
     pub fn seal(&self, kind: Kind, frame: &[u8], ivs: &mut Ivs) -> Option<Vec<u8>> {
         let key = self.sealing_key()?;
-        key.seal(kind, frame, ivs.next())
+        key.seal(kind, frame, ivs)
     }
 
     /// Opens one sealed frame with the key its trailer names.
@@ -198,10 +234,22 @@ impl KeyRing {
             return Err(OpenError::Short);
         }
         let key = self.inner.read().ok().and_then(|ring| ring.keys.get(&index).cloned()).ok_or(OpenError::NoKey(index))?;
+        // An H.264 frame's clear header is found in it as it came (its start codes and slice header are clear), and
+        // the rest unescaped before the trailer is read.
+        let (clear, nal) = clear_bytes(kind, frame);
+        let unescaped;
+        let frame = if nal && h264::needs_unescaping(&frame[clear..]) {
+            unescaped = [&frame[..clear], h264::unescape(&frame[clear..]).as_slice()].concat();
+            unescaped.as_slice()
+        } else {
+            frame
+        };
+        if frame.len() < clear + TRAILER || usize::from(frame[frame.len() - 2]) != IV_LENGTH {
+            return Err(OpenError::Short);
+        }
         let body = &frame[..frame.len() - TRAILER];
         let iv = &frame[frame.len() - TRAILER..frame.len() - 2];
-        let clear = clear_bytes(kind, body);
-        let (header, sealed) = body.split_at(clear);
+        let (header, sealed) = body.split_at(clear.min(body.len()));
         let rest = key.cipher.decrypt(Nonce::from_slice(iv), Payload { msg: sealed, aad: header }).map_err(|_| OpenError::Failed(index))?;
         let mut out = Vec::with_capacity(header.len() + rest.len());
         out.extend_from_slice(header);
@@ -238,6 +286,158 @@ impl Ivs {
 impl Default for Ivs {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// H.264 under LiveKit's frame encryption (livekit-client 2.25, `e2ee/worker/naluUtils.ts`, `e2ee/utils.ts` and
+/// `FrameCryptor.encodeFunction`, Apache-2.0): the access unit's NAL units up to its first slice's header stay clear,
+/// so a receiver's depacketizer and decoder still find them, and the sealed rest is written as a NAL unit's payload
+/// with emulation prevention (`00 00 03`), so no start code shows in it.
+pub mod h264 {
+    /// How many times an IDR frame is sealed, each with a fresh IV, until its picture parameter set's ID still reads
+    /// true through the sealed bytes (LiveKit's `MAX_PPS_ID_ENCRYPT_ATTEMPTS`): a browser reads the ID before it
+    /// opens the frame, and drops the keyframe where it names a parameter set it does not know.
+    pub const PPS_ATTEMPTS: usize = 16;
+
+    const NAL_TYPE: u8 = 0x1f;
+    const SLICE: u8 = 1;
+    const IDR: u8 = 5;
+    const AUD: u8 = 9;
+    const FILLER: u8 = 12;
+
+    /// Where each NAL unit of an Annex B stream begins (after its start code of three or four bytes), as LiveKit's
+    /// `findNALUIndices` finds them; `None` where bytes come before the first start code.
+    pub fn nal_starts(stream: &[u8]) -> Option<Vec<usize>> {
+        let mut starts = Vec::new();
+        let (mut start, mut at) = (0usize, 0usize);
+        let search = stream.len().saturating_sub(3);
+        let four = |at: usize| at + 3 < stream.len() && stream[at..at + 4] == [0, 0, 0, 1];
+        while at < search {
+            while at < search {
+                if (at + 1 < search && four(at)) || stream[at..at + 3] == [0, 0, 1] {
+                    break;
+                }
+                at += 1;
+            }
+            if at >= search {
+                at = stream.len();
+            }
+            let mut end = at;
+            while end > start && stream[end - 1] == 0 {
+                end -= 1;
+            }
+            if start == 0 {
+                if end != start {
+                    return None;
+                }
+            } else {
+                starts.push(start);
+            }
+            let code = if four(at) { 4 } else { 3 };
+            at += code;
+            start = at;
+        }
+        Some(starts)
+    }
+
+    /// How many bytes of an access unit stay clear: through the first slice's NAL header and the byte after it
+    /// (`findSliceNALUUnencryptedBytes`); `None` where it has no slice (or does not begin with a start code).
+    pub fn clear_bytes(frame: &[u8]) -> Option<usize> {
+        let starts = nal_starts(frame)?;
+        starts.into_iter().find(|start| frame.get(*start).is_some_and(|header| matches!(header & NAL_TYPE, SLICE | IDR))).map(|start| start + 2)
+    }
+
+    /// The access unit as it is sealed: each NAL unit after a four-byte start code, access unit delimiters and filler
+    /// left out (a payloader drops them, and a receiver would authenticate a header without them). A stream that does
+    /// not begin with a start code is kept as it is.
+    pub fn for_sealing(frame: &[u8]) -> Vec<u8> {
+        let Some(starts) = nal_starts(frame) else { return frame.to_vec() };
+        let mut out = Vec::with_capacity(frame.len() + starts.len());
+        for (index, start) in starts.iter().enumerate() {
+            let mut end = match starts.get(index + 1) {
+                // The next unit's start code, and any zeros before it.
+                Some(next) => next - 3,
+                None => frame.len(),
+            };
+            while end > *start && frame[end - 1] == 0 && index + 1 < starts.len() {
+                end -= 1;
+            }
+            let unit = &frame[*start..end];
+            if unit.is_empty() || matches!(unit[0] & NAL_TYPE, AUD | FILLER) {
+                continue;
+            }
+            out.extend_from_slice(&[0, 0, 0, 1]);
+            out.extend_from_slice(unit);
+        }
+        out
+    }
+
+    /// An IDR slice's picture parameter set's ID (its third Exp-Golomb field), read as a receiver reads it before it
+    /// opens the frame: `nalu` begins at the NAL header; `None` for a NAL unit that is not an IDR slice, or one that
+    /// ends inside the field (`parseH264IdrPpsId`).
+    pub fn idr_pps_id(nalu: &[u8]) -> Option<u32> {
+        if nalu.first()? & NAL_TYPE != IDR {
+            return None;
+        }
+        let rbsp = unescape(&nalu[1..nalu.len().min(17)]);
+        let length = rbsp.len() * 8;
+        let read = |bit: &mut usize| {
+            let value = rbsp.get(*bit >> 3).map_or(0, |byte| (byte >> (7 - (*bit & 7))) & 1);
+            *bit += 1;
+            value
+        };
+        let golomb = |bit: &mut usize| {
+            let mut zeros = 0u32;
+            while read(bit) == 0 && *bit < length {
+                zeros += 1;
+            }
+            let mut value = 1u64;
+            for _ in 0..zeros.min(63) {
+                value = value * 2 + u64::from(read(bit));
+            }
+            value - 1
+        };
+        let mut bit = 0usize;
+        golomb(&mut bit);
+        golomb(&mut bit);
+        let id = golomb(&mut bit);
+        (bit <= length).then_some(id as u32)
+    }
+
+    /// Emulation prevention (`writeRbsp`): a `03` before every byte of three or less that follows two zeros.
+    pub fn escape(data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(data.len() + data.len() / 64);
+        let mut zeros = 0;
+        for byte in data {
+            if *byte <= 3 && zeros >= 2 {
+                out.push(3);
+                zeros = 0;
+            }
+            zeros = if *byte == 0 { zeros + 1 } else { 0 };
+            out.push(*byte);
+        }
+        out
+    }
+
+    /// Whether `data` holds an emulation prevention byte (`needsRbspUnescaping`).
+    pub fn needs_unescaping(data: &[u8]) -> bool {
+        data.windows(3).take(data.len().saturating_sub(3)).any(|window| window == [0, 0, 3])
+    }
+
+    /// The emulation prevention bytes taken out (`parseRbsp`).
+    pub fn unescape(data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(data.len());
+        let mut at = 0;
+        while at < data.len() {
+            if data.len() - at >= 3 && data[at] == 0 && data[at + 1] == 0 && data[at + 2] == 3 {
+                out.extend_from_slice(&[0, 0]);
+                at += 3;
+            } else {
+                out.push(data[at]);
+                at += 1;
+            }
+        }
+        out
     }
 }
 
@@ -280,6 +480,64 @@ mod tests {
         let sealed = keys.seal(Kind::Vp9, &frame, &mut Ivs { prefix: [0; 4], counter: 0 }).expect("sealed");
         assert!(sealed[..frame.len()].iter().zip(&frame).all(|(sealed, clear)| sealed != clear), "{sealed:?}");
         assert_eq!(keys.open(Kind::Vp9, &sealed, b""), Ok(Opened::Frame(frame.to_vec())));
+    }
+
+    /// LiveKit's own vectors (livekit-client 2.25, `naluUtils.test.ts`, `utils.test.ts`): where a frame's clear bytes
+    /// end, the escaping, and an IDR slice's parameter set ID read past the clear bytes (its issue 2180).
+    #[test]
+    fn h264_is_cut_and_escaped_as_livekit_does() {
+        let annex_b = |units: &[&[u8]]| -> Vec<u8> { units.iter().flat_map(|unit| [0, 0, 0, 1].iter().chain(unit.iter()).copied()).collect() };
+        assert_eq!(h264::clear_bytes(&annex_b(&[&[0x06, 0x11, 0x22], &[0x65, 0x33, 0x44, 0x55, 0x66]])), Some(13), "an SEI first, then the IDR slice");
+        assert_eq!(h264::clear_bytes(&annex_b(&[&[0x25, 0x11, 0x22, 0x33, 0x44, 0x55]])), Some(6));
+        assert_eq!(h264::clear_bytes(&annex_b(&[&[0x67, 0x11, 0x22, 0x33, 0x44, 0x55]])), None, "no slice");
+        assert_eq!(h264::nal_starts(&[7, 0, 0, 1, 0x65, 1, 2, 3]), None, "bytes before the first start code");
+        for (input, escaped) in [
+            (vec![0x00, 0x04, 0x00, 0x00, 0x04, 0xff], vec![0x00, 0x04, 0x00, 0x00, 0x04, 0xff]),
+            (vec![0x11, 0x00, 0x00, 0x01, 0x22], vec![0x11, 0x00, 0x00, 0x03, 0x01, 0x22]),
+            (vec![0x00, 0x00, 0x00, 0x00, 0x00, 0x02], vec![0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x02]),
+            (vec![0x00, 0x00, 0x03, 0x00, 0x00, 0x00], vec![0x00, 0x00, 0x03, 0x03, 0x00, 0x00, 0x03, 0x00]),
+            (vec![0xaa, 0x00, 0x00], vec![0xaa, 0x00, 0x00]),
+            (vec![0xaa, 0x00, 0x00, 0x00, 0x00], vec![0xaa, 0x00, 0x00, 0x03, 0x00, 0x00]),
+        ] {
+            assert_eq!(h264::escape(&input), escaped);
+            assert_eq!(h264::unescape(&escaped), input);
+        }
+        assert_eq!(h264::idr_pps_id(&[0x65, 0x88, 0x80, 0x40, 0x87, 0x0a]), Some(0), "Intel's: the ID in the third byte");
+        assert_eq!(h264::idr_pps_id(&[0x25, 0xb8, 0x00, 0x40, 0x00, 0x84]), Some(0), "VideoToolbox's: in the second");
+        assert_eq!(h264::idr_pps_id(&[0x65, 0x88, 0x5f, 0xff]), Some(1));
+        assert_eq!(h264::idr_pps_id(&[0x41, 0x9a, 0x21, 0x43]), None, "not an IDR slice");
+        assert_eq!(h264::idr_pps_id(&[0x65, 0x88]), None, "ends inside the field");
+        // Three-byte start codes made four, the delimiter left out.
+        let mixed = [0, 0, 1, 0x09, 0xf0, 0, 0, 0, 1, 0x67, 0x64, 0, 0, 1, 0x68, 0xee, 0, 0, 1, 0x65, 0x88, 0x80, 0x40];
+        assert_eq!(h264::for_sealing(&mixed), annex_b(&[&[0x67, 0x64], &[0x68, 0xee], &[0x65, 0x88, 0x80, 0x40]]));
+    }
+
+    /// A keyframe as an Intel encoder writes it (three-byte start codes, a delimiter, its parameter set ID past the
+    /// clear bytes), sealed: the header is sent as a receiver rebuilds it, no start code shows after it, the ID still
+    /// reads true, and it opens to the access unit as sealed.
+    #[test]
+    fn an_h264_keyframe_is_sealed_as_livekit_seals_it() {
+        let keys = ring([FrameKey::derive(GROUP_KEY, 2).expect("a key")]);
+        let mut frame = vec![0, 0, 1, 0x09, 0xf0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 1, 0x65, 0x88, 0x80, 0x40];
+        // A slice body with runs of zeros in it, which sealing must not leave as start codes.
+        frame.extend((0..400).map(|at| if at % 7 < 3 { 0 } else { at as u8 }));
+        let expected = h264::for_sealing(&frame);
+        // The SPS and PPS with their four-byte start codes, then the slice's start code, NAL header and one byte.
+        let header_length = 8 + 8 + 6;
+        assert_eq!(h264::clear_bytes(&expected), Some(header_length));
+        for counter in 0..20 {
+            let sealed = keys.seal(Kind::H264, &frame, &mut Ivs { prefix: [9; 4], counter }).expect("sealed");
+            assert_eq!(&sealed[..header_length], &expected[..header_length], "the clear header, four-byte start codes, no delimiter");
+            let body = &sealed[header_length..];
+            assert!(!body.windows(3).any(|window| window == [0, 0, 1] || window == [0, 0, 0]), "no start code in the sealed rest");
+            assert_eq!(h264::idr_pps_id(&sealed[header_length - 2..]), Some(0), "the parameter set's ID reads true");
+            assert_eq!(keys.open(Kind::H264, &sealed, b""), Ok(Opened::Frame(expected.clone())));
+        }
+        // A delta frame: a non-IDR slice, nothing to keep readable.
+        let delta: Vec<u8> = [0, 0, 0, 1, 0x41, 0x9a].into_iter().chain((0..300).map(|at| (at % 3) as u8)).collect();
+        let sealed = keys.seal(Kind::H264, &delta, &mut Ivs::new()).expect("sealed");
+        assert_eq!(&sealed[..6], &delta[..6]);
+        assert_eq!(keys.open(Kind::H264, &sealed, b""), Ok(Opened::Frame(delta)));
     }
 
     #[test]

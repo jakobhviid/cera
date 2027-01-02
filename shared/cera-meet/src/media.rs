@@ -3,19 +3,23 @@
 //! frames: the Mac's core process and GNOME's app (ARCHITECTURE.md, "Proton Meet natively", GNOME's window and the
 //! Mac's media path). The devices
 //! are the platform's ([`Devices`]); what is done between them and the room is here:
-//! - the microphone: 48 kHz mono, cut into 10 ms frames, cleaned by RNNoise and made Opus (`cera_call::audio`), sent
-//!   while not muted (the room sends nothing muted);
+//! - the microphone: 48 kHz mono, cut into 10 ms frames, cleaned as the platform says ([`Devices::processing`]: on
+//!   GNOME AEC3, fed what the speakers play, then RNNoise, each switched in Preferences) and made Opus
+//!   (`cera_call::audio`), sent while not muted (the room sends nothing muted);
 //! - the speakers: each remote voice's Opus packets decoded (`PlaybackStream`) and mixed, 10 ms at a time, as the
-//!   devices ask ([`Feed::speakers`]);
-//! - the camera, only while the person's camera is on (the devices told to start and stop it): I420 at 640 by 360,
-//!   VP8 by libvpx, a keyframe first and whenever the room says a receiver asked for one;
+//!   devices ask ([`Feed::speakers`]), each 10 ms also handed to the echo canceller;
+//! - the camera, only while the person's camera is on (the devices told to start and stop it): I420 at 640 by 360, in
+//!   each codec the room wants it in now (`Room::codecs_wanted`: the primary, and VP8 once LiveKit asks for its
+//!   backup), each on the best encoder the platform has (`VideoSource` on [`Devices::video`]'s encoders: the GPU's,
+//!   else libvpx), a keyframe first and whenever a receiver asks;
 //! - the screen, while the person shares it (the devices asked for the system's picker and handing frames on): each
-//!   frame put into 1280 by 720 with borders where the screen is another shape, VP8 at about 1500 kbit/s and 10 frames
-//!   a second as Proton's web client sends a share, a video track of its own (`Room::send_screen`), the last frame sent
-//!   again while the screen is still so a newcomer gets a keyframe;
+//!   frame put into 1280 by 720 with borders where the screen is another shape, at about 1500 kbit/s and 10 frames a
+//!   second as Proton's web client sends a share, in the camera's codecs, a video track of its own
+//!   (`Room::send_screen`), the last frame sent again while the screen is still so a newcomer gets a keyframe;
 //! - the pictures: the person's own camera and each remote video track's opened frames (a camera's, or a screen's on
-//!   the tile `screen/<identity>`) decoded by libvpx (`cera_call::video::FrameDecoder`), put as NV12 of at most 640 by
-//!   360 in the meetings' [`Pictures`], each tile's latest, for a window in another process to draw.
+//!   the tile `screen/<identity>`) decoded on the platform's best decoder (`cera_call::video::FrameDecoder`: the GPU's,
+//!   else libvpx or the platform's software decoder), put as NV12 of at most 640 by 360 in the meetings'
+//!   [`Pictures`], each tile's latest, for a window in another process to draw.
 //!
 //! Which device each kind uses is the meeting's state (`cera_core::meeting::Gear`: what the person chose while it is
 //! still there, else the system's default), followed here and told to the platform's [`Devices`]; what the platform
@@ -29,9 +33,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_call::audio::{CapturePipeline, FRAME, PlaybackStream, RnNoise, Tone};
-use cera_call::codecs::VideoCodec;
-use cera_call::video::{EncoderSettings, FrameDecoder, I420Frame, VpxEncoder};
+use cera_call::audio::{CapturePipeline, EchoCancellation, FRAME, PlaybackStream, Processing, Tone};
+use cera_call::codecs::MeetCodecs;
+use cera_call::video::sender::{LinkWant, VideoSource};
+use cera_call::video::{DecoderFactory, EncoderFactory, FrameDecoder, I420Frame};
 use cera_call::{OutgoingVideo, Room, RoomEvent, Source};
 use cera_core::meeting::{Act, Host, Meetings, OWN_TILE, Phase, Picture, Pictures, Share, State};
 use cera_core::meet::Link;
@@ -61,6 +66,31 @@ const SCREEN_REPEAT: Duration = Duration::from_millis(500);
 /// The widest picture put for a window: wider ones are halved until they are not.
 const WIDEST: u32 = 640;
 
+/// The most the camera and the screen are sent at, kbit/s (the screen's text needs more).
+const CAMERA_KBPS: u32 = 600;
+const SCREEN_KBPS: u32 = 1500;
+
+/// What a platform encodes and decodes video with beside libvpx (its probe's result: GNOME's GStreamer elements, the
+/// Mac's VideoToolbox), each codec with its best rung; none where it has nothing of its own.
+#[derive(Clone, Debug, Default)]
+pub struct VideoCodecs {
+    pub encoders: Option<EncoderFactory>,
+    pub decoders: Option<DecoderFactory>,
+}
+
+impl VideoCodecs {
+    /// The call's codecs from them (`MeetCodecs`: the first hardware codec Proton's clients take, else VP8; VP8 as the
+    /// backup; what is decoded), `CERA_VIDEO_CODECS` forcing the primary for checks.
+    pub fn plan(&self) -> MeetCodecs {
+        let encoders = cera_call::video::encodable(self.encoders.as_ref());
+        let decoders = cera_call::video::decodable(self.decoders.as_ref());
+        MeetCodecs::choose(&encoders, &decoders, cera_call::codecs::meet_codecs_from_env().as_deref())
+    }
+}
+
+/// What makes a platform's [`VideoCodecs`] when a call starts (its probe, waited for if it is still running).
+pub type Codecs = Arc<dyn Fn() -> VideoCodecs + Send + Sync>;
+
 /// A platform's microphone, speakers, camera and screen. Each call returns at once; the devices run on their own threads.
 pub trait Devices: Send + Sync {
     /// A meeting opened (its lobby is read): list the devices of each kind and tell `watch` now and whenever one comes
@@ -83,6 +113,16 @@ pub trait Devices: Send + Sync {
     fn share(&self, on: bool);
     /// The meeting ended: every device stops.
     fn stop(&self);
+    /// What the platform encodes and decodes video with ([`VideoCodecs`]), asked as a call's media start; none beside
+    /// libvpx where not said.
+    fn video(&self) -> VideoCodecs {
+        VideoCodecs::default()
+    }
+    /// How the microphone is cleaned, asked as a call's media start: RNNoise, the platform cancelling the echo below
+    /// the app, where not said (the Mac's voice processing).
+    fn processing(&self) -> Processing {
+        Processing { echo_cancellation: EchoCancellation::Platform, noise_suppression: true }
+    }
 }
 
 /// What a platform tells of a meeting's devices and screen share: the core takes each and words it
@@ -161,6 +201,9 @@ impl Host for Following {
 /// What the devices hand the meeting and take from it.
 pub struct Feed {
     microphone: mpsc::UnboundedSender<Vec<f32>>,
+    /// What the speakers play, 10 ms at a time, for the echo canceller (three seconds' room; where the microphone's
+    /// task is that far behind, what is newer is dropped).
+    far_end: mpsc::Sender<Vec<f32>>,
     pending: Mutex<Vec<f32>>,
     streams: Arc<Mutex<HashMap<String, PlaybackStream>>>,
     camera: mpsc::Sender<I420Frame>,
@@ -199,12 +242,15 @@ impl Feed {
                 }
             }
         }
-        mixed.map(|mut mixed| {
+        let mixed = mixed.map(|mut mixed| {
             for sample in &mut mixed {
                 *sample = sample.clamp(-1.0, 1.0);
             }
             mixed
-        }).unwrap_or_default()
+        });
+        // The echo canceller hears every 10 ms the speakers play, silence too, so its timing holds.
+        let _ = self.far_end.try_send(mixed.clone().unwrap_or_else(|| vec![0.0; FRAME]));
+        mixed.unwrap_or_default()
     }
 
     /// One camera frame, I420 of `width` by `height` ([`WIDTH`] by [`HEIGHT`] is what the room announces); dropped
@@ -251,11 +297,13 @@ pub fn sink(devices: Arc<dyn Devices>, meetings: Arc<std::sync::OnceLock<Meeting
 fn start(room: Arc<Room>, events: mpsc::UnboundedReceiver<RoomEvent>, devices: Arc<dyn Devices>, meetings: Meetings, runtime: &tokio::runtime::Handle, test: bool) {
     let pictures = meetings.pictures().clone();
     let (microphone, heard_microphone) = mpsc::unbounded_channel();
+    let (far_end, far_end_heard) = mpsc::channel(300);
     let (camera, frames) = mpsc::channel(2);
     let (screen, screen_frames) = mpsc::channel(2);
-    let feed = Arc::new(Feed { microphone, pending: Mutex::default(), streams: Arc::default(), camera, screen, test });
-    runtime.spawn(send_microphone(Arc::clone(&room), heard_microphone));
-    runtime.spawn(send_camera(Arc::clone(&room), frames, pictures.clone()));
+    let feed = Arc::new(Feed { microphone, far_end, pending: Mutex::default(), streams: Arc::default(), camera, screen, test });
+    let (video, processing) = (devices.video(), devices.processing());
+    runtime.spawn(send_microphone(Arc::clone(&room), heard_microphone, far_end_heard, processing));
+    runtime.spawn(send_camera(Arc::clone(&room), frames, pictures.clone(), video.encoders.clone()));
     let (camera_tx, camera_on) = watch::channel(false);
     let (sharing_tx, sharing) = watch::channel(None);
     let key = meetings.open_keys().first().cloned();
@@ -270,12 +318,13 @@ fn start(room: Arc<Room>, events: mpsc::UnboundedReceiver<RoomEvent>, devices: A
     }
     devices.start(Arc::clone(&feed));
     if let (Some(key), Some(state)) = (key, state) {
-        runtime.spawn(send_screen(Arc::clone(&room), screen_frames, sharing, pictures.clone(), meetings.clone(), key));
+        runtime.spawn(send_screen(Arc::clone(&room), screen_frames, sharing, pictures.clone(), meetings.clone(), key, video.encoders.clone()));
         runtime.spawn(follower.follow(state));
     }
     let streams = Arc::clone(&feed.streams);
+    let decoders = video.decoders.clone();
     runtime.spawn(async move {
-        heard(events, streams, pictures.clone()).await;
+        heard(events, streams, pictures.clone(), decoders).await;
         devices.stop();
         pictures.clear();
         drop(feed);
@@ -398,48 +447,61 @@ impl Follower {
     }
 }
 
-/// The microphone's 10 ms frames made Opus and sent by the room.
-async fn send_microphone(room: Arc<Room>, mut frames: mpsc::UnboundedReceiver<Vec<f32>>) {
-    let mut capture = match CapturePipeline::new(Box::new(RnNoise::default())) {
+/// The microphone's 10 ms frames cleaned as `processing` says (the echo canceller fed what the speakers played) and
+/// made Opus, sent by the room.
+async fn send_microphone(room: Arc<Room>, mut frames: mpsc::UnboundedReceiver<Vec<f32>>, mut far_end: mpsc::Receiver<Vec<f32>>, processing: Processing) {
+    let mut capture = match CapturePipeline::new(cera_call::audio::processor_for(processing)) {
         Ok(capture) => capture,
         Err(error) => {
             tracing::warn!(%error, "the microphone's encoder did not start");
             return;
         }
     };
+    tracing::info!(chain = %capture.processor_description(), cancels_echo = capture.cancels_echo(), asked = ?processing, "the microphone's processing");
     while let Some(frame) = frames.recv().await {
+        while let Ok(played) = far_end.try_recv() {
+            capture.far_end(&played);
+        }
         if let Ok(Some(encoded)) = capture.push(&frame) {
             room.send_audio(&encoded.packet).await;
         }
     }
 }
 
-/// The camera's frames made VP8 and sent by the room, each put as the person's own picture.
-async fn send_camera(room: Arc<Room>, mut frames: mpsc::Receiver<I420Frame>, pictures: Pictures) {
-    let mut encoder: Option<(u32, u32, VpxEncoder)> = None;
-    let mut first = true;
+/// One video source's frame, encoded in each codec the room wants it in now, each sent; whether any went.
+async fn encode_and_send(room: &Room, source: &mut VideoSource, kind: Source, frame: &I420Frame) -> bool {
+    let codecs = room.codecs_wanted(kind);
+    let wants: Vec<LinkWant> = codecs
+        .iter()
+        .enumerate()
+        .map(|(lane, codec)| LinkWant { link: lane as u64, codec: *codec, feedback: room.video_feedback(kind, *codec), can_switch: false })
+        .collect();
+    let encoded = source.push(frame, &wants, Instant::now());
+    for (codec, name, hardware) in &encoded.made {
+        tracing::info!(source = ?kind, codec = %codec, encoder = %name, hardware, "an encoder made");
+    }
+    for (codec, error) in &encoded.errors {
+        tracing::warn!(source = ?kind, codec = %codec, %error, "an encoder failed; the next rung takes over");
+    }
+    let size = u16::try_from(frame.width).ok().zip(u16::try_from(frame.height).ok());
+    let mut sent = false;
+    for (codec, frames) in encoded.frames {
+        for one in frames {
+            let video = OutgoingVideo { data: &one.data, keyframe: one.keyframe, size, codec };
+            sent |= match kind {
+                Source::ScreenShare => room.send_screen(video).await,
+                _ => room.send_video(video).await,
+            };
+        }
+    }
+    sent
+}
+
+/// The camera's frames encoded in the room's codecs and sent, each put as the person's own picture.
+async fn send_camera(room: Arc<Room>, mut frames: mpsc::Receiver<I420Frame>, pictures: Pictures, encoders: Option<EncoderFactory>) {
+    let mut source = VideoSource::with_fps(CAMERA_KBPS, FPS, encoders);
     while let Some(frame) = frames.recv().await {
-        if encoder.as_ref().is_none_or(|(width, height, _)| (*width, *height) != (frame.width, frame.height)) {
-            let settings = EncoderSettings { width: frame.width, height: frame.height, bitrate_kbps: 600, fps: FPS };
-            match VpxEncoder::new(VideoCodec::Vp8, &settings) {
-                Ok(made) => {
-                    encoder = Some((frame.width, frame.height, made));
-                    first = true;
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "the camera's encoder did not start");
-                    continue;
-                }
-            }
-        }
-        let Some((_, _, vpx)) = encoder.as_mut() else { continue };
-        let keyframe = std::mem::take(&mut first) || room.keyframe_wanted();
-        if let Ok(encoded) = vpx.encode(&frame, keyframe) {
-            let size = u16::try_from(frame.width).ok().zip(u16::try_from(frame.height).ok());
-            for one in encoded {
-                room.send_video(OutgoingVideo { data: &one.data, keyframe: one.keyframe, size }).await;
-            }
-        }
+        encode_and_send(&room, &mut source, Source::Camera, &frame).await;
         pictures.put(OWN_TILE, Some(picture(&frame)));
     }
 }
@@ -474,7 +536,7 @@ async fn test_sources(feed: Arc<Feed>, camera: watch::Receiver<bool>, sharing: w
 /// first frame, and one whenever a receiver asks, is a keyframe; the meeting is told the share started with the first
 /// frame that went, and that it failed if none did in time (counted from the first frame, since the system's picker may
 /// stay open as long as the person likes). A small picture of it goes to the person's own screen tile.
-async fn send_screen(room: Arc<Room>, mut frames: mpsc::Receiver<I420Frame>, mut sharing: watch::Receiver<Option<String>>, pictures: Pictures, meetings: Meetings, key: String) {
+async fn send_screen(room: Arc<Room>, mut frames: mpsc::Receiver<I420Frame>, mut sharing: watch::Receiver<Option<String>>, pictures: Pictures, meetings: Meetings, key: String, encoders: Option<EncoderFactory>) {
     loop {
         let Some(preview) = sharing.borrow_and_update().clone() else {
             if sharing.changed().await.is_err() {
@@ -484,14 +546,24 @@ async fn send_screen(room: Arc<Room>, mut frames: mpsc::Receiver<I420Frame>, mut
         };
         // What was captured before is stale.
         while frames.try_recv().is_ok() {}
-        if share(&room, &mut frames, &mut sharing, &pictures, &meetings, &key, &preview).await.is_none() {
+        if share(&room, &mut frames, &mut sharing, &pictures, &meetings, &key, &preview, encoders.clone()).await.is_none() {
             return;
         }
     }
 }
 
 /// One share, from the asking to its end: none where the meeting is over.
-async fn share(room: &Room, frames: &mut mpsc::Receiver<I420Frame>, sharing: &mut watch::Receiver<Option<String>>, pictures: &Pictures, meetings: &Meetings, key: &str, preview: &str) -> Option<()> {
+#[allow(clippy::too_many_arguments)]
+async fn share(
+    room: &Room,
+    frames: &mut mpsc::Receiver<I420Frame>,
+    sharing: &mut watch::Receiver<Option<String>>,
+    pictures: &Pictures,
+    meetings: &Meetings,
+    key: &str,
+    preview: &str,
+    encoders: Option<EncoderFactory>,
+) -> Option<()> {
     let fail = || {
         meetings.act(key, Act::Shared(ShareReport::Failed));
     };
@@ -511,27 +583,15 @@ async fn share(room: &Room, frames: &mut mpsc::Receiver<I420Frame>, sharing: &mu
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    let settings = EncoderSettings { width: SCREEN_WIDTH, height: SCREEN_HEIGHT, bitrate_kbps: 1500, fps: SCREEN_FPS };
-    let Ok(mut encoder) = VpxEncoder::new(VideoCodec::Vp8, &settings) else {
-        fail();
-        return Some(());
-    };
-    let (mut first, mut told, mut count) = (true, false, 0u32);
-    let size = u16::try_from(SCREEN_WIDTH).ok().zip(u16::try_from(SCREEN_HEIGHT).ok());
+    // A new source each share: its first frame in each codec is a keyframe.
+    let mut source = VideoSource::with_fps(SCREEN_KBPS, SCREEN_FPS, encoders);
+    let (mut told, mut count) = (false, 0u32);
     loop {
         let framed = letterbox(&last, SCREEN_WIDTH, SCREEN_HEIGHT);
-        let keyframe = first || room.screen_keyframe_wanted();
-        if let Ok(encoded) = encoder.encode(&framed, keyframe) {
-            for one in encoded {
-                if room.send_screen(OutgoingVideo { data: &one.data, keyframe: one.keyframe, size }).await {
-                    // A keyframe went: the receivers can start from it.
-                    first = false;
-                    if !told {
-                        told = true;
-                        meetings.act(key, Act::Shared(ShareReport::Started));
-                    }
-                }
-            }
+        // A frame went (the first of each codec a keyframe): the receivers can start from it.
+        if encode_and_send(room, &mut source, Source::ScreenShare, &framed).await && !told {
+            told = true;
+            meetings.act(key, Act::Shared(ShareReport::Started));
         }
         if !told && begun.elapsed() > SHARE_PATIENCE {
             fail();
@@ -600,9 +660,10 @@ pub fn letterbox(frame: &I420Frame, width: u32, height: u32) -> I420Frame {
 /// What the room tells, followed until it ends: voices into their streams, cameras and screens decoded into their tiles'
 /// pictures, who is who (a track names its participant by LiveKit's ID, a tile by their identity; a screen's tile is
 /// `screen/<identity>`).
-async fn heard(mut events: mpsc::UnboundedReceiver<RoomEvent>, streams: Arc<Mutex<HashMap<String, PlaybackStream>>>, pictures: Pictures) {
+async fn heard(mut events: mpsc::UnboundedReceiver<RoomEvent>, streams: Arc<Mutex<HashMap<String, PlaybackStream>>>, pictures: Pictures, decoders: Option<DecoderFactory>) {
     let mut identities: HashMap<String, String> = HashMap::new();
     let mut screens: HashSet<String> = HashSet::new();
+    let factory = decoders;
     let mut decoders: HashMap<String, FrameDecoder> = HashMap::new();
     let tile = |identities: &HashMap<String, String>, screens: &HashSet<String>, participant: &str, track: &str| {
         let id = identities.get(participant).cloned().unwrap_or_else(|| participant.to_owned());
@@ -643,10 +704,15 @@ async fn heard(mut events: mpsc::UnboundedReceiver<RoomEvent>, streams: Arc<Mute
             }
             RoomEvent::Video { track, frame } => {
                 let key = format!("{}|{}", track.participant, track.track);
-                if decoders.get(&key).is_none_or(|decoder| decoder.codec() != frame.codec)
-                    && let Ok(decoder) = FrameDecoder::new(frame.codec)
-                {
-                    decoders.insert(key.clone(), decoder);
+                if decoders.get(&key).is_none_or(|decoder| decoder.codec() != frame.codec) {
+                    match FrameDecoder::with_factory(frame.codec, factory.as_ref()) {
+                        Ok(decoder) => {
+                            let (name, hardware) = decoder.decoder();
+                            tracing::info!(track = %key, codec = %frame.codec, decoder = name, hardware, "a track's decoder made");
+                            decoders.insert(key.clone(), decoder);
+                        }
+                        Err(error) => tracing::warn!(track = %key, %error, "a track's video cannot be decoded here"),
+                    }
                 }
                 let Some(decoder) = decoders.get_mut(&key) else { continue };
                 let id = tile(&identities, &screens, &track.participant, &track.track);

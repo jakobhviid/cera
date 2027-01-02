@@ -4446,7 +4446,7 @@ the Mac's through the wire's `SettingsSearch` view; docs/design/mac-revamp.md, "
 | Group | Settings |
 |---|---|
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders (its own page behind Mail Rules), Security (opens Proton's page), Sign Out… |
-| General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) · Open Meet Links In (under Proton Meet: Default Browser, Cera (Beta), Proton Meet; "Proton Meet in Cera") |
+| General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) · Open Meet Links In (under Proton Meet: Default Browser, Cera (Beta), Proton Meet; "Proton Meet in Cera") · Echo Cancellation and Noise Suppression (GNOME, under Proton Meet, both on; the Mac's with W27P2) |
 | Appearance | Style (Follow System, Light, Dark; maintainer, 2026-12-29) · Colours (Soft, Vivid; Cera's own, Soft; maintainer, 2026-12-29: "both") · App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 3 Seconds, the default since 2026-12-29 so a message passed over with the arrow keys stays unread, or Manually; an earlier After 2 Seconds reads as After 3, a kept When Opened stays) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Message Backgrounds (Automatic, Every Message Light, Every Message Dark: Standard on each message's switcher, "Message backgrounds") |
@@ -4752,11 +4752,16 @@ destructive style. Its pages, one at a time:
   and "Message everyone" below; one being sent says "Sending…", one that failed "Not sent".
 - **Ended:** why it ended, in the core's words ("Meeting ended", or that the host ended it), with Close.
 Closing the window leaves the meeting. The microphone goes through Vox Nubis's echo canceller and noise suppression
-(AEC3, then RNNoise); the camera runs at 640 by 360 and 15 frames a second, only while it is on. **To be built (D-0136,
-high priority):** the video codec chosen as Vox Nubis's calls choose it, hardware first (AV1, VP9, H.264 where this
-machine's GPU encodes and decodes them), falling down to VP9 and VP8 in software, VP8 the floor, H.264 decoded only
-through the system, so no one in the meeting is a black tile and a call is kind to the battery; and Vox Nubis's
-**Echo Cancellation** and **Noise Suppression** switches in Preferences and Settings, on by default. Keys for mute, camera, chat and leave are planned,
+(AEC3, then RNNoise), each with its switch in Preferences, General, under Proton Meet: **Echo Cancellation** ("Removes
+your speakers' sound from the microphone") and **Noise Suppression** ("Cleans the microphone before it is sent"), both
+on by default, the group saying "Echo cancellation and noise suppression change from the next meeting" (W27P1,
+2027-01-02; D-0136: "Also the vp8 and 9 and opus"). The camera runs at 640 by 360 and 15 frames a second, only while
+it is on. **The video codec is chosen hardware first** (D-0136, maintainer, 2027-01-02: "we want hardware support and
+fail downwards if needed", since "battery is a real thing"): the camera and the screen are sent in VP9 or H.264 where
+this computer's GPU encodes them, else VP8 in software, with VP8 beside them for anyone who cannot read the first
+(LiveKit's backup codec), so no one in the meeting is a black tile; what others send (VP8, VP9, H.264) is decoded on
+the GPU where it can be, else in software, H.264 only through the system's decoders. AV1 is never sent, since
+Proton's clients cannot read it encrypted. Nothing of this shows in the window. Keys for mute, camera, chat and leave are planned,
 written in docs/shortcuts.md first, before the Mac's window has them (D-0105); none are bound yet.
 
 **Devices** (MN6; the core's rows and words, `cera_core::meeting::device_rows`): the microphone, the camera and the

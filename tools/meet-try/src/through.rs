@@ -65,7 +65,7 @@ async fn send(room: Arc<Room>, mut events: mpsc::UnboundedReceiver<RoomEvent>, m
                     continue;
                 }
                 force_keyframe = false;
-                room.send_video(OutgoingVideo { data: frame, keyframe, size: Some(media.video_size) }).await;
+                room.send_video(OutgoingVideo { data: frame, keyframe, size: Some(media.video_size), codec: cera_call::codecs::VideoCodec::Vp8 }).await;
             }
         }
     }
@@ -120,7 +120,7 @@ pub async fn run(
     let joining_name = name.to_owned();
     let accounts: cera_meet::live::Accounts =
         Arc::new(move |_account: &str| Some(Joining { open: Arc::clone(&open), name: joining_name.clone() }));
-    let host = Arc::new(MeetHost::new(stores, accounts, RoomCalls { media: Some(sink) }, tokio::runtime::Handle::current()));
+    let host = Arc::new(MeetHost::new(stores, accounts, RoomCalls { media: Some(sink), ..Default::default() }, tokio::runtime::Handle::current()));
     let meetings = Meetings::new(Some(Arc::clone(&host) as Arc<dyn cera_core::meeting::Host>));
     let link = Link::read(link).ok_or("the link file holds no Meet link")?;
     let key = meetings.open(user_id, link).map_err(|why| why.words().to_owned())?;

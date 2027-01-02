@@ -2,9 +2,11 @@
 //! GStreamer as Vox Nubis's call window has them (PipeWire or PulseAudio underneath) and the portals, given to
 //! `cera_meet::media` as its [`Devices`], the same loop the Mac's core process runs on its own (ARCHITECTURE.md,
 //! "Proton Meet natively"). What is done between the devices and the room is `cera_meet::media`'s: the microphone's
-//! 10 ms frames through RNNoise and Opus, the voices decoded and mixed, the camera and the screen through VP8, every
-//! remote track decoded to a picture, and which device each kind uses, followed from the meeting's state. This module
-//! only lists what GNOME has ([`crate::meet_devices`]), runs what it is told and tells what goes wrong:
+//! 10 ms frames through AEC3 and RNNoise (each as Preferences says, [`processing`]) and Opus, the voices decoded and
+//! mixed, the camera and the screen encoded on the probe's encoders ([`crate::meet_video`], the GPU's where they work,
+//! else libvpx's VP8), every remote track decoded to a picture, and which device each kind uses, followed from the
+//! meeting's state. This module only lists what GNOME has ([`crate::meet_devices`]), runs what it is told and tells
+//! what goes wrong:
 //! - the microphone: `pulsesrc` of the chosen device's node, else the system's default, 48 kHz mono, its samples given
 //!   to [`Feed::microphone`];
 //! - the speakers: [`Feed::speakers`]'s next 10 ms pushed to the chosen speakers every 10 ms;
@@ -28,7 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use cera_call::audio::{FRAME, SAMPLE_RATE};
+use cera_call::audio::{EchoCancellation, FRAME, Processing, SAMPLE_RATE};
 use cera_call::video::I420Frame;
 use cera_core::meeting::{Meetings, Picture};
 use cera_meet::media::{Devices, Feed, HEIGHT, FPS, WIDTH, Watch};
@@ -223,6 +225,23 @@ impl Devices for Gnome {
             drop((microphone, speakers, camera, sharing));
         });
     }
+
+    /// The probe's encoders and decoders (`crate::meet_video`), waited for if it is still running.
+    fn video(&self) -> cera_meet::media::VideoCodecs {
+        crate::meet_video::probe().codecs()
+    }
+
+    /// Preferences' Echo Cancellation and Noise Suppression as the call starts: AEC3 and RNNoise, each where on.
+    fn processing(&self) -> Processing {
+        processing(&crate::settings::on_disk())
+    }
+}
+
+/// The microphone's processing from Cera's settings: AEC3 where Echo Cancellation is on, RNNoise where Noise
+/// Suppression is (Vox Nubis's `call_window::processing`).
+pub fn processing(settings: &cera_core::preferences::Preferences) -> Processing {
+    let echo_cancellation = if settings.meet_echo_cancellation { EchoCancellation::Aec3 } else { EchoCancellation::Off };
+    Processing { echo_cancellation, noise_suppression: settings.meet_noise_suppression }
 }
 
 /// The microphone, started again (or for the first time) for what is asked now; its trouble told once.

@@ -233,6 +233,8 @@ setting_ids! {
     CopyEncryptionKeys = "copy-encryption-keys",
     ServeToOtherApps = "serve-to-other-apps",
     MeetLinks = "meet-links",
+    MeetEchoCancellation = "meet-echo-cancellation",
+    MeetNoiseSuppression = "meet-noise-suppression",
 }
 
 /// A setting Go To finds.
@@ -364,6 +366,19 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Where a Proton Meet link opens",
         keywords: "meeting window, proton meet app, video meeting",
         ..row(SettingId::MeetLinks, Page::General, PROTON_MEET, "Open Meet Links In", Owner::Cera)
+    },
+    SettingRow {
+        // Vox Nubis's words for its calls (its Preferences, Calls).
+        meaning: "Removes your speakers' sound from the microphone",
+        keywords: "echo, feedback, aec",
+        platforms: LINUX,
+        ..row(SettingId::MeetEchoCancellation, Page::General, PROTON_MEET, "Echo Cancellation", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Cleans the microphone before it is sent",
+        keywords: "denoise, background noise, rnnoise",
+        platforms: LINUX,
+        ..row(SettingId::MeetNoiseSuppression, Page::General, PROTON_MEET, "Noise Suppression", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, a conversation reads oldest first, from its first unread message",

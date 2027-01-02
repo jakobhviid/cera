@@ -400,6 +400,19 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-call/src/codecs.rs"
+source = "webclients"
+how = "follows"
+# The video codecs Meet's web client publishes (VP8, or H.264 or VP9 behind its flags, `backupCodec` on, end-to-end
+# encryption on) and the livekit-client it pins (2.25.0, whose encryption refuses AV1 and publishes no backup for an
+# encrypted track): `MeetCodecs` leaves AV1 out and sends VP8 behind any other codec. A new pin or a new codec there
+# is a change to Cera's choice and to `frames::h264`.
+paths = [
+    "applications/meet/src/app/containers/ProtonMeetContainer/WrappedProtonMeetContainer.tsx",
+    "pnpm-workspace.yaml",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/meeting.rs"
 source = "webclients"
 how = "follows"

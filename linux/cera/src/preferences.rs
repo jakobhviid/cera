@@ -824,8 +824,9 @@ fn own_message_zoom() -> adw::ComboRow {
     row
 }
 
-/// General: Open at Login, Run in Background, and the top bar icon's Show in Top Bar, Unread Count and Colour Icon,
-/// Cera's own (DESIGN.md, "The tray and the menu bar item").
+/// General: Open at Login, Run in Background, the top bar icon's Show in Top Bar, Unread Count and Colour Icon, Cera's
+/// own (DESIGN.md, "The tray and the menu bar item"), and Proton Meet's Open Meet Links In, Echo Cancellation and Noise
+/// Suppression.
 fn general_page(host: &Host) -> adw::PreferencesPage {
     use cera_core::settings_rows::{BACKGROUND, TOP_BAR};
     let page = adw::PreferencesPage::new();
@@ -857,6 +858,13 @@ fn general_page(host: &Host) -> adw::PreferencesPage {
     page.add(&top);
     let meet = adw::PreferencesGroup::builder().title(cera_core::settings_rows::PROTON_MEET).build();
     meet.add(&meet_links_row());
+    // The microphone, as Vox Nubis's calls clean it, read as a meeting's call starts (DESIGN.md, "GNOME's Meet window").
+    #[cfg(feature = "meet")]
+    {
+        meet.set_description(Some("Echo cancellation and noise suppression change from the next meeting"));
+        meet.add(&own_switch(SettingId::MeetEchoCancellation, |kept| kept.meet_echo_cancellation, |kept, on| kept.meet_echo_cancellation = on));
+        meet.add(&own_switch(SettingId::MeetNoiseSuppression, |kept| kept.meet_noise_suppression, |kept, on| kept.meet_noise_suppression = on));
+    }
     page.add(&meet);
     // A Flatpak's search provider comes to GNOME turned off (Flatpak exports it with `DefaultDisabled`), and nothing in
     // the sandbox may turn it on: said here, where the person looks for what Cera does on the desktop.

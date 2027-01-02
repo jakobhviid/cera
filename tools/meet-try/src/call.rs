@@ -114,7 +114,7 @@ pub async fn run(
                     continue;
                 }
                 force_keyframe = false;
-                room.send_video(OutgoingVideo { data: frame, keyframe, size: Some(media.video_size) }).await;
+                room.send_video(OutgoingVideo { data: frame, keyframe, size: Some(media.video_size), codec: cera_call::codecs::VideoCodec::Vp8 }).await;
                 video_at += 1;
             }
             _ = second.tick() => {

@@ -17,6 +17,9 @@ runtime-version: '51'
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang, for the bindings to the runtime's webrtc-audio-processing (bindgen), which the SDK lacks: Meet's echo
+  # canceller, as Vox Nubis's Flatpak builds it.
+  - org.freedesktop.Sdk.Extension.llvm22
 command: cera
 # The translations stay in the app (libspelling's), rather than in a .Locale extension of their own, which a
 # single-file bundle leaves out.
@@ -29,7 +32,8 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   # GTK 4 draws its windows with the GPU; without it every frame is drawn on the CPU. Message bodies stay on the CPU
-  # unless CERA_WEBKIT_GPU=on, which needs it too.
+  # unless CERA_WEBKIT_GPU=on, which needs it too. Meet's video encoders and decoders on the GPU (GStreamer's `va` and
+  # `nvcodec` elements) need it as well.
   - --device=dri
   # Meet's microphone and speakers (ARCHITECTURE.md, "Proton Meet natively"): PulseAudio's socket, which PipeWire's
   # pulse server answers. The camera and the shared screen need nothing here: the Camera and ScreenCast portals hand
@@ -51,7 +55,14 @@ finish-args:
   # --talk-name for notifications, the Background portal or the keyring (the Secret portal keeps the session key in
   # the app's own keyring file), and the search provider is the app's own bus name, which the sandbox owns already.
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+  # The runtime's abseil (20260817) is built for C++20 (std::*_ordering in its headers), which
+  # webrtc-audio-processing's headers include: its wrapper and bindings are compiled as C++20 here, the crate's C++17
+  # overridden (Vox Nubis's manifest).
+  cxxflags: -std=c++20
+  env:
+    LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+    BINDGEN_EXTRA_CLANG_ARGS: -std=c++20
 modules:
   # The composer's spell checking (ARCHITECTURE.md, "Linux", the composer), LGPL-2.1-or-later, which the runtime
   # lacks; the app loads it at run time (`dlopen`). GtkSourceView 5 and enchant 2 are the runtime's, and so are the
@@ -70,7 +81,13 @@ modules:
       - type: archive
         url: https://download.gnome.org/sources/libspelling/0.4/libspelling-0.4.11.tar.xz
         sha256: 52e53ec3fba0f604cfd0931e26af7f7241a0d4f0208dd5574f43b3589f6d28b2
-  # GTK 4, libadwaita, WebKitGTK 6.0 and OpenSSL's libcrypto (the SDK's SQLCipher) are the runtime's.
+  # GTK 4, libadwaita, WebKitGTK 6.0 and OpenSSL's libcrypto (the SDK's SQLCipher) are the runtime's. So is all of
+  # Meet's media, as in Vox Nubis's Flatpak: libvpx (VP8 and VP9), GStreamer with its `va` plugin (Meet's encoders and
+  # decoders on the GPU, probed as a meeting opens) and its parsers, webrtc-audio-processing (the echo canceller, linked
+  # by the `apm` feature the window always builds), and FFmpeg's decoders (H.264 received) from the runtime's codecs
+  # extension, org.freedesktop.Platform.codecs-extra, which the runtime asks Flatpak to install with it. VA-API's
+  # drivers come from the runtime's extensions (Intel's org.freedesktop.Platform.VAAPI.Intel, Mesa's in the GL
+  # extension). No module of their own, and no extension named here.
   - name: cera
     buildsystem: simple
     build-options:

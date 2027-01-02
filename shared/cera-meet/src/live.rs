@@ -160,9 +160,34 @@ pub type MediaSink = Arc<dyn Fn(Arc<Room>, mpsc::UnboundedReceiver<RoomEvent>) +
 #[derive(Clone, Default)]
 pub struct RoomCalls {
     pub media: Option<MediaSink>,
+    /// What the platform encodes and decodes video with, asked as each call connects, for the codecs it publishes and
+    /// takes (`crate::media::VideoCodecs::plan`); VP8 and libvpx's VP9 alone where none, or where the media are not
+    /// built.
+    #[cfg(feature = "media")]
+    pub codecs: Option<crate::media::Codecs>,
 }
 
 struct RoomCall(Arc<Room>);
+
+impl RoomCalls {
+    /// The room's codecs from the platform's: the probe may still be running as the first call connects, so it is
+    /// waited for off the runtime's threads.
+    #[cfg(feature = "media")]
+    async fn options(&self) -> RoomOptions {
+        let video = match self.codecs.clone() {
+            Some(codecs) => tokio::task::spawn_blocking(move || codecs()).await.unwrap_or_default(),
+            None => crate::media::VideoCodecs::default(),
+        };
+        let plan = video.plan();
+        tracing::info!(primary = %plan.primary, backup = ?plan.backup, receive = ?plan.receive, "the call's codecs");
+        RoomOptions { video_codec: plan.primary, backup_codec: plan.backup, receive_codecs: plan.receive, ..RoomOptions::default() }
+    }
+
+    #[cfg(not(feature = "media"))]
+    async fn options(&self) -> RoomOptions {
+        RoomOptions::default()
+    }
+}
 
 fn source(device: Device) -> Source {
     match device {
@@ -205,7 +230,8 @@ impl Calls for RoomCalls {
         options: CallOptions,
         key: Option<(String, u64)>,
     ) -> Result<(Arc<dyn Call>, mpsc::UnboundedReceiver<CallEvent>), String> {
-        let (room, mut events) = Room::connect(url, token.expose_secret(), RoomOptions::default()).await.map_err(said)?;
+        let room_options = self.options().await;
+        let (room, mut events) = Room::connect(url, token.expose_secret(), room_options).await.map_err(said)?;
         let room = Arc::new(room);
         room.set_muted(Source::Microphone, !options.microphone);
         room.set_muted(Source::Camera, !options.camera);

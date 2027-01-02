@@ -102,7 +102,11 @@ fn make_meetings() -> Meetings {
     // of a build of one's own are GStreamer's, in those devices.
     let devices = crate::meet_media::devices(runtime.clone());
     let made = Arc::new(OnceLock::new());
-    let calls = cera_meet::live::RoomCalls { media: Some(cera_meet::media::sink(Arc::clone(&devices), Arc::clone(&made), runtime.clone(), false)) };
+    // What this machine encodes and decodes video with: probed once, from the first meeting opened, ready by the time
+    // its call connects (`crate::meet_video`).
+    crate::meet_video::start();
+    let codecs: cera_meet::media::Codecs = Arc::new(|| crate::meet_video::probe().codecs());
+    let calls = cera_meet::live::RoomCalls { media: Some(cera_meet::media::sink(Arc::clone(&devices), Arc::clone(&made), runtime.clone(), false)), codecs: Some(codecs) };
     let host = cera_meet::live::MeetHost::new(stores, accounts, calls, runtime.clone());
     let host = cera_meet::media::following(Arc::new(host), devices, runtime);
     let meetings = Meetings::new(Some(host)).remembering(Arc::new(KeptChoices));

@@ -301,6 +301,44 @@ impl CodecPlan {
     }
 }
 
+/// The codecs a Proton Meet call uses (ARCHITECTURE.md, "Proton Meet natively", the codecs), from what this machine
+/// encodes and decodes, each codec with its best rung (the platform's probe, and libvpx's VP8 and VP9):
+/// - **Published:** the first of VP9 and H.264 this machine encodes in hardware and decodes, else VP8 in software
+///   (libvpx). Never AV1: LiveKit's frame encryption refuses it, so no Proton client could open it. Never VP9 or H.264
+///   in software: they cost the battery more than VP8 for the same picture. VP9 before H.264, as the plan's order.
+/// - **Backup:** VP8, LiveKit's backup codec, wherever the primary is another, so a subscriber that cannot take the
+///   primary (Proton's clients decode VP8 alone for certain) still gets a picture.
+/// - **Received:** every codec this machine decodes but AV1: those it decodes in hardware first, then VP8, then the
+///   rest in software (what the subscriber connection takes, in that order).
+///
+/// `forced` (`CERA_VIDEO_CODECS`, for checks) picks the primary from its list, any rung, software included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeetCodecs {
+    pub primary: VideoCodec,
+    pub backup: Option<VideoCodec>,
+    pub receive: Vec<VideoCodec>,
+}
+
+impl MeetCodecs {
+    pub fn choose(encoders: &[(VideoCodec, Rung)], decoders: &[(VideoCodec, Rung)], forced: Option<&[VideoCodec]>) -> Self {
+        let sealed = |codec: &VideoCodec| *codec != VideoCodec::Av1;
+        let encoders: Vec<(VideoCodec, Rung)> = encoders.iter().copied().filter(|(codec, _)| sealed(codec)).collect();
+        let decoders: Vec<(VideoCodec, Rung)> = decoders.iter().copied().filter(|(codec, _)| sealed(codec)).collect();
+        let plan = CodecPlan::choose(&encoders, &decoders, forced.map(|forced| forced.iter().copied().filter(sealed).collect::<Vec<_>>()).as_deref());
+        // `send` is best first, VP8 last: the primary is its first.
+        let primary = plan.send.first().copied().unwrap_or(VideoCodec::Vp8);
+        let backup = (primary != VideoCodec::Vp8).then_some(VideoCodec::Vp8);
+        let receive = CodecPlan::choose(&encoders, &decoders, None).receive;
+        Self { primary, backup, receive }
+    }
+}
+
+/// `CERA_VIDEO_CODECS` (`h264`, `vp9,vp8`), the debug override of the codec Meet publishes, if set to anything known.
+pub fn meet_codecs_from_env() -> Option<Vec<VideoCodec>> {
+    let codecs = parse_codecs(&std::env::var("CERA_VIDEO_CODECS").ok()?);
+    (!codecs.is_empty()).then_some(codecs)
+}
+
 /// The VP9 RTP payloader (RFC 9628) in non-flexible mode, as Chromium sends a stream without layers: a picture id
 /// on every packet, the P bit on frames that refer to earlier ones (so a receiver can tell a lost reference), and on
 /// keyframes the scalability structure with the picture's size. webrtc-rs's own marks every frame as independent,
@@ -741,6 +779,28 @@ a=rtpmap:107 rtx/90000\r\na=fmtp:107 apt=106\r\nm=application 9 UDP/DTLS/SCTP we
         assert_eq!(forced.receive, vec![H264, Vp8, Av1]);
         assert_eq!(CodecPlan::choose(&[], &[], Some(&[Vp8, Av1])).send, vec![Vp8], "nothing to encode AV1 with");
         assert_eq!(parse_codecs("vp9, H264,nonsense,vp9,VP8"), vec![Vp9, H264, Vp8]);
+    }
+
+    /// Meet's plan on the probe's inputs: each machine's encoders and decoders as its probe would give them.
+    #[test]
+    fn meet_publishes_the_first_hardware_codec_proton_takes_with_vp8_behind_it() {
+        use Rung::*;
+        use VideoCodec::*;
+        // The Arrow Lake: AV1 and VP9 in hardware both ways. AV1 is never sealed, so VP9 goes, VP8 behind it.
+        let workstation = MeetCodecs::choose(&[(Vp9, Hardware), (Av1, Hardware), (H264, Software)], &[(Vp8, Hardware), (Vp9, Hardware), (Av1, Hardware), (H264, Software)], None);
+        assert_eq!(workstation, MeetCodecs { primary: Vp9, backup: Some(Vp8), receive: vec![Vp9, Vp8, H264] });
+        // A machine whose GPU encodes H.264 and AV1 only (an older Intel with its full driver, an NVIDIA card).
+        let h264 = MeetCodecs::choose(&[(H264, Hardware), (Av1, Hardware)], &[(H264, Hardware), (Av1, Hardware), (Vp9, Software)], None);
+        assert_eq!(h264, MeetCodecs { primary: H264, backup: Some(Vp8), receive: vec![H264, Vp8, Vp9] });
+        // No GPU (the lab's VMs): VP8 in libvpx, no backup; VP9 and H.264 taken where decoded in software.
+        let vm = MeetCodecs::choose(&[(Vp9, Software)], &[(Vp9, Software), (Av1, Software), (H264, Software)], None);
+        assert_eq!(vm, MeetCodecs { primary: Vp8, backup: None, receive: vec![Vp8, Vp9, H264] });
+        // A hardware encoder without a decoder for its codec is not used.
+        assert_eq!(MeetCodecs::choose(&[(H264, Hardware)], &[], None).primary, Vp8);
+        // Forced: any rung, AV1 never.
+        assert_eq!(MeetCodecs::choose(&[(H264, Software)], &[(H264, Software)], Some(&[H264])).primary, H264);
+        assert_eq!(MeetCodecs::choose(&[(Av1, Hardware), (Vp9, Software)], &[(Av1, Hardware), (Vp9, Software)], Some(&[Av1, Vp9])).primary, Vp9, "libvpx's VP9, forced");
+        assert_eq!(MeetCodecs::choose(&[], &[], Some(&[Av1])).primary, Vp8);
     }
 
     #[test]

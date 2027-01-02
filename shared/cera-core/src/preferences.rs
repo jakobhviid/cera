@@ -541,6 +541,13 @@ pub struct Preferences {
     /// pickers, `crate::meeting::Choices`), by the account's user ID. Not a row of Preferences: chosen in the meeting.
     #[serde(default)]
     pub meet_devices: std::collections::BTreeMap<String, crate::meeting::Choices>,
+    /// Proton Meet's microphone, as Vox Nubis's calls clean it (Preferences, General, Proton Meet; read as a meeting's
+    /// call starts): Echo Cancellation (AEC3, fed what the speakers play) and Noise Suppression (RNNoise), each on by
+    /// default, an escape hatch for a speakerphone that cancels its own echo, a studio, or a room where one misbehaves.
+    #[serde(default = "on")]
+    pub meet_echo_cancellation: bool,
+    #[serde(default = "on")]
+    pub meet_noise_suppression: bool,
     /// Pictures from Gravatar and Libravatar (Preferences, Privacy and Security): off until the person turns them on
     /// (the maintainer's decision, 2026-12-29), since it sends a hash of each sender's address to Libravatar
     /// (`crate::avatars`).
@@ -636,6 +643,8 @@ impl Default for Preferences {
             ai_agents: false,
             meet_links: MeetLinks::Browser,
             meet_devices: std::collections::BTreeMap::new(),
+            meet_echo_cancellation: true,
+            meet_noise_suppression: true,
             sender_avatars: false,
             website_icons: true,
             spotlight_contacts: false,
@@ -710,6 +719,8 @@ impl Preferences {
                 if field(&kept, "meetInCera", false) { MeetLinks::Cera } else { defaults.meet_links },
             ),
             meet_devices: field(&kept, "meetDevices", defaults.meet_devices),
+            meet_echo_cancellation: field(&kept, "meetEchoCancellation", defaults.meet_echo_cancellation),
+            meet_noise_suppression: field(&kept, "meetNoiseSuppression", defaults.meet_noise_suppression),
             sender_avatars: field(&kept, "senderAvatars", defaults.sender_avatars),
             website_icons: field(&kept, "websiteIcons", defaults.website_icons),
             spotlight_contacts: field(&kept, "spotlightContacts", defaults.spotlight_contacts),
@@ -907,6 +918,8 @@ mod tests {
             ai_agents: true,
             meet_links: MeetLinks::MeetApp,
             meet_devices: Default::default(),
+            meet_echo_cancellation: false,
+            meet_noise_suppression: false,
             sender_avatars: true,
             website_icons: false,
             spotlight_contacts: true,
@@ -934,6 +947,7 @@ mod tests {
         let defaults = Preferences::default();
         assert!(!defaults.ai_agents, "AI agents are off until switched on (ROADMAP.md, \"Cera for AI agents\")");
         assert_eq!(defaults.meet_links, MeetLinks::Browser, "Meet links open in the browser until the person chooses (maintainer, 2026-12-31)");
+        assert!(defaults.meet_echo_cancellation && defaults.meet_noise_suppression, "both on by default, as Vox Nubis's (D-0136)");
         assert!(!defaults.sender_avatars, "pictures from Gravatar and Libravatar are off until turned on");
         assert!(defaults.website_icons, "website icons are on until turned off");
         assert_eq!(defaults.save_contacts_in, None, "contacts are saved by today's rule until an account is chosen");

@@ -648,23 +648,41 @@ fn with_temporal_delimiter(data: Bytes) -> Bytes {
 }
 
 /// One remote video track's frames as the room opened them (`crate::assemble::ReceivedFrame`) decoded into pictures:
-/// libvpx for VP8 and VP9, Meet's two. Nothing is decoded before the first keyframe, nor after a loss until the next
-/// one (a delta frame then refers to a picture this side lacks and would decode garbled); the room asks the sender for
-/// the keyframe itself.
+/// by the platform's hardware decoder where its factory makes one for the codec, else libvpx (VP8, VP9) or the
+/// platform's software decoder (H.264 only through the system's, never built in). Nothing is decoded before the first
+/// keyframe, nor after a loss until the next one (a delta frame then refers to a picture this side lacks and would
+/// decode garbled); the room asks the sender for the keyframe itself. A hardware decoder that fails three times gives
+/// the track to the software rung, from the next keyframe.
 pub struct FrameDecoder {
-    decoder: VpxDecoder,
+    codec: VideoCodec,
+    decoder: Box<dyn VideoDecode>,
+    factory: Option<DecoderFactory>,
+    software: bool,
+    failures: u32,
     waiting_for_keyframe: bool,
     /// Frames passed over or undecodable, waiting for a keyframe.
     pub skipped: u64,
 }
 
 impl FrameDecoder {
+    /// libvpx alone (VP8, VP9).
     pub fn new(codec: VideoCodec) -> Result<Self, VideoError> {
-        Ok(Self { decoder: VpxDecoder::new(codec)?, waiting_for_keyframe: true, skipped: 0 })
+        Self::with_factory(codec, None)
+    }
+
+    /// The best decoder for `codec`: the platform's in hardware, libvpx, the platform's in software.
+    pub fn with_factory(codec: VideoCodec, factory: Option<&DecoderFactory>) -> Result<Self, VideoError> {
+        let decoder = make_decoder(codec, factory, false).ok_or_else(|| VideoError::Codec(format!("nothing decodes {codec}")))?;
+        Ok(Self { codec, decoder, factory: factory.cloned(), software: false, failures: 0, waiting_for_keyframe: true, skipped: 0 })
     }
 
     pub fn codec(&self) -> VideoCodec {
-        self.decoder.codec
+        self.codec
+    }
+
+    /// What decodes this track (`libvpx`, or the platform's element), and whether on the GPU.
+    pub fn decoder(&self) -> (&str, bool) {
+        (self.decoder.name(), self.decoder.hardware())
     }
 
     /// Whether a keyframe is awaited (none yet, or a loss).
@@ -672,7 +690,7 @@ impl FrameDecoder {
         self.waiting_for_keyframe
     }
 
-    /// Decodes `frame`: the pictures it holds, none while a keyframe is awaited.
+    /// Decodes `frame`: the pictures it holds in memory, none while a keyframe is awaited.
     pub fn push(&mut self, frame: &crate::assemble::ReceivedFrame) -> Vec<I420Frame> {
         if frame.after_loss && !frame.keyframe {
             self.waiting_for_keyframe = true;
@@ -681,14 +699,30 @@ impl FrameDecoder {
             self.skipped += 1;
             return Vec::new();
         }
-        match self.decoder.decode(&frame.data) {
+        let data = if self.codec == VideoCodec::Av1 { with_temporal_delimiter(frame.data.clone()) } else { frame.data.clone() };
+        match self.decoder.decode(&data) {
             Ok(pictures) => {
                 self.waiting_for_keyframe = false;
+                self.failures = 0;
                 pictures
+                    .into_iter()
+                    .filter_map(|picture| match picture {
+                        Picture::I420(frame) => Some(frame),
+                        Picture::Native(_) => None,
+                    })
+                    .collect()
             }
             Err(_) => {
                 self.waiting_for_keyframe = true;
                 self.skipped += 1;
+                self.failures += 1;
+                if self.failures >= DECODER_FAILURES && !self.software && self.decoder.hardware() {
+                    if let Some(decoder) = make_decoder(self.codec, self.factory.as_ref(), true) {
+                        self.decoder = decoder;
+                        self.software = true;
+                        self.failures = 0;
+                    }
+                }
                 Vec::new()
             }
         }
@@ -803,6 +837,28 @@ mod tests {
         assert_eq!(VideoReceiver::with_decoder(VideoCodec::Vp9, Some(&none)).unwrap().decoder_name(), "libvpx");
         assert!(VideoReceiver::with_decoder(VideoCodec::Av1, Some(&none)).is_err(), "nothing decodes AV1 here");
         assert_eq!(decodable(Some(&none)), vec![(VideoCodec::Vp8, Rung::Software), (VideoCodec::Vp9, Rung::Software)]);
+    }
+
+    /// Meet's decoder takes the platform's hardware decoder first, and libvpx from the next keyframe once it fails
+    /// three times; a codec only the platform decodes (H.264) is taken from its factory, software included.
+    #[test]
+    fn a_meet_track_falls_from_the_gpu_to_libvpx() {
+        use crate::assemble::ReceivedFrame;
+        let factory = DecoderFactory::new(vec![(VideoCodec::Vp8, Rung::Hardware)], |_, rung| (rung == Rung::Hardware).then(|| Box::new(Failing) as Box<dyn VideoDecode>));
+        let mut encoder = VpxEncoder::new(VideoCodec::Vp8, &EncoderSettings { width: 160, height: 120, bitrate_kbps: 300, fps: 30 }).unwrap();
+        let keyframe = encoder.encode(&I420Frame::test_pattern(160, 120, 0), true).unwrap().remove(0);
+        let frame = ReceivedFrame { codec: VideoCodec::Vp8, data: Bytes::from(keyframe.data), keyframe: true, after_loss: false };
+        let mut decoder = FrameDecoder::with_factory(VideoCodec::Vp8, Some(&factory)).unwrap();
+        for _ in 0..DECODER_FAILURES {
+            assert_eq!(decoder.decoder(), ("failing", true));
+            assert!(decoder.push(&frame).is_empty());
+        }
+        assert_eq!(decoder.decoder(), ("libvpx", false));
+        assert_eq!(decoder.push(&frame).len(), 1, "the next keyframe decodes in libvpx");
+        let none = DecoderFactory::new(vec![], |_, _| None);
+        assert!(FrameDecoder::with_factory(VideoCodec::H264, Some(&none)).is_err(), "H.264 is never built in");
+        let software = DecoderFactory::new(vec![(VideoCodec::H264, Rung::Software)], |_, rung| (rung == Rung::Software).then(|| Box::new(Failing) as Box<dyn VideoDecode>));
+        assert_eq!(FrameDecoder::with_factory(VideoCodec::H264, Some(&software)).unwrap().decoder().0, "failing", "the system's H.264 decoder");
     }
 
     #[test]
