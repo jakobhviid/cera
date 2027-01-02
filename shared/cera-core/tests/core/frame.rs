@@ -25,21 +25,33 @@ fn row<'a>(rows: &'a [FrameRow], key: &str) -> &'a FrameRow {
     rows.iter().find(|row| row.key == key).unwrap_or_else(|| panic!("no {key} row in {rows:?}"))
 }
 
-/// Each app's frame is its own: the date only in Calendar's, the badge nowhere while there is nothing to count, and
-/// "Updating…" off while nothing is asked.
+/// Each app's frame is its own: the date only in Calendar's, the count only where the app counts (Mail's unread
+/// messages; Calendar's invitations and Contacts' none, here), and "Updating…" off while nothing is asked.
+///
+/// The count is the menu bar's reading, which the core makes after the frame can first be read: the frame is read
+/// until Mail's shows the one unread message (the core's own signal that the reading is in), never once after a wait,
+/// where the first read came before the reading or after it as the machine's load had it (the badge said "no count"
+/// in one and "1" in the other). The other apps have no count to wait for, and a frame is read once the core says
+/// its work is done.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_apps_frame_says_what_is_its_own() {
     let (fake, _) = remote::kept_inbox(&["First"]).await;
     let process = remote::process(&fake).await;
+    fake.settled_count().await;
     let today = jiff::Zoned::now().date();
     for app in [App::Mail, App::Calendar, App::Contacts] {
         let (client, _events) = remote::app(&process, app).await;
         let mut view = client.open(View::Frame).await.expect("open");
-        let rows = remote::until(&mut view, |_| true).await;
+        let counted = app == App::Mail;
+        let rows = remote::until(&mut view, |rows| row_on(frame(rows), "badge") == counted).await;
         let rows = frame(&rows);
         assert_eq!(rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(), ["updating", "badge", "date"], "{app:?}");
         assert!(!row(rows, "updating").on, "{app:?} asks nothing yet");
-        assert!(!row(rows, "badge").on, "{app:?}: no menu bar reading, no count");
+        if counted {
+            assert_eq!((row(rows, "badge").text.as_str(), row(rows, "badge").words.as_str()), ("1", "1 unread message"));
+        } else {
+            assert!(!row(rows, "badge").on, "{app:?}: nothing to count");
+        }
         assert_eq!(row(rows, "date").on, app == App::Calendar, "{app:?}");
         if app == App::Calendar {
             assert_eq!(row(rows, "date").text, today.day().to_string());
@@ -47,6 +59,11 @@ async fn each_apps_frame_says_what_is_its_own() {
         }
     }
     process.quit();
+}
+
+/// Whether the frame's row `key` is on.
+fn row_on(rows: &[FrameRow], key: &str) -> bool {
+    rows.iter().any(|row| row.key == key && row.on)
 }
 
 /// The file the core keeps where the windows were, in its data folder.
