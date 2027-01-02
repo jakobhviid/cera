@@ -4742,7 +4742,8 @@ in the Mac's way: the meeting's name as the window's title and where it stands a
 and **Leave** (red, prominent) at the toolbar's end. The lobby is centred: Meet's icon in the look chosen under App
 Icon, the meeting's name, who is in it, the waiting room's and the lock's notes, a grouped form with **Your Name** and
 the Microphone and Camera switches (starting as the core has them, both on), **Join Meeting** (or Ask to Join) as the
-default button, and the encryption's line with a lock. The grid's tiles are 16 by 9, at least 220 points wide, one's
+default button, and the encryption's line with a lock. The grid's tiles are 16 by 9, at least 220 points wide, growing to fill the
+window as GNOME's and FaceTime's do (the maintainer, 2027-01-02, D-0107: "Approved."), one's
 own picture mirrored as call apps show it, otherwise the initials in an accent circle; the name and "You" or "Host"
 under it, a muted microphone's mark, an accent outline of three points while they speak; VoiceOver reads each tile as
 the core's words say ("Anna Berg, Host, microphone off"). Under the grid the microphone and camera as two bordered
@@ -4751,7 +4752,8 @@ grid with Deny and Admit (prominent). Chat's messages show the sender in bold an
 under one of one's own, and the field below sends on Return. The ended page shows Meet's icon, why, and Close as the
 default button. The call, the microphone, speakers and camera run in Cera's core process (ARCHITECTURE.md, "Proton
 Meet natively", the Mac's media path); macOS asks for the microphone and camera in Cera Mail's name, and at the first join for the local network in Cera's, the core's, since the call looks for the nearest way. Closing the
-window leaves the meeting, as quitting Cera Mail does. No keyboard shortcuts of its own yet, as on GNOME.
+window leaves the meeting; quitting Cera Mail during one asks first, "Leave the Meeting and Quit?", as quitting while
+syncing does (D-0107). No keyboard shortcuts of its own yet, as on GNOME.
 
 **Devices and the screen on the Mac** (MN8; the rows and words are the core's, the same as on GNOME): in the lobby the
 form has a picker under each switch (**Microphone Device**, **Camera Device**) and a **Speakers** row, each a menu
