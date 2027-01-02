@@ -639,8 +639,9 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
         if let Some(encryption) = &extras.encryption {
             rows.extend(encryption_rows(&encryption.addresses));
         }
-        if let Some(lists) = &state.lists {
+        if let Some(lists) = state.lists.as_ref().filter(|lists| !lists.mine) {
             rows.extend(person_list_rows(lists, entry.emails.first().map(String::as_str)));
+            rows.extend(history_rows(lists));
         }
         if extras.encryption.as_ref().is_some_and(|encryption| encryption.signed) {
             let mut row = card_row("signed", "signed");
@@ -675,7 +676,7 @@ fn mac_route(route: &Route) -> Route {
 /// Cera Mail's search for a person (Show Mail, Show All Mail): every message with their address, as GNOME's card and Go
 /// To's `act:show-mail` search for it.
 pub(super) fn mail_search(address: &str) -> Route {
-    Route::Search { query: cera_wire::views::SearchQuery { words: address.to_owned(), tokens: Vec::new() } }
+    crate::person_lists::mail_search(address)
 }
 
 /// The card's Recent Mail and Upcoming Events: for each list its lines (each opening where its `route` says), or the words
@@ -713,6 +714,55 @@ pub(super) fn person_list_rows(lists: &crate::person_lists::Lists, address: Opti
             row.route = address.map(mail_search);
             rows.push(row);
         }
+    }
+    rows
+}
+
+/// The card's history after Recent Mail and Upcoming Events (DESIGN.md, the contact card, "A person's history";
+/// docs/design/contact-card.md): Recent Events and Files From Them as lines (`recent-event`, `file`) or the words each
+/// says when the stores hold nothing (`list-empty`); then Often Interacting With, a row for each person in the line's
+/// order (`often-with`: the name, what follows it on the line as `detail`, where it opens), and Also at Their
+/// Organisation (`organisation`: its words, and the search that lists them as `link`, which the window puts in its
+/// search field, act `find-contacts`), each only where it has someone. Every word and choice is the core's.
+pub(super) fn history_rows(lists: &crate::person_lists::Lists) -> Vec<CardRow> {
+    let mut rows = Vec::new();
+    for (section, (kind, prefix)) in lists.more().into_iter().zip([("recent-event", "past"), ("file", "file")]) {
+        for (n, line) in section.lines.iter().enumerate() {
+            let mut row = card_row(&format!("{prefix}:{n}"), kind);
+            row.section = section.title.into();
+            row.label = line.title.clone();
+            row.value = line.title.clone();
+            row.detail = Some(line.detail.clone());
+            row.on = Some(line.unread);
+            row.route = Some(mac_route(&line.route));
+            row.acts.push("open-route".into());
+            row.helps.push(line.spoken.clone());
+            rows.push(row);
+        }
+        if section.lines.is_empty() {
+            let mut row = card_row(&format!("empty:{}", section.title), "list-empty");
+            row.section = section.title.into();
+            row.value = section.empty.into();
+            rows.push(row);
+        }
+    }
+    for (n, person) in lists.often.iter().enumerate() {
+        let mut row = card_row(&format!("often:{n}"), "often-with");
+        row.section = crate::person_lists::OFTEN_WITH.into();
+        row.label = lists.often_spoken();
+        row.value = person.name.clone();
+        row.detail = Some(person.after.to_owned());
+        row.route = Some(person.route.clone());
+        row.acts.push("open-route".into());
+        rows.push(row);
+    }
+    if let Some(organisation) = &lists.organisation {
+        let mut row = card_row("organisation", "organisation");
+        row.section = crate::person_lists::ALSO_AT.into();
+        row.value = organisation.words.clone();
+        row.link = Some(organisation.find.clone());
+        row.acts.push("find-contacts".into());
+        rows.push(row);
     }
     rows
 }
@@ -868,7 +918,7 @@ async fn keep_card(
         // The two lists, from the stores alone: read again with the card, when a store they read changes, and once a minute
         // (an event's time passes with no change).
         let lists = match &entry {
-            Some(entry) if !gone => Some(crate::person_lists::read(&lists_from, &entry.emails, &jiff::Zoned::now(), &*clock, &names).await),
+            Some(entry) if !gone => Some(crate::person_lists::read_card(&lists_from, &entry.emails, &jiff::Zoned::now(), &*clock, &names).await),
             _ => None,
         };
         let state = CardState { gone, entry, read: stored.clone(), extras, unreadable: unreadable.clone(), lists };
@@ -1101,7 +1151,7 @@ mod tests {
     fn the_lists_are_rows_that_open_where_the_core_says() {
         use crate::person_lists::{Line, Lists, NO_EVENTS, Route};
         let mail = Line::new("Budget", "Anna \u{b7} Yesterday", "Unread, Budget, Anna, Yesterday", true, Route::Message { account: "u".into(), id: 7 });
-        let lists = Lists { mail: vec![mail], events: vec![] };
+        let lists = Lists { mail: vec![mail], ..Lists::default() };
         let rows = person_list_rows(&lists, Some("anna@example.org"));
         let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
         let shows_all = crate::mac_menus::CARD_ACTS.contains(&"show-mail");
@@ -1124,6 +1174,35 @@ mod tests {
         let empty = rows.last().expect("a row");
         assert_eq!((empty.kind.as_str(), empty.value.as_str(), empty.route.clone()), ("list-empty", NO_EVENTS, None));
         assert_eq!(rows.iter().any(|row| row.kind == "list-act"), shows_all);
+    }
+
+    /// The history as rows: Recent Events and Files From Them as lines or their empty words, Often Interacting With a row
+    /// for each person in the line's order, Also at Their Organisation with the search it puts in the list's field; the
+    /// two lines only where they have someone.
+    #[test]
+    fn the_history_is_rows_and_the_two_lines_only_where_they_have_someone() {
+        use crate::person_lists::{FILES_FROM_THEM, Line, Lists, NO_PAST, Organisation, Person, Route};
+        let file = Line::new("plan.pdf", "Budget \u{b7} Yesterday", "plan.pdf, Budget, Yesterday", false, Route::Message { account: "u".into(), id: 9 });
+        let bob = Person { name: "Bob Smith".into(), after: " and ", route: Route::ShowContact { card: "u/2".into(), edit: false } };
+        let carl = Person { name: "carl@example.org".into(), after: "", route: mail_search("carl@example.org") };
+        let lists = Lists {
+            files: vec![file],
+            often: vec![bob, carl],
+            organisation: Some(Organisation { words: "3 other contacts at acme.example".into(), find: "@acme.example".into() }),
+            ..Lists::default()
+        };
+        let rows = history_rows(&lists);
+        let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
+        assert_eq!(kinds, ["list-empty", "file", "often-with", "often-with", "organisation"]);
+        assert_eq!(rows[0].value, NO_PAST);
+        assert_eq!((rows[1].section.as_str(), rows[1].route.clone()), (FILES_FROM_THEM, Some(Route::Found { key: super::super::search::found_key("u", 9) })));
+        assert_eq!((rows[2].value.as_str(), rows[2].detail.as_deref()), ("Bob Smith", Some(" and ")));
+        assert_eq!(rows[2].label, "Bob Smith and carl@example.org", "the whole line, as read aloud");
+        assert_eq!(rows[3].route, Some(mail_search("carl@example.org")));
+        assert_eq!((rows[4].link.as_deref(), rows[4].acts.as_slice()), (Some("@acme.example"), ["find-contacts".to_owned()].as_slice()));
+        let bare = history_rows(&Lists::default());
+        assert!(!bare.iter().any(|row| row.kind == "often-with" || row.kind == "organisation"), "nobody: the two lines are left out");
+        assert_eq!(bare.len(), 2, "the two lists say they are empty");
     }
 
     #[test]

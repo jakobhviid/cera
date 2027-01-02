@@ -1241,8 +1241,8 @@ async fn calendar_again_asks_nothing() {
 }
 
 /// The Contacts window over two contacts: its look (the list, the groups and their members, each picture), the address
-/// book read as Mail's pickers read it, and an address's encryption; then a hundred and twenty contacts' cards filled
-/// and each card opened.
+/// book read as Mail's pickers read it, and an address's encryption; a card's lists and the person's history; then a
+/// hundred and twenty contacts' cards filled and each card opened.
 #[tokio::test(flavor = "multi_thread")]
 async fn contacts_again_ask_nothing() {
     let fake = crate::contacts::two_contacts().await;
@@ -1266,6 +1266,24 @@ async fn contacts_again_ask_nothing() {
             account.contacts().await.expect("the contacts");
             account.contact_groups().await.expect("the groups");
             account.can_edit_contact_groups().await.expect("the plan");
+        })
+        .await;
+    again.checked();
+
+    // The card's lists and a person's history (Recent Mail, Upcoming Events, Recent Events, Files From Them, Often
+    // Interacting With, Also at Their Organisation, and whether it is My Card): every account's store read, never Proton.
+    let fake = crate::person_lists::history_fake().await;
+    let (_core, account) = fake.sign_in_counted().await;
+    account.inbox(5, std::time::Duration::from_secs(10)).await.expect("the inbox, kept");
+    let account = std::sync::Arc::new(account);
+    let accounts = [crate::person_lists::labelled("u1", None, &account)];
+    let mut again = Again::new(&fake);
+    again
+        .flow("the contact card's lists and history", 0, 0, || async {
+            let names = cera_calendar::view::DateNames::default();
+            for seed in ["ann@acme.example", "rust_test@proton.ch"] {
+                cera_core::person_lists::read_card(&accounts, &[seed.to_owned()], &crate::person_lists::now(), &crate::person_lists::clock, &names).await;
+            }
         })
         .await;
     again.checked();

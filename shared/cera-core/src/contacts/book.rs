@@ -227,6 +227,19 @@ pub struct Book {
     by_first_name: std::sync::OnceLock<Sorted>,
     by_surname: std::sync::OnceLock<Sorted>,
     keys: std::collections::HashMap<String, usize>,
+    /// The entries that are the person's own card ([`is_mine`]), listed first under [`MY_CARD`].
+    mine: Vec<bool>,
+}
+
+/// The heading over the person's own card at the top of the list, as Contacts.app shows it (DESIGN.md, the contact card,
+/// "My Card").
+pub const MY_CARD: &str = "My Card";
+
+/// Whether a contact with `emails` is the person's own card: it holds an address of an open account. `own` are the
+/// accounts' addresses as Proton compares them ([`crate::mail::canonical`], `OpenAccount::own_addresses`). Found from
+/// the addresses alone, with no marking (D-0062).
+pub fn is_mine(emails: &[String], own: &std::collections::HashSet<String>) -> bool {
+    !own.is_empty() && emails.iter().any(|email| own.contains(&crate::mail::canonical(email)))
 }
 
 impl Book {
@@ -243,7 +256,21 @@ impl Book {
             })
             .collect();
         let keys = entries.iter().enumerate().map(|(at, entry)| (entry.key(), at)).collect();
-        Self { entries, haystacks, by_first_name: Default::default(), by_surname: Default::default(), keys }
+        let mine = vec![false; entries.len()];
+        Self { entries, haystacks, by_first_name: Default::default(), by_surname: Default::default(), keys, mine }
+    }
+
+    /// The book with the person's own cards known: each contact holding one of `own` (the open accounts' addresses, as
+    /// Proton compares them) is listed first, under [`MY_CARD`], and not again under its letter.
+    #[must_use]
+    pub fn with_own(mut self, own: &std::collections::HashSet<String>) -> Self {
+        self.mine = self.entries.iter().map(|entry| is_mine(&entry.emails, own)).collect();
+        self
+    }
+
+    /// Whether the contact with `key` is the person's own card.
+    pub fn is_mine(&self, key: &str) -> bool {
+        self.keys.get(key).is_some_and(|at| self.mine[*at])
     }
 
     /// The contact of `user_id`'s account with this `name` and, where one was kept, this `address` among its addresses:
@@ -281,13 +308,18 @@ impl Book {
     }
 
     /// The contacts `keep` keeps that `query` finds ([`found`]), sorted by `order`, under their letter headings, a
-    /// heading with no letter ("#") last.
+    /// heading with no letter ("#") last; the person's own cards first, under [`MY_CARD`] ([`Book::with_own`]).
     pub fn sections(&self, order: Order, query: &str, keep: impl Fn(&Entry) -> bool) -> Vec<Section> {
         let words: Vec<String> = query.split_whitespace().map(|word| fold::fold(word).as_string()).collect();
+        let shown = |at: usize| keep(&self.entries[at]) && words.iter().all(|word| self.haystacks[at].contains(word.as_str()));
         let mut sections: Vec<Section> = Vec::new();
+        let mine: Vec<Entry> = self.sorted(order).iter().filter(|(at, _)| self.mine[*at] && shown(*at)).map(|(at, _)| self.entries[*at].clone()).collect();
+        if !mine.is_empty() {
+            sections.push(Section { heading: MY_CARD.to_owned(), entries: mine });
+        }
         for (at, heading) in self.sorted(order) {
             let entry = &self.entries[*at];
-            if !keep(entry) || !words.iter().all(|word| self.haystacks[*at].contains(word.as_str())) {
+            if self.mine[*at] || !shown(*at) {
                 continue;
             }
             match sections.last_mut() {
@@ -458,6 +490,27 @@ mod tests {
         assert!(after.find_kept("a", "Anna Berg", Some("someone@else.test")).is_none(), "another address is another contact");
         assert!(after.find_kept("b", "Anna Berg", Some("anna@example.org")).is_none(), "another account's");
         assert!(after.find_kept("a", "Deleted Person", None).is_none(), "gone since");
+    }
+
+    /// The person's own card, a contact holding an address of an open account (as Proton compares them), is listed first
+    /// under "My Card" and not again under its letter; it follows the search as every row does.
+    #[test]
+    fn my_card_is_first_under_its_heading_and_found_by_the_accounts_addresses() {
+        let book = Book::new(merge(&[source("a", vec![row(1, "Anna Berg", &["anna@acme.example"]), row(2, "Jane Doe", &["Jane.Doe@proton.test"]), row(3, "Bo", &["bo@acme.example"])])]));
+        let own: std::collections::HashSet<String> = [crate::mail::canonical("janedoe@proton.test")].into_iter().collect();
+        assert_eq!(names(&book.sections(Order::FirstName, "", |_| true))[0].0, "A", "no own addresses known: no My Card");
+        let book = book.with_own(&own);
+        assert!(book.is_mine("a/2") && !book.is_mine("a/1"));
+        assert_eq!(
+            names(&book.sections(Order::FirstName, "", |_| true)),
+            [("My Card".to_owned(), vec!["Jane Doe".to_owned()]), ("A".to_owned(), vec!["Anna Berg".to_owned()]), ("B".to_owned(), vec!["Bo".to_owned()])]
+        );
+        assert_eq!(names(&book.sections(Order::FirstName, "anna", |_| true)), [("A".to_owned(), vec!["Anna Berg".to_owned()])], "the search hides it too");
+        assert_eq!(
+            names(&book.sections(Order::FirstName, "@acme.example", |_| true)),
+            [("A".to_owned(), vec!["Anna Berg".to_owned()]), ("B".to_owned(), vec!["Bo".to_owned()])],
+            "Also at Their Organisation's search finds the domain's contacts"
+        );
     }
 
     #[test]

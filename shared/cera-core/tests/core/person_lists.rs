@@ -201,3 +201,107 @@ async fn a_change_of_the_store_rings_the_watch_and_the_next_read_has_it() {
     person_lists::read(&accounts, &ann(), &now(), &clock, &cera_calendar::view::DateNames::default()).await;
     assert!(tokio::time::timeout(Duration::from_secs(2), watch.next()).await.is_err(), "reading the lists does not ring the watch");
 }
+
+/// A file on a message: its ID at Proton, its name, and whether it is an attachment (else a picture in the text).
+fn with_files(mut message: MessageMetadata, files: &[(&str, &str, bool)]) -> MessageMetadata {
+    use mail_api::services::proton::prelude::{AttachmentId, AttachmentMetadata, Disposition};
+    message.attachments_metadata = files
+        .iter()
+        .map(|(id, name, attached)| AttachmentMetadata {
+            id: AttachmentId::from(*id),
+            size: 61,
+            name: (*name).to_owned(),
+            mime_type: if name.ends_with(".pdf") { "application/pdf" } else { "image/png" }.into(),
+            disposition: if *attached { Disposition::Attachment } else { Disposition::Inline },
+        })
+        .collect();
+    message.num_attachments = u32::try_from(files.len()).unwrap_or(u32::MAX);
+    message
+}
+
+/// Seconds `days` ago.
+fn days_ago(days: u64) -> u64 {
+    u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or_default() - days * 86_400
+}
+
+/// A fake Proton whose inbox answers `messages` and whose contacts are `contacts` (a name and its addresses), all kept
+/// in the store by the inbox's first read and the contacts' fill.
+pub(crate) async fn with_mail_and_contacts(mut messages: Vec<MessageMetadata>, contacts: &[(&str, &[&str])]) -> FakeProton {
+    use serde_json::{Value, json};
+    messages.sort_by_key(|message| std::cmp::Reverse(message.time));
+    let mut params = Params { message_count: vec![MessageCount { label_id: LabelId::inbox(), total: messages.len() as u64, unread: 0 }], ..message_body_test_params() };
+    let mut cards = Vec::new();
+    let mut emails = Vec::new();
+    for (n, (name, addresses)) in contacts.iter().enumerate() {
+        cards.push(json!({ "ID": format!("c-{n}"), "Name": name, "UID": format!("u-{n}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] }));
+        for (k, address) in addresses.iter().enumerate() {
+            emails.push(json!({ "ID": format!("e-{n}-{k}"), "ContactID": format!("c-{n}"), "Email": address, "CanonicalEmail": address, "Name": name, "Type": [],
+                "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": k }));
+        }
+    }
+    params.contacts = serde_json::from_value(Value::Array(cards)).expect("contacts");
+    params.emails = serde_json::from_value(Value::Array(emails)).expect("emails");
+    let fake = FakeProton::with(params).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(messages).await;
+    fake
+}
+
+/// The mail and contacts of [`the_card_shows_a_persons_history_from_the_store`]: Ann at Acme with two files and three
+/// threads, Bob at Acme on two of them, Carl (no contact) on two, and the account's own card.
+pub(crate) async fn history_fake() -> FakeProton {
+    let mut to_both = mail("m-1", "c-1", "ann@acme.example", days_ago(30), "The plan");
+    to_both.to_list = vec![MessageRecipient { address: "rust_test@proton.ch".into(), ..MessageRecipient::default() }, MessageRecipient { address: "bob@acme.example".into(), ..MessageRecipient::default() }];
+    let mut with_carl = mail("m-2", "c-2", "ann@acme.example", days_ago(20), "Photos");
+    with_carl.cc_list = vec![MessageRecipient { address: "bob@acme.example".into(), ..MessageRecipient::default() }, MessageRecipient { address: "carl@elsewhere.example".into(), ..MessageRecipient::default() }];
+    let mut to_ann = wrote("m-3", "c-3", &["ann@acme.example"], days_ago(10), "Thanks");
+    to_ann.cc_list = vec![MessageRecipient { address: "carl@elsewhere.example".into(), ..MessageRecipient::default() }];
+    let mut old = mail("m-4", "c-4", "ann@acme.example", days_ago(400), "Long ago");
+    old.cc_list = vec![MessageRecipient { address: "dan@elsewhere.example".into(), ..MessageRecipient::default() }];
+    let mut old_too = mail("m-5", "c-5", "ann@acme.example", days_ago(500), "Longer ago");
+    old_too.cc_list = old.cc_list.clone();
+    with_mail_and_contacts(
+        vec![
+            with_files(to_both, &[("a-1", "plan.pdf", true), ("a-2", "logo.png", false)]),
+            with_files(with_carl, &[("a-3", "photo.png", true)]),
+            to_ann,
+            old,
+            old_too,
+        ],
+        &[("Ann Berg", &["ann@acme.example"]), ("Bob Smith", &["bob@acme.example"]), ("Rust Test", &["rust_test@proton.ch"])],
+    )
+    .await
+}
+
+/// A person's history on the card, from the store alone: Files From Them (attachments, newest first, not a picture in
+/// the text), Often Interacting With (two or more threads in the past year, the account's own address never counted, a
+/// contact by name), Also at Their Organisation; and the account's own card, My Card, shows none of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_card_shows_a_persons_history_from_the_store() {
+    let fake = history_fake().await;
+    let (_core, account) = fake.sign_in().await;
+    account.inbox(5, WAIT).await.expect("the inbox, kept");
+    account.contacts().await.expect("the contacts");
+    let account = Arc::new(account);
+    let accounts = [labelled("u1", None, &account)];
+    let names = cera_calendar::view::DateNames::default();
+
+    let lists = person_lists::read_card(&accounts, &["ann@acme.example".to_owned()], &now(), &clock, &names).await;
+    assert!(!lists.mine);
+    let files: Vec<&str> = lists.files.iter().map(|line| line.title.as_str()).collect();
+    assert_eq!(files, ["photo.png", "plan.pdf"], "newest first, the logo in the text left out");
+    assert!(lists.files[0].detail.starts_with("Photos \u{b7} "), "{}", lists.files[0].detail);
+    assert!(matches!(lists.files[1].route, Route::Message { .. }));
+    let often: Vec<(&str, &str)> = lists.often.iter().map(|person| (person.name.as_str(), person.after)).collect();
+    assert_eq!(often, [("carl@elsewhere.example", " and "), ("Bob Smith", "")], "two each, the most recent first; the account and Dan (over a year ago) not");
+    assert!(matches!(&lists.often[1].route, Route::ShowContact { edit: false, .. }));
+    assert_eq!(lists.organisation.as_ref().map(|organisation| (organisation.words.as_str(), organisation.find.as_str())), Some(("1 other contact at acme.example", "@acme.example")));
+    assert!(lists.past.is_empty(), "no calendars held: no recent events");
+    assert_eq!(lists.more()[0].empty, person_lists::NO_PAST);
+
+    let pane = person_lists::read(&accounts, &["ann@acme.example".to_owned()], &now(), &clock, &names).await;
+    assert!(pane.files.is_empty() && pane.often.is_empty() && pane.organisation.is_none(), "the pane reads the two lists alone");
+    assert_eq!(pane.mail.len(), 3);
+
+    let mine = person_lists::read_card(&accounts, &["rust_test@proton.ch".to_owned()], &now(), &clock, &names).await;
+    assert_eq!(mine, Lists { mine: true, ..Lists::default() }, "My Card has no history");
+}
