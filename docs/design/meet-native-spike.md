@@ -397,3 +397,19 @@ lab A's own session stayed signed in (run 2 and the `--stage api` run each began
 about six minutes, among them `GET meet/api/v1/groupInfo` ×33, `POST meet/api/v1/metrics` ×13 and `GET tests/ping`
 ×11, and `GET .../participants` twice, once for each time Cera came in.
 
+
+## MN6: devices, screen share and the clear name (2027-01-02)
+
+Checked on `ind-cera-gnome-1` with lab A's Cera window and lab B's `meet-try` in B's own Personal room, both joined
+after the clear display name was taken out of the access-token request (patch `meet/0007`; the web client sends only
+the sealed one).
+
+- *Second share on real LiveKit.* B's report showed Cera's participant with Microphone, Camera and ScreenShare tracks
+  (629 frames opened); after Stop Sharing and Share Screen again, a new ScreenShare track (203 frames). Lost 0, no key
+  0, failed 0, malformed 0, keyframes asked 0.
+- *Requests.* The core's event loop kept its two requests per kind a minute before, during and after the meeting and
+  the shares; the only addition was the fork at opening, `POST auth/v4/sessions/forks`. Choosing a device and sharing
+  ask Proton nothing (`tests/core/requests.rs`).
+- *Found.* A Meet store left by an app killed mid-meeting made the next open fail ("Database Error: out of memory");
+  fixed by removing a leftover store before making one. A PipeWire source made while the lobby was open was not
+  reported by the device monitor; fixed with the five-second rescan, seen to update the picker.

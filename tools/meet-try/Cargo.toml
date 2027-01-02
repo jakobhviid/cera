@@ -37,6 +37,11 @@ email_address = { git = "https://github.com/ProtonMail/rust-email_address.git", 
 
 # Proton's Meet core names its dependencies by git (branches and revisions); each is copied into third_party at the
 # revision Proton's Cargo.lock pins (third_party/README.md, "proton-meet"), and these send every reference there.
+# Cera's root's patch: Meet's core and the SDK both take the SDK's fork of email_address (a crates.io 0.2.9 lacks the
+# option Meet's identifiers set).
+[patch.crates-io]
+email_address = { git = "https://github.com/ProtonMail/rust-email_address.git", branch = "fix/parse-display-format-without-whitespace" }
+
 [patch."https://github.com/ProtonMeet/meet-type.git"]
 meet-type = { path = "../../third_party/proton-meet/deps/meet-type" }
 

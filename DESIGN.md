@@ -4612,19 +4612,44 @@ capsule beside it, and at the end, once in the meeting, **Chat** (a toggle for t
 destructive style. Its pages, one at a time:
 - **Opening:** "Opening the meeting…" with a spinner, while the core reads the meeting.
 - **The lobby:** the meeting's name, "Your meeting is end-to-end encrypted.", **Your Name** (the account's display
-  name, changeable), the Microphone and Camera switches, and **Join Meeting** ("Ask to Join" where the meeting has a
-  waiting room, saying so; "This meeting is locked." where it is locked).
+  name, changeable), the Microphone and Camera switches each with its device's row under it (**Microphone Device**,
+  **Camera Device**, and **Speakers** last), and **Join Meeting** ("Ask to Join" where the meeting has a waiting
+  room, saying so; "This meeting is locked." where it is locked). What is wrong with a device is said in words under
+  the rows ("No camera was found.").
 - **Waiting:** "Waiting for the host to let you in…", with Cancel.
 - **The meeting:** a grid of tiles, one per person, you first: each person's picture while their camera sends,
   otherwise their initials' avatar, their name under it ("You" for you, "Host" marked), a muted microphone's mark
   where they are muted, and an accent outline while they speak; asking to join shows as a line with **Admit** and
-  **Deny** for the host. Under the grid the microphone and camera buttons, their tooltips saying what they do
-  ("Mute Microphone", "Turn Camera Off"). **Chat** opens a side pane: the meeting's messages, each with its sender,
+  **Deny** for the host. A screen shared is a tile of its own in the same grid, before the people ("Your Screen",
+  "Anna Berg’s Screen"), the whole screen shown inside the tile with nothing cut off, and the person's own carrying a
+  **Stop Sharing** button on it. Under the grid the microphone and camera buttons, their tooltips saying what they do
+  ("Mute Microphone", "Turn Camera Off"), each with a small menu button beside it (the microphone's and the
+  camera's devices), then the **Share Screen** button ("Stop Sharing" while it is on) and the speakers' menu button.
+  What is wrong with a device or the share shows as a line above the grid. **Chat** opens a side pane: the meeting's messages, each with its sender,
   and "Message everyone" below; one being sent says "Sending…", one that failed "Not sent".
 - **Ended:** why it ended, in the core's words ("Meeting ended", or that the host ended it), with Close.
-Closing the window leaves the meeting. Microphone and speakers are the system's defaults (GStreamer's `autoaudiosrc`
-and `autoaudiosink`), the noise suppressed as Vox Nubis's calls do; the camera is the system's default, at 640 by 360
-and 15 frames a second, running only while it is on. No keyboard shortcuts of its own yet.
+Closing the window leaves the meeting. The noise of the microphone is suppressed as Vox Nubis's calls do; the camera
+runs at 640 by 360 and 15 frames a second, only while it is on. No keyboard shortcuts of its own yet.
+
+**Devices** (MN6; the core's rows and words, `cera_core::meeting::device_rows`): the microphone, the camera and the
+speakers each have a choice of the devices the computer has, in the lobby as a row under the switch (a combo row, its
+list opening on the row) and in the meeting as a menu beside the button. It is a list like the others: each row says
+its device's name and the one in use carries a check mark, so the person can tell from the screen what Enter on a row
+does (it uses that device), with no box to tick, no Apply and no key of its own. The list is **System Default** first,
+then the devices by name (two of one name told apart by "(2)"). The choice is kept for the person, for each account,
+and a device chosen that is no longer there falls back to System Default, the choice kept for when it returns. A
+headset plugged in or taken out shows in the lists within a moment, in the lobby and in the meeting, and the media
+move to it (the microphone and speakers at once, the camera if it is on); nothing is asked of Proton. **Problems** are
+said in the core's words: "No microphone was found.", "Cera is not allowed to use the camera. Allow it in the system's
+privacy settings.", "The microphone did not start."; a kind the app could not list shows no picker and no problem.
+
+**Sharing the screen** (MN6): **Share Screen** opens the system's own chooser (the ScreenCast portal: a screen or a
+window, and GNOME says what is shared in its top bar); the button waits until the chooser is answered. Closing the chooser
+shares nothing and says nothing; a refusal says "Cera is not allowed to share the screen. Allow it in the system's
+privacy settings."; another failure says "Cera could not share the screen.". The screen goes out as a second video track,
+as Meet's own web client sends a share (no simulcast), at 1280 by 720 and 10 frames a second with borders where the
+screen is another shape, and the person's own tile shows a small picture of it. Stop Sharing (the button, or the one on
+the tile) or GNOME's own Stop ends it; a meeting that ends ends it.
 
 **The Mac's Meet window** (`mac/Mail/Meet/`, MN5) is Cera Mail's, one per meeting, the same pages from the same rows
 in the Mac's way: the meeting's name as the window's title and where it stands as its subtitle ("2 people"), the

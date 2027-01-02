@@ -2,7 +2,7 @@
 //! token's URL, each MLS epoch's key put in as the core gives it, a test pattern and a tone sent sealed, every frame
 //! of the others opened, and the room left. What the room counted, and what it said, is the report.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use cera_call::{OutgoingVideo, Room, RoomEvent, RoomOptions, RoomStats};
@@ -22,6 +22,8 @@ pub struct Report {
     pub others_at_join: usize,
     pub participants_seen: BTreeSet<String>,
     pub tracks_seen: usize,
+    /// The frames opened of each remote video track, by the track's ID, and the size of the last picture's frame data.
+    pub video_frames: BTreeMap<String, usize>,
     pub epochs: Vec<u64>,
     /// How the room ended.
     pub left: String,
@@ -67,6 +69,15 @@ pub async fn run(
                     if report.participants_seen.insert(participant.sid.clone()) {
                         note(&mut report, format!("a participant came, {} tracks", participant.tracks.len()));
                     }
+                    // Which tracks, by source (a screen share is a second video track).
+                    let sources: Vec<String> = participant.tracks.iter().map(|track| format!("{:?} {}", track.source, track.sid)).collect();
+                    let line = format!("{} has tracks: {}", participant.identity.chars().take(8).collect::<String>(), sources.join(", "));
+                    if report.timeline.last() != Some(&line) && !report.timeline.iter().any(|seen| seen.ends_with(&line)) {
+                        note(&mut report, line);
+                    }
+                }
+                Some(RoomEvent::Video { track, .. }) => {
+                    *report.video_frames.entry(track.track).or_default() += 1;
                 }
                 Some(RoomEvent::ParticipantLeft { .. }) => note(&mut report, "a participant left".into()),
                 Some(RoomEvent::Published { source, .. }) => note(&mut report, format!("published {source:?}")),

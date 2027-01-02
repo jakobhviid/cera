@@ -3146,7 +3146,20 @@ under Open Meet Links In:
   with its words), its state (`State`: the phase, Opening, Lobby, Joining, Waiting, In or Ended with how, the
   meeting's title, the person's name and devices, who is there with their names, the host, who speaks, the waiting
   room's requests, the chat) published to whoever watches it, and the person's acts (`Act`: Join with a name and the
-  devices, Admit, Deny, Say, Mute, Leave) passed to what runs it (`Control`). The rows a window draws and every word
+  devices, Admit, Deny, Say, Mute, Leave) passed to what runs it (`Control`). The devices and the screen share are the
+  core's own state, changed by acts `Meetings::act` takes itself and never hands to the runner (`Act::Devices`: what
+  the app found of a kind, `Choose`, `Trouble`, `Share`, `Shared`; `State::apply`): `State::devices` holds, for the
+  microphone, the camera and the speakers, what the app found (an ID and a name each, the ID the app's own and opaque
+  to the core), the ID the person chose and what went wrong; the picker of each kind is made from it (System Default
+  first, the rest by name, duplicates told apart by a number; the device in use is the choice made while it is still
+  found, else the default), an empty list is "none found" and a failed start is said, each in the core's words. The
+  person's choices are kept per account (`Remember`, read as a meeting opens, written as one is made; GNOME keeps them
+  in `Preferences::meet_devices`, the file's `meetDevices`), so no state assumes one account. The share is `Share::Off`,
+  `Choosing` (the system's chooser open or its stream starting) or `On`, asked by `Act::Share`, answered by the app
+  with `Act::Shared(ShareReport)` (started, ended from outside, cancelled, refused, failed), and shows as a tile row
+  (`MeetingRow::Screen`) for the person's own screen and for each person whose LiveKit participant publishes a
+  `ScreenShare` track. None of it asks Proton anything (`tests/core/requests.rs`,
+  `a_meetings_devices_and_screen_share_ask_nothing`: 0 requests each, 0 again). The rows a window draws and every word
   in them are the core's (`meeting::rows`, `meeting::words`): the lobby's ("Join Meeting", "Ask to Join", the waiting
   room and lock notes), the people's ("You", "Host", "Admit", "Deny"), the chat's and each ending's ("You left the
   meeting", "The host ended the meeting", "Cera stopped asking Proton"). What opens a meeting is a `Host` the build gives: none where Meet is not built, which says "Proton Meet is
@@ -3168,7 +3181,9 @@ under Open Meet Links In:
     whose media sink is the window's camera and microphone, and whose events the window also hears), and
     `MeetHost`, the core's `Host`: for each meeting a fork of the account's session (`OpenAccount::meet_fork`,
     `POST auth/v4/sessions/forks` for `linux-mail-cera`, which Cera's guard counts though it is an auth path), Meet's
-    core on it in a store of its own under a random key, removed when the meeting ends, and its requests counted
+    core on it in a store of its own under a random key, removed when the meeting ends (and a store an app killed
+    mid-meeting left is removed before the next is made: its key is gone, and opening it under a new one failed with
+    "out of memory", every second open after a kill on the lab's VM, MN6), and its requests counted
     under `Limits::MEETING` (40 a minute, 200 in all).
   - The core made for one account with Cera's identity, on a fork of the account's session always ended with
     `Child=1`, every request counted and stopped past a limit (`Requests`).
@@ -3198,23 +3213,55 @@ under Open Meet Links In:
     and `video::FrameDecoder`, which decodes the room's opened frames (`ReceivedFrame`) for one remote track: it
     waits for a keyframe at the start and after a loss (the assembler marks a frame after a gap), says when it wants
     one (`wants_keyframe`, for the room's keyframe request), and counts what it skipped.
-  - *Not yet:* simulcast (one layer is valid LiveKit), the audio level header LiveKit reads speakers from, a resume
-    after a dropped socket, and screen share (a second video track on the publisher, MN6).
-- **GNOME's window** (`linux/cera/src/meeting.rs`, `meet_window.rs`, `meet_media.rs`; DESIGN.md, "Proton Meet in
-  Cera"): `meeting.rs` keeps the one `Meetings` of the process, made with `MeetHost` on Meet's stores in the cache
-  folder (`meet/`) and `RoomCalls` with the media sink, and opens a link for the event's account (else the first
-  open one); `meet_window.rs` draws the core's rows (`meeting::rows`) whenever the meeting's state changes, one
-  window per meeting, and passes the person's acts back (`Act`); `meet_media.rs` is the sink: the microphone
-  (GStreamer's `autoaudiosrc`, 48 kHz mono in 10 ms frames) through RNNoise and Opus (`audio::CapturePipeline`) to
-  `Room::send_audio`, the muted microphone sending nothing; the speakers (`autoaudiosink`), each remote Opus track a
-  `PlaybackStream`, mixed every 10 ms; the camera (`autovideosrc`, I420 at 640 by 360 and 15 frames a second),
-  started and stopped with the person's Camera, through VP8 (a keyframe first and whenever LiveKit asks) to
-  `Room::send_video`, shown as the person's own tile; each remote video track through its `FrameDecoder` to an RGB
-  texture on that person's tile (BT.601). The media's threads hand the window what it shows over a channel to GTK's
-  main loop; nothing is polled. In a build of one's own, `CERA_MEET_TEST_SOURCES` takes GStreamer's test tone and
-  pattern for the microphone and camera, for a check on the lab's VMs, which have neither. The person's own tile shows
-  the devices as they chose them (`State::microphone`, `State::camera`), not LiveKit's word for their own participant,
-  which comes once as they join, before Cera has published anything.
+  - *Screen share* (MN6): a second video track beside the camera's on the publisher, as LiveKit's web client sends a
+    share (`setScreenShareEnabled`: source `ScreenShare`, no simulcast; Meet's web client, `useCurrentScreenShare.ts`).
+    `Room::start_screen` asks LiveKit to take the track (`AddTrackRequest`, client ID `cera-screen`), and on its
+    `TrackPublished` the publisher gets a second video sender and is offered again; `Room::send_screen` seals and sends
+    a frame of it by the same key ring as the camera's, and `screen_keyframe_wanted` is its keyframe feedback
+    (`FeedbackInterceptor` follows the second SSRC); `stop_screen` takes the track down and offers again without it.
+    One offer is on its way at a time (a change made meanwhile makes the next), so a share started or stopped while
+    the camera's own renegotiation runs is never lost. Tested on the fake LiveKit (`a_room_shares_a_screen_as_a_second_track_and_stops`:
+    the track announced and published, frames opened as the screen's, a stop, a share again).
+  - *Not yet:* simulcast (one layer is valid LiveKit), the audio level header LiveKit reads speakers from, and a resume
+    after a dropped socket.
+- **GNOME's window** (`linux/cera/src/meeting.rs`, `meet_window.rs`, `meet_media.rs`, `meet_devices.rs`,
+  `meet_screen.rs`; DESIGN.md, "Proton Meet in Cera"): `meeting.rs` keeps the one `Meetings` of the process, made with
+  `MeetHost` on Meet's stores in the cache folder (`meet/`), `RoomCalls` with the media sink and the person's kept
+  device choices (`Remember`, in the settings), and opens a link for the event's account (else the first open one);
+  `meet_window.rs` draws the core's rows (`meeting::rows`) whenever the meeting's state changes, one window per
+  meeting, and passes the person's acts back (`Act`): the lobby's device rows and the meeting's device menus are the
+  pickers of the core's `DevicePicker` rows, a pick is `Act::Choose`; `meet_devices.rs` tells the core what
+  GStreamer's device monitor lists of each kind (`Act::Devices`, told now and again as a device comes or goes, the
+  bus messages coalesced over 300 ms) and gives the GStreamer element of the device chosen; `meet_screen.rs` is the
+  ScreenCast portal (`ashpd`: the chooser, the PipeWire stream, the session held while the share lasts); and
+  `meet_media.rs` is the sink, a loop on GTK's main loop that follows the meeting's state: each device is started
+  when the state first wants it and started again when what it wants changes (the chosen ID, or the computer gaining a
+  first device of the kind), never at an unrelated change, and stopped as the meeting ends. The microphone
+  (`pulsesrc` of the chosen device's node, else `autoaudiosrc`; 48 kHz mono in 10 ms frames) goes through RNNoise and
+  Opus (`audio::CapturePipeline`) to `Room::send_audio`, the muted microphone sending nothing; the speakers
+  (`pulsesink` of the chosen node, else `autoaudiosink`), each remote Opus track a `PlaybackStream`, mixed every 10 ms
+  into whichever speakers run now; the camera (`pipewiresrc` or `autovideosrc`, I420 at 640 by 360 and 15 frames a
+  second), started and stopped with the person's Camera, through VP8 (a keyframe first and whenever LiveKit asks) to
+  `Room::send_video`, shown as the person's own tile; the screen, on `Share::Choosing` the portal's chooser, then the
+  PipeWire stream scaled into 1280 by 720 at 10 frames a second with borders, VP8 at 1500 kbit/s to
+  `Room::send_screen` (a keyframe first and when asked; the meeting is told `Started` with the first frame that went
+  and `Failed` if none did in 20 s), a picture a third of the frames shown small on the person's own screen tile; each
+  remote video track through its `FrameDecoder` to an RGB texture on that person's tile (BT.601), a track of source
+  `ScreenShare` on the screen's tile (`screen/<identity>`). A device that fails while running (an unplugged camera, a
+  refused sound server) is told to the core as its `Trouble`, once, and the media do not try again until the choice or
+  the list changes. The media's threads hand the window what it shows over a channel to GTK's main loop. The devices
+  are followed by GStreamer's device monitor and, as PipeWire's provider gave no event for a node made while the
+  monitor ran, by a rescan every five seconds while the meeting lasts (local, no request to Proton). A store left by a
+  killed app is removed before the next is made (`MeetHost::open`), since reopening it under a new key failed with
+  "out of memory". In a build of one's own, `CERA_MEET_TEST_SOURCES` makes GStreamer's test tones and patterns the devices (two
+  microphones and two cameras to choose between, and a test pattern for the screen), for a check on the lab's VMs,
+  which have none. The person's own tile shows the devices as they chose them (`State::microphone`, `State::camera`),
+  not LiveKit's word for their own participant, which comes once as they join, before Cera has published anything.
+  The ways of the devices are Vox Nubis's (`vox_linux::media`, MIT, the maintainer's own; `shared/cera-call/NOTICE.md`):
+  a PipeWire microphone or speakers are opened through the sound server by their node's name, since two `pipewiresrc`
+  in one process share one PipeWire connection and one starting while the other negotiates deadlocks GStreamer's plugin;
+  a speaker's monitor is no microphone; a screen's pixels are square, which GNOME's screencast does not say, so a
+  converter and a caps setter stand in front of the scaler.
 - **The Mac's media path** (MN5): **the call and all its media run in the core process; the window is Cera Mail's,
   and only the tiles' pictures cross the wire.** The core process runs the meeting (`MeetHost`, as on GNOME), the
   room, the microphone and speakers (one `AVAudioEngine` that records and plays, Vox Nubis's `CallAudio`, so macOS's
@@ -3261,13 +3308,20 @@ under Open Meet Links In:
   the group's info read and joined; and at the end `DELETE core/v4/auth?Child=1`), MN1's 14 less the upcoming
   meetings a link need not read; and one LiveKit WebSocket. A minute in a meeting asks nothing but the names of who
   comes in; leaving from the lobby asks 8; another name at join 4 more; a meeting past its limits stops, refuses the
-  next request and still ends its fork. The meeting's view on the wire asks nothing. Seen live (MN2's check,
+  next request and still ends its fork. The meeting's view on the wire asks nothing; nor does choosing a device, a device
+  coming or going, or sharing the screen (the share is LiveKit's signalling on the socket already open, one
+  `AddTrackRequest`, and WebRTC's media: no request to Proton; `tests/core/requests.rs`). Seen live (MN2's check,
   docs/design/meet-native-spike.md).
 - **Flatpak impact:** the window and the engine are in the Flatpak's build (the app's default feature), with no new
   permission for the call itself (UDP and TCP to LiveKit's servers, the network Cera has); libopus is built in, and
-  libvpx and GStreamer come from the GNOME runtime. The camera, microphone and screen through the portals are MN6's:
-  until then the sandbox gives GStreamer's default sources what it gives (PulseAudio's socket; no camera). Open Meet
-  Links In offers Proton's Meet app only where GIO sees one, which in the sandbox it does not.
+  libvpx and GStreamer come from the GNOME runtime. MN6 adds one finish argument, `--socket=pulseaudio` (the
+  microphone and the speakers, through PipeWire's pulse server; Vox Nubis's has it too), and nothing for the camera
+  and the screen: the Camera portal and the ScreenCast portal (`ashpd`, the feature `meet`) hand the app a PipeWire
+  remote once the person has said yes, and GNOME asks then. In the sandbox the cameras are only those the Camera portal
+  gives: the list of cameras is empty until the person turns the camera on (no "No camera was found" before), and the
+  pickers of the microphone and speakers list what the sound server shows through the socket. A camera or a screen the
+  person refuses is said in the core's words. Open Meet Links In offers Proton's Meet app only where GIO sees one,
+  which in the sandbox it does not.
 
 ## Linux
 
