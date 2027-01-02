@@ -52,6 +52,10 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
+- **From W25P2 (Find a Time, merged 2027-01-02):** `cera-dev update-contact A 1` given a photo and no address dropped
+  the contact's email (the addresses given replace the card's, none given meaning none); fields not given should be
+  left as they are. Putting the address back left lab A's John Smith card with a grouped `ITEM1.EMAIL` line where it
+  had a plain `EMAIL`: see whether Cera writes a grouped line where the card had none.
 - **From FE (the calendar across accounts and the Mac's Busy Times, merged 2027-01-01, wire protocol 57):** on the Mac, the Optional switch on the person's page (the wire has no edit for it yet).
 - The same meeting shown once (D-0069, approved to explore 2027-01-01): a spike on merging two events found to be the same meeting (very high match in content, the same meeting link, one UID) in the calendar on both platforms: the matching, what a merged event shows and which copy acts on answer, edit and delete, within what Proton allows, reading the store only. Its result goes to the PO as a new record; nothing is built before the maintainer approves it. Its result shows each concept as images to compare side by side, in review/cera/ (D-0070, the maintainer, 2027-01-01: "i want images that i can compare of the concepts so i can cisualize the ideas").
 - **The Mac apps as built look like a mess** (the maintainer, 2027-01-01, D-0048): "right now it looks like a mess with things just thrown in, but little consideration for moden design and design guidelines other thatn what was explicitly mentioned in the design. it's as if critical thinking was disabled during the building of it." They "will soon need a redesign to make it more modern", on the Mac's direction (D-0047 when settled). Built in FM3, FM1 and FM2 (merged 2027-01-01); its rest in FM1b.
@@ -91,11 +95,8 @@ either (a design question for the maintainer before it is built).
   [profile.dev.package."*"] opt-level, both platforms), so the Mac's Dev links stop warning that `__eh_frame` is too
   large; mac/build-rust.sh's "Left, with its reason" comment goes; each worktree rebuilds once (D-0108, approved
   2027-01-02).
-- **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** whether Cera's move keys give way to
-  VoiceOver's (D-0102); `ci/mac.sh audit --clean` cannot keep a Dev build's records away, macOS registering them again
-  from `build.noindex` within a minute. On a VM: the organiser's contact picture in Invitations and the invitation copy
-  dragged onto a calendar (lab B inviting lab A, a photo on lab A's contact for lab B, all removed after). With the
-  next Mac Calendar package.
+- **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** `ci/mac.sh audit --clean` cannot
+  keep a Dev build's records away, macOS registering them again from `build.noindex` within a minute.
 - **From W21P6, W22P7 and W23P2 (the Mac's Cera Mail, merged 2027-01-01 and 02):** on a VM (with W23P2's drag tool,
   `mac/Checks/vmdrag.sh`): focus rings with Tab and the composer's mention panel with VoiceOver (VoiceOver was seen
   reading the sidebar); the refused microphone and
@@ -187,7 +188,6 @@ the package that touches that window. How many run at once follows the week's pa
 | ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|---|
 | W25P1 | 1 of 2 | **GNOME: syncing with the system's own, the rest** | "After the basics", 1 (EDS's backends writing "this and following" on a CalDAV or Google calendar on the VM; following the calendar's changes by EDS's view signals in place of every 15 minutes; Contacts from the System's row saying "Waiting for the first sync" after every start; what 5E's row names); Akonadi and the two-way sync stay out | `linux/cera-linux/` (the EDS runners), `cera_core`'s system sync rules, GNOME's Sync page | | M | Sonnet, high |
-| W25P2 | 2 of 2 | **Find a Time, and the Mac Calendar's last checks** | "After the basics", 6 (Find a Time, D-0077: the earliest time all invited are free, from the busy slots already fetched, no request more; GNOME and the Mac); from W21P7 and W22P6 (the organiser's picture and the invitation copy dragged onto a calendar, on a VM); Week's sideways scroll counted in tests/core/requests.rs (its first read and again), and the sideways scroll alone moving a day, the plain wheel scrolling the hours (the maintainer, 2027-01-02, D-0103). Flatpak impact: none. And on the Mac VM with VoiceOver on and real VoiceOver keys, see whether ⌃⌥ with an arrow reaches Cera Calendar and whether Apple's Calendar gives way; Cera does what Apple's does, changing no key for people without VoiceOver (the maintainer, 2027-01-02, D-0102). Flatpak impact: none. | `cera_core` (the calendar's busy slots), GNOME's event editor, `mac/Calendar/` | | M | Sonnet, high |
 
 **Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095 (unused), W22P5 0096 to 0097 (unused), W23P1 0098 (0099 unused), W23P2 0100 to 0101 (unused), W23P3 0102 to 0103 (unused), W24P1 0104 to 0105, W25P1 0106 to 0107, W25P2 0108 to 0109; MN8 0088 to 0089 unused; the next free 0110). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
@@ -208,6 +208,8 @@ but never run against Proton itself. The maintainer checks them on their own pai
 are done (maintainer, 2026-12-28). An agent adds a line here whenever a feature can only be checked that way, and takes
 it off once it is checked.
 
+- **Find a Time on a paid plan** (W25P2, merged 2027-01-02): the line in GNOME's event pane and on the Mac's
+  event card, with real busy slots; seen only on the fake Proton and with canned slots, the lab accounts being free.
 - **The first beta's findings** (the maintainer, 2026-12-28, on 0.1.0 build 202612271735), each fixed or decided since:
   the selection staying in place after a move, delete or archive (no jump to the top); the message's text zoom
   growing its box, not only the text inside it; a reply sent showing in its conversation at once, a pop-out's too;
@@ -640,7 +642,6 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    (`docs/shortcuts.md`, 7), and every Mac key reachable on a Danish keyboard (11C, `keymap::danish_mac_reaches`).
    Left: the Mac, where AppKit is said to localise the menus' key equivalents for the input source itself; check that
    on the macOS VM with a Danish input source, and give the Mac the same map from the core where it does not.
-6. **Find a Time (D-0077, approved 2027-01-01):** the earliest time all invited are free, from the busy slots already fetched, no request more; GNOME and the Mac; checked on a paid plan.
 
 ## M3: the Mac
 
