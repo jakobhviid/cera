@@ -4688,6 +4688,20 @@ default button. The call, the microphone, speakers and camera run in Cera's core
 Meet natively", the Mac's media path); macOS asks for the microphone and camera in Cera Mail's name, and at the first join for the local network in Cera's, the core's, since the call looks for the nearest way. Closing the
 window leaves the meeting, as quitting Cera Mail does. No keyboard shortcuts of its own yet, as on GNOME.
 
+**Devices and the screen on the Mac** (MN8; the rows and words are the core's, the same as on GNOME): in the lobby the
+form has a picker under each switch (**Microphone Device**, **Camera Device**) and a **Speakers** row, each a menu
+whose first row is System Default and whose chosen one carries a check mark, with no Apply and no key of its own. In
+the meeting each of the microphone and camera buttons has a small chevron menu beside it with the same list, the
+speakers are a button with a menu of theirs, and **Share Screen** is a button between them (filled while sharing,
+disabled while the system's chooser is open). A share opens the system's own chooser (`SCContentSharingPicker`: a
+window, an application or a screen; macOS says in the menu bar that Cera's core is sharing, and its own Stop ends the
+share as quietly as Stop Sharing does); closing the chooser shares nothing and says nothing. The share is a tile at
+the grid's start, black around the picture, never cropped, with the name; on the person's own tile **Stop Sharing** (red, in its corner),
+and others' screens the same tile without it. A problem is one line above the grid in the core's words, in the lobby
+under the form; the prompts macOS shows for the camera and microphone name Cera Mail and carry the core's sentences,
+and Screen Recording is not asked for separately, the chooser being the consent. The private device macOS's voice
+processing makes while the call runs is left out of the lists.
+
 ## Proton's features and where they live
 
 | Feature | Where (both) | On GNOME | On the Mac |

@@ -3299,13 +3299,53 @@ under Open Meet Links In:
   - Closing the meeting's window leaves the meeting; an app that goes away (quit, crash) leaves the meetings it
     opened, since a meeting no one sees must not go on sending the camera and microphone.
   - *Built:* the bridge's `CallDevices` (Swift's `MeetDevices` in `mac/Core/Meet/`, Vox Nubis's audio engine and
-    camera capture, the system's default devices) and `CallFeed`; the meetings made in `cera-bridge`'s `meet` with
+    camera capture on the devices the core says, and the screen share, below) and `CallFeed`; the meetings made in `cera-bridge`'s `meet` with
     Meet's stores in the core's cache folder (`meet/`); Cera Mail's window in `mac/Mail/Meet/` (the rows as any view,
     the pictures into an `AVSampleBufferDisplayLayer` per tile). In a Dev build, `CERA_MEET_TEST_SOURCES` in the
     core's environment takes a tone and colour bars for the microphone and camera, as GNOME's does: on a test VM over
     SSH, `sudo launchctl asuser $(id -u) launchctl setenv CERA_MEET_TEST_SOURCES 1` before the core starts (a bare
     `launchctl setenv` there sets SSH's own domain, which the apps never see). Where the Mac has no audio device with
     voice processing (the VMs), the engine starts again without it. Flatpak impact: none (the Mac's alone).
+- **The Mac's devices and screen share** (MN8): **the choice, the words and the order are the core's; Swift lists what
+  the Mac has, runs what it is told and tells what goes wrong.** `cera_meet::media` follows the meeting's state as
+  GNOME's `meet_media.rs` does (`Want`, `Follower`) and tells the bridge's `CallDevices`: the microphone, the speakers
+  (each the device the person chose while it is still there, else none, the system's default, the choice kept for when
+  it returns), the camera (on or off, and which), the share (on opens the system's picker, off ends it). What the Mac
+  has is Swift's to list (`MeetListing`: `AVCaptureDevice`'s microphones and cameras by their unique IDs, Core Audio's
+  outputs by theirs, told again when one comes or goes) and goes to the core through `CallWatch` as `Act::Devices`, as
+  what goes wrong does (`Act::Trouble`: refused, missing, failed) and how a share ended (`Act::Shared`: cancelled,
+  refused, failed, ended), so every word ("No microphone was found.", "Cera is not allowed to use the camera. Allow it
+  in the system's privacy settings.") is `cera_core::meeting`'s, the same as GNOME's. Devices are listed from the moment
+  the meeting's lobby is read (`media::following` wraps the host), so the lobby's pickers are the core's rows before any
+  media run; the choice is kept per account in the settings' file (`meetDevices`, `KeptChoices` in the bridge), as
+  GNOME keeps it. Cera Mail only reads the rows and sends `Choose` and `Share`, so nothing new crosses the wire and
+  nothing asks Proton (`the_macs_device_pickers_and_share_over_the_wire_ask_nothing`).
+  - *The engine follows the devices:* the core process's one `AVAudioEngine` has its input and output set to the chosen
+    devices before it starts (`AUAudioUnit.setDeviceID`, before voice processing), and is opened again when the person
+    chooses another, when the system's configuration changes (a device comes or goes, the default changes) or when it
+    fails to start with voice processing (the engine then starts again without it). The camera's `AVCaptureSession`
+    opens the chosen camera, or `systemPreferredCamera` (an iPhone docked as Continuity Camera, as Apple advises).
+  - *The share:* `SCContentSharingPicker` in the core process (which captures, so the picker's consent and the stream
+    are the same process's; the picker is the system's own window, drawn whatever the core's activation policy), then
+    an `SCStream` of what was chosen, at most 1280 by 720 in its own shape and 10 frames a second, NV12 to I420 through
+    `CallFeed.screen`. `cera_meet::media` puts each frame into 1280 by 720 with black borders (`letterbox`), makes it VP8
+    at about 1500 kbit/s, sends it as the share's own track (`Room::start_screen`, `send_screen`), sends the last frame
+    again every half second while the screen does not change (ScreenCaptureKit sends a picture only when something
+    did, and a newcomer needs a keyframe), tells the meeting it started with the first frame that went and that it
+    failed if none did in 20 seconds of the first frame, and shows a small picture of it on the person's own screen
+    tile (`screen/<id>`, the wire's `Picture` like any tile); another's screen is decoded into the tile `screen/<identity>`
+    (`RoomEvent::Video` of a `Source::ScreenShare` track), shown by Cera Mail with the whole screen inside the tile.
+  - *Permissions:* macOS asks for the microphone and the camera in the name of the app that holds the core (Cera
+    Mail), with the core's usage strings; Swift asks (`MeetAccess`) before the engine or the camera starts, so a
+    refusal is known and told (`Trouble::Refused`) and the speakers keep working with no microphone. The screen needs
+    no Screen Recording question of its own: what the person chooses in the system's picker is the consent (macOS 14
+    and later), and a start the system refuses (`SCStreamError.userDeclined`) is `ShareReport::Refused`. The camera and
+    microphone entitlements and usage strings are the core's and Cera Mail's (above); a screen share needs neither an
+    entitlement nor a string.
+  - *Test sources:* `CERA_MEET_TEST_SOURCES` still stands in for the microphone's and the camera's frames (and now a
+    screen's: colour bars at 1280 by 720, while a share is on, in place of the picker, as GNOME's test pattern stands in
+    for its portal); the devices are still the Mac's own, so the pickers and the trouble words can be checked on a VM.
+    Flatpak impact: none (the Mac's alone).
 - **What a meeting asks** (`shared/cera-meet/tests/budget.rs`, on a fake Meet core whose requests are the live
   runs' shapes; `tests/core/requests.rs`, `a_meeting_forks_the_session_once_and_its_view_asks_nothing`): the fork, 1,
   from Cera's core; joining alone and leaving, 13 of Meet's core (taking the fork, the user and its addresses, the

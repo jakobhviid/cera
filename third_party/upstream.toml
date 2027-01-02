@@ -417,6 +417,17 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-meet/src/media.rs"
+source = "webclients"
+how = "follows"
+# MN8: the Mac's screen share sent as Meet's web client sends one, a 16:9 video track of 1280 by 720 at 10 frames a
+# second with no simulcast, the screen's shape kept by borders.
+paths = [
+    "applications/meet/src/app/hooks/screenShare/useCurrentScreenShare.ts",
+    "applications/meet/src/app/hooks/screenShare/useScreenShareTrack.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/meeting.rs"
 source = "webclients"
 how = "follows"

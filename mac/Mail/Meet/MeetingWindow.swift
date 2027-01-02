@@ -106,11 +106,15 @@ private struct MeetingLobby: View {
             Form {
                 TextField(lobby.nameLabel, text: Binding(get: { model.name ?? lobby.name }, set: { model.name = $0 }))
                 Toggle(lobby.microphone, isOn: $model.microphone)
+                MeetingDeviceRow(model: model, kind: .microphone)
                 Toggle(lobby.camera, isOn: $model.camera)
+                MeetingDeviceRow(model: model, kind: .camera)
+                MeetingDeviceRow(model: model, kind: .speakers)
             }
             .formStyle(.grouped)
             .frame(maxWidth: 380)
             .fixedSize(horizontal: false, vertical: true)
+            MeetingProblems(problems: model.problems)
             Button(lobby.join) { model.join() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -164,6 +168,9 @@ private struct MeetingGrid: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            MeetingProblems(problems: model.problems)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             ForEach(model.asking, id: \.key) { row in
                 HStack {
                     Text(row.words)
@@ -177,6 +184,9 @@ private struct MeetingGrid: View {
             }
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
+                    ForEach(model.screens, id: \.key) { screen in
+                        MeetingScreenTile(screen: screen, model: model)
+                    }
                     ForEach(model.people, id: \.key) { person in
                         MeetingTile(person: person, model: model)
                     }
@@ -184,21 +194,146 @@ private struct MeetingGrid: View {
                 .padding(16)
             }
             HStack(spacing: 16) {
-                Button { model.toggleMicrophone() } label: {
-                    Image(systemName: model.head.microphoneOn ? "mic.fill" : "mic.slash.fill").frame(width: 28, height: 20)
+                HStack(spacing: 2) {
+                    Button { model.toggleMicrophone() } label: {
+                        Image(systemName: model.head.microphoneOn ? "mic.fill" : "mic.slash.fill").frame(width: 28, height: 20)
+                    }
+                    .help(model.head.microphone)
+                    .accessibilityLabel(model.head.microphone)
+                    MeetingDeviceMenu(model: model, kind: .microphone, symbol: "chevron.up")
                 }
-                .help(model.head.microphone)
-                .accessibilityLabel(model.head.microphone)
-                Button { model.toggleCamera() } label: {
-                    Image(systemName: model.head.cameraOn ? "video.fill" : "video.slash.fill").frame(width: 28, height: 20)
+                HStack(spacing: 2) {
+                    Button { model.toggleCamera() } label: {
+                        Image(systemName: model.head.cameraOn ? "video.fill" : "video.slash.fill").frame(width: 28, height: 20)
+                    }
+                    .help(model.head.camera)
+                    .accessibilityLabel(model.head.camera)
+                    MeetingDeviceMenu(model: model, kind: .camera, symbol: "chevron.up")
                 }
-                .help(model.head.camera)
-                .accessibilityLabel(model.head.camera)
+                if !model.head.share.isEmpty {
+                    Button { model.toggleShare() } label: {
+                        Image(systemName: "rectangle.on.rectangle").symbolVariant(model.head.shareOn ? .fill : .none).frame(width: 28, height: 20)
+                    }
+                    .tint(model.head.shareOn ? .accentColor : nil)
+                    .disabled(model.head.shareBusy)
+                    .help(model.head.share)
+                    .accessibilityLabel(model.head.share)
+                }
+                MeetingDeviceMenu(model: model, kind: .speakers, symbol: "speaker.wave.2.fill")
             }
             .controlSize(.large)
             .buttonStyle(.bordered)
             .padding(12)
         }
+    }
+}
+
+/// The lobby's row for a kind of device: a pop-up list of what the Mac has, System Default first, the one in use marked;
+/// choosing a row uses that device (nothing else to press). Every word is the core's; a kind the core process has not
+/// listed shows no row.
+private struct MeetingDeviceRow: View {
+    let model: MeetingModel
+    let kind: DeviceKind
+
+    var body: some View {
+        if let row = model.device(kind) {
+            Picker(row.label, selection: MeetingDeviceChoice.binding(model, row)) {
+                MeetingDeviceChoice.choices(row)
+            }
+            .accessibilityLabel(row.spoken)
+        }
+    }
+}
+
+/// The meeting's menu beside a control: the same list, the one in use marked with a check.
+private struct MeetingDeviceMenu: View {
+    let model: MeetingModel
+    let kind: DeviceKind
+    let symbol: String
+
+    var body: some View {
+        if let row = model.device(kind) {
+            Menu {
+                Picker(row.label, selection: MeetingDeviceChoice.binding(model, row)) {
+                    MeetingDeviceChoice.choices(row)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                Image(systemName: symbol)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(row.label)
+            .accessibilityLabel(row.spoken)
+        }
+    }
+}
+
+/// What a device list is made of, for both.
+private enum MeetingDeviceChoice {
+    /// The one in use (the system's default is the empty ID), and choosing another is asking the core for it.
+    @MainActor static func binding(_ model: MeetingModel, _ row: DevicePicker) -> Binding<String> {
+        Binding(get: { row.choices.first { $0.current }?.id ?? "" },
+                set: { model.choose(row, id: $0.isEmpty ? nil : $0) })
+    }
+
+    @ViewBuilder static func choices(_ row: DevicePicker) -> some View {
+        ForEach(row.choices, id: \.id) { choice in
+            Text(choice.name).tag(choice.id ?? "").accessibilityLabel(choice.spoken)
+        }
+    }
+}
+
+/// What is wrong with a device or the share, in the core's words, as lines above the grid and under the lobby's rows.
+private struct MeetingProblems: View {
+    let problems: [Problem]
+
+    var body: some View {
+        if !problems.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(problems, id: \.key) { problem in
+                    Label(problem.words, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+}
+
+/// A screen being shared, a tile of its own before the people: the whole screen inside it, its name under it, and on
+/// one's own the core's Stop Sharing. VoiceOver reads the core's words for it.
+private struct MeetingScreenTile: View {
+    let screen: MeetingScreen
+    let model: MeetingModel
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.85))
+                if model.pictured.contains(screen.key) {
+                    MeetingTilePicture(tile: screen.key, pictures: model.pictures, fit: true)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                } else {
+                    Image(systemName: "rectangle.on.rectangle").font(.largeTitle).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if let stop = screen.stop {
+                    Button(stop) { model.stopSharing() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .controlSize(.small)
+                        .padding(8)
+                }
+            }
+            .aspectRatio(16 / 9, contentMode: .fit)
+            Text(screen.name).font(.callout).lineLimit(1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(screen.spoken)
     }
 }
 

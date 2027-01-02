@@ -91,8 +91,8 @@ final class MeetingPictures: PictureListener, @unchecked Sendable {
     }
 }
 
-/// A tile's picture: an `AVSampleBufferDisplayLayer` given each picture as it comes, filling the tile; one's own
-/// mirrored, as call apps show it.
+/// A tile's picture: an `AVSampleBufferDisplayLayer` given each picture as it comes, filling the tile (a screen's
+/// fitted inside it, nothing cut off); one's own mirrored, as call apps show it.
 final class MeetingTileNSView: NSView {
     private let display = AVSampleBufferDisplayLayer()
     private var tile = ""
@@ -119,8 +119,9 @@ final class MeetingTileNSView: NSView {
         CATransaction.commit()
     }
 
-    func configure(tile: String, pictures: MeetingPictures, mirrored: Bool) {
+    func configure(tile: String, pictures: MeetingPictures, mirrored: Bool, fit: Bool) {
         display.setAffineTransform(mirrored ? CGAffineTransform(scaleX: -1, y: 1) : .identity)
+        display.videoGravity = fit ? .resizeAspect : .resizeAspectFill
         guard tile != self.tile || pictures !== self.pictures else { return }
         if let old = self.pictures, !self.tile.isEmpty { old.detach(self, from: self.tile) }
         self.tile = tile
@@ -158,15 +159,17 @@ struct MeetingTilePicture: NSViewRepresentable {
     let tile: String
     let pictures: MeetingPictures
     var mirrored = false
+    /// The whole picture shown inside the tile, as a shared screen is.
+    var fit = false
 
     func makeNSView(context: Context) -> MeetingTileNSView {
         let view = MeetingTileNSView()
-        view.configure(tile: tile, pictures: pictures, mirrored: mirrored)
+        view.configure(tile: tile, pictures: pictures, mirrored: mirrored, fit: fit)
         return view
     }
 
     func updateNSView(_ view: MeetingTileNSView, context: Context) {
-        view.configure(tile: tile, pictures: pictures, mirrored: mirrored)
+        view.configure(tile: tile, pictures: pictures, mirrored: mirrored, fit: fit)
     }
 
     static func dismantleNSView(_ view: MeetingTileNSView, coordinator: ()) {

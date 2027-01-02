@@ -28,7 +28,7 @@ use tokio::sync::{Notify, mpsc};
 mod meet;
 mod menu_bar;
 
-pub use meet::{CallDevices, CallFeed};
+pub use meet::{CallDevices, CallFeed, CallFound, CallKind, CallShare, CallTrouble, CallWatch};
 
 pub use menu_bar::{
     Chosen, MenuBadge, MenuBarListener, MenuBarView, MenuMark, MenuPanel, MenuRow, PanelAlert, PanelAlertKind, PanelButton, PanelDay, PanelEvent, PanelInbox,
@@ -1362,7 +1362,7 @@ impl CoreProcess {
         )));
         let (answers, answering) = mpsc::unbounded_channel();
         let (updates, updating) = mpsc::unbounded_channel();
-        let meetings = meet::meetings(&paths.cache, call_devices, Arc::clone(&meet_accounts), runtime.handle().clone());
+        let meetings = meet::meetings(&paths.cache, &settings, call_devices, Arc::clone(&meet_accounts), runtime.handle().clone());
         let opening = Opening {
             paths,
             keyring,
@@ -1951,8 +1951,13 @@ mod tests {
     struct NoDevices;
 
     impl CallDevices for NoDevices {
+        fn watch(&self, _watch: Arc<CallWatch>) {}
+        fn unwatch(&self) {}
         fn start(&self, _feed: Arc<CallFeed>) {}
-        fn camera(&self, _on: bool) {}
+        fn microphone(&self, _id: Option<String>) {}
+        fn speakers(&self, _id: Option<String>) {}
+        fn camera(&self, _on: bool, _id: Option<String>) {}
+        fn share(&self, _on: bool) {}
         fn stop(&self) {}
     }
 

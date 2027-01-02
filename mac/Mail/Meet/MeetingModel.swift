@@ -57,12 +57,19 @@ final class MeetWindows {
 final class MeetingModel {
     let key: String
     private(set) var head = MeetingHead(title: "", beta: "", status: "", joined: false, leave: nil, chat: "", chatPlaceholder: "",
-                                        microphone: "", camera: "", microphoneOn: false, cameraOn: false)
+                                        microphone: "", camera: "", microphoneOn: false, cameraOn: false,
+                                        share: "", shareOn: false, shareBusy: false)
     private(set) var lobby: Lobby?
     private(set) var waiting: CeraClientBridge.Waiting?
     private(set) var note: MeetingNote?
     private(set) var asking: [Asking] = []
     private(set) var people: [MeetingPerson] = []
+    /// The screens being shared, each a tile of its own before the people.
+    private(set) var screens: [MeetingScreen] = []
+    /// The choices of microphone, camera and speakers, as the core words them (the lobby's rows, the meeting's menus).
+    private(set) var devices: [DevicePicker] = []
+    /// What is wrong with a device or the share, in the core's words.
+    private(set) var problems: [Problem] = []
     private(set) var lines: [ChatLine] = []
     /// The rows have come once.
     private(set) var ready = false
@@ -99,6 +106,7 @@ final class MeetingModel {
     func told(_ rows: [MeetingRow]) {
         var lobby: Lobby?, waiting: CeraClientBridge.Waiting?, note: MeetingNote?
         var asking: [Asking] = [], people: [MeetingPerson] = [], lines: [ChatLine] = []
+        var screens: [MeetingScreen] = [], devices: [DevicePicker] = [], problems: [Problem] = []
         for row in rows {
             switch row {
             case .head(let row): head = row
@@ -107,6 +115,9 @@ final class MeetingModel {
             case .note(let row): note = row
             case .asking(let row): asking.append(row)
             case .person(let row): people.append(row)
+            case .screen(let row): screens.append(row)
+            case .device(let row): devices.append(row)
+            case .problem(let row): problems.append(row)
             case .line(let row): lines.append(row)
             }
         }
@@ -116,6 +127,7 @@ final class MeetingModel {
             (microphone, camera) = (head.microphoneOn, head.cameraOn)
         }
         (self.lobby, self.waiting, self.note, self.asking, self.people, self.lines) = (lobby, waiting, note, asking, people, lines)
+        (self.screens, self.devices, self.problems) = (screens, devices, problems)
         ready = true
     }
 
@@ -143,6 +155,21 @@ final class MeetingModel {
 
     func toggleMicrophone() { send(.mute(meeting: key, device: .microphone, muted: head.microphoneOn)) }
     func toggleCamera() { send(.mute(meeting: key, device: .camera, muted: head.cameraOn)) }
+
+    /// Share Screen, which opens the system's picker in the core process, or Stop Sharing while it is on.
+    func toggleShare() { send(.share(meeting: key, sharing: !head.shareOn)) }
+
+    /// Stop Sharing on the tile of one's own screen.
+    func stopSharing() { send(.share(meeting: key, sharing: false)) }
+
+    /// The picker of `kind`, where the core process has told of one.
+    func device(_ kind: DeviceKind) -> DevicePicker? { devices.first { $0.kind == kind } }
+
+    /// Uses the device `id` of `picker`'s kind (none: the system's default); the core keeps the choice.
+    func choose(_ picker: DevicePicker, id: String?) {
+        guard picker.choices.first(where: { $0.current })?.id != id else { return }
+        send(.choose(meeting: key, kind: picker.kind, id: id))
+    }
     /// Leave, or Cancel in the waiting room.
     func leave() { send(.leave(meeting: key)) }
 

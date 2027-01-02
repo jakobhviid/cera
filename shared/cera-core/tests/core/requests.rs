@@ -856,6 +856,114 @@ async fn the_macs_meeting_window_over_the_wire_asks_nothing() {
     process.quit();
 }
 
+/// The Mac's device pickers and Share Screen over the wire (MN8): the core process's own media tell what they find of
+/// the microphones, cameras and speakers (standing in here as the meeting's own acts), and Cera Mail only reads the
+/// rows and asks to choose a device and to share or stop. The view of the rows read again after each ask, the choice
+/// kept for the account, the share's states and what a refusal says ask Proton nothing, the first time or again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_macs_device_pickers_and_share_over_the_wire_ask_nothing() {
+    use std::sync::{Arc, Mutex};
+
+    use cera_core::meet::Link;
+    use cera_core::meeting::{Act, Choices, Control, Host, Meetings, Phase, Remember, State};
+    use cera_core::preferences::MeetLinks;
+    use cera_wire::hello::App;
+    use cera_wire::meeting::{DeviceKind, Found, MeetingAnswer, MeetingRequest, MeetingRow, ShareReport, Trouble};
+    use cera_wire::views::{Rows, View};
+
+    struct Quiet;
+    impl Control for Quiet {
+        fn act(&self, _act: Act) {}
+    }
+    struct Opens;
+    impl Host for Opens {
+        fn open(&self, meetings: &Meetings, account: &str, link: Link) -> String {
+            let (key, publisher) = meetings.add(link, State::opening(account, "Jane"), Arc::new(Quiet));
+            publisher.update(|state| {
+                state.phase = Phase::In;
+                state.people = vec![cera_core::meeting::Person { id: "p1".to_owned(), me: true, ..Default::default() }];
+            });
+            key
+        }
+    }
+    #[derive(Default)]
+    struct Kept(Mutex<Option<Choices>>);
+    impl Remember for Kept {
+        fn chosen(&self, _account: &str) -> Choices {
+            self.0.lock().expect("lock").clone().unwrap_or_default()
+        }
+        fn keep(&self, _account: &str, choices: &Choices) {
+            *self.0.lock().expect("lock") = Some(choices.clone());
+        }
+    }
+
+    let (fake, _) = crate::remote::kept_inbox(&["m-0"]).await;
+    let preferences = cera_core::preferences::Preferences { meet_links: MeetLinks::Cera, ..Default::default() };
+    preferences.save(&fake.paths().data.join(cera_core::preferences::FILE)).expect("kept");
+    let kept = Arc::new(Kept::default());
+    let meetings = Meetings::new(Some(Arc::new(Opens))).remembering(Arc::clone(&kept) as Arc<dyn Remember>);
+    let mut opening = crate::remote::opening(&fake);
+    opening.meetings = meetings.clone();
+    let process = cera_core::remote::Process::start(opening).await.expect("the core process starts");
+    if let Some(core) = process.core() {
+        fake.watch(core);
+    }
+    let href = "https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1";
+    let mut again = Again::new(&fake);
+    again
+        .flow("a meeting's device pickers read, a device chosen and the screen shared and stopped from the Mac's app", 0, 0, || async {
+            let (mail, _events) = crate::remote::app(&process, App::Mail).await;
+            let MeetingAnswer::Opened { meeting } =
+                mail.meeting(MeetingRequest::Open { account: None, href: href.to_owned() }).await.expect("answered")
+            else {
+                panic!("opened")
+            };
+            let found = |id: &str, name: &str| Found { id: id.to_owned(), name: name.to_owned() };
+            // What the core process's own devices find.
+            assert!(meetings.act(&meeting, Act::Devices { kind: DeviceKind::Microphone, found: vec![found("m1", "MacBook Pro Microphone"), found("m2", "USB Headset")] }));
+            assert!(meetings.act(&meeting, Act::Devices { kind: DeviceKind::Speakers, found: vec![found("s1", "MacBook Pro Speakers")] }));
+            assert!(meetings.act(&meeting, Act::Devices { kind: DeviceKind::Camera, found: Vec::new() }));
+            let mut view = mail.open(View::Meeting { meeting: meeting.clone() }).await.expect("open");
+            let rows = crate::remote::until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if rows.iter().any(|row| matches!(row, MeetingRow::Device(picker) if picker.kind == DeviceKind::Microphone)))).await;
+            let Rows::Meeting(rows) = rows else { unreachable!() };
+            let picker = rows.iter().find_map(|row| match row {
+                MeetingRow::Device(picker) if picker.kind == DeviceKind::Microphone => Some(picker),
+                _ => None,
+            });
+            let names: Vec<&str> = picker.expect("the microphone's picker").choices.iter().map(|choice| choice.name.as_str()).collect();
+            assert_eq!(names, ["System Default", "MacBook Pro Microphone", "USB Headset"], "the system's default first, then by name");
+            // The app asks to use the headset: kept for the account, and the rows say so.
+            let answer = mail.meeting(MeetingRequest::Choose { meeting: meeting.clone(), kind: DeviceKind::Microphone, id: Some("m2".to_owned()) }).await.expect("answered");
+            assert_eq!(answer, MeetingAnswer::Done);
+            let rows = crate::remote::until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if rows.iter().any(|row| matches!(row, MeetingRow::Device(picker) if picker.current == "USB Headset")))).await;
+            assert!(matches!(rows, Rows::Meeting(_)));
+            assert_eq!(kept.chosen("user").microphone.as_deref(), Some("m2"));
+            // Share Screen: the button waits for the picker, the core process's media report what came of it.
+            assert_eq!(mail.meeting(MeetingRequest::Share { meeting: meeting.clone(), sharing: true }).await.expect("answered"), MeetingAnswer::Done);
+            let rows = crate::remote::until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if matches!(&rows[0], MeetingRow::Head(head) if head.share_busy))).await;
+            assert!(matches!(rows, Rows::Meeting(_)));
+            assert!(meetings.act(&meeting, Act::Shared(ShareReport::Refused)));
+            let rows = crate::remote::until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if rows.iter().any(|row| matches!(row, MeetingRow::Problem(problem) if problem.key == "problem/screen")))).await;
+            let Rows::Meeting(rows) = rows else { unreachable!() };
+            assert!(rows.iter().any(|row| matches!(row, MeetingRow::Problem(problem) if problem.words == "Cera is not allowed to share the screen. Allow it in the system's privacy settings.")));
+            assert!(meetings.act(&meeting, Act::Trouble { kind: DeviceKind::Camera, trouble: Some(Trouble::Refused) }));
+            // Sharing again, started, shown as a tile of its own with its Stop Sharing, and stopped.
+            assert_eq!(mail.meeting(MeetingRequest::Share { meeting: meeting.clone(), sharing: true }).await.expect("answered"), MeetingAnswer::Done);
+            assert!(meetings.act(&meeting, Act::Shared(ShareReport::Started)));
+            let rows = crate::remote::until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if rows.iter().any(|row| matches!(row, MeetingRow::Screen(screen) if screen.me && screen.stop.is_some())))).await;
+            let Rows::Meeting(rows) = rows else { unreachable!() };
+            assert!(matches!(&rows[0], MeetingRow::Head(head) if head.share_on && head.share == "Stop Sharing"));
+            assert_eq!(mail.meeting(MeetingRequest::Share { meeting: meeting.clone(), sharing: false }).await.expect("answered"), MeetingAnswer::Done);
+            let rows = crate::remote::until(&mut view, |rows| matches!(rows, Rows::Meeting(rows) if !rows.iter().any(|row| matches!(row, MeetingRow::Screen(_))))).await;
+            assert!(matches!(rows, Rows::Meeting(_)));
+            drop((view, mail));
+            meeting
+        })
+        .await;
+    again.checked();
+    process.quit();
+}
+
 /// A meeting's devices and its screen share (MN6): the devices the app found, its choice of each, what went wrong with
 /// one, the screen share started, shown and stopped, and the meeting's rows read each time are the core's own state
 /// and the app's own media: they ask Proton nothing, the first time or again, and a choice is kept on this computer

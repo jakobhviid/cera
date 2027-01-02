@@ -301,6 +301,7 @@ targets:
       - sdk: ServiceManagement.framework
       - sdk: UserNotifications.framework
       - sdk: CoreSpotlight.framework
+      - sdk: ScreenCaptureKit.framework
       - package: Sparkle
 
 schemes:
