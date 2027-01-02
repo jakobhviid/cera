@@ -133,6 +133,11 @@ for the Mac's rustc (the DAV write's future).
 - Finding 22, left on purpose unless it shows: each body is parsed four times as it opens (`paints_background`,
   `without_page_backgrounds`, `linkify`, the SDK).
 
+**High priority, not critical** (the maintainer, 2027-01-02, D-0136: "This is high priority btw. (Not critical)"),
+ahead of the ordinary next batch:
+- Meet's video codecs, hardware first (D-0136, approved 2027-01-02): port the platform halves of Vox Nubis's capability probe and codec choice (GStreamer's va and nvcodec elements on Linux, VideoToolbox on the Mac) onto cera-call's CodecPlan and video::probe, already copied and unused; encode with the first hardware codec among AV1, VP9 and H.264 that Proton's clients take, else VP8 in software, with LiveKit's VP8 backup codec; decode AV1, VP9, H.264 and VP8 with hardware where it works, else software (H.264 only through the system); measure first whether Proton's web client sends H.264 today; Vox Nubis's Echo Cancellation and Noise Suppression switches, on by default, on both platforms; requests to Proton unchanged. Flatpak impact: GStreamer's va elements and the codecs extension, as Vox Nubis's Flatpak has them.
+- Attachments previewed in the app, as Proton's web app does (D-0136, approved 2027-01-02): on GNOME pictures with HEIC (the system's image loading, Vox Nubis's heif.rs), PDF (the system's PDF library), video and sound (Vox Nubis's player, GStreamer), text; on the Mac Quick Look for every attachment; one fetch, as Open; Flatpak impact of the PDF library to be checked.
+
 **The next batch** (errors the maintainer finds in use, collected here and built together as one package when the
 maintainer says; each with where it is and how it shows):
 - **A calendar's own settings by kind** (built; DESIGN.md, "Get Info / Calendar Settings").
