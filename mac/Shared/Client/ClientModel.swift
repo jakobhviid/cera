@@ -476,6 +476,11 @@ final class ClientModel {
                 note("customize-toolbar: the window in front has no toolbar")
                 break
             }
+            // AppKit raises on customizing a toolbar with no identifier (CustomizableToolbar), so one is needed first.
+            guard !toolbar.identifier.isEmpty else {
+                note("customize-toolbar: the window in front has a toolbar with no identifier")
+                break
+            }
             toolbar.allowsUserCustomization = true
             toolbar.runCustomizationPalette(nil)
         case "quit": NSApp.terminate(nil)

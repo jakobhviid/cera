@@ -108,18 +108,33 @@ private struct ToolbarCommand: View {
 /// window's toolbar from `toolbar(id:)` with every item and its place, but leaves the toolbar's own flag off on this
 /// system (seen on test VM 2: its palette opens, with the offered items, once the flag is set), so the flag is set when the
 /// window has its toolbar and each time it comes forward, and the arrangement is kept by the system under the id.
+///
+/// The flag is set only on a toolbar that has its identifier: while a window opens, SwiftUI may first give it a toolbar
+/// with none and put the one from `toolbar(id:)` in its place a moment later, and AppKit refuses customization of a
+/// toolbar with no identifier by raising "Customizable toolbars require unique toolbarIdentifiers", which ended Cera Mail
+/// at launch now and then (MN5, test VM 2). The window's `toolbar` is watched, so the one with the identifier is enabled
+/// when it comes, whenever that is.
 struct CustomizableToolbar: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Watcher() }
     func updateNSView(_ view: NSView, context: Context) {}
 
+    /// Whether AppKit lets this toolbar be customized: only one with an identifier of its own.
+    @MainActor static func canCustomize(_ toolbar: NSToolbar) -> Bool { !toolbar.identifier.isEmpty }
+
     final class Watcher: NSView {
         nonisolated(unsafe) private var observer: NSObjectProtocol?
+        nonisolated(unsafe) private var watch: NSKeyValueObservation?
 
         override func viewDidMoveToWindow() {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            watch = nil
             guard let window else { return }
             enable(window)
             observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { if let self, let window = self.window { self.enable(window) } }
+            }
+            watch = window.observe(\.toolbar, options: [.new]) { [weak self] window, _ in
+                DispatchQueue.main.async { if let self, self.window === window { self.enable(window) } }
             }
         }
 
@@ -129,7 +144,8 @@ struct CustomizableToolbar: NSViewRepresentable {
         @MainActor private func enable(_ window: NSWindow) {
             for delay in [0.0, 0.5] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    guard let toolbar = window.toolbar, !toolbar.allowsUserCustomization else { return }
+                    guard let toolbar = window.toolbar, !toolbar.allowsUserCustomization,
+                          CustomizableToolbar.canCustomize(toolbar) else { return }
                     toolbar.allowsUserCustomization = true
                     toolbar.autosavesConfiguration = true
                 }
