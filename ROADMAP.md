@@ -869,7 +869,8 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
 
 - `requests::an_account_proton_signed_out_is_forgotten_asking_nothing` (2027-01-01, FM2's full run): the SDK's
   background sign-out requests counted before they settle; it passed alone three times. Again in MN4's gate and in 2 of 5
-  of W21P8's (2027-01-02): the SDK's ping and second sessions request not yet made when the count settled.
+  of W21P8's (2027-01-02): the SDK's ping and second sessions request not yet made when the count settled. Again in
+  W22P5's first gate (2027-01-02).
 
 - `guard::a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page` (`tests/core/guard.rs:9457`,
   2027-01-01, MN7's gate at load 15, a branch touching only `tools/`): three apps' lists asked more than GNOME's one
