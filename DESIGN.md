@@ -665,7 +665,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   the markup, the quoted lines of an earlier message and invisible padding taken out, at most 200 characters (the
   core's `previews::line`, so GNOME and the Mac show the same). Only Relaxed draws it; a row in Comfortable or Compact
   carries none. A screen reader hears it last in the row's label, after the sender, the subject and the time, where
-  Relaxed shows it, as Apple Mail and Gmail read theirs (settled by the PO under D-0102, 2027-01-02, D-0106); one
+  Relaxed shows it, as Apple Mail and Gmail read theirs (a screen-reader detail, Cera's to settle by the maintainer's word of 2027-01-02, D-0102; D-0106); one
   line, the height and the order confirmed (the maintainer, 2027-01-02, D-0106: "Approved."). Proton's list carries no snippet, bodies being end-to-end encrypted, so this is Cera's own. The verified mark grows with the picture (14 at 48, 12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
   bold, at full colour when unread and at 75 % when read, so the eye has a step between the two lines. On the first
   line **the sender has priority for the width**: the time keeps what it needs, the sender takes what it wants of the
@@ -1792,7 +1792,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   the item unchecked. Turning it on in a new message asks Proton nothing until the draft is saved, and the key alone is
   not something written: a new message with only the key still goes on closing. Checked with the lab accounts: the
   key sent from Jane arrived on John's side as `application/pgp-keys`, the same key.
-  **The key's chip** (decided by the PO on the maintainer's word, 2027-01-01, D-0032: "I want a moden and
+  **The key's chip** (decided on the maintainer's word, 2027-01-01, D-0032: "I want a moden and
   sleek feel. Reason on what is and make the decision."): a key icon and **Your public key**, the file's name in its
   tooltip, instead of the file's name; a spinner while it uploads, a warning with Retry when it fails and × as every
   chip has; no tick when uploaded, since a file is done when its spinner goes, as in the common mail apps. No size

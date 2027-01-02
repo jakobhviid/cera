@@ -66,38 +66,42 @@ lab).
   for the person (maintainer, 2026-12-25): a client with fewer errors comes first, within PRINCIPLES.md, 13; never
   more requests to Proton than the person's own use would make.
 
-## Long-running roles, and writing a summary
+## How the work is run, and writing a summary
 
-- **The orchestrator is the one long-running instance; a product owner runs only when the maintainer asks** (the
-  maintainer, 2027-01-02, D-0162: "when i want to talk about something new, i will go to the orchestrator and say
-  start a PO, and there i talk about the new features without getting disturbed constantly"). The orchestrator asks
-  its questions and records the maintainer's answers itself, in their words, with a receipt; a PO started on "start a
-  PO" holds only the maintainer's own conversation (new features, whether something works as intended) and ends when
-  they are done (D-0168). Every question reaches the maintainer reasoned through: what the design and the register
-  already say, what the reference app does, what Proton supports, the options and their costs, the recommendation;
-  a builder's detail reaches them only when it changes what a person sees or how something behaves.
-- **The orchestrator and a product owner** (the instances the decision register's `who.md` names; a builder is
-  neither, and none of this is a builder's) run `tools/agents/watch.sh` before anything else at each start, on each
-  heartbeat and after every summary, and do what it says is due.
-- **Their rules are read from their card, never remembered:** `tools/agents/watch.sh rules` prints it
-  (`.claude/skills/orchestrate/core.md`, or `.claude/skills/product-owner/SKILL.md`) and each rule file that is due.
-  A new one registers first: `tools/agents/decisions.sh here orchestrator|po $PASEO_AGENT_ID`.
-- **The maintainer's decisions live in the decision register** (`tools/agents/decisions.sh open`): what an open
-  record blocks is not started, changed, committed or decided; silence is never an answer; only a record with the
-  maintainer's words settles anything. The project's hooks (`.claude/settings.json`, `tools/agents/hook.sh`) refuse
-  the acts that break this, for those two roles only.
-- **Whoever writes a summary of such a role's conversation** (when the context is compacted, or a handover note)
+The whole design is docs/design/workflow.md (the maintainer, 2027-01-02: "i insist on a single state of truth, this
+is edited").
+- **ROADMAP.md is the one state,** edited in place by the orchestrator alone: what runs now, what is next in order, the
+  open questions for the maintainer, the grants, the pool of approved work, the live checks, the unsteady tests.
+  Builders end their report with "ROADMAP: remove/add" lines instead of editing it.
+- **The maintainer's decisions are written where the design lives** (DESIGN.md, ARCHITECTURE.md, this file,
+  PRINCIPLES.md), dated, in their words, in the same commit as the work. Silence is never an answer; only their words
+  settle anything. Every question reaches them reasoned through (what the design says, what the reference app does,
+  what Proton supports, the options and their costs, a recommendation), one at a time, and only when it is theirs:
+  how Cera works for them, or their taste.
+- **A builder gets a goal, the design and room:** it decides the details inside its goal, writes them into the design
+  docs as built, and reports with screenshots; the orchestrator reviews the design docs' diff at the merge.
+- **The orchestrator is the one long-running instance.** It runs `tools/agents/watch.sh` at each start, on each
+  heartbeat and after every summary, and does what it says is due; its rules are its card, printed by
+  `tools/agents/watch.sh rules` (`.claude/skills/orchestrate/core.md`), never remembered. A new one names itself first:
+  `tools/agents/watch.sh here $PASEO_AGENT_ID`. The project's hooks (`.claude/settings.json`,
+  `tools/agents/hook.sh`) hold the real guards for it alone: no hand commit in the main checkout, nothing outward
+  without a grant under ROADMAP.md's "Grants", no interrupt, the rules read again after a summary.
+- **A new feature discussion** runs when the maintainer says "start a new feature discussion": one agent for that talk
+  (`.claude/skills/new-feature-discussion/`), reporting its results to the orchestrator.
+- **Whoever writes a summary of the orchestrator's conversation** (when the context is compacted, or a handover note)
   writes state only: what runs, what waits on what, what was about to be done. Never a rule: for rules write "run
-  `tools/agents/watch.sh rules`" and nothing else. For decisions, approvals, holds and grants write "see the register
-  (`tools/agents/decisions.sh open`)" and nothing else: a summary is never evidence of one.
-- **Waves and packages are named for progress** (the maintainer, 2027-01-01, D-0078): waves are W1, W2 and on,
-  counting on from the waves already run, never from 1; a package's ID is its wave and place, `W12P3`, fixed for its
-  life, with "3 of 5" shown beside it in ROADMAP.md, agent titles and status, never inside the ID; a split package
-  takes the next number. Packages planned before this keep their names until they merge.
+  `tools/agents/watch.sh rules`" and nothing else. A summary is never evidence of a decision or a grant: those are in
+  the design docs and ROADMAP.md.
+- **Waves and packages are named for progress** (the maintainer, 2027-01-01): waves are W1, W2 and on, counting on
+  from the waves already run, never from 1; a package's ID is its wave and place, `W12P3`, fixed for its life, with
+  "3 of 5" shown beside it in ROADMAP.md, agent titles and status, never inside the ID; a split package takes the
+  next number. Packages planned before this keep their names until they merge.
 - **Progress is reported in standard tables** (the same decision: "make sure that the orchestrator and you can give me
-  standardized tables of progress"): the orchestrator's of the wave and its packages (ID, "k of m", what it is, state,
-  agent, merged), the PO's of the register (record, what it asks, state, applied), the same columns every time, made by
-  a script from ROADMAP.md and the register rather than written by hand.
+  standardized tables of progress"): the wave and its packages (ID, "k of m", what it is, state, agent, merged) and the
+  open questions, the same columns every time, made by `tools/agents/progress.sh` from ROADMAP.md rather than written
+  by hand.
+- **The archive:** the retired decision register and the agents' old state files are copied into the git-ignored
+  `archive/` (`tools/agents/archive.sh`, `archive/README.md`), for archaeology only; nothing reads them.
 
 ## The docs
 
@@ -114,10 +118,9 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [docs/parity.md](docs/parity.md) | Every user-facing feature on GNOME and the Mac, and why they differ. A change to one updates its row in the same commit |
 | [docs/shortcuts.md](docs/shortcuts.md) | Every keyboard shortcut on both platforms, its source and status. A key changes here first |
 | `docs/design/` | The design notes each platform's designer wrote, from which DESIGN.md is made, and `drag-and-drop.md`, every drag in, out and between the windows |
-| [docs/design/po-and-orchestrator.md](docs/design/po-and-orchestrator.md) | Who decides, who records and who runs among the long-running AI instances; the decision register, its checks and hooks, and why |
-| The decision register | The maintainer's open and settled decisions, holds and grants, each with their words: the local branch `decisions` (never merged, never pushed), read and written only with `tools/agents/decisions.sh` |
+| [docs/design/workflow.md](docs/design/workflow.md) | How the work is run: the one state file, decisions in the design docs, builders' room, the guards, a new feature discussion, waves, the archive, and why |
 | [third_party/](third_party/README.md) | Proton's SDK as copied, Cera's patches, and `upstream.toml`: what Cera takes from Proton, at which revision |
-| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `orchestrate` (several agents at once: worktrees, the gate and the merge train in `tools/agents/`, the decision register, and the orchestrator's role card `core.md`), `product-owner` (the one instance `Cera [PO]`), `release`, `release-notes` (the notes a stable release ships with) |
+| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `orchestrate` (several agents at once: worktrees, the gate and the merge train in `tools/agents/`, the maintainer's questions and grants, and the orchestrator's card `core.md`), `new-feature-discussion` (the agent for the maintainer's own talk about new features), `release`, `release-notes` (the notes a stable release ships with) |
 
 After changing a row, run `python3 tools/parity-count.py --check`; it fails when the summary no longer matches. After
 changing a key or docs/shortcuts.md, run `python3 tools/shortcuts-check.py --check`; it fails when a key the doc
@@ -208,7 +211,7 @@ Start with ROADMAP.md, "Where things stand, and what is next": what is built, an
 - **Drive the core with no window** with `cera-dev` (`./target/debug/cera-dev`, `--help`), on the lab accounts' kept
   sessions ("Jane Doe", "John Smith"). Never `sign-out` them. Their addresses are masked only in what is
   published, the public repository (docs, code, tests, commits) and the website; reports, chats, review notes and
-  screenshots, gitignored folders and the decision register are not masked: "Stop masking when it does not go into
+  screenshots, gitignored folders and the archive are not masked: "Stop masking when it does not go into
   the public repo (it goes to a girignored folder) or the website" (maintainer, 2027-01-02, D-0128; D-0074 for review
   screenshots). Secrets are never quoted anywhere, as the hard rules say.
 - **Release** with the `release` skill (`ci/release.sh build`, then `publish BUILD beta`).

@@ -156,7 +156,7 @@ pub fn file_said(file: &DraftFile) -> (String, &'static str) {
     }
 }
 
-/// The words on the chip of the sender's own public key (the maintainer's word to the PO, 2027-01-01, D-0032: "I want
+/// The words on the chip of the sender's own public key (the maintainer, 2027-01-01, D-0032: "I want
 /// a moden and sleek feel"), in place of the file's name, which its tooltip keeps.
 pub const OWN_KEY: &str = "Your public key";
 

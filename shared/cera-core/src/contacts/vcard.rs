@@ -329,8 +329,8 @@ mod tests {
         let property = Property::parts(None, "ADR", &["", "", "Main St 1, floor 2", "Odense; C", "", "5000", "Denmark"]);
         assert_eq!(property.value, ";;Main St 1\\, floor 2;Odense\\; C;;5000;Denmark");
         assert_eq!(property.components(), ["", "", "Main St 1, floor 2", "Odense; C", "", "5000", "Denmark"]);
-        let listed = Property { value: "PO 1;;Road 2,Back house;A\\\\;;;".to_owned(), ..property };
-        assert_eq!(listed.components(), ["PO 1", "", "Road 2, Back house", "A\\", "", "", ""]);
+        let listed = Property { value: "Box 1;;Road 2,Back house;A\\\\;;;".to_owned(), ..property };
+        assert_eq!(listed.components(), ["Box 1", "", "Road 2, Back house", "A\\", "", "", ""]);
     }
 
     #[test]

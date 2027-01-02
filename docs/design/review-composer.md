@@ -292,7 +292,7 @@ choice; the same footer, so Send is in the same place in both.
 - **The format bar** shown by "Aa" between the toolbar and the fields, as Apple Mail does, rather than at the bottom.
 - **Tokens** as native token fields; Schedule Send as the menu on Send's toolbar item.
 
-## 5. Open questions for the product owner
+## 5. Open questions for the maintainer
 
 1. Should Send sit at the start (Proton, Gmail) or the end (GNOME's convention) of the bottom bar? I recommend the
    end, but it is the one point where your own habit as a Proton user should weigh.

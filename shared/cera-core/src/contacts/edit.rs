@@ -639,7 +639,7 @@ mod tests {
     #[test]
     fn an_address_left_as_it_was_keeps_its_type_and_post_box() {
         let kept = vcard::parse(
-            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada\r\nADR;TYPE=home:PO 7;;Main St 1;Odense;;5000;Denmark\r\n\
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada\r\nADR;TYPE=home:Box 7;;Main St 1;Odense;;5000;Denmark\r\n\
              ADR;TYPE=work:;;Old Road 2;Vejle;;7100;Denmark\r\nBDAY:--1210\r\nEND:VCARD",
         );
         let home = PostalAddress {
@@ -653,7 +653,7 @@ mod tests {
         let with = ContactFields { addresses: vec![home, new, PostalAddress::default()], ..fields(&[]) };
         assert_eq!(
             lines(&written(kept.clone(), &with)),
-            ["FN:Ada", "ADR;TYPE=home:PO 7;;Main St 1;Odense;;5000;Denmark", "ADR:;;New Road 3\\, back;Aarhus;;;"]
+            ["FN:Ada", "ADR;TYPE=home:Box 7;;Main St 1;Odense;;5000;Denmark", "ADR:;;New Road 3\\, back;Aarhus;;;"]
         );
         let birthday = |birthday| lines(&written(kept.clone(), &ContactFields { birthday, ..fields(&[]) }));
         assert_eq!(birthday(Some(Birthday::Date { year: None, month: 12, day: 10 })), ["FN:Ada", "BDAY:--1210"]);
@@ -818,7 +818,7 @@ mod tests {
         let property = Property::parts(
             None,
             "ADR",
-            &["PO 7", "Extended", "Main St", "Odense", "Region", "5000", "Denmark"],
+            &["Box 7", "Extended", "Main St", "Odense", "Region", "5000", "Denmark"],
         );
         assert_eq!(
             postal(&property),
