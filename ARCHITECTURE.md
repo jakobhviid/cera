@@ -1642,8 +1642,13 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   the organiser's), it is made there from the same event, its session key sealed to the new calendar's key, its own
   calendar part signed by the person, without the organiser's or the attendees' parts (an attendee may not send them),
   Proton told where it came from (`SourceCalendarID`, `SharedEventID`, `IsOrganizer: 0`); then deleted from the first
-  as moved (`DeletionReason: 1`), two requests as the organiser's move. A cancelled copy goes with no question and no
-  mail (`remove_cancelled_copy`).
+  as moved (`DeletionReason: 1`), two requests as the organiser's move; dragged onto another calendar's row on the Mac
+  (`remote::calendar_edit::onto_calendar`, `drag::event_onto`'s `own_copy`) it is those two requests and nothing read,
+  hovering asks none (`tests/core/requests.rs`, "an invitation's own copy dragged onto another calendar"). A cancelled
+  copy goes with no question and no mail (`remove_cancelled_copy`). The Mac's Invitations row carries the organiser's
+  own contact picture (`InvitationRow::picture`, wire protocol 73), read from the store of the invitation's account and
+  then the others' in their order (`contact_photo`: the first account with a contact for the address decides), never
+  fetched.
 - **Mail's invitation card, from the store** (`OpenAccount::invitation_own_copy`, `invitation_card::card`): the card is
   drawn first from what the message holds and then again with the person's own copy of the event (`listed_calendars`
   and `own_copy`: what an update changed since the copy they last had, and the note Proton holds for them), read from

@@ -1,7 +1,7 @@
 // Cera Calendar's Invitations in the sidebar, as Apple's Calendar shows its Inbox (DESIGN.md, "Invitations"; D-0081):
 // the toolbar's pair by the window's buttons, the calendars and Invitations with the count waiting (the sidebar's
 // "invitations" row, as the sidebar's reading counts them), and Invitations opening in the sidebar itself: each
-// invitation as the core reads it from the store (CalendarRequest::Invitations), the sender's initials in a circle, its
+// invitation as the core reads it from the store (CalendarRequest::Invitations), the sender's picture or initials in a circle, its
 // title, when, who sent it, what an update changed and what it overlaps, the three answers, Show Invitation in Mail,
 // and the row itself showing the event in the calendar (its tooltip says so).
 // Every word and every rule is the core's (cera_core::calendar_invitations), as GNOME's popover draws them.
@@ -79,12 +79,20 @@ private struct InvitationLine: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            // The sender's picture: their initials in a circle, as Apple's Inbox shows who sent it.
-            Text(row.initials)
-                .font(.callout.weight(.medium))
-                .frame(width: 32, height: 32)
-                .background(Color.accentColor.opacity(0.18), in: Circle())
-                .accessibilityHidden(true)
+            // The sender's picture: their contact's where the person has one, else their initials in a circle, as Apple's
+            // Inbox shows who sent it.
+            if let picture = row.picture.flatMap({ Data(base64Encoded: $0) }).flatMap({ NSImage(data: $0) }) {
+                Image(nsImage: picture).resizable().scaledToFill()
+                    .frame(width: 32, height: 32)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+            } else {
+                Text(row.initials)
+                    .font(.callout.weight(.medium))
+                    .frame(width: 32, height: 32)
+                    .background(Color.accentColor.opacity(0.18), in: Circle())
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Button { events.invitationAct(row.key, act: "open-event") } label: {
                     VStack(alignment: .leading, spacing: 2) {

@@ -45,6 +45,9 @@ pub struct Context<'a> {
     /// Whether Up Next shows in the sidebar (Preferences, Calendar: Show Up Next), where the window says (D-0072): the
     /// command is offered as what Enter does, "Show Up Next" or "Hide Up Next"; none, and it is not offered.
     pub up_next: Option<bool>,
+    /// Whether this computer's reminders show in the window (D-0082), where the platform keeps any: New Reminder and
+    /// Show or Hide Reminders are offered as what Enter does ("Show Reminders" or "Hide Reminders"); none, and neither is.
+    pub reminders: Option<bool>,
 }
 
 
@@ -189,6 +192,22 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>n"],
         mac: Some("⌘N"),
         title: |_| plain("New Event"),
+    },
+    Definition {
+        name: "new-reminder",
+        aliases: &["add reminder", "create reminder", "task", "to do", "todo"],
+        linux: &[],
+        mac: None,
+        // The + button's menu on the Mac and the main menu on GNOME have it; a key is not settled (D-0111).
+        title: |context| context.reminders.map(|_| cera_calendar::reminders::words::NEW_REMINDER.to_owned()),
+    },
+    Definition {
+        name: "show-reminders",
+        aliases: &["reminders", "scheduled reminders", "tasks", "hide reminders"],
+        linux: &[],
+        mac: None,
+        // The sidebar's Scheduled Reminders row as a command (D-0082): the row says what Enter does.
+        title: |context| context.reminders.map(|on| if on { "Hide Reminders" } else { "Show Reminders" }.to_owned()),
     },
     Definition {
         name: "find-events",
@@ -764,6 +783,22 @@ mod tests {
         let on = titles(&Context { up_next: Some(true), ..Context::default() });
         assert!(on.contains(&"Hide Up Next".to_owned()) && !on.contains(&"Show Up Next".to_owned()));
         assert!(!titles(&Context::default()).iter().any(|title| title.contains("Up Next")), "a window that does not say has no row");
+    }
+
+    /// New Reminder and Show or Hide Reminders are there only where the platform keeps reminders, and the second says
+    /// what Enter does by whether they show (D-0082); neither has a key, nor a checkbox or a modifier (Go To's test).
+    #[test]
+    fn the_reminders_rows_say_what_enter_does_and_are_there_only_where_reminders_are() {
+        let off = titles(&Context { reminders: Some(false), ..Context::default() });
+        assert!(off.contains(&"New Reminder".to_owned()) && off.contains(&"Show Reminders".to_owned()) && !off.contains(&"Hide Reminders".to_owned()));
+        let on = titles(&Context { reminders: Some(true), ..Context::default() });
+        assert!(on.contains(&"New Reminder".to_owned()) && on.contains(&"Hide Reminders".to_owned()) && !on.contains(&"Show Reminders".to_owned()));
+        let none = titles(&Context::default());
+        assert!(!none.iter().any(|title| title.contains("Reminder")), "where the platform keeps none, no row");
+        for name in ["new-reminder", "show-reminders"] {
+            let definition = definition(name).expect("a command");
+            assert!(definition.linux.is_empty() && definition.mac.is_none(), "{name} has no key");
+        }
     }
 
     #[test]

@@ -45,6 +45,10 @@ final class GoToModel {
     /// Changed each time the card shows, so the field takes the focus every time.
     private(set) var focusSerial = 0
 
+    /// Set by a window that covers something while the card shows (the Calendar's event popover, for the zone picker):
+    /// told when the card is gone again.
+    static var cardHidden: (@MainActor () -> Void)?
+
     private var card: GoToCard?
     /// What the Contacts window shows and has selected, set by that app's model: the core decides from it which of the
     /// window's commands apply (cera_core::remote, Go To over the Contacts window).
@@ -346,6 +350,7 @@ final class GoToModel {
     private func hide() {
         guard shown else { return }
         shown = false
+        Self.cardHidden?()
         if outside {
             outside = false
             GoToPanel.shared.hide()

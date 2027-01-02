@@ -272,6 +272,7 @@ pub struct InvitationRow {
     pub tip: String,
     pub note: Option<NoteField>,
     pub initials: String,
+    pub picture: Option<String>,
 }
 
 #[uniffi::remote(Record)]

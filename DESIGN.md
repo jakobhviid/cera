@@ -1911,7 +1911,11 @@ dragging mail in.
   opens with the title selected. **The sidebar's group for this computer** ("On My Mac", "On This Computer" on GNOME)
   holds one row, **Scheduled Reminders** (decided by the agent, as Apple's Calendar names it), off until the person
   turns it on; turning it on asks the system the first time (macOS's question in Cera's words; Evolution needs none).
-  Turning it off hides them and reads nothing more. Evolution's lists are read again each minute and after each change
+  Turning it off hides them and reads nothing more. **Go To** has **New Reminder** and **Show Reminders** or **Hide
+  Reminders** (each says what Enter does; the second is the sidebar row's other state, `cera_core::calendar_commands`,
+  on both platforms, with no key; offered only where the computer keeps reminders). **In Month a timed reminder is a row
+  as an event's is** (the core lays it out in the `dot` area: its ring where an event has its dot, its time light and
+  small, its title semibold, no fill; the ring completes it), and an all-day one a bar. Evolution's lists are read again each minute and after each change
   (it has no change signal Cera follows; decided by the agent); EventKit says when its store changed. Cera sends no
   notification of its own for a reminder (Reminders already does) and nothing of them to Proton, which has no tasks.
   Left out: undated reminders, subtasks, tags, smart lists, location reminders, copying them into Proton. The rules
@@ -2189,9 +2193,18 @@ dragging mail in.
   each person drawn has their lane of blocks (`BusyPerson::blocks`, the core's `cera_calendar::busy::blocks`, which
   GNOME's grid now takes too), a light fill and a stronger edge in their colour. The sidebar shown or hidden, and which
   of the pair it shows, are kept on this computer between runs (D-0085, "the Calendar's layout kept"). Up Next is drawn
-  above the mini month (see Up Next above). Left: Busy Times' rows on the new event's card and Show or Hide per person (W21P4),
-  Invitations' Replied list beside New (the core keeps no list of invitations answered), the organiser's contact
-  picture in place of initials, and a count of changes on a shared calendar's row (the core counts none).
+  above the mini month (see Up Next above). **Built on the Mac (W22P6, 2027-01-02, wire protocol 73):** Show or Hide
+  Busy Times per person (`BusyPerson::hide` and `show`) in the context menu of a person's row in the event's popover and
+  on the new event's card, and as a line on the person's page, offered only where their times are drawn (`colour` is
+  set); the app keeps the hidden people per window, cleared when the event changes or the new card closes, a hidden
+  person's dot a ring and their blocks left off the grid; the organiser's own contact picture in Invitations' rows in
+  place of their initials (`InvitationRow::picture`, from the store of the invitation's account, then the others', no
+  request; a contact with no picture, or no contact, keeps the initials); the invitation's own copy dragged out of its
+  bar onto another calendar's row of the same account (the core's `drag::event_onto`, `own_copy`: the copy moves, its
+  time stays the organiser's, and across the days it goes nowhere; two writes, `tests/core/requests.rs`); the event
+  popover's time zone picker (Go To's) shown with the popover unseen while it is open, and the popover back as it goes.
+  **Left:** Invitations' Replied list beside New and a count of changes on a shared calendar's row: the core keeps no list
+  of invitations answered, nor which changes of a shared calendar the person has seen (ROADMAP.md, "To decide").
   **Decided by W21P7, to confirm:** a week's title is the month of the day it holds, as Apple's titles the week of 28
   December "January 2027" on New Year's Day, not "Dec – Jan"; the mini month follows the day shown (the first day once
   scrolled) and its arrows move it alone; the sidebar's layout is kept per computer, not at Proton; search's field
@@ -2641,8 +2654,7 @@ dragging mail in.
   no "Find a Time" is offered yet (it goes after the first release's basics, from the slots already fetched, no request
   more). **On the Mac** the same words come with each person's words (`BusyPerson::hide` and `show`, set where their
   times are drawn; the app keeps which people it has hidden and shows the one of the two the state needs); the Mac Calendar
-  draws them on its card's rows and person page with W21P7 (D-0081), and the person's page inside the event's popover
-  was built by FE.
+  draws them on its card's rows and person page (W22P6, above; the person's page inside the event's popover was built by FE).
   **Requests:** the plan's entitlements once,
   on a plan that may have busy slots (none on a free plan); then for each person and days shown four requests, one
   for each kind of busy slot, as the web calendar asks (`tests/core/requests.rs`, "busy times"): two people, a week,

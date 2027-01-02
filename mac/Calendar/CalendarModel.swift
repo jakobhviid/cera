@@ -150,6 +150,7 @@ final class CalendarModel {
         MenuServing.stands = { item in CalendarModel.shared.stands(item) ?? EventModel.shared.stands(item) }
         MenuServing.title = { item in CalendarModel.shared.title(item) }
         EventModel.shared.start()
+        GoToModel.cardHidden = { CardPopover.cover(false) }
         GoToModel.calendarFacts = { CalendarModel.shared.facts }
         GoToModel.calendarAct = { act, value in CalendarModel.shared.goToAct(act, value) }
         sidebarView = ClientModel.shared.open(.calendarSidebar, listener: CalendarListener(kind: .sidebar, generation: 0))
@@ -466,6 +467,9 @@ final class CalendarModel {
         case "import-events": CalendarSheets.shared.open("import")
         case "zoom-in", "zoom-out", "zoom-reset": zoom(name)
         case "show-up-next": calendarCommand("show-up-next")
+        // Go To's New Reminder and Show or Hide Reminders (D-0082): the + menu's item and the sidebar row's other state.
+        case "new-reminder": ReminderModel.shared.newReminder()
+        case "show-reminders": calendarCommand("show-reminders")
         case "refresh": calendarCommand("refresh")
         default: return false
         }

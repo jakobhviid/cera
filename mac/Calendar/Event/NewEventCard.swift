@@ -69,10 +69,17 @@ private struct NewLine: View {
                 ForEach(line.people, id: \.email) { person in
                     let said = busy[person.email.lowercased()]
                     let words = [person.name, person.second, said?.afterAnswer ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                    let hidden = EventModel.shared.busyHidden(person.email)
                     HStack(spacing: 6) {
                         Text(words).font(.callout)
                         if let colour = said?.colour {
-                            Circle().fill(calendarColour(colour)).frame(width: 8, height: 8).accessibilityHidden(true)
+                            BusyDot(colour: colour, hidden: hidden)
+                        }
+                    }
+                    // Hide or Show Busy Times, in the core's words, where their times are drawn.
+                    .contextMenu {
+                        if let said, said.colour != nil {
+                            Button(hidden ? said.show : said.hide) { EventModel.shared.toggleBusy(person.email) }
                         }
                     }
                 }

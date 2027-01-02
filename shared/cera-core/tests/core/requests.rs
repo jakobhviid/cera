@@ -1798,6 +1798,77 @@ async fn an_event_dropped_on_a_calendar_and_people_added_by_a_drop_ask_what_the_
     process.quit();
 }
 
+/// An invitation's own copy dragged onto the person's other calendar of the same account (`drag::event_onto`'s
+/// `own_copy`, the Mac's drag out of an invitation's bar or tile, DESIGN.md, "An invitation is yours"): hovering asks
+/// nothing, and the drop is the move the card's calendar line makes, two writes and each named: the copy made in the
+/// other calendar (`PUT calendar/v1/{other}/events/sync`) and deleted from the first as moved (`PUT
+/// calendar/v1/{first}/events/sync`). Nothing is read again: the copy is in the store.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitations_own_copy_dragged_onto_another_calendar_asks_its_two_writes() {
+    use cera_core::calendar::{EventFields, Invitee};
+    use cera_wire::drag::{DragAnswer, DragKind, DragModifier, DragRequest, DropOnto};
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest};
+    use cera_wire::views::{Rows, View};
+    const OTHER: &str = "cal2";
+    let fake = crate::calendar::calendar().await;
+    crate::guard::two_calendars_listed(&fake).await;
+    let mut bootstrap = serde_json::to_value(crate::calendar::bootstrap()).expect("JSON");
+    bootstrap["Code"] = json!(1000);
+    Mock::given(method("GET")).and(path(format!("/api/calendar/v1/{OTHER}/bootstrap"))).respond_with(ResponseTemplate::new(200).set_body_json(bootstrap)).mount(fake.server()).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{OTHER}/events/sync")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev2" } } }] })))
+        .mount(fake.server())
+        .await;
+    crate::calendar::latest(&fake, OTHER).await;
+    // The person's copy of an invitation from someone else, as Proton keeps it, listed for every range asked.
+    let me = mail_common::test_utils::message_body::message_body_test_addresses()[0].email.clone();
+    let packet = crate::calendar::invitations(&fake).await;
+    fake.proton.core_test_context().mock_get_keys_all(&me, mail_core_common::test_utils::addresses_public::testdata_address_keys_other_user()).await;
+    let (core, account) = fake.sign_in().await;
+    let invited = EventFields { attendees: vec![Invitee::new(&me), Invitee::new("someone@example.com")], ..crate::calendar::fields("Lab invitation", 10, 11) };
+    account.create_event(crate::calendar::CALENDAR, &invited).await.expect("made");
+    let syncs = fake.requests("PUT", &format!("/calendar/v1/{}/events/sync", crate::calendar::CALENDAR)).await.len();
+    let mut copy = crate::calendar::kept_event(&crate::calendar::sent(&fake, syncs - 1).await["Events"][0]["Event"], &packet.lock().expect("the packet").clone());
+    copy["IsOrganizer"] = json!(0);
+    crate::calendar::listing(&fake, &copy, u64::MAX).await;
+    crate::calendar::stored(&fake, &copy).await;
+    fake.settled_count().await;
+    drop(account);
+    drop(core);
+
+    let process = crate::remote::process(&fake).await;
+    let (app, _events) = crate::remote::app(&process, App::Calendar).await;
+    let (_period, key) = crate::guard::the_event_row(&app, "Lab invitation").await;
+    let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
+    let listed = crate::remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().filter(|row| row.kind == "calendar").count() == 2)).await;
+    let Rows::CalendarSidebar(rows) = listed else { panic!("the sidebar") };
+    let other = rows.iter().find(|row| row.name == OTHER).and_then(|row| row.calendar.clone()).expect("cal2's key");
+    let (out, _) = app.drag(DragRequest::Out { kind: DragKind::Events, keys: vec![key.clone()] }).await.expect("answered");
+    let DragAnswer::Out { carried, .. } = out else { panic!("a drag: {out:?}") };
+
+    // Hovering says what the drop does, from the store: the copy moves, though the time is the organiser's.
+    let before = fake.settled_exactly().await;
+    let (over, _) = app.drag(DragRequest::Over { carried: carried.clone(), onto: DropOnto::Calendar { calendar: other.clone() }, modifier: DragModifier::Plain }).await.expect("answered");
+    assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words.starts_with("Move ")), "{over:?}");
+    assert_eq!(fake.settled_exactly().await - before, 0, "hovering asks nothing: {:#?}", fake.requests_after(before).await);
+
+    let moved = app.calendar(CalendarRequest::Onto { carried, calendar: other, modifier: DragModifier::Plain }).await.expect("answer");
+    assert!(matches!(&moved, CalendarAnswer::Done { said, undo: true, .. } if said.starts_with("Moved ")), "{moved:?}");
+    let after = fake.settled_exactly().await;
+    let asked = fake.requests_after(before).await;
+    assert_eq!(asked.len(), after - before, "{asked:#?}");
+    assert_eq!(asked.len(), INVITATION_COPY_MOVED_REQUESTS, "{asked:#?}");
+    assert_eq!(asked_of(&asked, &format!("PUT /api/calendar/v1/{OTHER}/events/sync")), 1, "{asked:#?}");
+    assert_eq!(asked_of(&asked, &format!("PUT /api/calendar/v1/{}/events/sync", crate::calendar::CALENDAR)), 1, "{asked:#?}");
+    process.quit();
+}
+
+/// Requests for [`an_invitations_own_copy_dragged_onto_another_calendar_asks_its_two_writes`]: the copy made in the
+/// other calendar and deleted from the first, each one `PUT calendar/v1/{calendar}/events/sync`.
+const INVITATION_COPY_MOVED_REQUESTS: usize = 2;
+
 /// How many times `requests` holds a request whose method and path (no query) are `tail`.
 fn asked_of(requests: &[String], tail: &str) -> usize {
     requests.iter().filter(|request| request.split('?').next().is_some_and(|at| at == tail)).count()

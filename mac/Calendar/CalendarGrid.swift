@@ -313,7 +313,8 @@ func vividInk(_ name: String) -> NSColor {
 }
 
 /// A bar dragged by days: across a day's width, in Month down a week's height; the core snaps it and says what it did,
-/// ⌥ copying it. An invitation, which only its organiser moves, stays. Held past the window's edge, it goes out as a
+/// ⌥ copying it. An invitation, which only its organiser moves, stays in time but goes out to a calendar's row
+/// (its own copy moves between the account's calendars, `cera_core::drag::event_onto`). Held past the window's edge, it goes out as a
 /// system drag: its `.ics` and its words to another app, Cera's item to a calendar's row or a composer, as a tile does
 /// (docs/design/drag-and-drop.md, section 5).
 private struct DaysDrag: ViewModifier {
@@ -325,7 +326,7 @@ private struct DaysDrag: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .offset(out ? .zero : moved)
+            .offset(out || invitation ? .zero : moved)
             .highPriorityGesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
                 .updating($moved) { drag, moved, _ in moved = drag.translation }
                 .onChanged { drag in
@@ -336,13 +337,17 @@ private struct DaysDrag: ViewModifier {
                 .onEnded { drag in
                     defer { out = false }
                     guard !out else { return }
+                    // An invitation's time is its organiser's: it goes out to a calendar's row, never across the days.
+                    guard !invitation else { return }
                     let across = Int((drag.translation.width / dayWidth).rounded())
                     let down = weekHeight > 0 ? Int((drag.translation.height / weekHeight).rounded()) : 0
                     let days = across + down * 7
                     guard days != 0 else { return }
                     EventModel.shared.drag(row.key, days: Int32(days), minutes: 0, endOnly: false, copy: NSEvent.modifierFlags.contains(.option))
-                }, including: dayWidth > 0 && !row.states.contains("invitation") ? .all : .subviews)
+                }, including: dayWidth > 0 ? .all : .subviews)
     }
+
+    private var invitation: Bool { row.states.contains("invitation") }
 }
 
 /// A bar's drag out of the window: begun from the bar's own view (its `CardAnchor`) on the drag under way, with the
@@ -488,6 +493,15 @@ enum CardPopover {
 
     static func close() {
         shown?.close()
+    }
+
+    /// The popover unseen (and deaf) while Go To's zone picker is over the window, and seen again once it is gone: a
+    /// popover's window is above the window's own content, so the picker would open partly under it. Nothing is
+    /// closed, so what the popover holds (a repeating event's held change) stays held.
+    static func cover(_ covered: Bool) {
+        guard let window = shown?.contentViewController?.view.window else { return }
+        window.alphaValue = covered ? 0 : 1
+        window.ignoresMouseEvents = covered
     }
 
     private static let closing = Closing()
@@ -1303,8 +1317,8 @@ private struct MonthBar: View {
             .offset(x: frame.minX + 4, y: frame.minY)
             .accessibilityLabel(bar.spoken)
         } else if bar.kind == "reminder" {
-            // A reminder, a bar or a dot row alike: its pill.
-            ReminderBar(row: bar, dayWidth: dayWidth, weekHeight: weekHeight)
+            // A reminder as an event is: a dot row (its ring for the dot) where the core lays it out as one, else a pill.
+            ReminderBar(row: bar, dayWidth: dayWidth, weekHeight: weekHeight, asDotRow: bar.area == "dot")
                 .frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
         } else if bar.area == "dot" {
             DotRow(row: bar).modifier(DaysDrag(row: bar, dayWidth: dayWidth, weekHeight: weekHeight))

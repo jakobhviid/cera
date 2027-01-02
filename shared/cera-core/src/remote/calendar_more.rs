@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use base64::Engine;
 use cera_wire::calendar::{CalendarView, ChosenTime, Invitations, NewSeed, NoteState, RepeatChosen, SeedPerson};
 use cera_wire::hello::App;
 use cera_wire::messages::{CalendarAnswer, Route};
@@ -59,7 +60,18 @@ pub(super) async fn invitations(inner: &Arc<Inner>) -> CalendarAnswer {
         let changed = copy.as_ref().and_then(|copy| copy.changed.as_ref()).and_then(|(was, now)| cera_calendar::invitee::changed_words(was, now, &zone, today, &clock, &inner.serving.names));
         // What it overlaps among the person's own events in every account, from the stores (no request).
         let overlaps = OpenAccount::clashes_across(&accounts, &item.occurrence).await.ok().and_then(|titles| words::overlaps_line(&titles));
-        rows.push(words::row(item, item.key(&zone), organiser.as_deref(), (changed, overlaps), &zone, &clock, &inner.serving.names));
+        let mut row = words::row(item, item.key(&zone), organiser.as_deref(), (changed, overlaps), &zone, &clock, &inner.serving.names);
+        // The organiser's own contact picture, from the store of this account first and then of the others (no request).
+        if let Some(person) = &item.occurrence.organizer {
+            let address = person.email.to_lowercase();
+            for account in std::iter::once(&open).chain(accounts.iter().filter(|other| !Arc::ptr_eq(other, &open))) {
+                if let Some(photo) = account.contact_photo(&address).await {
+                    row.picture = photo.map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+                    break;
+                }
+            }
+        }
+        rows.push(row);
     }
     CalendarAnswer::Invitations { invitations: Invitations { title: words::TITLE.into(), empty: words::NONE_WAITING.into(), rows } }
 }

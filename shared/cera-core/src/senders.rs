@@ -989,7 +989,7 @@ impl OpenAccount {
 
     /// The photo of the contact with `address` (lowercase) as the store keeps it: none when there is no such contact,
     /// and `Some(None)` when there is one whose card has no picture kept. No request.
-    async fn contact_photo(&self, address: &str) -> Option<Option<Vec<u8>>> {
+    pub(crate) async fn contact_photo(&self, address: &str) -> Option<Option<Vec<u8>>> {
         let id = self.contacts_now().await.addresses.get(address).copied()?;
         Some(self.photo(id).await)
     }

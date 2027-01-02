@@ -930,6 +930,10 @@ pub struct InvitationRow {
     /// names no one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub initials: String,
+    /// The organiser's own contact picture as the store keeps it (a JPEG of at most 180 pixels, base64), drawn in the
+    /// initials' place; none where they are no contact of the person's or their card has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 /// Where a move key put an event until the keys rest, drawn as a ghost (DESIGN.md: "shown at once with a ghost"):

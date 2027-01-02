@@ -1206,6 +1206,7 @@ impl CalendarWindow {
         });
         plain("new-event", quick::open);
         plain("new-reminder", reminders::new_reminder);
+        plain("show-reminders", |this| reminders::turn(this, !crate::settings::get().show_reminders));
         plain("join-meeting", meet::join);
         plain("new-booking-page", booking::new_page);
         plain("find-events", search::open);
@@ -2445,6 +2446,7 @@ impl CalendarWindow {
             may_make_booking_page: booking::may_make(),
             hours: self.has_hours().then(|| crate::settings::get().calendar_hours),
             up_next: Some(crate::settings::get().show_up_next),
+            reminders: Some(crate::settings::get().show_reminders),
         };
         let mut parts = crate::one_list::gather(Here::Calendar);
         parts.calendars = cera_core::goto::calendar_rows(&places);

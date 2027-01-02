@@ -113,13 +113,15 @@ final class ReminderModel {
 struct ReminderRing: View {
     let done: Bool
     let colour: Color
+    /// The ring's size in points: a pill's, or the smaller one of a Month dot row, where an event has its dot.
+    var size: CGFloat = 11
 
     var body: some View {
         ZStack {
             Circle().stroke(colour, lineWidth: 1.5)
-            if done { Circle().fill(colour).padding(2.5) }
+            if done { Circle().fill(colour).padding(size > 9 ? 2.5 : 1.5) }
         }
-        .frame(width: 11, height: 11)
+        .frame(width: size, height: size)
     }
 }
 
@@ -130,6 +132,9 @@ struct ReminderBar: View {
     let row: PeriodRow
     var dayWidth: CGFloat = 0
     var weekHeight: CGFloat = 0
+    /// A timed reminder in Month is a row as an event's is (area `dot`): its ring where an event has its dot, its time
+    /// light and small, its title semibold, no fill, as `DotRow` draws an event.
+    var asDotRow = false
     @Environment(\.colorScheme) private var scheme
     @GestureState private var moved = CGSize.zero
 
@@ -140,24 +145,30 @@ struct ReminderBar: View {
         let done = row.states.contains("done")
         let readOnly = row.states.contains("read-only")
         HStack(spacing: 4) {
-            Button { ReminderModel.shared.ring(row.key) } label: { ReminderRing(done: done, colour: colour) }
+            Button { ReminderModel.shared.ring(row.key) } label: { ReminderRing(done: done, colour: colour, size: asDotRow ? 8 : 11) }
                 .buttonStyle(.plain)
                 .disabled(readOnly)
                 .help(row.labels.first ?? "")
                 .accessibilityLabel(row.labels.first ?? "")
             // An overdue one's time in red, as Reminders shows it.
-            if let time = row.startWords { Text(time).font(.caption).foregroundStyle(row.states.contains("overdue") ? Color.red : ink.opacity(0.8)) }
+            if let time = row.startWords {
+                if asDotRow {
+                    Text(time).font(.caption2).foregroundStyle(row.states.contains("overdue") ? Color.red : Color.secondary)
+                } else {
+                    Text(time).font(.caption).foregroundStyle(row.states.contains("overdue") ? Color.red : ink.opacity(0.8))
+                }
+            }
             Text(row.title).strikethrough(done).lineLimit(1)
             Spacer(minLength: 0)
             if row.states.contains("repeats") { Image(systemName: "arrow.triangle.2.circlepath").font(.caption2) }
         }
         .font(.caption.weight(.semibold))
-        .foregroundStyle(ink)
-        .padding(.horizontal, 5)
+        .foregroundStyle(asDotRow ? Color.primary : ink)
+        .padding(.horizontal, asDotRow ? 3 : 5)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(Capsule().fill(colour.opacity(Double(tint?.fill ?? 220) / 1000)))
+        .background { if !asDotRow { Capsule().fill(colour.opacity(Double(tint?.fill ?? 220) / 1000)) } }
         .opacity(done ? 0.55 : 1)
-        .contentShape(Capsule())
+        .contentShape(asDotRow ? AnyShape(Rectangle()) : AnyShape(Capsule()))
         .background(ReminderAnchor(key: row.key))
         .offset(moved)
         .onTapGesture { ReminderModel.shared.open(row.key) }

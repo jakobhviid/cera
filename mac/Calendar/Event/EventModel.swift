@@ -50,6 +50,10 @@ final class EventModel {
     /// the popover's Busy Times, asked only once the person opens them (DESIGN.md, "Busy Times").
     private(set) var busyPeople: [String: BusyPerson] = [:]
     private(set) var busyAsking = false
+    /// Whose busy times the person hid on the grid (Hide Busy Times), by address in lower case: this window's view state,
+    /// kept while the same event is open and cleared when the event changes or the new card closes; never saved
+    /// (D-0104, 3). The words of the line, and where it is offered (a colour is set), are the core's (`BusyPerson`).
+    private(set) var hiddenBusy: Set<String> = []
     /// The same for the people the new event's card names once they are settled, and the people last asked about.
     private(set) var newBusy: [String: BusyPerson] = [:]
     private var newBusyAsked: [String] = []
@@ -58,7 +62,7 @@ final class EventModel {
     /// its person's colour, as the core placed it.
     var busyBlocks: [(colour: String, block: BusyBlock)] {
         let people = newCard != nil ? newBusy : busyPeople
-        return people.values.sorted { $0.email < $1.email }.flatMap { person in
+        return people.values.filter { !hiddenBusy.contains($0.email.lowercased()) }.sorted { $0.email < $1.email }.flatMap { person in
             person.blocks.map { (colour: person.colour ?? "", block: $0) }
         }
     }
@@ -217,7 +221,7 @@ final class EventModel {
         // An event chosen: the empty time chosen before is no longer what the keys act on.
         slot = nil
         if let paneKey, paneKey != key { leave(); CardPopover.close() }
-        if paneKey != key { scopeChosen = nil; timeOpen = false; repeatPage = nil; personPage = nil; busyPeople = [:]; busyAsking = false }
+        if paneKey != key { scopeChosen = nil; timeOpen = false; repeatPage = nil; personPage = nil; busyPeople = [:]; busyAsking = false; hiddenBusy = [] }
         paneKey = key
         CalendarModel.shared.opened = key
         if pane.map({ CalendarModel.shared.eventKey(key) != $0.key }) ?? false { pane = nil }
@@ -343,6 +347,14 @@ final class EventModel {
         ask(.busy(key: key, view: CalendarModel.shared.view, date: CalendarModel.shared.date, first: CalendarModel.shared.first))
     }
 
+    /// Hide Busy Times or Show Busy Times on a person's row or page: their dot a ring and their blocks off the grid while hidden.
+    func toggleBusy(_ email: String) {
+        let key = email.lowercased()
+        if hiddenBusy.contains(key) { hiddenBusy.remove(key) } else { hiddenBusy.insert(key) }
+    }
+
+    func busyHidden(_ email: String) -> Bool { hiddenBusy.contains(email.lowercased()) }
+
     /// The new event's card names people that are settled (the core says so): their busy times are asked for once for
     /// those people, never as a word is typed, and nothing when the plan has none.
     private func wantNewBusy(_ card: NewCard) {
@@ -400,7 +412,9 @@ final class EventModel {
     /// The time zone line: Go To's zone picker for the start's zone (`start`) or the end's (`end`).
     func chooseZone(_ purpose: String) {
         guard let zone = pane?.groups.first(where: { $0.group == "zone" }) else { return }
+        // The picker is Go To's card over the window, which the popover's own window would hide part of.
         GoToModel.shared.openZones(purpose: purpose, current: purpose == "end" ? zone.end : zone.start)
+        if GoToModel.shared.shown { CardPopover.cover(true) }
     }
 
     /// The zone Go To picked, as `<purpose> <zone>`: the event's start or end in it, the clock kept.
@@ -560,7 +574,7 @@ final class EventModel {
         newTimes = times ?? Times(allDay: false, start: "", end: "")
         newSeed = nil
         newText = ""
-        newCard = nil; newBusy = [:]; newBusyAsked = []
+        newCard = nil; newBusy = [:]; newBusyAsked = []; hiddenBusy = []
         // From the toolbar's New Event where no time was chosen; else the grid shows the card over the time.
         newShown = times == nil
         readNew()
@@ -590,9 +604,7 @@ final class EventModel {
         let request = CalendarRequest.make(
             text: newText, allDay: newTimes.allDay, start: newTimes.start, end: newTimes.end, seed: newSeed)
         newShown = false
-        newCard = nil; newBusy = [:]; newBusyAsked = []
-        newBusy = [:]
-        newBusyAsked = []
+        newCard = nil; newBusy = [:]; newBusyAsked = []; hiddenBusy = []
         NewEventPopover.close()
         ask(request)
     }
@@ -610,6 +622,7 @@ final class EventModel {
     func dismissNew() {
         newShown = false
         newCard = nil
+        hiddenBusy = []
         NewEventPopover.close()
     }
 

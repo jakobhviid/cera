@@ -247,6 +247,8 @@ pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
     "show-up-next",
     "find-events",
     "new-event",
+    "new-reminder",
+    "show-reminders",
     "edit-event",
     "duplicate-event",
     "join-meeting",

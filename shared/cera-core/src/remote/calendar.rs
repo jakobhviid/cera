@@ -1356,7 +1356,7 @@ pub(super) const SHOW_UP_NEXT: &str = "show-up-next";
 /// `calendar-only` (the calendar `<user>/<calendar>` in `rows`), `show-all-calendars`, `show-account-only` (the account
 /// in `account`).
 pub(super) const COMMANDS: &[&str] =
-    &["calendar-show", "calendar-hide", "calendar-only", "show-all-calendars", "show-account-only", crate::intents::FOCUS_ACCOUNTS];
+    &["calendar-show", "calendar-hide", "calendar-only", "show-all-calendars", "show-account-only", "show-reminders", crate::intents::FOCUS_ACCOUNTS];
 
 /// Shows and hides calendars as `command` says: kept on this computer, or with Show and Hide Calendars on Every
 /// Device each change written to Proton (only those Proton shows otherwise), put back if Proton refuses it.
@@ -1368,6 +1368,14 @@ pub(super) async fn command(inner: &Arc<super::Inner>, command: &Command) -> Out
         let sender = inner.calendars.shown(inner.serving.data.as_deref());
         sender.send_modify(|_| {});
         return Outcome::Done { changed: Vec::new() };
+    }
+    // Go To's Show or Hide Reminders: the sidebar row's other state (D-0082).
+    if command.name == "show-reminders" {
+        let Some(reminders) = super::reminders::of(inner) else { return Outcome::Refused { words: "This computer keeps no reminders for Cera.".into() } };
+        return match reminders.turn(!reminders.on()).await {
+            Ok(()) => Outcome::Done { changed: Vec::new() },
+            Err(words) => Outcome::Refused { words },
+        };
     }
     // The sidebar's Scheduled Reminders (D-0082): turned on (the system asked the first time) or off.
     if matches!(command.name.as_str(), "calendar-show" | "calendar-hide") && command.rows.first().map(String::as_str) == Some(window::REMINDERS_ROW) {
@@ -1549,6 +1557,7 @@ pub(super) async fn go_to(inner: &Arc<super::Inner>, facts: &cera_wire::messages
         invited: title.as_deref().zip(invited),
         hours: matches!(view, View::Day | View::Week).then(|| crate::calendar_zoom::snap(preferences.calendar_hours)),
         up_next: Some(preferences.show_up_next),
+        reminders: super::reminders::of(inner).map(|reminders| reminders.on()),
         ..crate::calendar_commands::Context::default()
     };
     let commands = crate::calendar_commands::rows(crate::commands::Platform::Mac, &context)

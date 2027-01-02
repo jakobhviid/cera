@@ -124,6 +124,7 @@ pub fn row(item: &Item, key: String, organiser: Option<&str>, (changed, overlaps
         tip: ROW_TIP.into(),
         note: None,
         initials: organiser.map(crate::initials::initials).unwrap_or_default(),
+        picture: None,
     }
 }
 

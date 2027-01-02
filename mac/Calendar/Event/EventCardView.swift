@@ -370,7 +370,8 @@ private struct GroupLine: View {
             if !group.text.isEmpty { Text(group.text).font(.callout) }
             ForEach(group.people, id: \.email) { person in
                 PersonLine(person: person, remove: person.removable ? group.remove : nil, busy: events.busyPeople[person.email.lowercased()],
-                           opens: { events.personPage = person }) { events.edit(.removePerson(email: person.email)) }
+                           hidden: events.busyHidden(person.email), opens: { events.personPage = person },
+                           removed: { events.edit(.removePerson(email: person.email)) }, toggled: { events.toggleBusy(person.email) })
             }
             // Where the plan may have busy slots: the invitees' busy times, asked for once opened.
             if let busy = group.busy { BusyTimesList(events: events, offer: busy, people: group.people) }
@@ -425,8 +426,11 @@ private struct PersonLine: View {
     var remove: String?
     /// What their busy times say of them, once read: the dot's colour, and the words after their answer.
     var busy: BusyPerson?
+    /// Their busy times are hidden on the grid: the dot is a ring (D-0104, 3).
+    var hidden = false
     var opens: () -> Void = {}
     var removed: () -> Void = {}
+    var toggled: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 6) {
@@ -440,7 +444,7 @@ private struct PersonLine: View {
                     }
                     Spacer(minLength: 4)
                     if let colour = busy?.colour {
-                        Circle().fill(calendarColour(colour)).frame(width: 8, height: 8).accessibilityHidden(true)
+                        BusyDot(colour: colour, hidden: hidden)
                     }
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).accessibilityHidden(true)
                 }
@@ -448,6 +452,12 @@ private struct PersonLine: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
+            // Hide or Show Busy Times, in the core's words, where their times are drawn (a colour is set).
+            .contextMenu {
+                if let busy, busy.colour != nil {
+                    Button(hidden ? busy.show : busy.hide, action: toggled)
+                }
+            }
             if let remove {
                 Button(action: removed) { Image(systemName: "minus.circle") }
                     .buttonStyle(.borderless)
@@ -500,6 +510,15 @@ private struct PersonPageView: View {
                         Text(busy.heading).font(.subheadline).padding(.top, 4)
                         if let lines = events.busyPeople[person.email.lowercased()]?.lines, !lines.isEmpty {
                             ForEach(lines, id: \.self) { line in Text(line).font(.caption).foregroundStyle(.secondary) }
+                            // Where their times are drawn (a colour is set): the line that hides them on the grid, or shows them again.
+                            if let said = events.busyPeople[person.email.lowercased()], said.colour != nil {
+                                let hidden = events.busyHidden(person.email)
+                                Button { events.toggleBusy(person.email) } label: {
+                                    Label(hidden ? said.show : said.hide, systemImage: hidden ? "eye" : "eye.slash")
+                                }
+                                .buttonStyle(.link)
+                                .font(.caption)
+                            }
                         } else if events.busyAsking {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.small)
@@ -538,6 +557,24 @@ private struct PersonPageView: View {
             if group.busy != nil, events.busyPeople.isEmpty { events.wantBusy() }
         }
         .onDisappear { model.dismissed(anchor) }
+    }
+}
+
+/// A person's colour dot where their busy times are drawn; a ring while the person hid them.
+struct BusyDot: View {
+    let colour: String
+    let hidden: Bool
+
+    var body: some View {
+        Group {
+            if hidden {
+                Circle().stroke(calendarColour(colour), lineWidth: 1.5)
+            } else {
+                Circle().fill(calendarColour(colour))
+            }
+        }
+        .frame(width: 8, height: 8)
+        .accessibilityHidden(true)
     }
 }
 
