@@ -187,11 +187,7 @@ the package that touches that window. How many run at once follows the week's pa
 |---|---|---|---|---|---|---|---|
 | W24P1 | 1 of 1 | **The Mac's Mail leftovers, its Danish keys and the card's key mark** | From W21P6, W22P7 and W23P2 (every line); from MR (the spinner); from W23P2 (the Mac build's warnings); from W22P5 (John Smith's "No key"); from MP and W22P3 (Contacts.app's CardDAV sheet); "After the basics", 4 (the Mac on a Danish keyboard) | `mac/Mail/`, `mac/Shared/` outside `Person`, `cera-wire` (the question's flag, `keys`), the core's key words, the local DAV server | | L | Sonnet, high |
 
-**W25** (cut 2027-01-02 from "After the basics" and "Found, to fix", while W24P1 holds the Mac's Mail and `cera-wire`'s question and keys). Why together: the rest of syncing with the system on GNOME is Evolution Data Server's runners and the Sync page's rows, one agent's start-up; Find a Time is one core rule drawn in both platforms' event editors, and the Mac Calendar's last VM checks sit in the same window and need the same invitation between the lab accounts.
-
-| ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
-|---|---|---|---|---|---|---|---|
-| W25P1 | 1 of 2 | **GNOME: syncing with the system's own, the rest** | "After the basics", 1 (EDS's backends writing "this and following" on a CalDAV or Google calendar on the VM; following the calendar's changes by EDS's view signals in place of every 15 minutes; Contacts from the System's row saying "Waiting for the first sync" after every start; what 5E's row names); Akonadi and the two-way sync stay out | `linux/cera-linux/` (the EDS runners), `cera_core`'s system sync rules, GNOME's Sync page | | M | Sonnet, high |
+**W25** merged whole (W25P1 and W25P2, 2027-01-02).
 
 **Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095 (unused), W22P5 0096 to 0097 (unused), W23P1 0098 (0099 unused), W23P2 0100 to 0101 (unused), W23P3 0102 to 0103 (unused), W24P1 0104 to 0105, W25P1 0106 to 0107, W25P2 0108 to 0109; MN8 0088 to 0089 unused; the next free 0110). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
@@ -213,6 +209,9 @@ but never run against Proton itself. The maintainer checks them on their own pai
 are done (maintainer, 2026-12-28). An agent adds a line here whenever a feature can only be checked that way, and takes
 it off once it is checked.
 
+- **"This and following" on a Google calendar in GNOME's Online Accounts** (W25P1, merged 2027-01-02): how EDS's
+  Google backend writes the split, seen on the local and CalDAV backends only (they cut the old series by `COUNT` and
+  make a new one under a new UID), since Google needs a person's own account.
 - **Find a Time on a paid plan** (W25P2, merged 2027-01-02): the line in GNOME's event pane and on the Mac's
   event card, with real busy slots; seen only on the fake Proton and with canned slots, the lab accounts being free.
 - **The first beta's findings** (the maintainer, 2026-12-28, on 0.1.0 build 202612271735), each fixed or decided since:
@@ -552,9 +551,7 @@ Waves 1 to 6 are merged. What their packages left is below, by package, to be pl
   would say so. Unverified: whether a resource made over D-Bus shows in the clock with no restart, and the Flatpak
   names it needs (`org.freedesktop.Akonadi.*` on the session bus). Left: the Flatpak build live
   (`--talk-name=org.gnome.evolution.dataserver.Sources5`, unchecked in a sandbox).
-- *5E, contacts into Proton from the system's:* Left: a local book's pictures (EDS keeps them as `file:` URIs, left out
-  now: to inline, shrunk as the web app's 180 pixels, in the GNOME app with GdkPixbuf); following the book's changes as
-  they happen (EDS's book view signals) instead of every 15 minutes; KDE Plasma's Akonadi.
+- *5E, contacts into Proton from the system's:* Left: KDE Plasma's Akonadi.
 
 **Left of the local CalDAV and CardDAV server** (built on GNOME and the Mac, ARCHITECTURE.md, "The local CalDAV and
 CardDAV server"): Apple Calendar and Apple Contacts as clients (the maintainer tests them with the Mac in view and
@@ -637,10 +634,9 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
 
 1. **Contacts and calendars synced one way into Proton** (built on GNOME and the Mac, 5E, 6H and MP; ARCHITECTURE.md,
    "Contacts in from the system" and "Calendars in from the system", the rules of `docs/design/system-calendars.md`,
-   confirmed by the maintainer, 2027-01-01, D-0035). Left: KDE Plasma's Akonadi, and what 5E's row names; how
-   EDS's backends write "this and following" (a CalDAV or Google calendar on the VM; Cera's split is tested on the
-   fake only); following the calendar's changes as they happen (EDS's view signals) instead of every 15 minutes;
-   Contacts from the System's row says "Waiting for the first sync" after every start, as the calendars' did.
+   confirmed by the maintainer, 2027-01-01, D-0035). Left: KDE Plasma's Akonadi; on the Mac,
+   following EventKit's and Contacts' changes as they happen, as GNOME follows EDS's (W25P1), where the Mac still
+   runs every 15 minutes.
 2. **The system's calendar, opt-in:** built into EDS (GNOME's top bar, package 5D) and on the Mac; Akonadi (Plasma's
    clock) is left, off by default, per calendar (ARCHITECTURE.md, "The system's calendars and contacts").
 3. **The rest of syncing with the system's own:** contacts and calendars out from Proton, two-way designed before it
