@@ -2169,7 +2169,8 @@ dragging mail in.
   the repeat glyph on a repeating event and the people glyph on one with invitees, overlapping events side by side.
   The sidebar's calendars under one level of group headers, larger rows, the selected one highlighted, a shared one's,
   a subscribed one's and a count of changes' glyphs at the row's end. The mini month's name centred between its
-  arrows, one-letter weekdays, as wide as the sidebar, no dots and no band on the period shown, moving on its own.
+  arrows, one-letter weekdays, as wide as the sidebar, no dots and no band on the period shown, following the day selected, its arrows paging it on their own (the maintainer, 2027-01-02,
+  D-0103: "There the month depends on what day is selected").
   **Built on the Mac (W21P7, 2027-01-01),** every rule the core's (`calendar_window`, wire protocol 63): the pair by
   the window's buttons (the calendars, and Invitations with its count) in place of the system's sidebar button,
   Invitations in the sidebar itself (each row the organiser's initials, the title, the time, "From" and the calendar,
