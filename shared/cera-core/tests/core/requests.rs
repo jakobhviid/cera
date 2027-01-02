@@ -784,8 +784,7 @@ async fn the_macs_meeting_window_over_the_wire_asks_nothing() {
     }
 
     let (fake, _) = crate::remote::kept_inbox(&["m-0"]).await;
-    let mut preferences = cera_core::preferences::Preferences::default();
-    preferences.meet_links = MeetLinks::Cera;
+    let preferences = cera_core::preferences::Preferences { meet_links: MeetLinks::Cera, ..Default::default() };
     preferences.save(&fake.paths().data.join(cera_core::preferences::FILE)).expect("kept");
     let acts = Acts::default();
     let meetings = Meetings::new(Some(Arc::new(Opens(acts.clone()))));
