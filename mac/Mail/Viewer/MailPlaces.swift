@@ -286,7 +286,7 @@ enum PlaceNSMenu {
                         let entry = ActionItem(title: swatch.name) { actions.perform(.colour(hex: swatch.hex), on: key) }
                         // The colour now is ticked, as a menu ticks a choice.
                         entry.state = swatch.current ? .on : .off
-                        entry.image = Self.swatch(swatch.hex)
+                        Self.drawSwatch(swatch.hex, name: swatch.name, on: entry)
                         sub.addItem(entry)
                     }
                     parent.submenu = sub
@@ -301,9 +301,12 @@ enum PlaceNSMenu {
         return menu
     }
 
-    /// A round swatch of the colour `hex`, drawn in its own colour (never a template image).
-    private static func swatch(_ hex: String) -> NSImage? {
-        guard let value = Color(hex: hex) else { return nil }
+    /// The colour `hex` as a round swatch before the item's name, drawn in its own colour. An `NSMenuItem`'s `image` is
+    /// not drawn by macOS 27's menus (seen on test VM 2: a handler's, a bitmap's and a symbol's alike, in Cera's menu and
+    /// in a plain one), so the swatch is an attachment of the item's attributed title, which is drawn; the item still says
+    /// only the colour's name to a screen reader.
+    private static func drawSwatch(_ hex: String, name: String, on entry: NSMenuItem) {
+        guard let value = Color(hex: hex) else { return }
         let colour = NSColor(value)
         let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
             colour.setFill()
@@ -315,7 +318,13 @@ enum PlaceNSMenu {
             return true
         }
         image.isTemplate = false
-        return image
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = NSRect(x: 0, y: -2, width: 14, height: 14)
+        let title = NSMutableAttributedString(attachment: attachment)
+        title.append(NSAttributedString(string: "  " + name))
+        entry.attributedTitle = title
+        entry.setAccessibilityLabel(name)
     }
 }
 

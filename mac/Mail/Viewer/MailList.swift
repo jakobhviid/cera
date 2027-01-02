@@ -731,8 +731,10 @@ private final class PillView: NSView {
             heightAnchor.constraint(equalToConstant: 18),
             widthAnchor.constraint(lessThanOrEqualToConstant: 160),
         ])
-        self.text = text
-        if text == nil { isHidden = true }
+        // A property's `didSet` does not run inside its own class's initializer, so the words are set here by hand:
+        // a chip made with its name was an empty pill until this did.
+        label.stringValue = text ?? ""
+        isHidden = text == nil
         setAccessibilityElement(false)
     }
 

@@ -782,7 +782,8 @@ impl Session {
 
     /// What Enter on `row` of a level about `about` does.
     fn picked(&self, about: &About, row: &Row) -> Picked {
-        let show = |app: App, route: Route| Picked::Done(Some(GoToThen::Show { app, route }));
+        let needs = one_list::needs(self.here, &row.id).into();
+        let show = |app: App, route: Route| Picked::Done(Some(GoToThen::Show { app, route, needs }));
         match about {
             About::Person(known) => {
                 let address = known.address.clone().unwrap_or_default();

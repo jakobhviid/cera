@@ -15,7 +15,7 @@ struct SearchScopeBar: View {
         HStack {
             Picker(bar.label, selection: Binding(get: { bar.narrow }, set: { choose($0) })) {
                 Text(bar.all).help(bar.allTip).tag(false)
-                if !bar.place.isEmpty { Text(bar.place).help(bar.placeTip).tag(true) }
+                if !bar.place.isEmpty { Text(Self.fitted(bar.place)).help(bar.placeTip).tag(true) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -25,6 +25,13 @@ struct SearchScopeBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+    }
+
+    /// A long place name ("Receipts · an account's address", the core's words) cut to what the column holds: a switch at
+    /// its natural width made the list column as wide as it wanted and pushed the sidebar wider, and clipped its own
+    /// first button (seen on test VM 2). The whole name stays in the tooltip.
+    private static func fitted(_ name: String, most: Int = 24) -> String {
+        name.count <= most ? name : String(name.prefix(most - 1)) + "…"
     }
 
     private func choose(_ narrow: Bool) {

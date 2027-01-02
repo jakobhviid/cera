@@ -601,7 +601,8 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   Mail's ("Sending 1 Message… Undo", "Offline"), what the last row act did ("4 messages marked as read", "Folder
   colors turned on for Work", each with Undo, which ⌘Z also does) and, last, the Next event row. The Color submenu
   shows each of Proton's colours as a swatch beside its name, the one now ticked: a row's menu is an `NSMenu` (SwiftUI's
-  context menus draw no coloured image; MB2).
+  context menus draw no coloured image, and macOS 27's `NSMenuItem.image` is not drawn at all, so the swatch is a
+  picture in the item's attributed title; MB2, W22P7).
 
 ### The list
 
@@ -5099,6 +5100,12 @@ for it. Built on GNOME; tried on GNOME 50 and KDE Plasma 6.8 (2026-12-29, below)
   bar's menu, `cera --new-message`), Email Attendees… and Preferences… open alone everywhere (maintainer, 2026-12-29).
   The row acts while Go To's window still has the focus, so the window it opens takes it (Wayland gives the focus only
   from a window that has it); Go To's window goes from sight at once and closes as that window takes the focus.
+  **On the Mac** (W22P7, wire protocol 77) each app is a process of its own, so the core says what a row needs with
+  the route (`cera_wire::messages::Needs`, from `one_list::needs`; `Route::needs` for a route a window sends itself):
+  a composer alone (New Message, a person's New Message, a reply, a draft) is opened by Cera Mail with no Mail window
+  brought up for it (a Mail that is not running is launched and its window, which it makes at start, closed as the
+  composer is up; a window already open is left as it was), and takes the focus. Seen on test VM 2 from Calendar's Go To
+  with Mail running and windowless, from a cold start and with Mail's window open.
 - **The keys, in Preferences, Shortcuts Outside Cera** (a page of its own, not a group on General: it holds seven
   rows, seven commands and two sets of steps, and is where a person looks for keys outside the windows): **a row per
   action**, Go To, New Message, New Event, New Contact, Mail, Calendar and Contacts, each saying the key the desktop

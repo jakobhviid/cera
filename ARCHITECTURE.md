@@ -4260,6 +4260,13 @@ and drag and drop between the apps and out to others.
   window shows (10A), as it shows `inbox` and `message` (the Inbox, the message selected once it is listed). An app that receives a place comes forward and keeps it (`ClientModel.place`) for the window that draws
   it, which comes with that window's package (10A to 10F, 9A); the rest of mac-process-model.md's list comes with the
   windows that take them.
+  *What a route needs on the screen* (W22P7, wire protocol 77): a route carries `needs` (`cera_wire::messages::Needs`:
+  `window`, the default and not written, or `composer`), from `cera_core::one_list::needs` for a Go To row
+  (`GoToThen::Show`) and from `Route::needs` for a route a window sends itself (`new-message`, `new-message-to`,
+  `reply`, `open-draft`: a composer alone, as on GNOME, DESIGN.md, "Go To from anywhere"); the core queues it with the
+  route, so a route that waits for an app's hello arrives with it (`Event::Needing`, `Host::routed(route, needs)`).
+  Swift decides nothing: `cera_client::route_needs` gives a route's word to a caller that has none. A route needs no
+  request to Proton, and `go_to_on_the_mac_asks_proton_nothing` holds as before.
 - **Go To** (`ToCore::GoTo`, `FromCore::GoTo`; `remote::goto`; DESIGN.md, "What Go To is for, and its rules"): one
   session per connection, whose asks are answered in the order they came: `open` over a window (`mail`, `calendar`,
   `contacts`) with the text in the field, `type`, `enter` (the row at a place of the rows shown for a text, and the

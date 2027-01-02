@@ -656,6 +656,17 @@ pub fn needs(here: Here, id: &str) -> Needs {
     }
 }
 
+impl From<Needs> for cera_wire::messages::Needs {
+    /// What the app is told of a row's needs: a composer opens alone; everything else is shown in the window it is
+    /// done in (the apps are separate processes on the Mac, each with the one window its route names).
+    fn from(needs: Needs) -> Self {
+        match needs {
+            Needs::Composer => Self::Composer,
+            _ => Self::Window,
+        }
+    }
+}
+
 // Keys and the thing in view -------------------------------------------------------------------------------------
 
 /// The window commands that do one of a thing's actions on the thing selected there: the action's row takes the

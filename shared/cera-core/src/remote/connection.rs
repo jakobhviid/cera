@@ -100,8 +100,8 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
     {
         let _ = out.send(frame).await;
     }
-    for route in routes {
-        if let Ok(frame) = Frame::of(&FromCore::Routed { route }) {
+    for (route, needs) in routes {
+        if let Ok(frame) = Frame::of(&FromCore::Routed { route, needs }) {
             let _ = out.send(frame).await;
         }
     }
@@ -276,7 +276,7 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 tracing::debug!(setting = change.setting, "an app's change");
                 tokio::spawn(change_run(Arc::clone(&inner), ask, change, out.clone()));
             }
-            ToCore::Route { to, route } => inner.route(to, route),
+            ToCore::Route { to, route, needs } => inner.route_needing(to, route, needs),
             ToCore::SignIn { ask } => {
                 // Its own task: the wait is minutes long, and the app's other frames go on meanwhile.
                 tokio::spawn(super::sign_in::run(Arc::clone(&inner), connection, ask, out.clone()));

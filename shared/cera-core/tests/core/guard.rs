@@ -10996,7 +10996,7 @@ async fn drags_out_and_drops_between_the_apps_ask_proton_nothing_but_a_messages_
         let GoToAnswer::Listed { rows, .. } = &level else { panic!("{level:?}") };
         assert!(rows.iter().all(|row| row.id.starts_with("into:")) && !rows.is_empty(), "{rows:?}");
         let done = contacts.go_to(GoTo::Enter { text: String::new(), shown_for: String::new(), at: 0 }).await.expect("answered");
-        let GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Contacts, route: Route::AddAddressTo { address, .. } }) } = &done else { panic!("{done:?}") };
+        let GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Contacts, route: Route::AddAddressTo { address, .. }, .. }) } = &done else { panic!("{done:?}") };
         assert_eq!(address, "cera-test@example.org");
     };
     round().await;

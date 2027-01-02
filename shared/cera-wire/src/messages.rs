@@ -25,8 +25,14 @@ pub enum ToCore {
     Close { view: ViewId },
     /// Does one of the core's commands; one answer comes.
     Command { ask: Ask, command: Command },
-    /// Carries `route` to the app `to`, waiting for its hello if it is not running.
-    Route { to: App, route: Route },
+    /// Carries `route` to the app `to`, waiting for its hello if it is not running. `needs` is what the route needs
+    /// on the screen where the app shows it ([`Needs`]); left out, the app's window comes forward as it always did.
+    Route {
+        to: App,
+        route: Route,
+        #[serde(default, skip_serializing_if = "Needs::is_window")]
+        needs: Needs,
+    },
     /// Changes one setting (the Settings window): kept by the core, on this computer or at Proton, and answered as a
     /// command is ([`FromCore::Answer`], and [`FromCore::Failed`] if Proton refuses it). Asking for the value a
     /// setting has already asks Proton nothing.
@@ -419,8 +425,13 @@ pub enum FromCore {
     Answer { ask: Ask, outcome: Outcome },
     /// Proton did not take a change the core answered done: the store is as it was, and the app says why.
     Failed { ask: Ask, words: String },
-    /// A link the core carries to this app (DESIGN.md, "How the windows link").
-    Routed { route: Route },
+    /// A link the core carries to this app (DESIGN.md, "How the windows link"), with what it `needs` on the screen
+    /// ([`Needs`]).
+    Routed {
+        route: Route,
+        #[serde(default, skip_serializing_if = "Needs::is_window")]
+        needs: Needs,
+    },
     /// The core is not open, and asks Proton nothing (docs/design/mac-process-model.md, 5 and 6): it started held,
     /// or the Keychain would not give the key to the accounts. The one page each app shows in its window's place.
     Holding { page: Page },
@@ -886,7 +897,14 @@ pub struct GoToRow {
 pub enum GoToThen {
     /// The window of the app `app` (this one or another): the app in front opens it and yields its activation to it
     /// (docs/design/mac-process-model.md, 4), and `route` is carried to it.
-    Show { app: App, route: Route },
+    Show {
+        app: App,
+        route: Route,
+        /// What the row needs on the screen (`cera_core::one_list::needs`), carried with the route to the app that
+        /// shows it.
+        #[serde(default, skip_serializing_if = "Needs::is_window")]
+        needs: Needs,
+    },
     /// The app's own act, by its name: `copy` (`value` put on the pasteboard, `said` shown), `open-link` (`value`
     /// opened in the browser), `settings` (Settings opened at the row `value`, `cera_core::settings_rows`), `command`
     /// (the window's own command `value`, as its menu does it), `said` (done in the core: `said` shown, as a snooze's
@@ -899,6 +917,38 @@ pub enum GoToThen {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         said: Option<String>,
     },
+}
+
+/// What a link needs on the screen (`cera_core::one_list::Needs`, DESIGN.md, "Go To from anywhere"): only that, never the
+/// other windows. The app shows the window the route is done in (the default), or only what it needs: a composer
+/// opens alone, Cera Mail's main window left as it was (hidden, where it was not open). A message in a viewer of its
+/// own, which GNOME's Go To from anywhere also opens alone, is no row on the Mac today.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Needs {
+    /// The window the route is done in, shown and brought forward (a place, a search, a day, a contact).
+    #[default]
+    Window,
+    /// A composer alone.
+    Composer,
+}
+
+impl Route {
+    /// What the route needs on the screen where no row said it (Go To's rows say it with `cera_core::one_list::needs`,
+    /// which agrees): a composer alone for the routes that open one (New Message, Email Attendees, a reply, a draft).
+    pub fn needs(&self) -> Needs {
+        match self {
+            Route::NewMessage | Route::NewMessageTo { .. } | Route::Reply { .. } | Route::OpenDraft { .. } => Needs::Composer,
+            _ => Needs::Window,
+        }
+    }
+}
+
+impl Needs {
+    /// The default, which the wire leaves out.
+    pub fn is_window(&self) -> bool {
+        *self == Needs::Window
+    }
 }
 
 /// What the core asks of an app's windows for an AI agent.
@@ -1275,21 +1325,23 @@ mod tests {
         for message in [
             FromCore::Answer { ask: 1, outcome: Outcome::Done { changed: vec![2] } },
             FromCore::Answer { ask: 2, outcome: Outcome::Refused { words: "No.".into() } },
-            FromCore::Routed { route: Route::Present },
-            FromCore::Routed { route: Route::Quit },
-            FromCore::Routed { route: Route::Inbox },
-            FromCore::Routed { route: Route::Message { account: "u1".into(), id: 9 } },
-            FromCore::Routed { route: Route::Reply { account: "u1".into(), id: 9 } },
+            FromCore::Routed { route: Route::Present, needs: Needs::Window },
+            FromCore::Routed { route: Route::Quit, needs: Needs::Window },
+            FromCore::Routed { route: Route::Inbox, needs: Needs::Window },
+            FromCore::Routed { route: Route::Message { account: "u1".into(), id: 9 }, needs: Needs::Window },
+            FromCore::Routed { route: Route::Reply { account: "u1".into(), id: 9 }, needs: Needs::Window },
             FromCore::Routed {
                 route: Route::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 1_800_000_000, all_day: false },
+                needs: Needs::Window,
             },
-            FromCore::Routed { route: Route::Tomorrow },
-            FromCore::Routed { route: Route::Invitations },
-            FromCore::Routed { route: Route::NewMessage },
-            FromCore::Routed { route: Route::NewEvent },
-            FromCore::Routed { route: Route::NewContact },
-            FromCore::Routed { route: Route::SignIn { account: "u1".into() } },
-            FromCore::Routed { route: Route::Settings },
+            FromCore::Routed { route: Route::NewMessageTo { account: "u1".into(), to: vec!["a@example.com".into()], subject: String::new() }, needs: Needs::Composer },
+            FromCore::Routed { route: Route::Tomorrow, needs: Needs::Window },
+            FromCore::Routed { route: Route::Invitations, needs: Needs::Window },
+            FromCore::Routed { route: Route::NewMessage, needs: Needs::Window },
+            FromCore::Routed { route: Route::NewEvent, needs: Needs::Window },
+            FromCore::Routed { route: Route::NewContact, needs: Needs::Window },
+            FromCore::Routed { route: Route::SignIn { account: "u1".into() }, needs: Needs::Window },
+            FromCore::Routed { route: Route::Settings, needs: Needs::Window },
             FromCore::Holding {
                 page: Page {
                     words: "Held.".into(),

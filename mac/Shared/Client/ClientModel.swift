@@ -43,6 +43,9 @@ final class ClientModel {
     /// The place the core last carried here, for the window that draws it to show (a message, an event, a new item,
     /// Settings): none once shown.
     var place: Route?
+    /// Cera Mail was opened for a composer alone: its main window, which the system opens at a launch, closes again
+    /// once the composer is up (`composerAlone`).
+    var hideMailOnceComposerIsUp = false
     let signIn = SignInModel()
 
     private(set) var client: AppClient?
@@ -337,7 +340,7 @@ final class ClientModel {
         client?.editing(editing: editors > 0)
     }
 
-    func routed(_ route: Route) {
+    func routed(_ route: Route, needs: Needs = .window) {
         // A meeting's link carries its password (`#pwd-…`), which no log keeps.
         if case .meeting = route { note("routed here: a meeting") } else { note("routed here: \(route)") }
         tree.log.notice("routed here: \(String(describing: route).prefix(while: { $0 != "(" }), privacy: .public)")
@@ -364,6 +367,14 @@ final class ClientModel {
             show(.mail, route: route)
             #endif
         default:
+            // What the core says the route needs (`cera_core::one_list::needs`): a composer alone leaves the Mail window
+            // as it was, hidden where it was not open; anything else is a window showing the place.
+            #if CERA_MAIL
+            if needs == .composer {
+                composerAlone(route)
+                return
+            }
+            #endif
             // A place in a window (the menu bar item's rows, a notification's click, Go To's "Go to Inbox" in another
             // app): this app comes forward, and the window that draws the place (10A to 10F) takes it from `place`.
             place = route
@@ -510,9 +521,20 @@ final class ClientModel {
 
     /// Another app of Cera's (section 4): this app yields its activation and opens it, the core carrying `route`
     /// (the present, or what Go To chose there); this one's own window brought forward, or `route` done here.
-    func show(_ kind: Kind, route: Route = .present) {
+    func show(_ kind: Kind, route: Route = .present, needs given: Needs? = nil) {
+        // What the route needs on the screen: the row's word where Go To chose it, else the core's for the route's kind.
+        let needs = given ?? routeNeeds(route: route)
         guard kind != tree.kind else {
-            routed(route)
+            routed(route, needs: needs)
+            return
+        }
+        // A composer alone (`needs`): where that app is running its composer opens by itself and comes forward, so it is
+        // not asked to open (which would show its main window, as a click on its Dock icon does); not running, it is
+        // opened, and hides its main window again once the composer is up (`composerAlone`).
+        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: tree.identifier(of: kind)).isEmpty
+        if needs == .composer, running {
+            NSApp.yieldActivation(toApplicationWithBundleIdentifier: tree.identifier(of: kind))
+            client?.route(to: .mail, route: route, needs: needs)
             return
         }
         NSApp.yieldActivation(toApplicationWithBundleIdentifier: tree.identifier(of: kind))
@@ -521,7 +543,7 @@ final class ClientModel {
         configuration.addsToRecentItems = false
         NSWorkspace.shared.openApplication(at: tree.bundleURL(of: kind), configuration: configuration) { _, _ in }
         let to: AppKind = kind == .calendar ? .calendar : kind == .contacts ? .contacts : .mail
-        client?.route(to: to, route: route)
+        client?.route(to: to, route: route, needs: needs)
     }
 
     // MARK: Asking and saying
@@ -607,7 +629,7 @@ final class ClientHost: AppHost, ViewListener {
 
     func restart() { onMain { ClientModel.shared.restart() } }
     func connection(now: Connection) { onMain { ClientModel.shared.told(now) } }
-    func routed(route: Route) { onMain { ClientModel.shared.routed(route) } }
+    func routed(route: Route, needs: Needs) { onMain { ClientModel.shared.routed(route, needs: needs) } }
     func failed(ask: UInt64, words: String) { onMain { ClientModel.shared.failed(words) } }
 
     func note(line: String) {

@@ -251,8 +251,8 @@ final class GoToModel {
         // unless the row only copies, opens a link or says something.
         if wasOutside, Self.opensWindow(then) { NSApp.activate() }
         switch then {
-        case .show(let app, let route):
-            ClientModel.shared.show(Self.kind(app), route: route)
+        case .show(let app, let route, let needs):
+            ClientModel.shared.show(Self.kind(app), route: route, needs: needs)
         case .act(let act, let value, let said):
             perform(act, value)
             if let said { AccessibilityNotification.Announcement(said).post() }

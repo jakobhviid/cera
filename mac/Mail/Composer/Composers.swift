@@ -388,6 +388,34 @@ extension View {
     func composerOpener() -> some View { modifier(ComposerOpener()) }
 }
 
+/// A composer alone (`Needs.composer`, the core's word from `cera_core::one_list::needs`): the Mail window is left as
+/// it was, hidden where it was not open, so only the composer comes forward (DESIGN.md, "Go To from anywhere").
+extension ClientModel {
+    /// Opens the composer `route` names. Once any Mail window has appeared in this run the composer opens by itself;
+    /// before that (this app just opened for it) the main window the system opens at launch carries the route, and is
+    /// closed again once the composer is up.
+    func composerAlone(_ route: Route) {
+        if Composers.shared.openWindow != nil {
+            // The app that sent the route yielded its activation (`show`): the composer is the window in front.
+            NSApp.activate()
+            _ = Composers.shared.take(route)
+            return
+        }
+        hideMailOnceComposerIsUp = true
+        place = route
+        present()
+    }
+
+    /// A composer opened for a route: the main window that was opened only for it goes again.
+    func composerOpened() {
+        guard hideMailOnceComposerIsUp else { return }
+        hideMailOnceComposerIsUp = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            MailWindows.primary?.window?.close()
+        }
+    }
+}
+
 /// The foot of a Mail window's sidebar: each message on its way, scheduled, not sent, and each draft just discarded
 /// or kept, in the core's words, with its offers; ⌘Z takes the newest Undo.
 struct FlightsFoot: View {

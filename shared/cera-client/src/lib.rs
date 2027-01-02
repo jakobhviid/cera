@@ -53,8 +53,10 @@ pub struct Lost;
 /// What the core says outside a view or an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// A link routed to this app.
+    /// A link routed to this app, its window shown as it always is.
     Routed(Route),
+    /// A link routed to this app that needs only what `needs` says on the screen ([`cera_wire::messages::Needs`]).
+    Needing(Route, cera_wire::messages::Needs),
     /// Proton did not take the change of the command `ask`.
     Failed { ask: Ask, words: String },
     /// The core is not open (held, or the Keychain's trouble): the one page to show.
@@ -538,7 +540,12 @@ impl Client {
     }
 
     pub async fn route(&self, to: App, route: Route) -> Result<(), Lost> {
-        self.shared.send(&ToCore::Route { to, route }).await
+        self.route_needing(to, route, cera_wire::messages::Needs::Window).await
+    }
+
+    /// [`Client::route`] with what the route needs on the screen ([`cera_wire::messages::Needs`]).
+    pub async fn route_needing(&self, to: App, route: Route, needs: cera_wire::messages::Needs) -> Result<(), Lost> {
+        self.shared.send(&ToCore::Route { to, route, needs }).await
     }
 
     /// Says what this app's windows show, for the [`Event::Look`] `ask` of [`Look::Windows`].
@@ -735,8 +742,8 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             FromCore::Failed { ask, words } => {
                 let _ = events.send(Event::Failed { ask, words });
             }
-            FromCore::Routed { route } => {
-                let _ = events.send(Event::Routed(route));
+            FromCore::Routed { route, needs } => {
+                let _ = events.send(if needs.is_window() { Event::Routed(route) } else { Event::Needing(route, needs) });
             }
             FromCore::Picture { meeting, tile, width, height } => {
                 let sink = shared.state().pictures.get(&meeting).cloned();

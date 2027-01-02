@@ -13,7 +13,7 @@ use cera_core::problem::Problem;
 use cera_core::remote::{Clock, Identity, Opening, Process, SOCKET, Service, Serving};
 use cera_wire::frame::{self, Frame, FrameError};
 use cera_wire::hello::{self, App, Build, Hello, Refusal};
-use cera_wire::messages::{Command, Outcome, Route};
+use cera_wire::messages::{Command, Needs, Outcome, Route};
 use cera_wire::views::{AccountRow, ListOrder, NameStyle, PlaceRow, Rows, SearchQuery, Standing, View};
 use mail_api::services::proton::common::MessageId;
 use mail_common::test_utils::message_body::TEST_USER_ID;
@@ -549,7 +549,7 @@ impl cera_client::app::AppHost for Host {
     fn connection(&self, now: cera_client::app::Connection) {
         self.0.connections.lock().expect("told").push(now);
     }
-    fn routed(&self, _route: cera_wire::messages::Route) {}
+    fn routed(&self, _route: cera_wire::messages::Route, _needs: cera_wire::messages::Needs) {}
     fn failed(&self, _ask: u64, _words: String) {}
     fn note(&self, _line: String) {}
     fn look(&self, _ask: u64, _look: cera_wire::messages::Look) {}
@@ -705,6 +705,31 @@ async fn a_route_reaches_its_app_and_waits_for_one_not_running() {
     drop(service);
     assert_eq!(tokio::time::timeout(WAIT, mail_heard.recv()).await.expect("in time"), Some(Event::Ended));
     assert!(mail.open(View::Places).await.is_err(), "ended: nothing is sent again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_route_carries_what_it_needs_on_the_screen() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let service = service(&folder);
+    let (calendar, _) = Client::connect(service.path(), App::Calendar, None).await.expect("connected");
+    let (_mail, mut mail_heard) = Client::connect(service.path(), App::Mail, None).await.expect("connected");
+    // What a route needs on the screen (`one_list::needs`) goes with it: a composer alone for the routes that open one,
+    // the core saying so where the sender did not, and a row's own word (Go To's) kept as it was.
+    let new_message = Route::NewMessageTo { account: "u1".into(), to: vec!["a@example.com".into()], subject: String::new() };
+    calendar.route(App::Mail, new_message.clone()).await.expect("sent");
+    assert_eq!(
+        tokio::time::timeout(WAIT, mail_heard.recv()).await.expect("in time"),
+        Some(Event::Needing(new_message.clone(), Needs::Composer)),
+        "a composer route needs a composer alone, though its sender said nothing"
+    );
+    calendar.route_needing(App::Mail, new_message.clone(), Needs::Composer).await.expect("sent");
+    assert_eq!(tokio::time::timeout(WAIT, mail_heard.recv()).await.expect("in time"), Some(Event::Needing(new_message, Needs::Composer)), "a row's word is kept");
+    calendar.route_needing(App::Mail, Route::ShowPlace { key: "all:inbox".into() }, Needs::Window).await.expect("sent");
+    assert_eq!(
+        tokio::time::timeout(WAIT, mail_heard.recv()).await.expect("in time"),
+        Some(Event::Routed(Route::ShowPlace { key: "all:inbox".into() })),
+        "a place is shown in the window"
+    );
 }
 
 /// Go To's rows of a Listed answer, by title, and the answer's text.
@@ -957,7 +982,7 @@ async fn mail_search_over_the_wire_opens_what_it_found_and_lists_in_the_scope_sh
         .expect("in time")
         .expect("answered");
     assert!(
-        matches!(&done, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Mail, route: Route::Search { query } }) } if query.words == "budget"),
+        matches!(&done, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Mail, route: Route::Search { query }, .. }) } if query.words == "budget"),
         "{done:?}"
     );
     process.quit();
@@ -1043,7 +1068,7 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     let done = go(&mail, GoTo::Enter { text: "calendar".into(), shown_for: "calendar".into(), at: 0 }).await;
     assert_eq!(
         done,
-        GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Calendar, route: Route::Present }) },
+        GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Calendar, route: Route::Present, needs: Needs::Window }) },
         "Cera Calendar comes forward, the app in front yielding to it"
     );
 
@@ -1067,7 +1092,8 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
         GoToAnswer::Done {
             then: Some(GoToThen::Show {
                 app: App::Mail,
-                route: Route::Search { query: SearchQuery { words: "a@example.com".into(), tokens: vec![] } }
+                route: Route::Search { query: SearchQuery { words: "a@example.com".into(), tokens: vec![] } },
+                needs: Needs::Window,
             })
         },
         "Show Mail searches Mail for the person's address"
@@ -1087,7 +1113,7 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     assert_eq!(
         adding,
         GoToAnswer::Done {
-            then: Some(GoToThen::Show { app: App::Contacts, route: Route::AddToContacts { name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()) } })
+            then: Some(GoToThen::Show { app: App::Contacts, route: Route::AddToContacts { name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()) }, needs: Needs::Window })
         },
         "a new card in Contacts, filled with their name and address, in the account they were met in"
     );
@@ -1103,7 +1129,7 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     let with = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 4 }).await;
     assert_eq!(
         with,
-        GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Calendar, route: Route::NewEventWith { name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()) } }) },
+        GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Calendar, route: Route::NewEventWith { name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()) }, needs: Needs::Window }) },
         "the new event's card in Cera Calendar, the person invited"
     );
     go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
@@ -1129,15 +1155,15 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     assert_eq!(
         writing,
         GoToAnswer::Done {
-            then: Some(GoToThen::Show { app: App::Mail, route: Route::NewMessageTo { account: user.clone(), to: vec!["a@example.com".into()], subject: String::new() } })
+            then: Some(GoToThen::Show { app: App::Mail, route: Route::NewMessageTo { account: user.clone(), to: vec!["a@example.com".into()], subject: String::new() }, needs: Needs::Composer })
         },
-        "a composer to them, from the account they were met in"
+        "a composer alone to them, from the account they were met in, from the account they were met in"
     );
 
     // Return pressed before the rows of the text came: the text's first row, never the empty field's.
     go(&mail, GoTo::Open { here: "mail".into(), text: String::new() }).await;
     let quick = go(&mail, GoTo::Enter { text: "go to contacts".into(), shown_for: String::new(), at: 2 }).await;
-    assert_eq!(quick, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Contacts, route: Route::Present }) });
+    assert_eq!(quick, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Contacts, route: Route::Present, needs: Needs::Window }) });
 
     // What one app learns the others have: the core keeps it once.
     let (calendar, _) = app(&process, App::Calendar).await;
@@ -1145,7 +1171,7 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     // Go to Contacts was used after A's actions, so it heads the list: the one most lately used first, however close in time.
     assert_eq!(listed(&opened).0[..2], ["Go to Contacts", "A"], "used most lately, in another app");
     let place = go(&calendar, GoTo::Enter { text: "inbox".into(), shown_for: String::new(), at: 0 }).await;
-    assert_eq!(place, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Mail, route: Route::ShowPlace { key: "all:inbox".into() } }) });
+    assert_eq!(place, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Mail, route: Route::ShowPlace { key: "all:inbox".into() }, needs: Needs::Window }) });
 
     // Forget What Go To Has Learned: every app's lists in the first run's order again.
     let (_, forgot) = calendar.command(Command { name: "forget-go-to".into(), ..Command::default() }).await.expect("answered");

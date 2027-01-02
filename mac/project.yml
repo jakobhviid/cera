@@ -72,6 +72,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID)
         PRODUCT_NAME: Cera Mail$(CERA_NAME_SUFFIX)
         PRODUCT_MODULE_NAME: CeraMail
+        # xcodegen gives each application target `AppIcon`, which wins over the project's `$(APP_ICON)`: named here, a Dev build
+        # ships AppIconDev, as its Debug setting says (the Dev build's notices showed a blank square).
+        ASSETCATALOG_COMPILER_APPICON_NAME: $(APP_ICON)
         INFOPLIST_FILE: Config/Mail-Info.plist
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: $(MAIL_ENTITLEMENTS)
@@ -131,6 +134,9 @@ targets:
         # display name in a Dev build).
         PRODUCT_NAME: Cera Calendar
         PRODUCT_MODULE_NAME: CeraCalendar
+        # xcodegen gives each application target `AppIcon`, which wins over the project's `$(APP_ICON)`: named here, a Dev build
+        # ships AppIconDev, as its Debug setting says (the Dev build's notices showed a blank square).
+        ASSETCATALOG_COMPILER_APPICON_NAME: $(APP_ICON)
         INFOPLIST_FILE: Config/Calendar-Info.plist
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: Config/Calendar.entitlements
@@ -173,6 +179,9 @@ targets:
         # One file name in both configurations, as Cera Calendar's.
         PRODUCT_NAME: Cera Contacts
         PRODUCT_MODULE_NAME: CeraContacts
+        # xcodegen gives each application target `AppIcon`, which wins over the project's `$(APP_ICON)`: named here, a Dev build
+        # ships AppIconDev, as its Debug setting says (the Dev build's notices showed a blank square).
+        ASSETCATALOG_COMPILER_APPICON_NAME: $(APP_ICON)
         INFOPLIST_FILE: Config/Contacts-Info.plist
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: Config/Contacts.entitlements
@@ -282,6 +291,9 @@ targets:
         # One file name in both configurations, as Cera Calendar's (Cera Dev is its display name in a Dev build).
         PRODUCT_NAME: Cera
         PRODUCT_MODULE_NAME: CeraCore
+        # xcodegen gives each application target `AppIcon`, which wins over the project's `$(APP_ICON)`: named here, a Dev build
+        # ships AppIconDev, as its Debug setting says (the Dev build's notices showed a blank square).
+        ASSETCATALOG_COMPILER_APPICON_NAME: $(APP_ICON)
         INFOPLIST_FILE: Config/Core-Info.plist
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: Config/Core.entitlements

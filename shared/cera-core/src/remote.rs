@@ -66,7 +66,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use cera_wire::frame::Frame;
 use cera_wire::hello::{App, Build};
-use cera_wire::messages::{FromCore, Offer, Page, Route};
+use cera_wire::messages::{FromCore, Needs, Offer, Page, Route};
 use tokio::sync::{mpsc, watch};
 
 use crate::account_names::{AccountNames, Tint};
@@ -221,7 +221,7 @@ impl Serving {
 
 struct Routes {
     open: Vec<(u64, App, mpsc::Sender<Frame>)>,
-    waiting: std::collections::VecDeque<(App, Route)>,
+    waiting: std::collections::VecDeque<(App, Route, Needs)>,
 }
 
 pub(crate) struct Inner {
@@ -384,17 +384,24 @@ impl Inner {
     /// the row a list shows it as: the conversation's ID where the place lists conversations (Show Invitation in
     /// Mail, a notification, Spotlight), found from the store ([`crate::locating`]), asking Proton nothing.
     fn route(self: &Arc<Self>, to: App, route: Route) {
+        self.route_needing(to, route, Needs::Window);
+    }
+
+    /// [`Inner::route`] with what the route needs on the screen, as an app said it (Go To's row).
+    fn route_needing(self: &Arc<Self>, to: App, route: Route, needs: Needs) {
+        // A route sent with no word of what it needs has what its kind needs ([`Route::needs`]).
+        let needs = if needs.is_window() { route.needs() } else { needs };
         if to == App::Mail
             && let Route::Message { account, id } = route
         {
             let this = Arc::clone(self);
             tokio::spawn(async move {
                 let row = this.message_row(&account, id).await.unwrap_or(id);
-                this.deliver(to, Route::Message { account, id: row });
+                this.deliver_needing(to, Route::Message { account, id: row }, needs);
             });
             return;
         }
-        self.deliver(to, route);
+        self.deliver_needing(to, route, needs);
     }
 
     /// The ID of the row a list shows the message `id` of `account` as, from the store.
@@ -405,6 +412,10 @@ impl Inner {
     }
 
     fn deliver(&self, to: App, route: Route) {
+        self.deliver_needing(to, route, Needs::Window);
+    }
+
+    fn deliver_needing(&self, to: App, route: Route, needs: Needs) {
         if to == App::Tool {
             return;
         }
@@ -415,11 +426,11 @@ impl Inner {
             if routes.waiting.len() == WAITING_ROUTES {
                 routes.waiting.pop_front();
             }
-            routes.waiting.push_back((to, route));
+            routes.waiting.push_back((to, route, needs));
             return;
         }
         drop(routes);
-        let Ok(frame) = Frame::of(&FromCore::Routed { route }) else { return };
+        let Ok(frame) = Frame::of(&FromCore::Routed { route, needs }) else { return };
         for sender in open {
             let frame = frame.clone();
             tokio::spawn(async move {
@@ -429,19 +440,19 @@ impl Inner {
     }
 
     /// Takes a connection of `app` in for routes, with what waited for it.
-    fn arrived(&self, connection: u64, app: App, sender: &mpsc::Sender<Frame>) -> Vec<Route> {
+    fn arrived(&self, connection: u64, app: App, sender: &mpsc::Sender<Frame>) -> Vec<(Route, Needs)> {
         if app == App::Tool {
             return Vec::new();
         }
         let mut routes = self.routes();
         let connected: Vec<App> = routes.open.iter().map(|(_, app, _)| *app).collect();
         routes.open.push((connection, app, sender.clone()));
-        let (theirs, others): (Vec<_>, Vec<_>) = routes.waiting.drain(..).partition(|(to, _)| *to == app);
+        let (theirs, others): (Vec<_>, Vec<_>) = routes.waiting.drain(..).partition(|(to, _, _)| *to == app);
         routes.waiting = others.into();
         drop(routes);
         // The first app with nothing carried to it is the person's plain start (`open_again`).
         self.connected_app(app, connected.is_empty() && theirs.is_empty(), &connected);
-        theirs.into_iter().map(|(_, route)| route).collect()
+        theirs.into_iter().map(|(_, route, needs)| (route, needs)).collect()
     }
 
     /// Says a stop of the request guard once to every app connected, as the account's label names it. An app shows it

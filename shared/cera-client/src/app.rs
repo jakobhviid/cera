@@ -34,7 +34,7 @@ use cera_wire::meeting::{
 use cera_wire::drag::{DragAnswer, DragKind, DragModifier, DragRequest, DropOnto, DropThen, FilesOnto};
 use cera_wire::kept::KeptRequest;
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, ContactsFormWords, ContactsWords, CalendarFacts, CalendarAnswer, CalendarRequest, ReminderAct, ReminderEdit, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, ContactsFormWords, ContactsWords, CalendarFacts, CalendarAnswer, CalendarRequest, ReminderAct, ReminderEdit, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Needs, Selection, SeveralSelected, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
 use cera_wire::reading::{BadgeShown, LockShown, ShieldGroup, ShieldRow, ShieldShown};
 use cera_wire::tree::Placement;
 use cera_wire::views::{AccountBox, MenuAct, BackgroundChoice, Backgrounds, MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, FrameRow, PlaceRow, Rows, SettingsFound, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
@@ -2030,6 +2030,12 @@ impl From<SettingChange> for Change {
 }
 
 #[uniffi::remote(Enum)]
+pub enum Needs {
+    Window,
+    Composer,
+}
+
+#[uniffi::remote(Enum)]
 pub enum Route {
     Present,
     ShowPlace { key: String },
@@ -2577,8 +2583,8 @@ pub trait AppHost: Send + Sync {
     /// Restarts this app as its bundle on disk is now, once: Cera was updated.
     fn restart(&self);
     fn connection(&self, now: Connection);
-    /// A route the core carried to this app.
-    fn routed(&self, route: Route);
+    /// A route the core carried to this app, and what it needs on the screen.
+    fn routed(&self, route: Route, needs: Needs);
     /// Proton refused a change the core had answered done: the words to say.
     fn failed(&self, ask: u64, words: String);
     /// A line for the log and Copy Troubleshooting Information.
@@ -3112,10 +3118,10 @@ impl AppClient {
     }
 
     /// Carries `route` to the app `to` (Go To's way to another app; the app in front opens it and yields to it).
-    pub fn route(&self, to: AppKind, route: Route) {
+    pub fn route(&self, to: AppKind, route: Route, needs: Needs) {
         let Some(client) = locked(&self.inner.state).client.clone() else { return };
         self.runtime.spawn(async move {
-            let _ = client.route(to.into(), route).await;
+            let _ = client.route_needing(to.into(), route, needs).await;
         });
     }
 
@@ -3272,7 +3278,13 @@ pub struct IntentWords {
     pub done: String,
 }
 
-/// A line's quote level one more or one less (`cera_wire::composer::quoted`).
+/// What a route needs on the screen ([`Route::needs`]), for the apps' own actions that carry a route (New Message To on a
+/// contact): the same word the core gives a route sent without one.
+#[uniffi::export]
+pub fn route_needs(route: Route) -> Needs {
+    route.needs()
+}
+
 /// The key a recipient token dragged out of a composer's field carries (`cera_wire::drag::recipient_key`): its composer,
 /// field and place, and what it writes.
 #[uniffi::export]
@@ -3280,6 +3292,7 @@ pub fn drag_recipient_key(composer: u64, field: RecipientField, at: u32, text: S
     cera_wire::drag::recipient_key(composer, field, at, &text)
 }
 
+/// A line's quote level one more or one less (`cera_wire::composer::quoted`).
 #[uniffi::export]
 pub fn composer_quoted(quote: u8, more: bool) -> u8 {
     cera_wire::composer::quoted(quote, more)
@@ -3535,7 +3548,7 @@ impl From<cera_wire::messages::GoToLevel> for GoToHead {
 pub enum GoToDone {
     /// The window of `app`: this app's own, or another's, which this app opens and yields its activation to, the core
     /// carrying `route` to it (docs/design/mac-process-model.md, 4).
-    Show { app: AppKind, route: Route },
+    Show { app: AppKind, route: Route, needs: Needs },
     /// The app's own act, by its name: `copy`, `open-link`, `settings`.
     Act { act: String, value: String, said: Option<String> },
 }
@@ -3543,13 +3556,13 @@ pub enum GoToDone {
 impl From<GoToThen> for GoToDone {
     fn from(then: GoToThen) -> Self {
         match then {
-            GoToThen::Show { app, route } => {
+            GoToThen::Show { app, route, needs } => {
                 let app = match app {
                     App::Calendar => AppKind::Calendar,
                     App::Contacts => AppKind::Contacts,
                     App::Mail | App::Tool => AppKind::Mail,
                 };
-                GoToDone::Show { app, route }
+                GoToDone::Show { app, route, needs }
             }
             GoToThen::Act { act, value, said } => GoToDone::Act { act, value, said },
         }
@@ -3970,7 +3983,8 @@ impl Inner {
         this.runtime.spawn(async move {
             while let Some(event) = events.recv().await {
                 match event {
-                    Event::Routed(route) => inner.host.routed(route),
+                    Event::Routed(route) => inner.host.routed(route, Needs::Window),
+                    Event::Needing(route, needs) => inner.host.routed(route, needs),
                     Event::Failed { ask, words } => inner.host.failed(ask, words),
                     Event::Holding(page) => inner.host.connection(Connection::Holding { page }),
                     Event::Look { ask, look } => inner.host.look(ask, look),
@@ -4107,7 +4121,7 @@ mod tests {
             fn connection(&self, now: Connection) {
                 locked(&self.0).push(now);
             }
-            fn routed(&self, _route: Route) {}
+            fn routed(&self, _route: Route, _needs: Needs) {}
             fn failed(&self, _ask: u64, _words: String) {}
             fn note(&self, _line: String) {}
             fn look(&self, _ask: u64, _look: Look) {}
