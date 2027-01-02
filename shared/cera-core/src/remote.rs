@@ -272,6 +272,8 @@ pub(crate) struct Inner {
     imports: Mutex<contacts_files::Imports>,
     /// The messages on their way from the apps' composers and the drafts just discarded, with their Undo.
     flying: composer::Flying,
+    /// The pictures Mail's lists drew for senders, by address, for an @mention's rows (`composer::Drawn`).
+    drawn: composer::Drawn,
     /// The Calendar app's calendars and periods, each read once for every app that has it open.
     calendars: calendar::Calendars,
     /// The Calendar app's changes to events: one at a time, their Undo, what each card keeps.
@@ -335,6 +337,7 @@ impl Inner {
             front_by: Mutex::new(None),
             imports: Mutex::new(contacts_files::Imports::default()),
             flying: composer::Flying::default(),
+            drawn: composer::Drawn::default(),
             calendars: calendar::Calendars::default(),
             calendar_edits: calendar_edit::Edits::default(),
             calendar_sheets: calendar_sheet::Sheets::default(),

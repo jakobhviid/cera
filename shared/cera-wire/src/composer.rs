@@ -282,6 +282,10 @@ pub struct MentionRow {
     /// The person's initials, for the picture a person's row shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initials: Option<String>,
+    /// The person's picture as every list draws it (the contact's photo, else what the lists kept for the address),
+    /// base64 of its bytes, read from the stores alone; none for the initials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     pub spoken: String,
     /// What Enter writes over the "@" and what follows it ("@Anna Berg"), and the address it is linked to
     /// ("mailto:anna@example.com").
@@ -344,6 +348,9 @@ pub enum ComposerRequest {
     /// The people an @mention offers for `query`, what follows its "@" (`crate::mention::typing_units` found it):
     /// answered [`ComposerAnswer::Mentioning`], from the store, nothing asked of Proton.
     Mention { composer: ComposerId, query: String },
+    /// What Backspace at the end of the run `text` linked to `link` leaves of it: answered [`ComposerAnswer::Kept`]
+    /// (`cera_core::mentions::kept_units`), the core's rule and Proton's own test of the address.
+    Backspace { text: String, link: Option<String> },
     /// The text changed in a way that may have changed its mentions: To follows them (`cera_core::mentions::Added`), a
     /// person newly mentioned put in To and one no longer mentioned, whom a mention put there, taken out. Asks Proton of
     /// the new person what putting them in To asks, once.
@@ -485,6 +492,12 @@ pub enum ComposerAnswer {
         address: Option<String>,
     },
     Links { found: Vec<LinkFound> },
+    /// What Backspace leaves of a mention, in UTF-16 units ([`ComposerRequest::Backspace`]): how many units stay (none:
+    /// the whole mention goes), or `None` where the run is no mention and Backspace is the text's own.
+    Kept {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        units: Option<u32>,
+    },
     /// Insert ▸ Free Times…'s week.
     Week { week: FreeWeek },
     /// Runs to insert at the caret (a booking link).

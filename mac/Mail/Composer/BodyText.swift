@@ -44,8 +44,6 @@ final class LineShape: NSObject, @unchecked Sendable {
 extension NSAttributedString.Key {
     /// The line's shape (LineShape), on every character of its paragraph.
     static let ceraLine = NSAttributedString.Key("ceraLine")
-    /// A kept block's number in the session (NSNumber), on all its text: never edited.
-    static let ceraKept = NSAttributedString.Key("ceraKept")
     /// A list item's marker, drawn before it: not the person's text.
     static let ceraMarker = NSAttributedString.Key("ceraMarker")
     /// A picture in the text, by its content ID.
@@ -244,7 +242,8 @@ final class BodyText: NSTextView {
         return NSAttributedString(string: run.text, attributes: attributes)
     }
 
-    /// The text as the core's lines.
+    /// The text as the core's lines. Every character of the person's text comes back, wherever it was typed: a paragraph
+    /// that holds both a kept block's text and the person's (typing that joined them) is read as the two, in order.
     func lines() -> [TextLine] {
         guard let storage = textStorage else { return [] }
         let string = storage.string as NSString
@@ -252,22 +251,25 @@ final class BodyText: NSTextView {
         var lastKept: UInt32?
         string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: [.byParagraphs]) {
             _, range, _, _ in
-            let shape = (range.length > 0 ? storage.attribute(.ceraLine, at: range.location, effectiveRange: nil) : nil)
-                as? LineShape ?? self.shape(atParagraph: range.location)
-            if range.length > 0, let kept = storage.attribute(.ceraKept, at: range.location, effectiveRange: nil)
-                as? NSNumber {
-                // A kept block of several paragraphs is one line.
-                if lastKept != kept.uint32Value {
-                    lines.append(TextLine(kind: "kept", ordered: false, depth: 0, quote: 0, style: nil,
-                                          kept: kept.uint32Value, keptKind: nil, keptText: "", runs: [], marker: nil))
+            let pieces: [(range: NSRange, kept: UInt32?)] = range.length > 0 ? KeptText.pieces(in: storage, paragraph: range) : [(range: range, kept: nil)]
+            for piece in pieces {
+                if let kept = piece.kept {
+                    // A kept block of several paragraphs is one line.
+                    if lastKept != kept {
+                        lines.append(TextLine(kind: "kept", ordered: false, depth: 0, quote: 0, style: nil, kept: kept,
+                                              keptKind: nil, keptText: "", runs: [], marker: nil))
+                    }
+                    lastKept = kept
+                    continue
                 }
-                lastKept = kept.uint32Value
-                return
+                lastKept = nil
+                let shape = (piece.range.length > 0
+                    ? storage.attribute(.ceraLine, at: piece.range.location, effectiveRange: nil) : nil) as? LineShape
+                    ?? self.shape(atParagraph: piece.range.location)
+                lines.append(TextLine(kind: shape.kind == "kept" ? "paragraph" : shape.kind, ordered: shape.ordered,
+                                      depth: shape.depth, quote: shape.quote, style: shape.style, kept: nil,
+                                      keptKind: nil, keptText: "", runs: Self.runs(storage, piece.range), marker: nil))
             }
-            lastKept = nil
-            lines.append(TextLine(kind: shape.kind == "kept" ? "paragraph" : shape.kind, ordered: shape.ordered,
-                                  depth: shape.depth, quote: shape.quote, style: shape.style, kept: nil, keptKind: nil,
-                                  keptText: "", runs: Self.runs(storage, range), marker: nil))
         }
         return lines
     }
@@ -411,6 +413,43 @@ final class BodyText: NSTextView {
         return allowed
     }
 
+    // MARK: Typing beside a kept block
+
+    /// Text typed, pasted or composed with the caret at a kept block's edge (a click below the text puts it at the footer
+    /// line's end) goes in a paragraph of its own, never the kept block's, where it would be lost from the document. The
+    /// line end the text needs is put in first (the same event, so the same step of Undo); whether it was.
+    private func openKeptEdge(replacing replacement: NSRange, with words: String) -> Bool {
+        guard !marking, !hasMarkedText(), let storage = textStorage else { return false }
+        let range = replacement.location == NSNotFound ? selectedRange() : replacement
+        guard range.length == 0, range.location <= storage.length,
+              let edge = KeptText.edge(in: storage, at: range.location) else { return false }
+        // Not the kept block's small type and indents.
+        typingAttributes = Self.attributes(.paragraph)
+        switch edge {
+        case .end where !words.hasPrefix("\n"):
+            super.insertText("\n", replacementRange: range)
+        case .start where !words.hasSuffix("\n"):
+            super.insertText("\n", replacementRange: range)
+            setSelectedRange(range)
+        default:
+            return false
+        }
+        typingAttributes = Self.attributes(.paragraph)
+        return true
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let words = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+        let opened = openKeptEdge(replacing: replacementRange, with: words)
+        super.insertText(string, replacementRange: opened ? selectedRange() : replacementRange)
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let words = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+        _ = openKeptEdge(replacing: replacementRange, with: words)
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
     // MARK: Addresses made links as they are written
 
     /// A space or a line's end about to be typed finishes the word before it as a link where it is an address, as in
@@ -496,12 +535,15 @@ final class BodyText: NSTextView {
         return super.resignFirstResponder()
     }
 
-    /// Backspace at the end of an @mention takes its last word (the core's rule, `mentionKept`); anywhere else it is the
-    /// text's own.
+    /// Backspace at the end of an @mention takes its last word (the core's rule, asked when the key is pressed);
+    /// anywhere else it is the text's own.
     override func deleteBackward(_ sender: Any?) {
         if mention.backspace() { return }
         super.deleteBackward(sender)
     }
+
+    /// Backspace as the text view does it, for a link's end the core said is no mention.
+    func plainBackspace() { super.deleteBackward(nil) }
 
     private var hasItems: Bool {
         var found = false
@@ -855,6 +897,7 @@ final class BodyText: NSTextView {
             return
         }
         // Text pasted takes the line's look; another app's formatting stays out (⌥⇧⌘V's, made the paste's).
+        _ = openKeptEdge(replacing: selectedRange(), with: board.string(forType: .string) ?? "")
         let length = textStorage?.length ?? 0
         let at = selectedRange()
         pasteAsPlainText(sender)

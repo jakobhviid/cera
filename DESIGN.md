@@ -1478,7 +1478,9 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   token back as text), Copy Address, Move to To, Cc or Bcc (the two other fields, the keys' way to the drag), Remove.
   A token dragged to another field of the composer moves there, its state kept (with Ctrl held at the drop it is
   copied, GNOME's copy key); dragged to another composer it is copied, being another container; dropped back on its
-  own field nothing happens and no drop shows. While a token hovers over a field that takes it, the field shows
+  own field nothing happens and no drop shows. On the Mac (seen on test VM 2, 2027-01-02) the copy key is Option, and
+  a token drag lets every composer's recipient fields give up the focus first, so a drop into another composer's To
+  makes a token and is never taken as text by the field's editor. While a token hovers over a field that takes it, the field shows
   GNOME's accent outline, the token dragged stays faint where it was and a copy of it goes with the pointer; a Cc or Bcc folded away opens when a token
   is moved there by the menu. Out of Cera a token is the text "Name <address>"; address text dropped on a field
   from another app becomes tokens, as a paste does (`docs/design/drag-and-drop.md`, section 3). A token's menu has **Show Contact** for a person who is a contact of an open account (as the Mail window already holds them, no request), opening the Contacts window at the card; a group's token and an address that is no contact have none (built 2026-12-28). A click on a person's token (one with no drag), or Enter or Space with it focused, opens the person popover with its card ("Moving between the windows", 1; built 2026-12-29), Add to Contacts… among its rows for an address that is no contact; the menu stays the token's own. Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
@@ -1581,8 +1583,9 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
     first row highlighted from the start, Up and Down (Page Up, Page Down) move, Enter or a click takes the highlighted
     row, Escape closes the list and the "@" stays text (that "@" opens nothing more; a new one does), no modifier on
     Enter, no checkbox; the rows follow the text typed before Return acts (rule 7). Each row is a person's row as in
-    every list ("One list, everywhere"): the picture, the name, their work and the address under it, "Person" dim at
-    its end; someone already a recipient has "In To", "In Cc" or "In Bcc" beside it, since Enter then puts no one in
+    every list ("One list, everywhere"): the picture (the contact's photo where the store holds one, else what the
+    Mail list drew for that sender, else their initials; the row carries it, so the window fetches nothing), the name,
+    their work and the address under it, "Person" dim at its end; someone already a recipient has "In To", "In Cc" or "In Bcc" beside it, since Enter then puts no one in
     To. A row that matches nothing is not shown; with no row the list closes and the text stays as typed. The text
     keeps the focus throughout.
   - **What Enter writes:** "@" and the contact's name ("@Anna Berg", the address where the contact has no name) over
@@ -1596,7 +1599,9 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   - **Backspace** at a mention's end takes its last word and the space before it while it has two words or more
     ("@Anna Maria Berg", "@Anna Maria", "@Anna"), the rest still linked to the person; with one word left it takes the
     whole mention. A word is what spaces part ("Anne-Marie" is one). Anywhere else, and with a selection, Backspace is
-    the text's own, and text typed within a mention stays part of it.
+    the text's own, and text typed within a mention stays part of it. Whether a run is a mention is the core's
+    answer alone (Proton's address check, `cera_core::mentions::kept_units`), asked of it per key press
+    (`ComposerRequest::Backspace`); keys pressed while it answers wait their turn and are never lost.
   - **The link to the person is the draft's own HTML:** a mention is a run of text linked to `mailto:` an address whose
     words begin with "@" (`<a href="mailto:anna@example.com">@Anna Berg</a>`), kept at Proton as any link, read back as
     a mention when the draft opens, and sent as it is: every mail app shows it as a link that writes to the person.
@@ -1610,7 +1615,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
     highlighted row, Escape closing it with the "@" left as text; what Return takes is what is on the screen for the
     text as it is (a list not yet caught up with the text is brought up first, rule 7); the mention a link in the
     accent colour; Backspace as above, read from the core's `shortened` (`mentionKept`), with one step of Undo for a
-    mention written and for a word taken back. Mentions in a plain-text draft and a mention's card on hover (below)
+    mention written and for a word taken back. Text typed or pasted at the edge of a kept block (a click below the
+    text puts the caret at the end of the Proton footer or a signature) starts a paragraph of its own and is part of
+    the document like any other: nothing typed is ever lost, and a mention typed there adds its person to To.
+    Mentions in a plain-text draft and a mention's card on hover (below)
     come to the Mac after the core's plain-text half (D-0093).
   - **Hovering a mention** (the same decision: "Hovering it should also show the contact card if possible"), in a
     plain or a rich draft while the composer is open, shows the person popover after a short pause, taking no focus

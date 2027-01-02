@@ -3,7 +3,8 @@
 // the first row highlighted, ↑ ↓ (⇞ ⇟) move, Return or a click takes the highlighted row, Escape closes the list and
 // the "@" stays text. No checkbox, no Apply, no modifier on Return. Every rule is the core's: when the list opens is
 // `mentionTyping` (read in the app, since a key press cannot wait for the core process), the rows and what each writes
-// are the core's answer (`ComposerRequest.mention`), what Backspace takes back is `mentionKept`, and whom To follows
+// are the core's answer (`ComposerRequest.mention`), what Backspace takes back is the core's too (`ComposerRequest.backspace`,
+// answered when the key is pressed), and whom To follows
 // is the core's (`ComposerRequest.mentions`). This file only draws the list and edits the text view.
 //
 // The list is a panel of its own under the "@" that never takes the focus (the text keeps the caret throughout), a
@@ -38,6 +39,12 @@ final class MentionController {
     private var panel: MentionPanel?
     /// The core's rows for what follows an "@" (the query), handed to `done` when they come: set by the composer's model.
     var rows: ((String, @escaping ([MentionRow]) -> Void) -> Void)?
+    /// What the core says Backspace leaves of the linked words (their address), in UTF-16 units: none where the run is
+    /// no mention (`ComposerRequest.backspace`). Set by the composer's model.
+    var kept: ((String, String, @escaping (UInt32?) -> Void) -> Void)?
+    /// A Backspace waiting for the core's answer, and the ones pressed since (held down, the key repeats).
+    private var backspacing: (string: String, caret: Int)?
+    private var backspaces = 0
 
     /// The "@" (its place in the text) and the query the list on show is for.
     private var shown: (at: Int, query: String)?
@@ -274,11 +281,15 @@ final class MentionController {
 
     // MARK: Backspace
 
-    /// Backspace at the end of a mention takes its last word, the rest still linked to the person, or the whole mention
-    /// when one word is left (`mentionKept`); whether it did.
+    /// Backspace at the end of a link's run asks the core what it leaves (`ComposerRequest.backspace`: a mention goes
+    /// one word at a time, any other link is the text's own), and acts when the answer comes; whether the key was
+    /// taken. The text or the caret moved meanwhile: the key is dropped, as the text is no longer the one it was for.
     func backspace() -> Bool {
-        guard text.isRichText, !text.hasMarkedText(), text.selectedRange().length == 0, let storage = text.textStorage else {
-            return false
+        guard text.isRichText, !text.hasMarkedText(), text.selectedRange().length == 0, let storage = text.textStorage,
+              kept != nil else { return false }
+        if backspacing != nil {
+            backspaces += 1
+            return true
         }
         let caret = text.selectedRange().location
         guard caret > 0, caret <= storage.length else { return false }
@@ -290,16 +301,35 @@ final class MentionController {
         case let string as String: string
         default: nil
         }
-        guard let link, NSMaxRange(run) == caret else { return false }
-        let words = (storage.string as NSString).substring(with: run)
-        guard let kept = mentionKept(text: words, link: link) else { return false }
-        let cut = NSRange(location: run.location + Int(kept), length: caret - run.location - Int(kept))
-        guard cut.length > 0, text.shouldChangeText(in: cut, replacementString: "") else { return false }
-        storage.deleteCharacters(in: cut)
-        text.setSelectedRange(NSRange(location: cut.location, length: 0))
-        text.didChangeText()
-        text.undoManager?.setActionName("Delete")
+        // Only the end of a linked run is asked about; every other Backspace is the text's own, at once.
+        guard let link, NSMaxRange(run) == caret, let kept else { return false }
+        backspacing = (storage.string, caret)
+        backspaces = 0
+        kept((storage.string as NSString).substring(with: run), link) { [weak self] units in
+            self?.backspaced(units, run: run)
+        }
         return true
+    }
+
+    private func backspaced(_ units: UInt32?, run: NSRange) {
+        guard let waited = backspacing else { return }
+        backspacing = nil
+        let more = backspaces
+        backspaces = 0
+        guard let storage = text.textStorage, storage.string == waited.string,
+              text.selectedRange() == NSRange(location: waited.caret, length: 0) else { return }
+        if let units {
+            let cut = NSRange(location: run.location + Int(units), length: waited.caret - run.location - Int(units))
+            if cut.length > 0, text.shouldChangeText(in: cut, replacementString: "") {
+                storage.deleteCharacters(in: cut)
+                text.setSelectedRange(NSRange(location: cut.location, length: 0))
+                text.didChangeText()
+                text.undoManager?.setActionName("Delete")
+            }
+        } else {
+            text.plainBackspace()
+        }
+        for _ in 0..<more { text.deleteBackward(nil) }
     }
 }
 
@@ -309,17 +339,31 @@ struct MentionListView: View {
     let model: MentionListModel
     static let rowHeight: CGFloat = 34
 
+    /// The person's picture as every list draws it, the core's choice (the contact's photo, else what the lists drew for
+    /// the address), else the initials in a circle.
+    @ViewBuilder private func picture(of row: MentionRow, highlighted on: Bool) -> some View {
+        if let base64 = row.picture, let data = Data(base64Encoded: base64), let image = NSImage(data: data) {
+            Image(nsImage: image).resizable().scaledToFill().frame(width: 26, height: 26)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(on ? Color.white.opacity(0.85) : Color.clear, lineWidth: 1.5))
+                .accessibilityHidden(true)
+        } else {
+            Text(row.initials ?? "")
+                .font(.caption.weight(.semibold))
+                .frame(width: 26, height: 26)
+                .foregroundStyle(on ? Color.accentColor : .white)
+                .background(Circle().fill(on ? Color.white : Color.accentColor))
+                .accessibilityHidden(true)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(model.rows.enumerated()), id: \.offset) { at, row in
                 let on = at == model.highlighted
                 HStack(spacing: 8) {
-                    Text(row.initials ?? "")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: 26, height: 26)
-                        .foregroundStyle(on ? Color.accentColor : .white)
-                        .background(Circle().fill(on ? Color.white : Color.accentColor))
-                        .accessibilityHidden(true)
+                    picture(of: row, highlighted: on)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(row.title).lineLimit(1)
                         if let detail = row.detail {

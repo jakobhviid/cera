@@ -58,6 +58,9 @@ final class ComposerModel {
     private(set) var focusing = 0
     /// Counted up to give To the focus (a new message in a window begun with no one to write to).
     private(set) var focusingTo = 0
+    /// Counted up when a token drag begins: the recipient fields give up the focus, since a field being edited takes a
+    /// dropped token as typed words, never as the token the core makes of it (RecipientsLine.swift).
+    private(set) var blurring = 0
     /// How tall the text is to be in a card: what it holds, between a few lines and what the pane can spare.
     private(set) var bodyHeight: CGFloat = 120
     /// The focus is in the card (its text or a field): its keys act only then, since the list is in the same window.
@@ -92,6 +95,7 @@ final class ComposerModel {
         text.escaped = { [weak self] in self?.escape() }
         text.linksChanged = { [weak self] in self?.followMentions() }
         text.mention.rows = { [weak self] query, done in self?.mentionRows(query, done) }
+        text.mention.kept = { [weak self] words, link, done in self?.mentionKept(words, link, done) ?? done(nil) }
     }
 
     /// The people an @mention offers for `query`, the core's rows from the store (nothing asked of Proton).
@@ -100,6 +104,19 @@ final class ComposerModel {
         Task {
             if case .mentioning(let rows) = await client.composer(request: .mention(composer: composer, query: query)) {
                 done(rows)
+            }
+        }
+    }
+
+    /// What Backspace at the end of the linked `words` leaves of them, the core's answer: none where the link is no
+    /// mention, so Backspace is the text's own.
+    private func mentionKept(_ words: String, _ link: String, _ done: @escaping (UInt32?) -> Void) {
+        guard let client, !gone else { return done(nil) }
+        Task {
+            if case .kept(let units) = await client.composer(request: .backspace(text: words, link: link)) {
+                done(units)
+            } else {
+                done(nil)
             }
         }
     }
@@ -280,6 +297,9 @@ final class ComposerModel {
 
     /// The text takes the focus once it is in a window (Reply begun, Reply again).
     func focus() { focusing += 1 }
+
+    /// The recipient fields give up the focus (a token drag begins).
+    func blurFields() { blurring += 1 }
 
     // MARK: What the core says
 

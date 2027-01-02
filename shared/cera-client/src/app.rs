@@ -2189,6 +2189,7 @@ pub struct MentionRow {
     pub kind: String,
     pub note: Option<String>,
     pub initials: Option<String>,
+    pub picture: Option<String>,
     pub spoken: String,
     pub text: String,
     pub link: String,
@@ -2208,6 +2209,7 @@ pub enum ComposerRequest {
     Save { composer: u64, written: Written },
     Type { composer: u64, field: RecipientField, text: String },
     Mention { composer: u64, query: String },
+    Backspace { text: String, link: Option<String> },
     Mentions { composer: u64, written: Written },
     Escape { composer: u64, in_window: bool, written: Written },
     Take { composer: u64, field: RecipientField, text: String, at: u32 },
@@ -2280,6 +2282,7 @@ pub enum ComposerAnswer {
     Markers { markers: Vec<Option<String>> },
     Link { address: Option<String> },
     Links { found: Vec<LinkFound> },
+    Kept { units: Option<u32> },
     Week { week: FreeWeek },
     Insert { runs: Vec<TextRun> },
     Picture { mime: String, most: u32 },
@@ -3292,13 +3295,6 @@ pub struct MentionTyping {
 #[uniffi::export]
 pub fn mention_typing(before: String) -> Option<MentionTyping> {
     cera_wire::mention::typing_units(&before).map(|(at, query)| MentionTyping { at, query })
-}
-
-/// What Backspace at the end of the run `text` linked to `link` leaves of it, in UTF-16 units (none: the whole mention
-/// goes), or none where the run is no mention (`cera_wire::mention::kept_units`).
-#[uniffi::export]
-pub fn mention_kept(text: String, link: Option<String>) -> Option<u32> {
-    cera_wire::mention::kept_units(&text, link.as_deref())
 }
 
 /// Whether a space is written after a chosen mention, `next` the character after the caret (empty at the text's end).

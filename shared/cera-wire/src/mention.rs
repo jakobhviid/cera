@@ -1,8 +1,9 @@
 //! The text rules of an @mention (DESIGN.md, "The composer", An @mention), the part that needs no contact, no store and
 //! no Proton: which text begins a mention, which run is one, what Backspace takes back and whether a space follows a
-//! chosen one. `cera_core::mentions` re-exports them and adds the rest (the people offered, whom To follows), GNOME
-//! reads them there, and the Mac's app reads them here through `cera-client` (a key press cannot wait for the core
-//! process), so both platforms do the same by one rule.
+//! chosen one. `cera_core::mentions` re-exports them and adds the rest (the people offered, whom To follows, and
+//! Proton's own test of an address, which is what makes a run a mention), GNOME reads them there, and the Mac's app
+//! reads what a key press cannot wait for here through `cera-client` (when a mention's list opens); Backspace is asked
+//! of the core (`ComposerRequest::Backspace`), so both platforms do the same by one rule.
 
 /// The sign that begins a mention.
 pub const SIGN: char = '@';
@@ -44,14 +45,6 @@ pub fn mentioned_by<'a>(text: &str, link: Option<&'a str>, valid: impl Fn(&str) 
     (named.chars().next().is_some_and(|c| !c.is_whitespace()) && valid(address)).then_some(address)
 }
 
-/// A plain test of an address for the app, which holds none of Proton's: one "@" with something either side, a dot in
-/// the domain and no space. The core's own test (Proton's) decides what puts anyone in To; this only tells the app a
-/// mention from other linked text under Backspace.
-pub fn looks_like_an_address(address: &str) -> bool {
-    let Some((local, domain)) = address.split_once('@') else { return false };
-    !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !address.contains(char::is_whitespace) && !domain.contains('@')
-}
-
 /// What Backspace at the end of the mention `text` leaves of it: the text without its last word and the spaces before
 /// it, while it names two words or more ("@Anna Maria Berg" to "@Anna Maria"); none when one word is left, and the
 /// whole mention goes. A word is what spaces part (simple matching: "Anne-Marie" is one).
@@ -74,14 +67,6 @@ pub fn typing_units(before: &str) -> Option<(u32, String)> {
     let typing = typing(before)?;
     let at = u32::try_from(before[..typing.at].encode_utf16().count()).ok()?;
     Some((at, typing.query))
-}
-
-/// What Backspace at the end of the run `text` linked to `link` leaves of it, in UTF-16 units: how many of its units
-/// stay (none: the whole mention goes), or None where the run is no mention and Backspace is the text's own.
-pub fn kept_units(text: &str, link: Option<&str>) -> Option<u32> {
-    mentioned_by(text, link, looks_like_an_address)?;
-    let kept = shortened(text).map_or(0, |kept| kept.encode_utf16().count());
-    u32::try_from(kept).ok()
 }
 
 #[cfg(test)]
@@ -118,13 +103,6 @@ mod tests {
         assert_eq!(shortened("@Anna"), None, "one word left: the whole mention goes");
         assert_eq!(shortened("@Anne-Marie Holm"), Some("@Anne-Marie"), "a hyphen keeps a word whole");
         assert_eq!(shortened("@Anna  Berg "), Some("@Anna"));
-        let link = Some("mailto:anna@example.com");
-        assert_eq!(kept_units("@Anna Maria Berg", link), Some("@Anna Maria".len() as u32));
-        assert_eq!(kept_units("@Anna", link), Some(0), "the whole mention goes");
-        assert_eq!(kept_units("@Søren Øster", Some("mailto:s@example.com")), Some("@Søren".encode_utf16().count() as u32));
-        assert_eq!(kept_units("Anna Berg", link), None, "a link written by hand is the text's own");
-        assert_eq!(kept_units("@Anna", Some("https://example.com")), None);
-        assert_eq!(kept_units("@Anna", None), None);
     }
 
     #[test]
@@ -135,15 +113,5 @@ mod tests {
         assert!(!space_follows(Some(' ')));
         assert!(!space_follows(Some(',')));
         assert!(!space_follows(Some(')')));
-    }
-
-    #[test]
-    fn a_plain_test_of_an_address() {
-        assert!(looks_like_an_address("anna@example.com"));
-        assert!(!looks_like_an_address("anna"));
-        assert!(!looks_like_an_address("@example.com"));
-        assert!(!looks_like_an_address("anna@example"));
-        assert!(!looks_like_an_address("anna @example.com"));
-        assert!(!looks_like_an_address("a@b@example.com"));
     }
 }

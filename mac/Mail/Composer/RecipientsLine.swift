@@ -62,6 +62,7 @@ struct RecipientsLine: View {
                     return .handled
                 }
                 .onChange(of: focused) { _, now in if !now { model.finish(field) } }
+                .onChange(of: model.blurring) { _, _ in focused = false }
                 .onChange(of: model.focusingTo, initial: true) { _, now in
                     if now > 0, field == .to { focused = true }
                 }

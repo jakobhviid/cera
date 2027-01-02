@@ -136,6 +136,10 @@ pub(super) async fn sender_pictures(inner: &Inner, keys: &[String], dark: bool) 
         let Some((state, feed)) = states.iter().find_map(|state| state.row(key).map(|feed| (state, feed))) else { continue };
         let Some((open, _)) = state.opened.get(feed.account) else { continue };
         let picture = open.sender_picture_in(&feed.row, dark, &among, save_in.as_deref()).await.ok().flatten();
+        // What the list draws is kept by address, for an @mention's rows to draw the same (`composer::Drawn`).
+        if let Some(image) = picture.as_ref().and_then(|picture| picture.image.as_deref()) {
+            inner.drawn.remember(&feed.row.from, image);
+        }
         found.push(SenderPictureRow {
             key: key.clone(),
             verified: picture.as_ref().is_some_and(crate::senders::SenderPicture::verified),

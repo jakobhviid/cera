@@ -1853,7 +1853,14 @@ async fn the_frames_rest_asks_nothing() {
         // A share opened as a message to write, and thrown away.
         let request = ComposerRequest::Open { how: ComposerOpening::Share { title: "A page".into(), text: "Read this".into(), link: "https://example.org/".into() } };
         let (opened, _heard) = mail.composer(request, Vec::new()).await.expect("answered");
-        assert!(matches!(opened, cera_wire::composer::ComposerAnswer::Opened { .. }), "{time}: {opened:?}");
+        let cera_wire::composer::ComposerAnswer::Opened { composer, .. } = opened else { panic!("{time}: not opened: {opened:?}") };
+        // An @mention's rows (each with the contact's photo or what the lists drew, from the stores and memory) and what
+        // Backspace leaves of a mention (the core's rule) ask Proton nothing.
+        let (rows, _) = mail.composer(ComposerRequest::Mention { composer, query: "a".into() }, Vec::new()).await.expect("answered");
+        assert!(matches!(rows, cera_wire::composer::ComposerAnswer::Mentioning { .. }), "{time}: {rows:?}");
+        let backspace = ComposerRequest::Backspace { text: "@Anna Berg".into(), link: Some("mailto:anna@example.com".into()) };
+        let (kept, _) = mail.composer(backspace, Vec::new()).await.expect("answered");
+        assert_eq!(kept, cera_wire::composer::ComposerAnswer::Kept { units: Some(5) }, "{time}");
         // Everything but the composer's own opening asks nothing; a composer reads the booking pages once, whatever opens
         // it (a share is a new message as New Message's is), and not again.
         let asked = fake.settled_exactly().await - before;

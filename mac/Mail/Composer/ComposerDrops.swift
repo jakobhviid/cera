@@ -55,6 +55,8 @@ extension ComposerModel {
     /// trips AppKit's `NSFilePromiseReceiver` on the drop in this process.
     func dragToken(_ field: RecipientField, at: Int, _ token: RecipientToken) -> DragOut? {
         guard let composer else { return nil }
+        // A field being edited would take the token dropped on it as typed words: none is edited while it is carried.
+        for other in Composers.shared.models.values { other.blurFields() }
         return CeraDrag.out(.recipients, keys: [dragRecipientKey(composer: composer, field: field, at: UInt32(at), text: token.copy)])
     }
 }

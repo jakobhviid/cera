@@ -101,6 +101,16 @@ pub fn mentioned<'a>(text: &str, link: Option<&'a str>) -> Option<&'a str> {
     cera_wire::mention::mentioned_by(text, link, |address| crate::recipients::address(address).is_some())
 }
 
+/// What Backspace at the end of the run `text` linked to `link` leaves of it, in UTF-16 units as a text view counts:
+/// how many of its units stay (none: the whole mention goes), or None where the run is no mention and Backspace is the
+/// text's own. The Mac asks this of the core (`ComposerRequest::Backspace`), so what makes a run a mention is Proton's
+/// own test of the address ([`mentioned`]) there as on GNOME, and the rule of the words is [`shortened`].
+pub fn kept_units(text: &str, link: Option<&str>) -> Option<u32> {
+    mentioned(text, link)?;
+    let kept = shortened(text).map_or(0, |kept| kept.encode_utf16().count());
+    u32::try_from(kept).ok()
+}
+
 /// The people the text of `document` mentions, in order, each address once, named as the mention says (without its
 /// "@"). Kept blocks (a quote, the signature) mention no one.
 pub fn in_document(document: &Document) -> Vec<Address> {
@@ -231,6 +241,20 @@ mod tests {
         assert_eq!(mentioned("@Anna", Some("https://example.com")), None);
         assert_eq!(mentioned("@Anna", None), None);
         assert_eq!(mentioned("@ ", Some("mailto:anna@example.com")), None);
+    }
+
+    #[test]
+    fn backspace_leaves_a_mention_its_words_less_the_last_and_only_a_real_address_is_one() {
+        let link = Some("mailto:anna@example.com");
+        assert_eq!(kept_units("@Anna Maria Berg", link), Some("@Anna Maria".len() as u32));
+        assert_eq!(kept_units("@Anna", link), Some(0), "the whole mention goes");
+        assert_eq!(kept_units("@Søren Øster", Some("mailto:s@example.com")), Some("@Søren".encode_utf16().count() as u32), "in UTF-16 units");
+        assert_eq!(kept_units("Anna Berg", link), None, "a link written by hand is the text's own");
+        assert_eq!(kept_units("@Anna", Some("https://example.com")), None);
+        assert_eq!(kept_units("@Anna", None), None);
+        // Proton's test of an address decides, not a loose look: "a@b" has no dot, "a b@example.com" a space.
+        assert_eq!(kept_units("@Anna Berg", Some("mailto:anna@example")), None);
+        assert_eq!(kept_units("@Anna Berg", Some("mailto:anna berg@example.com")), None);
     }
 
     #[test]

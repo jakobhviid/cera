@@ -1563,6 +1563,17 @@ async fn a_mention_and_escape_over_the_wire_are_the_cores() {
     let (rows, _) = ask(ComposerRequest::Mention { composer, query: "nobody".into() }).await;
     assert_eq!(rows, ComposerAnswer::Mentioning { rows: Vec::new() });
 
+    // Backspace over a mention is asked of the core: its rule of the words and Proton's own test of the address.
+    let backspace = |text: &str, link: Option<&str>| ComposerRequest::Backspace { text: text.into(), link: link.map(str::to_owned) };
+    let (kept, _) = ask(backspace("@Anna Maria", Some("mailto:anna@example.com"))).await;
+    assert_eq!(kept, ComposerAnswer::Kept { units: Some(5) });
+    let (kept, _) = ask(backspace("@Anna", Some("mailto:anna@example.com"))).await;
+    assert_eq!(kept, ComposerAnswer::Kept { units: Some(0) });
+    let (kept, _) = ask(backspace("@Anna Berg", Some("mailto:anna@example"))).await;
+    assert_eq!(kept, ComposerAnswer::Kept { units: None }, "not an address Proton accepts: the text's own");
+    let (kept, _) = ask(backspace("Anna Berg", Some("mailto:anna@example.com"))).await;
+    assert_eq!(kept, ComposerAnswer::Kept { units: None });
+
     // Escape, with nothing written: a window closes; a reply the composer began here closes and leaves no draft.
     let nothing = Written::default();
     let (window, _) = ask(ComposerRequest::Escape { composer, in_window: true, written: nothing.clone() }).await;
