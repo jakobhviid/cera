@@ -68,8 +68,8 @@ impl OpenAccount {
     /// The read receipt notice of the message `id`, from the store: `None` where it asks for none, else whether the
     /// receipt has been sent. Asks Proton nothing.
     pub async fn read_receipt(&self, id: u64, headers: &HashMap<String, serde_json::Value>) -> Option<bool> {
-        let mut tether = self.context().user_stash().connection();
-        let message = Message::load(LocalMessageId::from(id), &mut tether).await.ok().flatten()?;
+        let tether = self.context().user_stash().connection();
+        let message = Message::load(LocalMessageId::from(id), &tether).await.ok().flatten()?;
         asked(headers, message.flags)
             .then(|| message.flags.contains(MessageFlags::RECEIPT_SENT) || self.receipts_sent().has(id))
     }
@@ -78,8 +78,8 @@ impl OpenAccount {
     /// sends it). Refused, asking nothing, where the message asks for none or its receipt has gone.
     pub async fn send_read_receipt(&self, id: u64) -> Result<(), MailError> {
         let (_, body) = Message::message_body_with_sender(self.context(), LocalMessageId::from(id)).await.map_err(sdk)?;
-        let mut tether = self.context().user_stash().connection();
-        let message = Message::load(LocalMessageId::from(id), &mut tether)
+        let tether = self.context().user_stash().connection();
+        let message = Message::load(LocalMessageId::from(id), &tether)
             .await
             .map_err(sdk)?
             .ok_or(MailError::Unsupported("a message no longer here"))?;
