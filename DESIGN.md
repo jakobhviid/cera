@@ -2785,6 +2785,13 @@ dragging mail in.
   sentence adds one whatever the setting. Removing a link takes it and its block in the notes out of the event, and Proton deletes the meeting
   itself; the meeting's name follows the event's title. A link only written in the notes is the person's text, not
   removed by Remove Meet Link.
+- **Other providers of meeting links** (the maintainer, 2027-01-02, D-0139): the event's Add Video Call menu lists
+  Proton Meet first and a provider's entries after it. Nextcloud Talk comes from Vox Nubis where it is installed and
+  signed in, over the family's channel ("The family's apps in Go To"), Vox Nubis making the conversation with its own
+  login and handing the link back; a spike works out the interface on both platforms first. FaceTime is not offered:
+  Apple gives other apps no way to make a FaceTime link. A provider added later, none planned, follows one design:
+  "for the others, i would say the route is to let the user login, we save the token securely, and then pressing the button acts as if it’s them creating a meeting link (like the teams web app does). teams is not on the roadmap right now, this is more about design, only facetime, nextcloud and proton meet is interesting right now, so this is more about how to do it in the future if more should be added. if facetime is not natively supported by apple that one just goes out the window too, and we investigate cera to vox now, and then let the rest be design decisions if it gets planed in the future.": the person signs in to it in Cera, the token kept in the platform's keyring, and the
+  button makes the link as the person would in that provider's web app, with no app registered on its service.
 - **On GNOME:** the event's pane is an `AdwOverlaySplitView`'s end sidebar, its sub-pages an `AdwNavigationView`,
   under 600sp an `AdwDialog` bottom sheet; Ctrl+Alt+I; "Attendees" as GNOME Calendar names them on the card.
 - **On the Mac: the event's popover** (the maintainer, 2027-01-01, D-0040: "i generally want it to lean on mac
@@ -5171,7 +5178,8 @@ is done from either. Each list stays its own: nothing of one app is ranked among
 - **The strip shows at Go To's top level only:** not in a level, a picker or the search field's suggestions.
 - **Preferences has a switch per app,** "Show Vox Nubis in Go To", on by default while it is installed. With no other
   app of the family installed, or the switch off, Go To is as it is without this.
-- **Later, on the same channel:** Add Talk Meeting in New Event, and Join Meeting opening a Talk link in Vox Nubis.
+- **Later, on the same channel:** Add Talk Meeting in New Event (Vox Nubis as a provider of the event's Add Video Call
+  menu, D-0139, after a spike), and Join Meeting opening a Talk link in Vox Nubis.
 
 ### Go To from anywhere
 
