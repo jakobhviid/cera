@@ -51,7 +51,6 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
-- A preview line in Relaxed rows (D-0021, approved 2027-01-01): one line of the message's text where the store holds the body, filled in when it arrives, the row's height fixed; never a body fetched for it; GNOME and the Mac. Flatpak impact: none.
 - Reminders in the Calendar window (D-0082, approved 2027-01-01): Reminders in the Calendar window (DESIGN.md, 'Reminders, planned'): Apple's Reminders on the Mac through EventKit and Evolution Data Server's task lists on GNOME, the rules in the core; after D-0081's package, which holds the Mac's Calendar window. Flatpak impact: none new.
 - In the contact card's package (D-0062), two columns when wide, fields left and history right (D-0072, approved 2027-01-01; the row's account label was built by W21P4). Flatpak impact: none.
 - **From FM2 (the Mac's Calendar and Contacts revamp, merged 2027-01-01, wire protocol 54):** an undone invitee kept in the event's popover was not reproduced (the popover now reads again after Undo).
@@ -111,6 +110,8 @@ not found).
   after a move in Mail, Chosen Folders with real folders.
 - **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** on a Mac VM, Compact and Relaxed, Back to the List and the
   label chip after Label As (MB2's VM check).
+- **From W21P5 (the preview line and the whole drag, merged 2027-01-02, wire protocol 68):** on the Mac, a row dragged
+  with ⌘ or ⇧ held still gives only its first message's file (the table's own drag; low priority).
 - **From MN4 (GNOME's Meet window, merged 2027-01-02, wire protocol 66):** with a non-default App Icon, Cera writes its
   own launcher entry into ~/.local/share/applications. That copy shadows the installed one, and that folder has no
   mimeinfo.cache, so GIO lists no app for mailto:, webcal: or proton-meet: (seen on the GNOME VM; it predates MN4).
@@ -199,7 +200,6 @@ maintainer says; each with where it is and how it shows):
   "One list, everywhere"), so with a message selected in the Inbox, "unread" meaning Mark as Unread or Show Unread
   Only is learned as one of them for both. Nothing to build unless it is met in use.
 - on the Mac, the Optional switch on an invitee's page once the wire carries its edit (FE's gaps, the maintainer, 2027-01-01, D-0085). Flatpak impact: none.
-- on the Mac, a conversation row dragged out gives each of its messages as an .eml, not the first alone (docs/design/drag-and-drop.md, 'a conversation gives each of its messages'; W21P6 built the first only; D-0090, from the record), with the next Mac Mail package. Flatpak impact: none. (With W21P5.)
 - a plain-text message's footer in Proton's desktop words, 'Sent with Proton Mail secure email.' with its link written out, in place of the SDK's 'Sent from Proton Mail.' (cera_core's footer, both platforms; who gets it stays Proton's; the maintainer, 2027-01-01, D-0092). Flatpak impact: none.
 - @mentions in a plain-text draft as clean names (Enter writes 'Anna Berg' with no '@' or link, the person added to To; the run known while the composer is open, for To's removal and Backspace), and hovering a mention in a plain or rich draft showing the person popover with the card, taking no focus (cera_core::mentions, GNOME now, the Mac with its composer; the maintainer, 2027-01-01, D-0093). Flatpak impact: none.
 - a calendar hidden on this computer stays out of Up Next, GNOME's tray, the Mac's menu bar panel and Go To's next event (the core's one list; reminders and busy times unchanged; the maintainer, 2027-01-01, D-0099). Flatpak impact: none.
@@ -222,7 +222,6 @@ the package that touches that window. How many run at once follows the week's pa
 
 | ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|---|
-| W21P5 | 5 of 8 | **A preview line in Relaxed rows, and a conversation dragged out whole** | D-0021 (above): the core's line from the store, GNOME's and the Mac's Relaxed rows; on the Mac, a conversation row dragged out gives each of its messages (D-0090, "The next batch": the same list file) | `cera_core`'s list rows, GNOME's and the Mac's Mail list (`mac/Mail/Viewer/MailList.swift`), `mac/Shared/Drag/` | W21P1 | M | Sonnet, high |
 | W21P8 | 8 of 8 | **Reminders in the Calendar window** | D-0082 (above): Apple's Reminders on the Mac through EventKit and Evolution Data Server's task lists on GNOME, the rules in the core (DESIGN.md, "Reminders, planned") | `cera_calendar` (reminders), `mac/Calendar/`, GNOME's Calendar window | W21P7 | L | Opus, high (two new system APIs) |
 
 **Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079; the next free 0080). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
@@ -763,7 +762,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68 (reserved) and MN5 69 (reserved); W21P8's 64 stands; the next free is 70.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68 and MN5 69 (reserved); W21P8's 64 stands; the next free is 70.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
