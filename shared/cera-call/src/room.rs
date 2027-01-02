@@ -50,6 +50,7 @@ const PROTOCOL: u32 = 16;
 const STREAM: &str = "cera";
 const AUDIO_CID: &str = "cera-microphone";
 const VIDEO_CID: &str = "cera-camera";
+const SCREEN_CID: &str = "cera-screen";
 /// The least time between two keyframe requests for one track.
 const KEYFRAME_ASK: Duration = Duration::from_secs(1);
 /// How long the publisher may take to connect before the room gives up.
@@ -300,6 +301,10 @@ enum Command {
     Data(DataOut),
     Mute { source: Source, muted: bool },
     Keyframe(u64),
+    /// Publishes a screen share's track, at this size (as announced).
+    StartScreen { width: u32, height: u32 },
+    /// Takes the screen share's track down.
+    StopScreen,
 }
 
 /// What the room's tasks and its caller share.
@@ -312,6 +317,8 @@ struct Shared {
     muted: Mutex<HashMap<Source, bool>>,
     ivs: Mutex<Ivs>,
     stats: Mutex<RoomStats>,
+    /// The screen share's track is published and on the publisher: its frames may go.
+    screen: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
@@ -410,6 +417,7 @@ impl Room {
             muted: Mutex::new(HashMap::new()),
             ivs: Mutex::new(Ivs::new()),
             stats: Mutex::new(RoomStats { websockets: 1, ..Default::default() }),
+            screen: std::sync::atomic::AtomicBool::new(false),
         });
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (events, events_rx) = mpsc::unbounded_channel();
@@ -473,6 +481,47 @@ impl Room {
         sent
     }
 
+    /// Starts publishing a screen share of `size` (width, height), a second video track beside the camera's, in the
+    /// room's codec: LiveKit is asked to take the track, and the publisher is offered again with it. Frames go with
+    /// [`Room::send_screen`] once [`RoomEvent::Published`] says `Source::ScreenShare` is on its way; false where the
+    /// room is not connected yet.
+    pub fn start_screen(&self, size: (u32, u32)) -> bool {
+        if self.shared.publisher().is_none() {
+            return false;
+        }
+        let _ = self.commands.send(Command::StartScreen { width: size.0, height: size.1 });
+        true
+    }
+
+    /// Stops the screen share: the track comes down and the publisher is offered again without it.
+    pub fn stop_screen(&self) {
+        self.shared.screen.store(false, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.commands.send(Command::StopScreen);
+    }
+
+    /// Sends one encoded frame of the screen share, sealed as the camera's are; false where it did not go (the track
+    /// is not up yet, no key yet).
+    pub async fn send_screen(&self, frame: OutgoingVideo<'_>) -> bool {
+        if !self.shared.screen.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        let codec = self.shared.options.video_codec;
+        let Some(kind) = crate::assemble::kind(codec) else { return false };
+        let Some(link) = self.shared.publisher() else { return false };
+        let Some(sealed) = self.seal(kind, frame.data) else { return false };
+        let info = FrameInfo { keyframe: frame.keyframe, size: frame.size };
+        let sent = link.send_screen_frame(codec, &sealed, Some(info)).await.is_ok_and(|packets| packets > 0);
+        if sent {
+            self.shared.count(|stats| stats.video_sent += 1);
+        }
+        sent
+    }
+
+    /// Whether the receivers of the screen share asked for a keyframe since the last call.
+    pub fn screen_keyframe_wanted(&self) -> bool {
+        self.shared.publisher().is_some_and(|link| link.take_screen_feedback().keyframe)
+    }
+
     /// Whether the receivers of this client's video asked for a keyframe since the last call.
     pub fn keyframe_wanted(&self) -> bool {
         self.shared.publisher().is_some_and(|link| link.take_video_feedback().keyframe)
@@ -533,7 +582,7 @@ fn link_config(shared: &Shared, ice_servers: Vec<IceServer>) -> LinkConfig {
             DataChannelSpec { label: RELIABLE.into(), ordered: true, max_retransmits: None },
             DataChannelSpec { label: LOSSY.into(), ordered: false, max_retransmits: Some(0) },
         ],
-        track_names: TrackNames { stream: Some(STREAM.into()), audio: Some(AUDIO_CID.into()), video: Some(VIDEO_CID.into()) },
+        track_names: TrackNames { stream: Some(STREAM.into()), audio: Some(AUDIO_CID.into()), video: Some(VIDEO_CID.into()), screen: Some(SCREEN_CID.into()) },
         no_receivers: true,
     }
 }
@@ -584,6 +633,10 @@ async fn drive(
     // This client's tracks: the cid each was announced by, its source, and LiveKit's ID once published.
     let mut tracks: Vec<(&'static str, Source, Option<String>)> = Vec::new();
     let mut offered = false;
+    // The publisher is offered again when its tracks change (the screen share's): one offer at a time, the next after
+    // LiveKit's answer to the last.
+    let mut awaiting_answer = false;
+    let mut wants_offer = false;
     let mut ping = tokio::time::interval(Duration::from_secs(10));
     let mut ping_timeout = Duration::from_secs(30);
     let mut last_pong = Instant::now();
@@ -657,7 +710,17 @@ async fn drive(
                         let sid = published.track.as_ref().map(|track| track.sid.clone()).unwrap_or_default();
                         if let Some(entry) = tracks.iter_mut().find(|(cid, _, _)| *cid == published.cid) {
                             entry.2 = Some(sid.clone());
-                            let _ = events.send(RoomEvent::Published { source: entry.1, sid });
+                            let source = entry.1;
+                            let _ = events.send(RoomEvent::Published { source, sid });
+                            // The screen share's track goes on the publisher, which is offered again with it.
+                            if source == Source::ScreenShare {
+                                if let Some(link) = &publisher.link {
+                                    if let Err(why) = link.add_screen().await {
+                                        break (why.to_string(), false, true);
+                                    }
+                                    wants_offer = true;
+                                }
+                            }
                         }
                     }
                     Some(Response::Answer(answer)) => {
@@ -666,6 +729,9 @@ async fn drive(
                                 break (why.to_string(), false, true);
                             }
                             publisher.remote_set().await;
+                            awaiting_answer = false;
+                            // Frames of the screen go once the track it is in is answered.
+                            shared.screen.store(tracks.iter().any(|(_, source, sid)| *source == Source::ScreenShare && sid.is_some()), std::sync::atomic::Ordering::Relaxed);
                         }
                     }
                     Some(Response::Offer(offer)) => {
@@ -727,8 +793,22 @@ async fn drive(
                     Some(Response::RefreshToken(_)) => {}
                     _ => {}
                 }
+                if wants_offer && !awaiting_answer && offered {
+                    if let Some(link) = &publisher.link {
+                        wants_offer = false;
+                        awaiting_answer = true;
+                        match link.create_offer().await {
+                            Ok(sdp) => {
+                                let offer = proto::SessionDescription { r#type: "offer".into(), sdp, ..Default::default() };
+                                let _ = socket.send(request(Request::Offer(offer))).await;
+                            }
+                            Err(why) => break (why.to_string(), false, true),
+                        }
+                    }
+                }
                 if !offered && publisher.link.is_some() && tracks.iter().all(|(_, _, sid)| sid.is_some()) {
                     offered = true;
+                    awaiting_answer = true;
                     if let Some(link) = &publisher.link {
                         match link.create_offer().await {
                             Ok(sdp) => {
@@ -783,6 +863,47 @@ async fn drive(
                 Command::Mute { source, muted } => {
                     if let Some((_, _, Some(sid))) = tracks.iter().find(|(_, known, _)| *known == source) {
                         let _ = socket.send(request(Request::Mute(proto::MuteTrackRequest { sid: sid.clone(), muted }))).await;
+                    }
+                }
+                Command::StartScreen { width, height } => {
+                    if tracks.iter().any(|(_, source, _)| *source == Source::ScreenShare) {
+                        continue;
+                    }
+                    tracks.push((SCREEN_CID, Source::ScreenShare, None));
+                    let add = proto::AddTrackRequest {
+                        cid: SCREEN_CID.to_owned(),
+                        name: "screen_share".to_owned(),
+                        r#type: proto::TrackType::Video as i32,
+                        source: proto::TrackSource::ScreenShare as i32,
+                        width,
+                        height,
+                        disable_red: true,
+                        encryption: proto::encryption::Type::Gcm as i32,
+                        ..Default::default()
+                    };
+                    let _ = socket.send(request(Request::AddTrack(add))).await;
+                }
+                Command::StopScreen => {
+                    let had = tracks.iter().any(|(_, source, _)| *source == Source::ScreenShare);
+                    tracks.retain(|(_, source, _)| *source != Source::ScreenShare);
+                    if let Some(link) = &publisher.link {
+                        if had {
+                            if let Err(why) = link.remove_screen().await {
+                                break (why.to_string(), false, true);
+                            }
+                            wants_offer = true;
+                        }
+                        if wants_offer && !awaiting_answer {
+                            wants_offer = false;
+                            awaiting_answer = true;
+                            match link.create_offer().await {
+                                Ok(sdp) => {
+                                    let offer = proto::SessionDescription { r#type: "offer".into(), sdp, ..Default::default() };
+                                    let _ = socket.send(request(Request::Offer(offer))).await;
+                                }
+                                Err(why) => break (why.to_string(), false, true),
+                            }
+                        }
                     }
                 }
                 Command::Keyframe(track) => {

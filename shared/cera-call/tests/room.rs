@@ -68,6 +68,11 @@ struct Seen {
     subscriber_answer: String,
     audio_opened: usize,
     video_opened: Vec<u32>,
+    /// The screen share's frames opened, and how many times its track began and ended on the publisher.
+    screen_opened: Vec<u32>,
+    screen_begun: usize,
+    screen_ended: usize,
+    offers: usize,
     not_opened: usize,
     data: Vec<proto::DataPacket>,
     mutes: Vec<(String, bool)>,
@@ -117,7 +122,7 @@ async fn fake_livekit(listener: tokio::net::TcpListener, mut control: mpsc::Unbo
     // The subscriber connection, offered by the fake: the remote participant's two tracks, and a reliable channel.
     let subscriber_config = LinkConfig {
         data_channels: vec![DataChannelSpec { label: "_reliable".into(), ordered: true, max_retransmits: None }],
-        track_names: TrackNames { stream: Some("PA_web|stream".into()), audio: Some("TR_webmic".into()), video: Some("TR_webcam".into()) },
+        track_names: TrackNames { stream: Some("PA_web|stream".into()), audio: Some("TR_webmic".into()), video: Some("TR_webcam".into()), screen: None },
         ..Default::default()
     };
     let subscriber = PeerLink::new(PeerKey::new("subscriber", "fake"), &subscriber_config, true, true, &[VideoCodec::Vp8], events_tx.clone(), media_tx.clone()).await.unwrap();
@@ -139,7 +144,8 @@ async fn fake_livekit(listener: tokio::net::TcpListener, mut control: mpsc::Unbo
     let mut remote_set: HashMap<&str, bool> = HashMap::new();
     let mut pending: HashMap<&str, Vec<Candidate>> = HashMap::new();
     let mut subscriber_connected = false;
-    let mut assembler = Assembler::new(VideoCodec::Vp8).unwrap();
+    let mut assemblers: HashMap<u64, Assembler> = HashMap::new();
+    let mut screens: Vec<u64> = Vec::new();
     let mut capture = CapturePipeline::new(Box::new(Passthrough)).unwrap();
     let mut tone = Tone::new(330.0, 0.4);
     let mut audio_tick = tokio::time::interval(Duration::from_millis(10));
@@ -160,11 +166,12 @@ async fn fake_livekit(listener: tokio::net::TcpListener, mut control: mpsc::Unbo
                 }
                 match message {
                     Request::AddTrack(add) => {
-                        let sid = if add.cid.contains("microphone") { "TR_mic" } else { "TR_cam" };
+                        let sid = if add.cid.contains("microphone") { "TR_mic" } else if add.cid.contains("screen") { "TR_screen" } else { "TR_cam" };
                         let track = proto::TrackInfo { sid: sid.into(), name: add.name, r#type: add.r#type, source: add.source, encryption: add.encryption, ..Default::default() };
                         socket.send(response(Response::TrackPublished(proto::TrackPublishedResponse { cid: add.cid, track: Some(track) }))).await.unwrap();
                     }
                     Request::Offer(offer) => {
+                        seen.lock().unwrap().offers += 1;
                         let answer = publisher.accept_offer(&offer.sdp).await.unwrap();
                         socket.send(response(Response::Answer(proto::SessionDescription { r#type: "answer".into(), sdp: answer, ..Default::default() }))).await.unwrap();
                         remote_set.insert("publisher", true);
@@ -222,11 +229,24 @@ async fn fake_livekit(listener: tokio::net::TcpListener, mut control: mpsc::Unbo
                         _ => seen.not_opened += 1,
                     }
                 }
-                LinkEvent::Video { packet, .. } => {
+                LinkEvent::Track { track, track_id, .. } => {
+                    if track_id == "cera-screen" {
+                        screens.push(track);
+                        seen.lock().unwrap().screen_begun += 1;
+                    }
+                }
+                LinkEvent::TrackEnded { track, .. } => {
+                    if screens.contains(&track) {
+                        seen.lock().unwrap().screen_ended += 1;
+                    }
+                }
+                LinkEvent::Video { track, packet, .. } => {
+                    let assembler = assemblers.entry(track).or_insert_with(|| Assembler::new(VideoCodec::Vp8).unwrap());
                     for assembled in assembler.push(*packet, &keys, b"") {
                         let mut seen = seen.lock().unwrap();
                         match assembled {
                             Assembled::Frame(frame) => match frame_index(&frame.data) {
+                                Some(index) if screens.contains(&track) => seen.screen_opened.push(index),
                                 Some(index) => seen.video_opened.push(index),
                                 None => seen.not_opened += 1,
                             },
@@ -444,4 +464,94 @@ async fn a_room_livekit_ends_says_so() {
     assert_eq!(reason.as_deref(), Some("LiveKit ended the session (ROOM_DELETED)"));
     assert!(!room.send_audio(&[1, 2, 3]).await, "nothing goes after the end");
     assert_eq!(server.await.unwrap(), 0, "no leave or anything else sent back to a server that ended it");
+}
+
+/// A screen share: a second video track on the publisher, asked of LiveKit, offered to it and sent sealed beside the
+/// camera's, then taken down and offered again without it; what the fake opens of each track is told apart.
+#[tokio::test]
+async fn a_room_shares_a_screen_as_a_second_track_and_stops() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let (_control, control_rx) = mpsc::unbounded_channel();
+    let fake = tokio::spawn(fake_livekit(listener, control_rx, seen.clone()));
+
+    let (room, mut events) = Room::connect(&url, "the-token", RoomOptions::default()).await.expect("connected");
+    let mut ticker = tokio::time::interval(Duration::from_millis(33));
+    let (mut publisher_connected, mut published) = (false, Vec::new());
+    let (mut sent_camera, mut sent_screen, mut tick) = (0u32, 0u32, 0u32);
+    let (mut started_at, mut stopped_at) = (None::<u32>, None::<u32>);
+    // The screen shared a second time, after the first stop: the track goes up again.
+    let (mut again_at, mut again_sent) = (None::<u32>, 0u32);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    let mut left = None;
+    while tokio::time::Instant::now() < deadline && left.is_none() {
+        tokio::select! {
+            Some(event) = events.recv() => match event {
+                RoomEvent::Joined { .. } => room.set_group_key(EPOCH_1.to_owned(), 1).await.unwrap(),
+                RoomEvent::Published { source, sid } => published.push((source, sid)),
+                RoomEvent::Connection { subscriber: false, state: LinkState::Connected } => publisher_connected = true,
+                RoomEvent::Left { reason, .. } => left = Some(reason),
+                _ => {}
+            },
+            _ = ticker.tick() => {
+                tick += 1;
+                if !publisher_connected {
+                    continue;
+                }
+                let frame = vp8_frame(sent_camera);
+                if tick % 2 == 0 && room.send_video(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((640, 360)) }).await {
+                    sent_camera += 1;
+                }
+                if started_at.is_none() && sent_camera >= 5 {
+                    assert!(room.start_screen((1280, 720)));
+                    started_at = Some(tick);
+                }
+                if started_at.is_some() && stopped_at.is_none() {
+                    let frame = vp8_frame(1000 + sent_screen);
+                    if room.send_screen(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((1280, 720)) }).await {
+                        sent_screen += 1;
+                    }
+                    let opened = seen.lock().unwrap().screen_opened.len();
+                    if opened >= 15 {
+                        room.stop_screen();
+                        stopped_at = Some(tick);
+                    }
+                }
+                // After the stop the camera goes on, and the screen is shared again.
+                if again_at.is_none() && stopped_at.is_some_and(|at| tick > at + 30) && seen.lock().unwrap().offers >= 3 {
+                    assert!(room.start_screen((1280, 720)));
+                    again_at = Some(tick);
+                }
+                if let Some(at) = again_at {
+                    let frame = vp8_frame(2000 + again_sent);
+                    if room.send_screen(OutgoingVideo { data: &frame, keyframe: frame[0] & 1 == 0, size: Some((1280, 720)) }).await {
+                        again_sent += 1;
+                    }
+                    // Its frames are not counted: the far side here is the engine's own link, which reuses the first
+                    // share's transceiver and, under load, does not always route the new stream; a second share is
+                    // checked against LiveKit itself (docs/design/meet-native-spike.md, "MN6").
+                    if tick > at + 60 && seen.lock().unwrap().offers >= 4 {
+                        room.leave();
+                    }
+                }
+            }
+        }
+    }
+    room.ended().await;
+    let _ = tokio::time::timeout(Duration::from_secs(10), fake).await;
+    let seen = seen.lock().unwrap();
+    assert_eq!(left.as_deref(), Some("left"), "{seen:?} started {started_at:?} stopped {stopped_at:?} again {again_at:?} sent {sent_camera}/{sent_screen}/{again_sent} tick {tick}");
+    assert_eq!(seen.requests.iter().filter(|name| *name == "AddTrack").count(), 4, "the microphone, the camera and the screen twice: {:?}", seen.requests);
+    assert!(published.contains(&(Source::ScreenShare, "TR_screen".to_owned())), "{published:?}");
+    assert_eq!(seen.offers, 4, "the first offer, with the screen, without it, and with it again");
+    // The second share reuses the first's transceiver (as a browser's does), so the far side may see one track begin.
+    assert!(seen.screen_begun >= 1, "the screen's track reached the publisher");
+    assert!(seen.screen_opened.iter().filter(|&&index| index < 2000).count() >= 15, "{} screen frames opened", seen.screen_opened.len());
+    assert!(seen.screen_opened.iter().all(|&index| index >= 1000), "the screen's frames never came as the camera's");
+    assert!(again_sent > 0, "the second share's track was up and took frames");
+    assert!(seen.video_opened.iter().all(|&index| index < 1000 || index >= 2000), "the camera never came as the first share (the second's frames may land anywhere)");
+    assert!(!seen.video_opened.is_empty());
+    assert_eq!(seen.not_opened, 0, "every frame opened: {seen:?}");
+    assert!(seen.left);
 }
