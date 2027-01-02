@@ -216,8 +216,9 @@ main checkout's repository on this workstation only.
   the next `- **` or `**` at its level), never from one named entry to another named later: entries added between them
   since are cut too (2026-12-30: four new entries were lost that way and restored from history). Dry-run on a copy
   and count what is removed.
-- `tools/agents/resolve.py parity|guard|rows FILE|both FILE` resolves the conflicts that recur (the parity sheet,
-  appended budget tests, ROADMAP's package rows, lists). Read `git diff` after it; then check that every row a branch
+- `tools/agents/resolve.py parity|guard|wire|rows FILE|both FILE` resolves the conflicts that recur (the parity sheet,
+  appended budget tests, the wire's `PROTOCOL`, the branch's reserved number kept, ROADMAP's package rows, lists); `merge.sh` runs
+  the first four by itself. Read `git diff` after it; then check that every row a branch
   added survived (`git show <commit> -- docs/parity.md`, each `+|` row present).
 - A branch cut from another branch that has since been rebased and merged: move only its own commits
   (`git rebase --onto develop <its first commit>~1`), never a plain rebase, which replays the other branch's old

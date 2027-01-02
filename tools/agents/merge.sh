@@ -12,7 +12,7 @@
 # fails, is put back as it was and merged one at a time, so the one that breaks is refused alone and the rest land.
 #
 # Prints, per worktree, `MERGED <branch> at <commit>` or `MERGE-REFUSED: <why>`. Conflicts tools/agents/resolve.py
-# has a rule for (the parity sheet, appended budget tests, ROADMAP's package rows) are resolved and listed as
+# has a rule for (the parity sheet, appended budget tests, ROADMAP's package rows, the wire's PROTOCOL) are resolved and listed as
 # `AUTO-RESOLVED`; any other leaves the branch as it was (the rebase aborted): resolve by hand, then run this again.
 # Pushing develop is the maintainer's standing permission; main, tags and releases never come from here.
 set -u
@@ -61,6 +61,7 @@ rebase_onto() {
                 docs/parity.md) python3 "$HERE/resolve.py" parity >/dev/null || left="$left $f" ;;
                 shared/cera-core/tests/core/guard.rs) python3 "$HERE/resolve.py" guard >/dev/null || left="$left $f" ;;
                 ROADMAP.md) python3 "$HERE/resolve.py" rows ROADMAP.md >/dev/null || left="$left $f" ;;
+                shared/cera-wire/src/lib.rs) python3 "$HERE/resolve.py" wire >/dev/null || left="$left $f" ;;
                 *) left="$left $f" ;;
             esac
             [ -n "$left" ] || echo "AUTO-RESOLVED: $f in $(git rev-parse --short REBASE_HEAD)"

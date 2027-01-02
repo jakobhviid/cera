@@ -8,6 +8,8 @@ worktree, mid-rebase, then read the result (`git diff`) before `git rebase --con
                          kept, a closing brace put back between two appended tests.
   resolve.py rows FILE   a table of `| ID |` rows (ROADMAP.md's packages): per row, the side that changed it since the
                          merge base; text outside rows is left in conflict for you.
+  resolve.py wire       shared/cera-wire/src/lib.rs: `PROTOCOL` set by both sides, the replayed branch's number kept
+                         (each package has its own reserved number, which need only be unique); anything else left.
   resolve.py both FILE   keep both sides in order (lines of a list, Cargo.toml dependencies, upstream.toml entries
                          that are whole); never for prose or code that both sides rewrote.
 
@@ -90,6 +92,27 @@ def guard():
     return 0
 
 
+PROTOCOL_LINE = re.compile(r'pub const PROTOCOL: u32 = \d+;\n')
+
+
+def wire():
+    # Mid-rebase, the first side is develop's and the second the branch's commit being replayed.
+    path = 'shared/cera-wire/src/lib.rs'
+    text = open(path).read()
+    left = 0
+
+    def keep(m):
+        nonlocal left
+        if PROTOCOL_LINE.fullmatch(m.group(1)) and PROTOCOL_LINE.fullmatch(m.group(2)):
+            return m.group(2)
+        left += 1
+        return m.group(0)
+    text = CONFLICT.sub(keep, text)
+    open(path, 'w').write(text)
+    print(f'{left} conflicts left in {path} (not PROTOCOL: resolve by hand)' if left else f'PROTOCOL kept as the branch has it in {path}')
+    return 1 if left else 0
+
+
 def both(path):
     text = open(path).read()
     n = len(CONFLICT.findall(text))
@@ -108,6 +131,8 @@ def main():
         return parity()
     if what == 'guard':
         return guard()
+    if what == 'wire':
+        return wire()
     if what == 'rows' and len(sys.argv) == 3:
         left = by_rows(sys.argv[2], keep_unmatched=True)
         print(f'{left} conflicts left in {sys.argv[2]} (not rows: resolve by hand)' if left else f'rows resolved in {sys.argv[2]}')
