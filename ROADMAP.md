@@ -61,6 +61,11 @@ One line each, asked one at a time, removed when answered (the answer written wh
   comment says Keychain Access removes it): enough, or should Cera offer to remove it on Sign Out?
 - **The composer review's coordinator answers** (docs/design/review-composer.md, section 5) wait for the maintainer to
   confirm.
+- **The release's library check on Ubuntu 26.04 too?** (W32P1) The check runs the window's libraries in containers of
+  a current Fedora and of Bazzite; README.md names Ubuntu 26.04 as a floor too, with other package names. Recommend
+  yes: one more container, a few seconds a build.
+- **The Bazzite image for that check** is 10.9 GB kept on the workstation (W32P1): keep it (the check needs it each
+  release), or pull it each time (slower builds)? Recommend keep.
 
 ## Grants
 
@@ -73,12 +78,12 @@ out.
 ## Waves
 
 A wave is a batch of packages on files that do not overlap, merged together; a package takes every pool line its row
-names, and those lines leave with it. Waves W21 to W29 are merged or folded away; the next is **W38**.
+names, and those lines leave with it. Waves W21 to W29 are merged or folded away; W38 is planned below; the next is **W39**.
 
 **SDK patch numbers** reserved for packages not yet merged: W30P1 0124 to 0125, W31P4 0132 to 0133, W31P5
-0134 to 0135, W31P6 0136 to 0137, W34P1 0140 to 0141, W34P2 0142 to 0143; the next
-free 0144. **Wire protocol numbers** (the `orchestrate` skill): W30P1 93 (taken by its Calendar group), W31P4 97, W31P5
-98, W31P6 99, W34P1 101, W34P2 102 (reserved); the next free is 103.
+0134 to 0135, W31P6 0136 to 0137, W34P1 0140 to 0141, W34P2 0142 to 0143, W38P1 to W38P4 0144 to 0151; the next
+free 0152. **Wire protocol numbers** (the `orchestrate` skill): W30P1 93 (taken by its Calendar group), W31P4 97, W31P5
+98, W31P6 99, W34P1 101, W34P2 102, W38P1 103, W38P2 104, W38P3 105, W38P4 106 (reserved); the next free is 107.
 
 **W30**: one designer with a 1-million-token context, so the Mac's design stays connected; Opus at high effort.
 
@@ -94,12 +99,6 @@ follow it.
 | W31P4 | 4 of 6 | **Syncing: the contacts bond across computers, and the Mac following its system's changes** | The bond picked up by itself, stopping it cleanly; the Mac following EventKit's and Contacts' changes as they happen, as GNOME follows EDS's (`cera_core::system_changes`) | `cera_core`'s contacts sync and `system_changes`, both platforms' Sync page, the Mac core's EventKit and Contacts runners | | M | Opus, high |
 | W31P5 | 5 of 6 | **The local DAV server's Use SSL** | Use SSL on both platforms | `cera_core`'s local DAV server, GNOME's Preferences, the Mac's Settings row | W30P1's Settings group | M | Opus, medium |
 | W31P6 | 6 of 6 | **GNOME's Meet window: Vox Nubis's layout, MN4's details, VP9 on the GPU, the switches' note in the core** | Meet on GNOME, MN4's details; Vox Nubis's call layout; the dmabuf measure, GNOME's half; the note "Echo cancellation and noise suppression change from the next meeting" moved into the core's settings rows (the Mac's footer is the designer's) | `linux/cera/src/meet_*`, `shared/cera-call`, `linux/cera/src/preferences.rs`, the core's settings rows | W27P2 | M | Sonnet, high |
-
-**W33**: the orchestrator's card and skill for one long-running instance; superseded by W37P1, which is built on it.
-
-| ID | Place | Package | Items (from the lines below) | Main files | After | Size | Model, effort |
-|---|---|---|---|---|---|---|---|
-| W33P1 | 1 of 1 | **One long-running instance again** | The orchestrator asks and records itself; merged before W37P1 | `tools/agents/`, `.claude/skills/orchestrate/` | | M | Opus, medium |
 
 **W34**: GNOME's attachment preview after W32P1, which touches how Poppler is loaded; Mail unified on GNOME after
 W31P2, which is in the same window; its Mac half goes to the design pass, so the Mac sidebar is built once.
@@ -117,11 +116,14 @@ running builders.
 |---|---|---|---|---|---|---|---|
 | W36P1 | 1 of 1 | **One warm build for the machine, gates by what changed** | The build workflow | `tools/agents/` (gate.sh, merge.sh, worktree.sh, a build service), `ci/release.sh`, AGENTS.md's build lines, the `orchestrate` skill's "The machine" | W32P1 | L | Opus, high |
 
-**W37**: the workflow restructured (docs/design/workflow.md).
+**W38** (cut 2027-01-02 as the Go To review cuts it: docs/design/goto-review.md, "The packages"). After Mail unified (W34P2), which changes the same Go To rows; packages 3 and 4 run side by side. Judgment in the split and the person's row, so Opus; the completing of each platform inside the new paths, Sonnet.
 
-| ID | Place | Package | Items (from the lines below) | Main files | After | Size | Model, effort |
+| ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|---|
-| W37P1 | 1 of 1 | **The workflow restructured** | One state file, decisions in the design docs, builders' room, the real guards only, a new feature discussion, the archive | `ROADMAP.md`, `docs/design/workflow.md`, `tools/agents/` (hook, watch, grants, archive, progress, test), `.claude/skills/orchestrate/`, `.claude/skills/new-feature-discussion/`, AGENTS.md | W33P1 | M | Opus |
+| W38P1 | 1 of 4 | **Go To's path apart: the split, the guards** | The Go To rebuild line: `one_list` into `goto/`, `things/`, `addresses.rs` with no behaviour change; the five guard tests with today's gaps listed; DESIGN.md's two purposes and rule 12; AGENTS.md's sentence | `cera_core::one_list`, `goto`, `pickers`, `commands`, the tests | W34P2 | L | Opus, high |
+| W38P2 | 2 of 4 | **One row per person** | The Go To rebuild line: people one row per person, the level per address, both platforms | `cera_core::goto`, `linux/cera/src/goto.rs`, the Mac's Go To | W38P1 | M | Opus, medium |
+| W38P3 | 3 of 4 | **Go To complete on GNOME** | The Go To rebuild line, GNOME's half: the composer, Preferences, dates everywhere, the keys shown doing their rows, mail search as a level | `linux/cera/src/goto.rs`, `pickers.rs`, the composer, Preferences | W38P2 | L | Sonnet, high |
+| W38P4 | 4 of 4 | **Go To complete on the Mac** | The Go To rebuild line, the Mac's half: one table of what the Mac does, the composer's ⌘K, the same levels | `mac/Shared/` Go To, `mac/Mail/Composer/` | W38P2 | L | Sonnet, high |
 
 ## The pool, by area
 
