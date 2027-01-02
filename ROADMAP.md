@@ -895,7 +895,8 @@ test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31).
 
 - `guard::a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page` (`tests/core/guard.rs:9457`,
   2027-01-01, MN7's gate at load 15, a branch touching only `tools/`): three apps' lists asked more than GNOME's one
-  list alone; the count is read after the lists show a page, not once the core says its work is done.
+  list alone; the count is read after the lists show a page, not once the core says its work is done. Failed again
+  2027-01-02 in three gates (W22P2's, MN8's and W22P4's first, each green on the rerun): the first to fix in the next round.
 
 - `scale::twenty_thousand_contacts_read_and_search_within_their_bounds` (`tests/core/scale.rs:226`, the same gate):
   a test of time (the read under 600 ms, a keystroke under 60 ms) that failed on a loaded machine.
