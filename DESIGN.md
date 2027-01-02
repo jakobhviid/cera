@@ -1474,7 +1474,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   token of an address typed when no row shows; a comma or a semicolon after an address makes it a token; a pasted
   list becomes tokens, anything in it that is no address left as text; leaving the field makes a token of an
   address typed in it. An address already in the field is not added again. A token is a pill: the lock (end to end;
-  its tooltip says Proton's words, "End-to-end encrypted to verified recipient" for a pinned key), no icon for
+  its tooltip says Proton's words, "End-to-end encrypted to verified recipient" for a pinned key; on the Mac the
+  chip's own tooltip and its VoiceOver label carry those words beside its actions, D-0120), no icon for
   plain, a warning with the reason for a key problem, an error and the error colour where mail cannot go to it (not
   an address, no such Proton address), a spinner while being checked, dimmed when not checked (offline; checked once
   online); a group shows its worst member's and lists each member's in its tooltip. A click selects a token;
@@ -4056,9 +4057,10 @@ buttons. A click opens the right window at the message, event or account.
   chosen people through (**unverified** that Mail does so on macOS 27). Lock-screen previews are the system's setting.
   **Built (9C, 2026-12-30):** posted by the core process as "Cera", with the same words and buttons as GNOME's (the
   core's, `notify::notice`), the account's label as the subtitle with two or more accounts; each new message its own
-  notification, never "5 New Messages", with the sender's contact photo where their card has one; Archive, Mark as
-  Read, Snooze, Accept, Maybe and Decline done with no app open (the core started for them where it is not running),
-  Reply, Join and Sign In… bringing Cera forward; a click brings forward Cera Mail for a message, Cera Calendar for a
+  notification, never "5 New Messages", with the sender's contact photo where their card has one; a new message's
+  Mark as Read, Archive and Trash (D-0046: no Reply), a reminder's Snooze and an invitation's Accept, Maybe and Decline
+  done with no app open (the core started for them where it is not running), Join and Sign In… bringing Cera forward
+  (corrected, D-0120); a click brings forward Cera Mail for a message, Cera Calendar for a
   reminder or an invitation, and tells it where (showing the message or the event there comes with those windows); the
   lock screen shows only "New Mail", "Reminder" or "Invitation" in a notification's place while previews are hidden. Unlike
   GNOME's, they stay when Cera quits, since a click or a button starts it again for the answer; they are withdrawn
@@ -5175,8 +5177,8 @@ for it. Built on GNOME; tried on GNOME 50 and KDE Plasma 6.8 (2026-12-29, below)
   **On the Mac** (W22P7, wire protocol 77) each app is a process of its own, so the core says what a row needs with
   the route (`cera_wire::messages::Needs`, from `one_list::needs`; `Route::needs` for a route a window sends itself):
   a composer alone (New Message, a person's New Message, a reply, a draft) is opened by Cera Mail with no Mail window
-  brought up for it (a Mail that is not running is launched and its window, which it makes at start, closed as the
-  composer is up; a window already open is left as it was), and takes the focus. Seen on test VM 2 from Calendar's Go To
+  brought up for it (a Mail that is not running is started with no main window for it, so none shows even for a moment, the
+  maintainer, 2027-01-02, D-0120: "Approved."; a window already open is left as it was), and takes the focus. Seen on test VM 2 from Calendar's Go To
   with Mail running and windowless, from a cold start and with Mail's window open.
 - **The keys, in Preferences, Shortcuts Outside Cera** (a page of its own, not a group on General: it holds seven
   rows, seven commands and two sets of steps, and is where a person looks for keys outside the windows): **a row per
