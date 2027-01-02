@@ -52,8 +52,7 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 ## Found, to fix (recorded, then planned into packages)
 
 - In the contact card's package (D-0062, W22P5), two columns when wide, fields left and history right (D-0072, approved 2027-01-01; the row's account label was built by W21P4). Flatpak impact: none.
-- **From FM2 (the Mac's Calendar and Contacts revamp, merged 2027-01-01, wire protocol 54):** an undone invitee kept in the event's popover was not reproduced (the popover now reads again after Undo).
-- **From FE (the calendar across accounts and the Mac's Busy Times, merged 2027-01-01, wire protocol 57):** on the Mac, the Optional switch on the person's page (the wire has no edit for it yet); Contacts' sidebar collapsed at first seen on a Mac VM.
+- **From FE (the calendar across accounts and the Mac's Busy Times, merged 2027-01-01, wire protocol 57):** on the Mac, the Optional switch on the person's page (the wire has no edit for it yet).
 - The same meeting shown once (D-0069, approved to explore 2027-01-01): a spike on merging two events found to be the same meeting (very high match in content, the same meeting link, one UID) in the calendar on both platforms: the matching, what a merged event shows and which copy acts on answer, edit and delete, within what Proton allows, reading the store only. Its result goes to the PO as a new record; nothing is built before the maintainer approves it. Its result shows each concept as images to compare side by side, in review/cera/ (D-0070, the maintainer, 2027-01-01: "i want images that i can compare of the concepts so i can cisualize the ideas").
 - **From FM3 (the Mac's frame and Settings, merged 2027-01-01, wire protocol 52):** not reached: MR2's Dock tile seen
   drawing the date with the app not running once the Dock tile extension is allowed (Login Items & Extensions, on a
@@ -106,12 +105,16 @@ either (a design question for the maintainer before it is built).
 - **From MN6 (screen share and devices on GNOME, merged 2027-01-02, wire protocol 70):** the in-meeting device menu's
   popover widened to 240 points, not seen after. A Meet store left by an app killed mid-meeting is now removed at the
   next open (it failed with "Database Error: out of memory").
+- **From W22P2 (the Mac's composer, the rest, merged 2027-01-02, wire protocol 72):** on a VM, a mention row with a
+  contact's photo (a photo set on a lab contact, removed after), the mention panel with VoiceOver, the key chip's
+  tooltip, and a kept signature drawn twice (a signature set on a lab account, removed after): W22P7's. The Mac's
+  Settings, Accounts, Signatures sheet: typing in Edit shows no Save button, and Done alerts "That form is not open."
+  (log: `rules/<id>/text: That form is not open.`), nothing written: W22P3's.
 - **From W22P1 (the Mac's Cera Mail gaps, merged 2027-01-02, wire protocol 71):** `one_list::needs` on the Mac (a wire
   field), not built; a row dragged with ⌘ or ⇧ giving every message's file, built and not dragged on a VM; not reached
-  on a VM: W21P6's checks (above, but the recipient tokens, W22P2's), MB's and MB2's, MA's, MD's and MC's label chip.
+  on a VM: W21P6's checks (above), MB's and MB2's, MA's, MD's and MC's label chip.
 - **From W21P8 (this computer's reminders, merged 2027-01-02, wire protocol 64):** `SystemCalendars.swift` may keep the
-  same stale EventKit access status after a grant as reminders did (not checked); on the Mac, a reminder in Month is
-  drawn as a filled bar where events are dots; Go To rows for New Reminder and Show or Hide Reminders (not built).
+  same stale EventKit access status after a grant as reminders did (not checked; W22P3's).
   Flagged and GNOME's + wait on D-0110 and D-0111.
 - **From MN5 (the Mac's Meet window, merged 2027-01-02, wire protocol 69):** GNOME's `meet_media.rs` onto `cera_meet::media` (one media loop for
   both platforms). `mac/build-rust.sh`'s bindings generator builds a dev cdylib of the whole bridge even in a release
@@ -120,25 +123,24 @@ either (a design question for the maintainer before it is built).
   own launcher entry into ~/.local/share/applications. That copy shadows the installed one, and that folder has no
   mimeinfo.cache, so GIO lists no app for mailto:, webcal: or proton-meet: (seen on the GNOME VM; it predates MN4).
   Possible fix: refresh that folder's cache after writing.
-- **From W21P7 (Cera Calendar on the Mac as Apple's, merged 2027-01-01, wire protocol 63):** Go To's zone picker opens
-  partly under the event's popover; Invitations' Replied list beside New (the core keeps no list of answered
-  invitations); a count of changes on a shared calendar's sidebar row; the organiser's contact picture in Invitations
-  in place of initials; Busy Times' card rows and Show or Hide per person drawn from W21P4's core (merged 2027-01-01, wire 67: a line in the person's row menu and on the person's page worded by `BusyPerson.hide` or `show`, offered only where `colour` is set; a hidden set per window, cleared when the event changes; a hidden person's dot a ring and their `BusyPerson.blocks` skipped on the grid); whether Cera's move
-  keys give way to VoiceOver's (D-0102); `ci/mac.sh audit --clean` cannot keep a Dev build's records away, macOS
-  registering them again from `build.noindex` within a minute. With the next Mac Calendar package.
+- **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** Invitations'
+  Replied list beside New (the core keeps only waiting invitations: it needs a store query for the events the person
+  answered, and a window chosen) and a count of changes on a shared calendar's sidebar row (it needs a "seen" state for
+  a shared calendar's changes), neither asking another request; after an invitee is added to a single (not repeating)
+  event, the tile shows it waiting but the popover shows no invitee row during the 10 s hold (seen twice); whether
+  Cera's move keys give way to VoiceOver's (D-0102); `ci/mac.sh audit --clean` cannot keep a Dev build's records away,
+  macOS registering them again from `build.noindex` within a minute. On a VM: the organiser's contact picture in
+  Invitations and the invitation copy dragged onto a calendar (lab B inviting lab A, a photo on lab A's contact for
+  lab B, all removed after), the first keys typed into a File-menu sheet, and Delete Calendar's Open in Browser. With
+  the next Mac Calendar package.
 - **From MN7 (following Meet's core, merged 2027-01-01):** `cera-upstream check --clones` finds `shared/cera-core/src/settle.rs`
   recording `project/mail/rust/core/core-common/src/background_work.rs`, absent from the SDK at 2ecb794d (the gate's
   offline check passes). With the next `follow-proton` round.
-- **From W21P2 (the composer on the Mac, merged 2027-01-01, wire protocol 65):** text typed at the edge of the kept
-  footer block (a click below the text puts the caret at the footer line's end) joins the kept paragraph and is lost
-  from the document, so a mention typed there adds no one to To (`BodyText.lines()`); the key chip's tooltip unseen (the VM's screenshots catch no tooltip; the core's `file_tip` test holds its text); the mention rows' pictures by DESIGN.md's rule (the contact's photo, else what the list drew, else initials), Backspace over a mention asked of the core's shortened instead of Swift's loose address check, and the mention panel checked with VoiceOver (W21P2's gaps, the maintainer, 2027-01-01, D-0096). Flatpak impact: none. With the next Mac composer work.
-- **From W21P6 (the Mac's Cera Mail, the rest, merged 2027-01-01, wire unchanged):** recipient tokens: the Option key's copy and a drop into another composer unseen, and a list
+- **From W21P6 (the Mac's Cera Mail, the rest, merged 2027-01-01, wire unchanged):** a list
   row dropped on the Desktop (the VM shows no desktop icons); an inline picture dragged out; `one_list::needs` on the
   Mac (a wire field); VoiceOver and focus rings in Mail's windows; Safari's page title through Share; adding a toolbar
   item by drag in Customize Toolbar (unverified); the new-mail notification's buttons (D-0046); the Mail VM checks of
   MC, MD, MF, MB, MB2, MV and MM, and the list's one-row replies. With the next Mac Mail package.
-- **From MF (the Mac's composer, merged 2027-01-01, wire protocol 34):** a kept signature once drawn twice after a few
-  edits (test VM 2; not seen again by W21P6 on a reply and a `mailto:` composer, a forward not tried); Show Contact, the booking link (a paid plan) and spelling not yet seen on a VM.
 - **From MD (the Mac's Mail search, merged 2027-01-01, wire protocol 37):** To check: in Sent, search results show the sender where the Sent
   list shows the recipients (compare with GNOME). On a VM: message mode's card from Calendar and Contacts, ⌫ taking the
   last chip off. Search results are not filtered or sorted, as
@@ -165,8 +167,6 @@ either (a design question for the maintainer before it is built).
   at once on a mail or event change.
 - **The SDK's `get_attachment` fails in the Mac core's sandbox** ("Operation not permitted"), cause not found; it
   matters for any Mac path that still opens files through the disk (found with 10B).
-- **From EV3c (the invitee, merged 2026-12-31):** the Mac does not use
-  `EventDragged` yet, so its invitation-copy drag needs the core's rule (`drag::event_onto`, `own_copy`; with 10G2).
 
 **From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** `cera-core` took `#![recursion_limit = "256"]`
 for the Mac's rustc (the DAV write's future).
@@ -222,14 +222,12 @@ the package that touches that window. How many run at once follows the week's pa
 
 | ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|---|
-| W22P2 | 2 of 7 | **The Mac's composer, the rest** | From W21P2 (every item, D-0096); from MF (a kept signature drawn twice, Show Contact, spelling on a VM); from W21P6 (recipient tokens: the Option key's copy and a drop into another composer) | `mac/Mail/Composer`, `cera_core::mentions` (Backspace's rule) | | M | Sonnet, high |
-| W22P3 | 3 of 7 | **The Mac's Settings, frame and core app: the rest** | From MG3 (the Just Now row, Inherit Color from Parent Folder dimmed as GNOME does, the Sync page's arrows, its VM checks); from FM3 (the Dock tile drawing the date with the app not running); from FF (Share's page title, the menu bar panel's alerts, Join and Today, on a VM); from MG1 (Sync with both lab accounts); from MP (the system's contacts and the local DAV server on a VM); the SDK's `get_attachment` in the Mac core's sandbox; from W21P8 (`SystemCalendars.swift`'s EventKit access after a grant) | `mac/Shared/Settings`, `mac/DockTile`, `mac/Core/` (MenuBar, SystemContacts), `mac/Share` | | M | Sonnet, high |
+| W22P3 | 3 of 7 | **The Mac's Settings, frame and core app: the rest** | From MG3 (the Just Now row, Inherit Color from Parent Folder dimmed as GNOME does, the Sync page's arrows, its VM checks); from FM3 (the Dock tile drawing the date with the app not running); from FF (Share's page title, the menu bar panel's alerts, Join and Today, on a VM); from MG1 (Sync with both lab accounts); from MP (the system's contacts and the local DAV server on a VM); the SDK's `get_attachment` in the Mac core's sandbox; from W21P8 (`SystemCalendars.swift`'s EventKit access after a grant); from W22P2 (the Signatures sheet's Edit, no Save and "That form is not open.") | `mac/Shared/Settings`, `mac/DockTile`, `mac/Core/` (MenuBar, SystemContacts), `mac/Share` | | M | Sonnet, high |
 | W22P4 | 4 of 7 | **GNOME: Preferences on the core's forms, the launcher's cache, the system's calendars run** | GNOME drawing the core's `rules::copy` and `rules::places` forms (and MG3's last duplicate layout); from MN4 (the launcher entry shadowing the installed one, no mimeinfo.cache); GNOME's Contacts and Calendars from the System run on the VM (FP); from MN6: a meeting joined from the Flatpak on a GNOME VM (the Camera and ScreenCast portals; a lab account signed in inside the Flatpak as the `lab-desktop-vm` skill signs one in), and GNOME's real ScreenCast chooser seen in a meeting | `linux/cera/src/` (Preferences, the launcher), `cera_core::remote::rules` | | M | Sonnet, high |
 | W22P5 | 5 of 7 | **A person's history on the contact card, in two columns** | "After the basics", 5 (D-0041 and D-0062, with its designer's pass first); the card's two columns when wide, fields left and history right (D-0072) | `cera_core` (the card's lists), GNOME's contact card, `mac/Contacts/`, `mac/Shared/Person` | | L | Opus, high (the designer's pass, derived lists on both platforms) |
-| W22P6 | 6 of 7 | **The Mac's Calendar, the rest** | From W21P7 (every item but the audit's, D-0102's move keys by its outcome when settled); from W21P8 (a reminder in Month drawn as events are, Go To's rows for New Reminder and Show or Hide Reminders, both platforms); from EV3c (`EventDragged` on the Mac); from 10E2; from FE (Contacts' sidebar collapsed at first, on a VM); from FM2 | `mac/Calendar/`, `cera_core::commands` (the two Go To rows), GNOME's Calendar window (their rows) | | M | Sonnet, high |
-| W22P7 | 7 of 7 | **The Mac's Cera Mail: the VM round** | From W22P1 (`one_list::needs` on the Mac, built; the checks it did not reach: W21P6's, MB's, MB2's, MA's, MD's, MC's label chip, a modified press's drag); from 9C (the Dev build's blank notice icon) | `mac/Mail/Viewer`, `mac/Mail/Conversation`, `mac/Shared/`, `cera-wire` (the needs field) | W22P2 | M | Sonnet, high |
+| W22P7 | 7 of 7 | **The Mac's Cera Mail: the VM round** | From W22P1 (`one_list::needs` on the Mac, built; the checks it did not reach: W21P6's, MB's, MB2's, MA's, MD's, MC's label chip, a modified press's drag); from 9C (the Dev build's blank notice icon); from W22P2 (the composer's VM checks: a mention row's photo, VoiceOver on the mention panel, the key chip's tooltip, a kept signature drawn twice) | `mac/Mail/Viewer`, `mac/Mail/Conversation`, `mac/Mail/Composer`, `mac/Shared/`, `cera-wire` (the needs field) | | M | Sonnet, high |
 
-**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085, W22P6 0086 to 0087, MN8 0088 to 0089; the next free 0090). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
+**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091, W22P4 0092 to 0093; the next free 0094). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
 maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
 clear, from MN2, patched by MN6 (meet/0007), whether Proton is told waits on D-0114).
@@ -254,7 +252,8 @@ it off once it is checked.
   a reply's background the window's own; Go To one list in every window (built on GNOME, 2026-12-28; left: the
   composer's recipient menu and the event popover's own layout still in their own order, the Mac); the tray
   icon telling new mail at a glance, and its click showing what it should with no second step.
-- **Busy Times and Show others when I'm busy on a paid plan** (E6, built on GNOME 2027-01-01; the Mac's by FE, 2027-01-01): the invitees' busy slots on the grid in Day and Week, each person's dot and Availability unknown, the one entitlements read and the busy-schedule counts, and the Calendar Settings switch writing MakesUserBusy (checked on the fake only; the lab accounts are free); on the Mac, the busy blocks W21P7 drew on the grid (2027-01-01) as GNOME draws them; Show or Hide Busy Times per person and the card's dots (W21P4, 2027-01-01).
+- **Busy Times and Show others when I'm busy on a paid plan** (E6, built on GNOME 2027-01-01; the Mac's by FE, 2027-01-01): the invitees' busy slots on the grid in Day and Week, each person's dot and Availability unknown, the one entitlements read and the busy-schedule counts, and the Calendar Settings switch writing MakesUserBusy (checked on the fake only; the lab accounts are free); on the Mac, the busy blocks W21P7 drew on the grid (2027-01-01) as GNOME draws them; Show or Hide Busy Times per person and the card's dots (W21P4, 2027-01-01); the Mac's card rows and Show or Hide per person (W22P6, 2027-01-02).
+- **The Mac composer's booking link** (MF, W22P2, 2027-01-02): Insert's booking link, which needs a booking page (a paid plan).
 - **The Mac's Meet window** (MN5, 2027-01-02): a real camera, microphone and speakers (the VMs have none); the
   camera prompt's app name; the speaking outline; the waiting room against a paid room.
 - **GNOME's Meet window** (MN4, 2027-01-02): the waiting room against a paid room (a guest asking, the host
@@ -767,7 +766,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72, W22P6 73 and MN8 74 (reserved); W21P8's 64 stands; the next free is 75.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72 and W22P6 73; MN8 74, W22P3 75 and W22P4 76 (reserved); W21P8's 64 stands; the next free is 77.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
