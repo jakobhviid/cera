@@ -390,8 +390,8 @@ struct ReminderCard: View {
                 }
             }
             .padding(14)
-            // Wide enough for the three buttons' whole words side by side.
-            .frame(width: 380, alignment: .leading)
+            // Wide enough for the three buttons' whole words side by side, "Mark as Not Completed" the longest.
+            .frame(width: 440, alignment: .leading)
             .onAppear { (title, url, notes) = (pane.title, pane.url, pane.notes) }
             .onChange(of: pane.key) { (title, url, notes) = (pane.title, pane.url, pane.notes) }
             .onChange(of: focus) { before, _ in leave(before, pane) }
