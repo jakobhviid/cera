@@ -912,8 +912,6 @@ impl MailWindow {
             unsubscribable: self.unsubscribable.get().is_some(),
             viewer: self.is_viewer(),
             sidebar: self.overlay.borrow().as_ref().is_some_and(|overlay| overlay.shows_sidebar()),
-            // No person pane on GNOME (D-0150): Go To offers no Show or Hide Person Pane.
-            person_pane: None,
             favorites: self.favorites_listed().len(),
             // Reply All stays offered here: the inline reply says when no one else is on the message.
             no_one_else: false,

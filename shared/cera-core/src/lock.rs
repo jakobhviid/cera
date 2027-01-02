@@ -268,7 +268,7 @@ impl MessageLock {
             trusted: popover.trusted.map(str::to_owned),
             trust: popover.trust.map(str::to_owned),
             badge: self.proton_badge.then(|| cera_wire::reading::BadgeShown { title: PROTON_BADGE.to_owned(), said: PROTON_BADGE_SAID.to_owned() }),
-            pane_heading: crate::person_pane::ENCRYPTION.to_owned(),
+            pane_heading: cera_wire::reading::PANE_ENCRYPTION.to_owned(),
         }
     }
 }

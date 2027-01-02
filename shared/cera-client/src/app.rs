@@ -4182,32 +4182,6 @@ pub fn message_fitting_zoom(zoom: f64, content: f64, inner: f64, person: f64) ->
     cera_wire::reading::fitting_zoom(zoom, content, inner, person)
 }
 
-/// The person pane's rules and words (`cera_core::person_pane`, which GNOME's pane reads): the window width from which
-/// it has a place, its width, its heading, what it says before a conversation is shown, and whether a window of `width`
-/// logical pixels has room for it.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct PanePlace {
-    pub min_width: u32,
-    pub width: u32,
-    pub heading: String,
-    pub nothing: String,
-}
-
-#[uniffi::export]
-pub fn person_pane_place() -> PanePlace {
-    PanePlace {
-        min_width: cera_wire::reading::PANE_MIN_WIDTH,
-        width: cera_wire::reading::PANE_WIDTH,
-        heading: cera_wire::reading::PANE_HEADING.to_owned(),
-        nothing: cera_wire::reading::PANE_NOTHING.to_owned(),
-    }
-}
-
-#[uniffi::export]
-pub fn person_pane_fits(width: u32) -> bool {
-    width >= cera_wire::reading::PANE_MIN_WIDTH
-}
-
 /// The title of the button that takes back a key trusted or a sender blocked (`cera_wire::reading::UNDO`).
 #[uniffi::export]
 pub fn reading_undo_words() -> String {

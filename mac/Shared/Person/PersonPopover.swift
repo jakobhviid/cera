@@ -197,7 +197,9 @@ struct PeopleMenu: View {
         } label: {
             Text(line).font(.callout).foregroundStyle(.secondary).lineLimit(2)
         }
-        .menuStyle(.borderlessButton)
+        // A plain button's label, with no inset, so the line stands at the head's leading edge under the subject.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize(horizontal: false, vertical: true)
         .popover(

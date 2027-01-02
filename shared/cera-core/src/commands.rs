@@ -53,10 +53,6 @@ pub struct Context {
     pub viewer: bool,
     /// The folders sidebar shows (it is hidden and shown with F9, and kept per window).
     pub sidebar: bool,
-    /// The Mac's person inspector (`person_pane`), which the designer's pass removes: none where a window has none, and
-    /// always none on GNOME, whose person pane is gone (D-0150; the popover and the Contacts card serve), else whether
-    /// it shows.
-    pub person_pane: Option<bool>,
     /// How many Favorites the sidebar lists now, of which the first nine are on keys (`favorites`).
     pub favorites: usize,
     /// The message a reply to the one row selected answers has no one on it but its sender and the account's own
@@ -551,20 +547,6 @@ pub const COMMANDS: &[Definition] = &[
         ..command("show-sidebar", "Show Sidebar", |context| !context.sidebar)
     },
     Definition {
-        aliases: "hide inspector, hide sender, hide person",
-        linux: &[],
-        mac: Some("⌥⌘I"),
-        places: &[Menu, Key],
-        ..command("hide-person-pane", "Hide Person Pane", |context| context.person_pane == Some(true))
-    },
-    Definition {
-        aliases: "inspector, sender, person",
-        linux: &[],
-        mac: Some("⌥⌘I"),
-        places: &[Menu, Key],
-        ..command("show-person-pane", "Show Person Pane", |context| context.person_pane == Some(false))
-    },
-    Definition {
         places: &[Menu],
         ..command("show-unread", "Show Unread Only", |context| listing(context) && !context.shape.unread)
     },
@@ -954,9 +936,9 @@ mod tests {
                 unsubscribable: true,
                 ..inbox(3, 3, 0)
             },
-            Context { can_undo: true, conversation: true, dark: true, sidebar: true, person_pane: Some(true), ..inbox(3, 0, 3) },
+            Context { can_undo: true, conversation: true, dark: true, sidebar: true, ..inbox(3, 0, 3) },
             Context { place: Some(PlaceKind::Spam), unread_here: 5, conversation: true, favorites: 9, ..inbox(3, 3, 3) },
-            Context { place: Some(PlaceKind::Trash), conversation: true, person_pane: Some(false), ..inbox(1, 0, 0) },
+            Context { place: Some(PlaceKind::Trash), conversation: true, ..inbox(1, 0, 0) },
         ];
         for definition in COMMANDS.iter().filter(|definition| !definition.linux.is_empty()) {
             let shown_with_key = contexts.iter().any(|context| {
@@ -1051,20 +1033,6 @@ mod tests {
         assert!(row(&show, "Hide Sidebar").is_none());
         assert_eq!(COMMANDS.iter().filter(|definition| definition.linux.contains(&"F9")).count(), 2, "the two ways of one key");
         assert!(!in_viewer("hide-sidebar") && !in_viewer("show-sidebar"), "a viewer has no sidebar");
-    }
-
-    /// Go To offers Show or Hide Person Pane only where a window has the Mac's inspector, the one that applies, with no
-    /// GNOME key (GNOME has no such pane, D-0150); not where it has no place and not in a viewer.
-    #[test]
-    fn the_person_pane_is_shown_and_hidden_by_one_key_where_it_has_a_place() {
-        let at = |person_pane| shown(&Context { person_pane, ..Context::default() });
-        assert_eq!(row(&at(Some(false)), "Show Person Pane").expect("show").key, None, "GNOME binds no key");
-        assert!(row(&at(Some(false)), "Hide Person Pane").is_none());
-        assert_eq!(row(&at(Some(true)), "Hide Person Pane").expect("hide").key, None);
-        assert!(row(&at(Some(true)), "Show Person Pane").is_none());
-        let none = at(None);
-        assert!(row(&none, "Show Person Pane").is_none() && row(&none, "Hide Person Pane").is_none());
-        assert!(!in_viewer("hide-person-pane") && !in_viewer("show-person-pane"), "a viewer has no pane");
     }
 
     #[test]

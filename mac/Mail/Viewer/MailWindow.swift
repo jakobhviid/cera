@@ -69,15 +69,14 @@ struct MailWindow: View {
             .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 520)
             .navigationTitle(mail.searching?.title ?? mail.head?.title ?? "")
             .navigationSubtitle(mail.searching?.subtitle ?? mail.head?.words ?? "")
-            // Over the list, as Mail has them: its filter and sort menu (dimmed over a search's results, which keep the
-            // search's order: `remote::search`), and New Message. Never an item shown in one state and not in another:
-            // every Mail window's toolbar has the one identifier, so AppKit keeps them a family and takes an item out of
-            // each at the same place, and a window whose items differ then throws (NSToolbar's `_itemAtIndex:`, a crash
-            // with two windows, one searching).
+            // Over the list, as Mail has it: its filter and sort menu alone (dimmed over a search's results, which keep
+            // the search's order: `remote::search`). Never an item shown in one state and not in another: every Mail
+            // window's toolbar has the one identifier, so AppKit keeps them a family and takes an item out of each at the
+            // same place, and a window whose items differ then throws (NSToolbar's `_itemAtIndex:`, a crash with two
+            // windows, one searching).
             .toolbar {
-                ToolbarItemGroup(placement: .automatic) {
+                ToolbarItem(placement: .automatic) {
                     FilterButton(mail: mail)
-                    NewMessageButton(model: model)
                 }
             }
         } detail: {
@@ -95,28 +94,27 @@ struct MailWindow: View {
             .area("conversation", order: 2)
             // What a drag of Cera's items over an inline reply would do, or why not.
             .overlay(alignment: .bottom) { DragHintLine() }
-            // Customizable (View, Customize Toolbar…, D-0067): the conversation's groups, the search field and the
-            // pane's button; what the person arranges is kept by the system under the id.
+            // Customizable (View, Customize Toolbar…, D-0067): at the content's start Get Mail and New Message in one
+            // capsule, as Apple Mail has them (D-0147), then the conversation's groups and the search field; what the
+            // person arranges is kept by the system under the id.
             .toolbar(id: "cera.mail.window") {
-                ConversationToolbar(model: model)
-                ToolbarSpacer(.fixed)
-                SearchToolbarItem(model: mail.find)
-                ToolbarItem(id: "cera.mail.inspector", placement: .automatic, showsByDefault: true) {
-                    PersonPaneButton(pane: mail.pane)
+                ToolbarItem(id: "cera.mail.refresh", placement: .automatic, showsByDefault: true) {
+                    GetMailButton(model: model)
                 }
+                ToolbarItem(id: "cera.mail.new-message", placement: .automatic, showsByDefault: true) {
+                    NewMessageButton(model: model)
+                }
+                ConversationToolbar(model: model)
+                // The conversation's groups between two flexible spaces, as Apple Mail centres them, the search field at
+                // the trailing end.
+                ToolbarSpacer(.flexible)
+                SearchToolbarItem(model: mail.find)
             }
         }
         // The search field's suggestions, under it at the window's trailing end: the window's own field's, shown while the
         // window is in front (a click elsewhere closes them).
         .overlay(alignment: .topTrailing) { if active == .key { SearchSuggestions(model: mail.find) } }
         .onAppear { mail.open() }
-        // The person pane (mac/Mail/Conversation/PersonPane.swift): where four panes fit, beside the conversation.
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mail.pane.width = $0 }
-        .inspector(isPresented: Binding(get: { mail.pane.showing }, set: { mail.pane.open = $0 })) {
-            PersonPaneView(pane: mail.pane, conversation: mail.conversation)
-                .inspectorColumnWidth(CGFloat(mail.pane.place.width))
-                .area("person", order: 3)
-        }
         // A place the core carries is taken by the window in front (else the main window), never by two.
         .onChange(of: model.place, initial: true) { _, place in
             guard let place, MailWindows.taker.map({ $0 === mail }) ?? true, mail.take(place) else { return }
@@ -523,8 +521,23 @@ private struct SeveralSelectedPane: View {
     }
 }
 
-/// New Message over the list, as Mail has it at the top of its list (HIG, Toolbars), its title and key the core's; files
-/// dropped on it start a message with them attached, as a drop on the Dock icon does.
+/// Get Mail at the content's start, as Apple Mail's envelope (D-0147): the core's Refresh, its title and key the core's,
+/// dimmed until the core serves it.
+private struct GetMailButton: View {
+    let model: ClientModel
+
+    var body: some View {
+        let item = model.menus["mailbox"]?.items.first { $0.command == "refresh" }
+        Button { if let item { model.choose(item) } } label: {
+            Label(item?.title ?? "", systemImage: "envelope")
+        }
+        .help([item?.title, item?.key].compactMap { $0 }.joined(separator: " "))
+        .disabled(model.client == nil || !(item?.served ?? false))
+    }
+}
+
+/// New Message beside Get Mail at the content's start, as Apple Mail has it (D-0147), its title and key the core's;
+/// files dropped on it start a message with them attached, as a drop on the Dock icon does.
 private struct NewMessageButton: View {
     let model: ClientModel
     @State private var targeted = false

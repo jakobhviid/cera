@@ -116,8 +116,7 @@ Details inside the decisions, each cheap to change:
    (`cera_core::senders::SHARED_PROVIDERS`), so the two can never disagree.
 7. **My Card shows no history**: the history of you with yourself says nothing. Its card is one column of fields at
    any width.
-8. **The person pane** (Mail's, on GNOME, and the Mac's inspector) keeps Recent Mail and Upcoming Events only: it is a
-   narrow pane beside a conversation, and the rest of the history is a click away on the card.
+8. **No person pane** on either platform (D-0150 on GNOME, D-0147 on the Mac): the person popover and the card serve.
 9. **Counting for Often Interacting With:** a thread's people are every address on its messages with the person (from,
    To and Cc), an event's its organiser and guests; a person is one contact (all their addresses together) or one
    address; the open accounts' own addresses and My Card's are never counted; the most shared first, then the most

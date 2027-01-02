@@ -18,8 +18,9 @@ account) through the whole audit.
 `w30p1-NAME-apple.png`, NAME as each finding gives it. Lab addresses are not masked there (D-0128); they are here.
 
 **Status** in the tables: *build* is fixed in this pass, in the order at the end; *fixed* is built, with its picture
-after the fix (`w30p1-NAME.png` too); *to decide* waits on the maintainer (D-0156) and is built only once answered;
-*kept* stays as it is, with its reason.
+after the fix (`w30p1-NAME.png` too); *parked* waits for another package, named; *kept* stays as it is, with its
+reason. What was *to decide* the maintainer settled (D-0156, 2027-01-02): measured by Apple's current guidelines and
+modern apps (Photos, the macOS 26 look), not by Mail where it is dated.
 
 ## Cera Calendar
 
@@ -49,12 +50,13 @@ The maintainer's items of D-0147 come first (M1, M2, and the composer, K1 to K7)
 
 | # | Pictures | What is wrong | The native way, and the fix | Status |
 |---|---|---|---|---|
-| M1 | `mail-toolbar`, `mail-window` | The toolbar is not Apple Mail's: New Message and the filter sit over the list, there is no Get Mail, Move to Spam is only offered in Customize Toolbar, and search shares the trailing end with the person inspector's button. Apple's, left to right: the sidebar button; the list's title with the filter and More; a capsule of Get Mail and New Message at the content's start; Reply, Reply All, Forward; Archive, Trash, Move to Junk; Move and Flag menus; search at the end. | As Apple's: Get Mail (the core's Refresh) and New Message in one capsule at the content's start, Move to Spam beside Archive and Trash by default, the filter alone over the list. The toolbar's items and their order are the core's (`mac_menus`, the toolbar rows). | build (D-0147, 2) |
-| M2 | `person-pane-cera` | The person inspector opens blank with a spinner, and closes on a click elsewhere. | Removed from the Mac with its toolbar button and ⌥⌘I; the person popover on pressing a person and Cera Contacts' card serve instead. | build (D-0147, 3) |
-| M3 | `mail-head`, `mail-window` | The reading pane puts the message in a card with a frame and a margin round it, its header a small line over it; Apple Mail's message fills the pane, the header a large picture with the sender, the subject and To under it, the date at the trailing edge. | The message as Apple's: full width, its header as Apple's. This changes the reading pane's look as the revamp drew it, so it is the maintainer's. | to decide (D-0156) |
-| M4 | `mail-window` | A list row shows the account's whole address at its trailing edge, before the date, and no preview line; Apple's rows are the sender, the subject and two lines of preview, with the date alone at the trailing edge. | Rows as Apple's: the preview (the core has it for fetched bodies) and the account told by the core's short label only when rows from two accounts are shown. | to decide (D-0156) |
-| M5 | `mail-window` | The sidebar's unified mailboxes with a disclosure for each account's own. | As Apple Mail's with several accounts. | kept |
+| M1 | `mail-toolbar`, `mail-window` | The toolbar is not Apple Mail's: New Message and the filter sit over the list, there is no Get Mail, Move to Spam is only offered in Customize Toolbar, and search shares the trailing end with the person inspector's button. Apple's, left to right: the sidebar button; the list's title with the filter and More; a capsule of Get Mail and New Message at the content's start; Reply, Reply All, Forward; Archive, Trash, Move to Junk; Move and Flag menus; search at the end. | As Apple's: Get Mail (the core's Refresh) and New Message in one capsule at the content's start, Move to Spam beside Archive and Trash by default, the filter alone over the list. The toolbar's items and their order are the core's (`mac_menus`, the toolbar rows). | fixed (D-0147, 2), after: `g2-toolbar` |
+| M2 | `person-pane-cera` | The person inspector opens blank with a spinner, and closes on a click elsewhere. | Removed from the Mac with its toolbar button and ⌥⌘I; the person popover on pressing a person and Cera Contacts' card serve instead. | fixed (D-0147, 3): the inspector, its button, ⌥⌘I and View's Show and Hide Person Pane gone, with the core's rows for them (`person_pane`, the two commands) |
+| M3 | `mail-head`, `mail-window` | The reading pane puts the message in a card with a frame and a margin round it, its header a small line over it; Apple Mail's message fills the pane, the header a large picture with the sender, the subject and To under it, the date at the trailing edge. | The message as Apple's: full width, its header as Apple's: no card, a rule under the head and under each message, the picture at 40, the sender bold over the subject over the recipients, the account's label and the time at the trailing end; the tint a bar at the head's leading edge. The body keeps the core's column (900 at 100%, the maintainer's of 2026-12-28), decided by me, to confirm. | fixed (D-0156), after: `g2-head` |
+| M4 | `mail-window` | A list row shows the account's whole address at its trailing edge, before the date, and no preview line; Apple's rows are the sender, the subject and two lines of preview, with the date alone at the trailing edge. | Rows as GNOME's, as D-0156 settled: the preview in Relaxed alone, as D-0106 settled it (already so; the row's spoken label ends with it, the core's `row_words`); the account's label in the dim text, never in its tint; the hover buttons hiding the label and the time by opacity. The label's 14 characters and the tint bar at the row's leading edge are the account marking, parked with Mail unified (D-0166). | fixed in part, after: `g2-list`; the account marking parked (D-0166) |
+| M5 | `mail-window` | The sidebar's unified mailboxes with a disclosure for each account's own. | D-0166 makes each merged place one unified list on both platforms: the disclosures go, the account becomes a section of the one filter menu, and Pinned no longer takes an account's own place. The core's rules come with W34P2. | parked (D-0166's package) |
 | M6 | `mail-toolbar` | Search is Cera's own field in the toolbar, with its chips and the core's suggestions. | Designed (DESIGN.md, Mail's search field, and Go To's rules): NSSearchField's own token and suggestion menus cannot carry the core's list and its rules. It is kept, and looks as the native field does. | kept |
+| M7 | `mail-window` | The list's filter button opens Cera's own menu of filters and the sort, with "…" items. | D-0156: one filter button whose menu holds the filters, the sort and any view choices, laid out as Photos' (sections with headings, check marks), no "…". Its contents are the core's and change with D-0166 (the Accounts section), so it is built with that package. | parked (D-0166's package) |
 
 ## The composer
 
@@ -68,7 +70,7 @@ The maintainer's items of D-0147 come first (M1, M2, and the composer, K1 to K7)
 | K6 | `composer` | The signature is drawn dim grey in the composer. | Undimmed, in the text's colour, as DESIGN.md and GNOME have it, and checked to go out in the text's own colour. | build (D-0147, 5) |
 | K7 | `composer` | The labels ("From", "To", "Cc", "Subject") are right-aligned in a column; Apple's are "To:", "Cc:", "Subject:" at the leading edge, the field after them. The labels are written in Swift. | As Apple's, the words the core's. | build |
 | K8 | `composer` | Send is a menu button with a paper plane; Apple's is a round button with an arrow, Send Later a menu of its own. | Send as Apple's, Schedule Send in its own menu beside Attach (the core's offers). | build (D-0147, 4) |
-| K9 | `composer` | The recipients are tokens Cera draws itself (`RecipientsLine.swift`), where AppKit has NSTokenField. | D-0149 asks for the native field. NSTokenField's completions are a list of plain strings: they cannot carry the person's picture D-0147 (6) asks for, or Go To's rules. The way: NSTokenField for the tokens and the typing, its completion turned off through its delegate, the core's suggestion list drawn under it as now. | to decide (D-0156) |
+| K9 | `composer` | The recipients are tokens Cera draws itself (`RecipientsLine.swift`), where AppKit has NSTokenField. | D-0149 asks for the native field. NSTokenField's completions are a list of plain strings: they cannot carry the person's picture D-0147 (6) asks for, or Go To's rules. The way: NSTokenField for the tokens and the typing, its completion turned off through its delegate, the core's suggestion list drawn under it as now. | build (D-0156), group 3 |
 
 ## Cera Contacts
 
@@ -92,7 +94,7 @@ The maintainer's items of D-0147 come first (M1, M2, and the composer, K1 to K7)
 
 | Cera's own | Where | The native control | What happens |
 |---|---|---|---|
-| Recipient tokens | `Composer/RecipientsLine.swift` | NSTokenField | K9, to decide |
+| Recipient tokens | `Composer/RecipientsLine.swift` | NSTokenField | K9 (D-0156) |
 | The format bar | `Composer/ComposerView.swift` | Segmented controls and pop-ups in a strip (Apple Mail's) | K3, built from native controls |
 | Send menu button | `Composer/ComposerView.swift` | A round bordered button, a separate menu | K8 |
 | Calendar's search field | `Calendar/CalendarWindow.swift` | NSSearchField | C4 |
@@ -107,16 +109,26 @@ The maintainer's items of D-0147 come first (M1, M2, and the composer, K1 to K7)
 ## What is kept, and why
 
 Everything D-0144 names as already so on develop; the Week and Day grids' layout and overlap (shared and designed);
-the new event card (D-0130) and Day's detail pane (D-0040); Mail's unified mailboxes, its search field and Go To; the
-contact card's picture. Cera's words for what Proton has and Apple has not (a message's password and expiry, Schedule
-Send, encryption) stay, in Apple's places for them.
+the new event card (D-0130) and Day's detail pane (D-0040); Mail's search field and Go To; the contact card's picture.
+Cera's words for what Proton has and Apple has not (a message's password and expiry, Schedule Send, encryption) stay,
+in Apple's places for them.
 
 ## The order of the fixes
 
-1. Cera Calendar, D-0144: the sidebar (C3), Year (C2), the tiles (C1).
-2. Cera Mail, D-0147: the toolbar (M1), the person inspector removed (M2).
+1. Cera Calendar, D-0144: the sidebar (C3), Year (C2), the tiles (C1). Done.
+2. Cera Mail, D-0147 and D-0156: the toolbar (M1), the person inspector removed (M2), the message as Apple's (M3), the
+   rows (M4, in part).
 3. The composer, D-0147: no title (K1), the toolbar with Aa and the header fields menu, More's items in the menu bar
-   (K2), the format strip (K3), no trash (K4), Cc and Bcc folded (K5), the signature (K6), the labels (K7), Send (K8).
-4. The rest of Calendar: search (C4), the sidebar pair (C7), Month (C6), the popover (C9), Import (C8).
-5. Contacts (N1 to N4) and Settings (S1, S2).
-6. What the maintainer decides: M3, M4, K9, and C5 and K4's line if changed.
+   (K2), the format strip (K3), no trash (K4), Cc and Bcc folded (K5), the signature (K6), the labels (K7), Send (K8),
+   the native token field (K9).
+4. The rest of Calendar: search (C4), the sidebar pair (C7), Month (C6), the popover (C9), Import (C8); reminders
+   (D-0109: a click selects, a double click, a force click or Return opens the popover, a repeating reminder's future
+   instances dimmed).
+5. Contacts (N1 to N4) and Settings (S1, S2); the Proton Meet group's footer note (D-0161, its words the core's with
+   W31P6); the Mac halves of W31P2: every delete action marked destructive (D-0135) and the one colour picker (D-0104)
+   (the Relaxed row's VoiceOver label ending with its preview, D-0106, is already so: the Mac reads the core's label);
+   the Meet window's tiles growing to fill it (D-0107, Vox Nubis's SwiftUI layout, D-0113) and quitting Cera Mail
+   during a meeting asking "Leave the Meeting and Quit?".
+6. After W34P2: Mail unified's Mac half (D-0166): the merged places' disclosures removed, the account a section of the
+   one filter menu (M7), Pinned no longer taking an account's own place, and the account marking in the list (M4's
+   rest).

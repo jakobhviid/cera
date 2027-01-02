@@ -54,8 +54,6 @@ final class MailModel {
     let primary: Bool
     /// What the window's own things (its drafts in the pane, its conversations' inline replies) are kept by.
     let home = UUID().uuidString
-    /// The person pane of this window.
-    @ObservationIgnored let pane = PersonPane()
     /// The window it is in, once it has one.
     @ObservationIgnored private(set) weak var window: NSWindow?
     @ObservationIgnored private var keyObserver: NSObjectProtocol?

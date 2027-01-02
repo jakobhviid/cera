@@ -683,7 +683,8 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   "Not Sent" with Retry for a failed send; a clock for an action still queued. **On the Mac** (MB, seen on test VM 2,
   2026-12-31) the row is the core's measures in points (the list's head carries them, `ListMetrics`), the chips are
   pills, the sender and the time semibold while unread and the subject in full colour when unread, three-quarters
-  when read; the filter and sort menu is a button in the list's header (accent-tinted while a filter or an order is
+  when read, the account's label in the dim text (its tint colours no text; D-0156, W30P1), and the hover buttons
+  hiding the label and the time by opacity, as GNOME's; the filter and sort menu is a button in the list's header (accent-tinted while a filter or an order is
   on, the subtitle "Sorted by Sender") and ⌘L, the same words as GNOME's.
 - **No preview in Comfortable and Compact**, as in Proton's apps: the preview line is Relaxed's alone (above), and a
   list never fetches a body to draw one (PRINCIPLES.md, 13).
@@ -965,17 +966,17 @@ address.
   with Back to the List; never an ID ("no thread 123"), never an empty pane. Its row leaving the list does not clear
   the pane; Back to the List does, and shows the list on a narrow window. A conversation merely moved elsewhere still
   exists, so the pane stays as it is; the row leaving the list clears the pane as before.
-- **On the Mac, to be changed as Apple Mail's** (the maintainer, 2027-01-02, D-0147: "i do think this is what i wanted", "147 approved"): Get Mail and New Message in a capsule at the content's
-  start (New Message no longer over the list), Move to Spam beside Archive and Trash in the default group, and no
-  person inspector's button (the pane goes, "The person pane"). The rest of this paragraph is as built.
-- **On the Mac, the conversation's toolbar (the revamp, D-0049, 2027-01-01):** three groups at the trailing end, each
-  a capsule of its own (Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze), then the search field
-  and the person inspector's button, as Apple's Toolbars page asks (three groups at most, search and the inspector at
-  the trailing edge). The steps to the previous and next message are in the View menu on their keys, not the toolbar.
-  Built (the maintainer, 2027-01-01, D-0067, W21P1): the toolbar is customizable (View ▸ Customize Toolbar…,
-  `toolbar(id:)`), the three groups its default, with Star, Mark as Unread, Move to Spam, Print and the previous and next
-  steps offered (the core's `toolbar-offered` row, `viewer-toolbar-offered` for a viewer, which has no steps; a verb
-  with its opposite is one item showing the one that applies).
+- **On the Mac, the conversation's toolbar, as Apple Mail's** (the maintainer, 2027-01-02, D-0147: "i do think this
+  is what i wanted", "147 approved"; built in W30P1): over the list only the one filter button; at the content's start
+  Get Mail and New Message, each the system's round item; then three groups, each a capsule of its own (Reply, Reply
+  All, Forward; Archive, Trash, Move to Spam; Move To, Label As, Snooze), then the search field at the trailing edge,
+  as Apple's Toolbars page asks (three groups at most, search at the trailing edge). Move to Spam is Not Spam in Spam
+  (the core's `toolbar-opposites` row: a default item drawn as the one of its pair that applies). There is no person
+  inspector ("The person pane"). The steps to the previous and next message are in the View menu on their keys, not
+  the toolbar. The toolbar is customizable (the maintainer, 2027-01-01, D-0067, W21P1; View ▸ Customize Toolbar…,
+  `toolbar(id:)`), the three groups its default, with Star, Mark as Unread, Print and the previous and next steps
+  offered (the core's `toolbar-offered` row, `viewer-toolbar-offered` for a viewer, which has no steps; a verb with its
+  opposite is one item showing the one that applies).
   No message selected is the system's empty view, "No Message Selected".
 - **Actions over the conversation:** Reply (with Reply All, Forward, Forward as Attachment), Archive, Trash, Move to,
   Label As, Snooze (Proton's times as the day allows: Tomorrow, Later This Week, This Weekend, Next Week; Custom… on
@@ -1136,6 +1137,13 @@ address.
   (maintainer, 2026-12-28): at most 900 pixels at 100% and below, 1350 at 150%, 2700 at 300%, and never wider than the
   pane that holds the conversation, so a larger text keeps about as many words to a line and a wide screen is used
   rather than left as a thin column.
+- **On the Mac, a message as Apple Mail's** (the maintainer, 2027-01-02, D-0156: M3 as the design audit says; built
+  in W30P1): no card, frame or margin round a message; it lies on the window's own ground the width of the pane, a
+  rule under its head and one under it to the next. Its head is Apple's: the sender's picture at 40, the sender bold
+  with the address beside it, the subject under them and the recipients under that in the dim colour, the account's
+  label (where several show) and the time at the first line's trailing end, then the marks and, on hover or focus, the
+  answers and the menu. The body keeps the column above (at most 900 at 100%), at the head's leading edge, so a line
+  is not a screen wide.
 - **Message backgrounds** (maintainer, 2026-12-29, the switcher of three settled): in the dark style each open
   message has a **switcher of three, Standard, Light and Dark**, on every message, HTML or plain text. **Light** shows
   it on a white page in its own light colours, as it was made (its white backgrounds kept); **Dark** on the window (a
@@ -1341,20 +1349,12 @@ address.
 
 There is no person pane on GNOME (the maintainer, 2027-01-02, D-0150: "remove it."): pressing a person opens the person
 popover, and the person's card with its history (Recent Mail, Upcoming Events) is the Contacts window's, as Geary's and
-Evolution's do without a side panel. There is no Ctrl+Alt+I in Mail and Go To offers no Show or Hide Person Pane. The
-Mac's inspector is the designer's pass's to remove (below); the core's rows for it (`cera_core::person_pane`, the two
-commands) stay until then, and `person_lists` stays for the card and the popover.
-- **On the Mac: none, to be removed** (the maintainer, 2027-01-02, D-0147: "i do think this is what i wanted", "147 approved"): Apple's Mail has no side panel; pressing a person opens the
-  person popover, and the person's card with its history is Cera Contacts'. What follows is what was built.
-- **On the Mac, as built** (2027-01-01, ME): an `.inspector` of the same 320, on ⌥⌘I (View's Show and Hide Person Pane, one
-  shown at a time) and a toolbar button, only where the window is 1400 points wide or more (`person_pane_fits`); it
-  follows the message with focus in the conversation, else the newest, and holds the card, the key section (the lock's
-  words and fingerprint as the head's lock read them) and the popover's rows, on a Go To session of its own so a popover
-  beside it never closes it. Left open by the person, it is kept for the next launch and closed while the window is
-  narrow. Under the actions, Recent Mail and Upcoming Events (FM1): the Contacts card's rows from `cera_core::person_lists`
-  (`ReadingRequest::PersonLists`, the stores alone), each line opening where its route says (a message wherever it
-  is kept, an event in Cera Calendar), a list with none saying the core's words. Show Mail on the person's rows (the
-  pane's, the popover's, Go To's) is Mail's search for their address, as GNOME's.
+Evolution's do without a side panel. There is no Ctrl+Alt+I in Mail and Go To offers no Show or Hide Person Pane.
+The Mac has none either (the maintainer, 2027-01-02, D-0147: "i do think this is what i wanted", "147 approved";
+removed in W30P1): Apple's Mail has no side panel, so pressing a person opens the person popover, and the person's card
+with its history is Cera Contacts'; View has no Show Person Inspector and ⌥⌘I is free in Mail. `person_lists` stays
+for the card and the popover. Show Mail on the person's rows (the popover's, Go To's) is Mail's search for their
+address.
 
 ### Search
 
@@ -3287,7 +3287,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     Sign by default, PGP/MIME or Inline for keys outside Proton, Import Key… (also by dropping an `.asc`), Remove.
     Proton's per-contact settings in the same words.
   - **Recent Mail** and **Upcoming Events,** from what the store already holds, at no cost to Proton; **Show All
-    Mail** runs one server search on that click. One rule for the card and the Mac's person inspector, the core's
+    Mail** runs one server search on that click. One rule for the card on both platforms, the core's
     (`cera_core::person_lists`): *Recent Mail* is the **three newest conversations** with any of the person's
     addresses (the card's, and every other address of a contact who holds one), each once at its newest message with
     them, mail from them or mail the person wrote to them on To or Cc, in every open account, newest first, never a
@@ -3300,7 +3300,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     does. A list the store holds nothing for is there with a dimmed line saying so ("No recent mail on this
     computer", "No upcoming events"), so nobody wonders where it would be; both sit between Encryption and
     "Signed". The lists follow the stores: mail that comes, and an event that arrives, show within a moment with
-    the card open (and the Mac's inspector, until the designer's pass removes it), read from the store and never fetched. On the Mac the same lines are the card's rows. Built 2027-01-01 on GNOME's card and the Mac's card;
+    the card open, read from the store and never fetched. On the Mac the same lines are the card's rows. Built 2027-01-01 on GNOME's card and the Mac's card;
     Show All Mail on the Mac since FM2, Cera Mail's search for the person's first address. Flatpak impact: none.
   - **The card uses its width** (the maintainer, 2027-01-01, D-0072; built on GNOME and the Mac, 2027-01-02, W22P5, laid
     out in `docs/design/contact-card.md`): where the card's own pane is 720 wide or more (sp on GNOME, points on the
@@ -3344,7 +3344,6 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
       again under its letter, following the search and the groups as any row; every address on it, and every address
       of the open accounts, is left out of Often Interacting With. My Card's own card shows no history (the history of
       you with yourself says nothing). On GNOME and the Mac alike (`contacts::Book::with_own`).
-    The Mac's inspector (GNOME has no person pane) keeps Recent Mail and Upcoming Events only (`person_lists::read`).
     Left out: "last contacted" (contact happens where Cera cannot see), keep-in-touch reminders and any history or
     nudge kept on one computer, an unanswered mail's line, a time zone guessed from mail, a setting to exclude
     colleagues, and any hiding for a screen share (what the card shows is the person's own to show). Flatpak impact:

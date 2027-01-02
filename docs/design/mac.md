@@ -160,7 +160,7 @@ Contacts window Cera Contacts'; each app has its own Settings scene; the menu ba
 | Need | Use | Notes |
 |---|---|---|
 | Three panes | `NavigationSplitView` | Mail and Contacts: sidebar, list, detail. Calendar: sidebar and detail |
-| Details beside content | `.inspector` | Mail's person inspector; ⌥⌘I (Finder's and Keynote's key, as Vox). Calendar's event details are its popover (D-0040) |
+| Details beside content | none | Mail has no person inspector, as Apple's Mail (D-0147): the person popover and the Contacts card serve. Calendar's event details are its popover (D-0040) |
 | Lists | `List` with selection, `contextMenu(forSelectionType:primaryAction:)` | Double click as the primary action opens in a window |
 | Swipes | `swipeActions` on Mail rows | Trackpad two-finger swipe, as Mail; configurable in Settings |
 | Search | `searchable(text:tokens:)` in the toolbar | Mail's place; tokens for From, To, Subject, Label, Date |
@@ -204,7 +204,7 @@ menu holds an invitation's Accept, Maybe, Decline, Join Meeting and Show in Cale
 | **File** | New Message (Mail: ⌘N) · New Event (Calendar: ⌘N) · New Card (Contacts: ⌘N) · New Viewer Window (Mail: ⌥⌘N) · New Calendar… (Calendar: ⌥⌘N) · New Calendar Subscription… (⌥⌘S) · Add Holidays Calendar… · New Group (Contacts: ⇧⌘N) · Open in New Window · Close (⌘W) · Save As… (⇧⌘S) · Save Attachments… · Quick Look Attachments (⌘Y) · Import… (⌘O; `.ics`, `.vcf`) · Export (Calendar as `.ics`, Cards as vCard) · Print… (⌘P) |
 | **Edit** | Undo (⌘Z) · Redo (⇧⌘Z) · Cut, Copy, Paste, Paste and Match Style (⌥⇧⌘V) · Delete · Select All (⌘A) · Find (Search ⌥⌘F, Find in Message ⌘F, Find Next ⌘G, Find Previous ⇧⌘G, Use Selection for Find ⌘E) · Spelling and Grammar · Substitutions · Transformations · Speech · AutoFill, Start Dictation, Emoji & Symbols (the system's) |
 | **Format** | Show Fonts (⌘T) · Bold (⌘B) · Italic (⌘I) · Underline (⌘U) · Add Link… (⌘K, while composing) · Lists (Bulleted, Numbered) · Indentation (Increase ⌘], Decrease ⌘[) · Quote Level · Make Plain Text (⇧⌘T) |
-| **View** | *Mail:* Show Sidebar (⌃⌘S) · Show Person Inspector (⌥⌘I) · Organize by Conversation · Sort By · Show Categories · Accounts (All, or one) · Message (Raw Source ⌥⌘U, All Headers ⇧⌘H) · Make Text Bigger (⌘+) · Smaller (⌘−) · Normal Size (⌥⌘0). *Calendar:* Go To… (⌘K) · Day (⌘1) · Week (⌘2) · Month (⌘3) · Year (⌘4) · Go to Today (⌘T) · Go to Date… (⇧⌘T) · Previous (⌘←) · Next (⌘→) · Show Calendar List (⌃⌘S) · Show Secondary Time Zone · Show Declined Events · Accounts. *Contacts:* Go To… (⌘K) · Show Groups (⌃⌘S) · Sort By. *All:* Show Toolbar · Customize Toolbar… · Enter Full Screen (Globe-F) |
+| **View** | *Mail:* Show Sidebar (⌃⌘S) · Organize by Conversation · Sort By · Show Categories · Accounts (All, or one) · Message (Raw Source ⌥⌘U, All Headers ⇧⌘H) · Make Text Bigger (⌘+) · Smaller (⌘−) · Normal Size (⌥⌘0). *Calendar:* Go To… (⌘K) · Day (⌘1) · Week (⌘2) · Month (⌘3) · Year (⌘4) · Go to Today (⌘T) · Go to Date… (⇧⌘T) · Previous (⌘←) · Next (⌘→) · Show Calendar List (⌃⌘S) · Show Secondary Time Zone · Show Declined Events · Accounts. *Contacts:* Go To… (⌘K) · Show Groups (⌃⌘S) · Sort By. *All:* Show Toolbar · Customize Toolbar… · Enter Full Screen (Globe-F) |
 | **Mailbox** | Get New Mail (⇧⌘N) · Go to Favorite Mailbox (⌘1 to ⌘9) · Go To… (⌘K) · Mark All as Read (⌥⇧⌘C) · New Folder… · New Label… · Edit Folder or Label… · Delete… · Empty Trash · Empty Spam · Use Categories |
 | **Message** | Send (⇧⌘D, ⌘Return) · Schedule Send… · Reply (⌘R) · Reply All (⇧⌘R) · Forward (⇧⌘F) · Mark as Read or Unread (⇧⌘U) · Star (⇧⌘L) · Snooze ▸ · Move To… (⌃⌘M) · Move to Favorite Mailbox (⌃⌘1 to ⌃⌘9) · Label As… (⌃⌘L) · Archive (⌃⌘A) · Move to Spam (⇧⌘J) · Not Spam · Report Phishing… · Block Sender… · Unsubscribe… · Load Remote Content · Encryption Details · Attach Files… (⇧⌘A) · Protect with Password… · Expire After ▸ · Sign · Attach Public Key · Open in New Window · Delete (⌘⌫) |
 | **Event** | New Event from Text… · Edit Event (⌘E) · Duplicate (⌘D) · Accept · Maybe · Decline · Join Meeting (⌘J) · Add Proton Meet Link · Email Attendees… · Show Invitation in Mail · Invitations… · Delete (⌫) |
@@ -253,7 +253,7 @@ swipes), but it no longer leads on the reading and triage experience.
 |---|---|---|
 | Apple Mail (macOS 26, 27) | Mac behaviour; categories; Remind Me; Send Later; Hide My Email in From | Its layout, menus, keys, swipe settings, Undo Send at the sidebar's foot, the merged mailboxes |
 | Mimestream | A native SwiftUI client built around one provider's model (labels, filters, aliases, vacation responder edited natively) | Proton's model shown as it is, not squeezed into IMAP: labels as labels, filters and auto-reply edited in the app |
-| Superhuman | Keyboard first, ⌘K for everything, a sender panel with context | Go To (⌘K), the person inspector, Snooze and Undo everywhere by key |
+| Superhuman | Keyboard first, ⌘K for everything, a sender panel with context | Go To (⌘K), the person popover, Snooze and Undo everywhere by key |
 | Spark | Smart inbox, Send Later, hover actions on rows | Hover actions on list rows, a Send button with a menu |
 | HEY | Calm defaults, screening new senders | Calm notifications (inbox only by default); screening is left out (Proton has no server side for it) |
 | Notion Mail | Views (saved filtered inboxes), inserting free times into a message | "Insert Free Times…" from Calendar (saved searches are not planned) |
@@ -282,11 +282,12 @@ release (maintainer, 2027-01-01, D-0042).
 - List: the mailbox's title and count as the window title ("Inbox, 12 unread"), Filter (`line.3.horizontal.decrease`,
   Mail's: Unread, Starred, Has Attachments, To Me, an account), and New Message (`square.and.pencil`), over the list
   as Mail places it (mac-revamp.md, "Cera Mail").
-- Conversation, three groups, in the order GNOME's header bar has them ("What is the Mac's, what is Proton's, and
-  what is the same on both"; the process model's decision 7): Reply, Reply All, Forward; Archive, Trash; Move To, Label
-  As, Snooze, each group a capsule of its own at the trailing end; the steps to the previous and next message stay in
-  the View menu (HIG, Toolbars: three groups at most). The search field, then the person inspector's button, at the
-  trailing end (Mail's place). Customizable: Move to Spam, Star, Print, Mark as Unread, Block Sender can be added.
+- Conversation, as Apple Mail's (D-0147): Get Mail and New Message at the content's start, each the system's round
+  item; then three groups, in the order GNOME's header bar has them ("What is the Mac's, what is Proton's, and what is
+  the same on both"; the process model's decision 7): Reply, Reply All, Forward; Archive, Trash, Move to Spam (Not Spam
+  in Spam); Move To, Label As, Snooze, each group a capsule of its own; the steps to the previous and next message stay
+  in the View menu (HIG, Toolbars: three groups at most). The search field at the trailing end (Mail's place); no
+  inspector's button. Customizable: Star, Print, Mark as Unread and the steps can be added.
 
 **The list row.** Mail's: sender (semibold while unread, with the unread dot), date at the trailing edge, subject,
 two lines of preview (Settings: None to 5, Mail's). Proton's additions, in fixed places so the eye learns them:
@@ -332,9 +333,8 @@ the top. Each message:
   on GNOME, with Open in Window to pop it out; Composing's "Reply in a New Window" opens it in a window at once, for
   Mail's habit.
 
-**The person inspector** (⌥⌘I, the toolbar can carry it). The sender of the selected message, as Superhuman's
-sidebar: the contact card's summary, their addresses with the key state, Recent Mail and Upcoming Events (section 4),
-and actions. Closed by default; the window remembers.
+**No person inspector** (D-0147, removed in W30P1): Apple's Mail has no side panel. Pressing a person opens the
+person popover, and their card with its history (Recent Mail, Upcoming Events, section 4) is Cera Contacts'.
 
 **Search** in the toolbar's field, as Mail's: suggestions as tokens (From, To, Subject, Label, Folder, With
 Attachments, a date, an account), a scope bar "All Mailboxes | Inbox" (Mail's). The suggestions are Go To's list, the
@@ -635,8 +635,7 @@ through data detectors and "Siri Found" suggestions. Cera's way, from that:
    in search) opens the same popover: picture, name, the address clicked with its lock state and the Proton badge;
    actions **New Message**, **New Event with…**, **Show in Contacts** or **Add to Contacts…**, Copy Address; and two
    short lists, **Recent Mail** (the three newest conversations with any of their addresses) and **Upcoming** (the next
-   three events they are invited to). Each line opens its window at that item. The Mail window's person inspector is
-   the same at full height.
+   three events they are invited to). Each line opens its window at that item.
 2. **An invitation in Mail is a calendar card.** Above the body: the event's title, time in the person's zone (and the
    organiser's if it differs), place, Join link, a strip of the person's own day around that time with conflicts
    outlined, Accept, Maybe, Decline, and Show in Calendar. Updates and cancellations show what changed ("New time:

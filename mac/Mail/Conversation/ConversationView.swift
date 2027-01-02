@@ -1,8 +1,10 @@
-// The conversation as the core says it (View::Conversation; docs/design/mac.md, 3.1, "The conversation"): one column
-// that scrolls as one page, its notes (loading, failed with Try Again, deleted elsewhere with the way out, the
-// messages left out where it is read), the row that opens the folded unread, and each message's card: its head, the
-// notices above its body each one line with its button, the body, the quote's button and the files. Every word,
-// button and order is the core's; a click on a head opens or folds its card.
+// The conversation as the core says it (View::Conversation; docs/design/mac.md, 3.1, "The conversation"): one page the
+// width of the pane that scrolls as one, as Apple Mail's (D-0156, M3), a body no wider than the core's column at the
+// person's text size, its notes (loading, failed with Try Again,
+// deleted elsewhere with the way out, the messages left out where it is read), the row that opens the folded unread,
+// and each message with a rule under it: its head, the notices above its body each one line with its button, the
+// body, the quote's button and the files. Every word, button and order is the core's; a click on a head opens or
+// folds its message.
 #if CERA_MAIL
 import AppKit
 import CeraClientBridge
@@ -17,26 +19,24 @@ struct ConversationView: View {
         ScrollView {
             let reply = Composers.shared.inlineReply(for: model.replyKey)
             let top = ClientModel.shared.switchOn("newest-first") ?? true
-            // The widest a column grows at the person's text size, the core's sum (GNOME's clamp).
-            let column = messageColumnWidth(percentage: Int32(model.zoom))
-            VStack(alignment: .leading, spacing: 10) {
+            // The widest a body grows at the person's text size, the core's sum (GNOME's clamp).
+            let column = CGFloat(messageColumnWidth(percentage: Int32(model.zoom)).widest)
+            VStack(alignment: .leading, spacing: 0) {
                 // The inline reply is at the newest end: above the messages, or at the foot with the oldest first.
-                if let reply, top { InlineReply(model: reply).id(reply.key.token) }
-                LazyVStack(alignment: .leading, spacing: 10) {
+                if let reply, top { InlineReply(model: reply).id(reply.key.token).padding(14) }
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(shown(model.listed, hiding: reply), id: \.key) { row in
                         switch row.kind {
-                        case "message": if let card = row.message { MessageCardView(model: model, card: card) }
+                        case "message": if let card = row.message { MessageCardView(model: model, card: card, column: column) }
                         case "more": MoreUnreadRow(model: model, row: row)
                         case "loading": ProgressView().frame(maxWidth: .infinity).padding(40)
                         default: ConversationNote(model: model, row: row)
                         }
                     }
                 }
-                if let reply, !top { InlineReply(model: reply).id(reply.key.token) }
+                if let reply, !top { InlineReply(model: reply).id(reply.key.token).padding(14) }
             }
-            .frame(maxWidth: CGFloat(column.widest))
-            .frame(maxWidth: .infinity)
-            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .overlay(alignment: .bottomLeading) {
             if let address = model.hover { HoverBubble(address: address) }
@@ -156,51 +156,61 @@ private struct MoreUnreadRow: View {
     }
 }
 
-/// A message's card: its head, and its body while open.
+/// A message as Apple Mail draws it: on the window's own ground, the width of the pane, its head, a rule, its body while
+/// open, and a rule under it to the next (D-0156, M3). The account's tint, where several accounts show, is a bar 3 wide
+/// at its head's leading edge, as GNOME's, and colours no text (DESIGN.md, "Accounts").
 private struct MessageCardView: View {
     let model: ConversationModel
     let card: MessageCard
+    /// The widest the body's column grows (the core's `message_column_width`); the head and the rules take the pane.
+    let column: CGFloat
     @State private var height: CGFloat = 60
     /// The pointer is over the card: its head's tools show.
     @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             MessageHead(model: model, card: card, tools: hovering || model.focus == card.id)
-            if model.open.contains(card.id) {
-                if let invitation = model.invitations[card.id] {
-                    InvitationView(model: model, account: card.account, shown: invitation)
-                }
-                if let body = model.bodies[card.id] {
-                    if let failed = body.failed {
-                        HStack {
-                            Text(failed.words).foregroundStyle(.secondary)
-                            if failed.retry {
-                                Button(card.tryAgain) { model.load(card.id, showing: body.showing) }
-                            }
-                        }
-                    } else if let shown = body.shown {
-                        Notices(model: model, card: card, lines: shown.lines)
-                        ConversationBody(model: model, card: card, body: body, height: $height)
-                            .frame(height: height)
-                        if let quote = shown.quote {
-                            Button(quote.title) { model.choose(quote, on: card) }.buttonStyle(.link)
-                        }
-                        if !shown.files.isEmpty { FilesStrip(model: model, card: card, shown: shown) }
-                    } else {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 40)
+                .overlay(alignment: .leading) {
+                    if let tint = card.tint.flatMap(Color.init(hex:)) {
+                        Rectangle().fill(tint).frame(width: 3).offset(x: -20).accessibilityHidden(true)
                     }
                 }
+            if model.open.contains(card.id) {
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    if let invitation = model.invitations[card.id] {
+                        InvitationView(model: model, account: card.account, shown: invitation)
+                    }
+                    if let body = model.bodies[card.id] {
+                        if let failed = body.failed {
+                            HStack {
+                                Text(failed.words).foregroundStyle(.secondary)
+                                if failed.retry {
+                                    Button(card.tryAgain) { model.load(card.id, showing: body.showing) }
+                                }
+                            }
+                        } else if let shown = body.shown {
+                            Notices(model: model, card: card, lines: shown.lines)
+                            ConversationBody(model: model, card: card, body: body, height: $height)
+                                .frame(height: height)
+                            if let quote = shown.quote {
+                                Button(quote.title) { model.choose(quote, on: card) }.buttonStyle(.link)
+                            }
+                            if !shown.files.isEmpty { FilesStrip(model: model, card: card, shown: shown) }
+                        } else {
+                            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                    }
+                }
+                .frame(maxWidth: column, alignment: .leading)
             }
         }
-        .padding(12)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(alignment: .leading) {
-            if let tint = card.tint.flatMap(Color.init(hex:)) {
-                UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 10).fill(tint).frame(width: 4)
-            }
-        }
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 
@@ -214,28 +224,31 @@ private struct MessageHead: View {
     var tools = true
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 12) {
             Initials(letters: card.initials)
-            VStack(alignment: .leading, spacing: 2) {
+            // Apple Mail's head: the sender, bold, over the subject, over the recipients in the dim colour; the account's
+            // label and the time at the trailing end of the first line.
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if card.unread { Circle().fill(Color.accentColor).frame(width: 7, height: 7).accessibilityHidden(true) }
                     // The sender's name opens their person popover (mac/Shared/Person/).
                     if let from = card.people.first(where: { $0.role == "from" }) {
                         PersonName(name: from.name, address: from.address, account: card.account) {
                             HStack(spacing: 6) {
-                                Text(card.sender).fontWeight(card.unread ? .semibold : .regular)
+                                Text(card.sender).font(.headline)
                                 if let address = card.address { Text(address).foregroundStyle(.secondary).lineLimit(1) }
                             }
                         }
                     } else {
-                        Text(card.sender).fontWeight(card.unread ? .semibold : .regular)
+                        Text(card.sender).font(.headline)
                         if let address = card.address { Text(address).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     Spacer(minLength: 8)
                     if card.starred { Image(systemName: "star.fill").foregroundStyle(.yellow).accessibilityHidden(true) }
-                    if let label = card.accountLabel { Text(label).font(.caption).foregroundStyle(.secondary) }
-                    Text(card.time).foregroundStyle(.secondary).monospacedDigit()
+                    if let label = card.accountLabel { Text(label).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
+                    Text(card.time).font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 }
+                Text(card.subject).lineLimit(2)
                 if !card.recipients.isEmpty {
                     // Each recipient's popover, chosen by name from the line.
                     let recipients = card.people.filter { $0.role != "from" }
@@ -390,8 +403,8 @@ private struct Initials: View {
 
     var body: some View {
         Text(letters)
-            .font(.callout.weight(.medium))
-            .frame(width: 32, height: 32)
+            .font(.title3.weight(.medium))
+            .frame(width: 40, height: 40)
             .background(Color.accentColor.opacity(0.18), in: Circle())
             .accessibilityHidden(true)
     }

@@ -230,11 +230,6 @@ enum ConversationCommands {
     /// Whether `item` shows and is on in the window in front, where the conversation has an opinion.
     static func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
         guard let command = item.command else { return nil }
-        if command == "show-person-pane" || command == "hide-person-pane" {
-            // A viewer has no pane; a Mail window has its own.
-            if ConversationModel.front?.viewer == true { return (false, false) }
-            return MailWindows.front?.pane.stands(command)
-        }
         guard let conversation = ConversationModel.front else { return nil }
         if zoom.contains(command) { return (true, true) }
         if tools.contains(command) {
@@ -252,7 +247,6 @@ enum ConversationCommands {
 
     /// Does `command` on the conversation in front; false where it is not the conversation's.
     static func choose(_ command: String) -> Bool {
-        if command == "show-person-pane" || command == "hide-person-pane" { return MailWindows.front?.pane.choose(command) ?? false }
         guard let conversation = ConversationModel.front else { return false }
         if zoom.contains(command) {
             ClientModel.shared.command(command)

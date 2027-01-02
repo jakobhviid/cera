@@ -101,14 +101,7 @@ pub struct ShieldRow {
 /// The title of the button that takes back a key trusted and a sender blocked: Undo.
 pub const UNDO: &str = "Undo";
 
-/// The person pane beside the conversation (DESIGN.md, "The person pane"): the window's width, in logical pixels, from
-/// which four panes (the places, the list, the conversation, the person) fit side by side; its own width; its name to a
-/// screen reader; what it says before a conversation is shown; what it calls the key section. `cera_core::person_pane`
-/// re-exports them for GNOME, and the Mac reads them over the client.
-pub const PANE_MIN_WIDTH: u32 = 1400;
-pub const PANE_WIDTH: u32 = 320;
-pub const PANE_HEADING: &str = "Person";
-pub const PANE_NOTHING: &str = "Choose a message to see its sender here";
+/// What a lock's key section is called (`Lock::pane_heading`).
 pub const PANE_ENCRYPTION: &str = "Encryption";
 
 /// How far a message's column may widen with the text size, as `(widest, where it starts to tighten)` in logical

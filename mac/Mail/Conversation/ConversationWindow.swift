@@ -20,6 +20,9 @@ struct ConversationToolbar: CustomizableToolbarContent {
         // What Customize Toolbar… offers besides (D-0067), the core's too: each group one item, a group of two a verb
         // and its opposite.
         let offered = groups(model.menus[row + "-offered"]?.items ?? [])
+        // A default item's opposite, where the core pairs one with it (`toolbar-opposites`: Move to Spam and Not Spam),
+        // drawn as one item showing the one that applies, as an offered pair is.
+        let opposites = groups(model.menus["toolbar-opposites"]?.items ?? [])
         // The default's commands one item each, the person's to move and take out, a fixed space before each group
         // after the first.
         let commands = defaults.enumerated().flatMap { at, group in
@@ -31,7 +34,7 @@ struct ConversationToolbar: CustomizableToolbarContent {
         ForEach(commands, id: \.item.title) { entry in
             if entry.spaced { ToolbarSpacer(.fixed) }
             ToolbarItem(id: Self.identifier([entry.item]), placement: .automatic, showsByDefault: true) {
-                ToolbarCommand(group: [entry.item], viewer: viewer)
+                ToolbarCommand(group: opposites.first { $0.first?.command == entry.item.command } ?? [entry.item], viewer: viewer)
             }
         }
         ForEach(Array(offered.enumerated()), id: \.offset) { _, group in

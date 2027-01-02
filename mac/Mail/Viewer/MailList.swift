@@ -467,10 +467,14 @@ private final class MessageCell: NSTableCellView {
     private var textStart: NSLayoutConstraint?
     private var pictureStart: NSLayoutConstraint?
 
+    /// The hover buttons take the place of the account's label and the time under them, hidden by opacity so nothing
+    /// moves, as GNOME's row (DESIGN.md, "The list", D-0156).
     var hovering = false {
         didSet {
-            buttons.isHidden = !hovering || hover.isEmpty
-            time.isHidden = hovering && !hover.isEmpty
+            let shown = hovering && !hover.isEmpty
+            buttons.isHidden = !shown
+            time.alphaValue = shown ? 0 : 1
+            account.alphaValue = shown ? 0 : 1
         }
     }
 
@@ -585,8 +589,8 @@ private final class MessageCell: NSTableCellView {
         subject.textColor = line.unread ? .labelColor : NSColor.labelColor.withAlphaComponent(0.75)
         subject.stringValue = line.subject
         subject.toolTip = line.found
+        // The account's label is dim secondary text; its tint never colours text (D-0156).
         account.stringValue = line.accountLabel ?? ""
-        account.textColor = line.tint.flatMap { NSColor(hex: $0) } ?? .secondaryLabelColor
         let below = metrics.rowWithChips > metrics.row
         for (stack, here) in [(chipsBelow, below), (chipsInline, !below)] {
             for view in stack.arrangedSubviews { view.removeFromSuperview() }

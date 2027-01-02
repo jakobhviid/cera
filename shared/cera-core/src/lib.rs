@@ -99,7 +99,6 @@ pub mod outside_shortcuts;
 pub mod pace;
 pub mod person_card;
 pub mod person_lists;
-pub mod person_pane;
 pub mod pickers;
 mod scroll;
 pub mod searching;

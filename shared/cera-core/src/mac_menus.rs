@@ -78,8 +78,6 @@ pub const SERVED: &[&str] = &[
     "zoom-in",
     "zoom-out",
     "zoom-reset",
-    "show-person-pane",
-    "hide-person-pane",
     "new-event-from-message",
     "move-to",
     "label-as",
@@ -151,8 +149,6 @@ const ON_SELECTION: &[&str] = &[
     "zoom-in",
     "zoom-out",
     "zoom-reset",
-    "show-person-pane",
-    "hide-person-pane",
     "new-event-from-message",
     "move-to",
     "label-as",
@@ -469,8 +465,6 @@ fn mail_menus() -> Vec<MenuRow> {
             "View",
             vec![
                 command(Table::Mail, "show-sidebar"),
-                command(Table::Mail, "show-person-pane"),
-                command(Table::Mail, "hide-person-pane"),
                 separator(),
                 command(Table::Mail, "filter"),
                 command(Table::Mail, "show-unread"),
@@ -533,6 +527,7 @@ fn mail_menus() -> Vec<MenuRow> {
         conversation_toolbar(true),
         offered_toolbar(false),
         offered_toolbar(true),
+        toolbar_opposites(),
     ]
 }
 
@@ -569,16 +564,33 @@ fn offered_toolbar(viewer: bool) -> MenuRow {
     menu(if viewer { "viewer-toolbar-offered" } else { "toolbar-offered" }, "", items)
 }
 
-/// What the toolbar offers besides its default groups, each group one item: Star, Mark as Unread, Move to Spam, Print,
-/// and the steps to the previous and next message.
-const OFFERED: [&[&str]; 6] =
-    [&["star", "unstar"], &["mark-unread", "mark-read"], &["spam", "not-spam"], &["print"], &["previous-message"], &["next-message"]];
+/// The default toolbar's items drawn as one with their opposite, not a menu either: `toolbar-opposites`, each group a
+/// default item's command and its opposite, the one that applies drawn (Move to Spam, and Not Spam in Spam), as an
+/// offered pair is.
+fn toolbar_opposites() -> MenuRow {
+    let mut items = Vec::new();
+    for (at, pair) in OPPOSITES.iter().enumerate() {
+        if at > 0 {
+            items.push(separator());
+        }
+        items.extend(pair.iter().map(|name| command(Table::Mail, name)));
+    }
+    menu("toolbar-opposites", "", items)
+}
+
+/// What the toolbar offers besides its default groups, each group one item: Star, Mark as Unread, Print, and the steps
+/// to the previous and next message.
+const OFFERED: [&[&str]; 5] = [&["star", "unstar"], &["mark-unread", "mark-read"], &["print"], &["previous-message"], &["next-message"]];
+
+/// The default items with an opposite the toolbar draws in their place where it applies.
+const OPPOSITES: [[&str; 2]; 1] = [["spam", "not-spam"]];
 
 /// The offered items that step in the list, which a viewer has none of.
 const STEPS: [&str; 2] = ["previous-message", "next-message"];
 
-/// The conversation toolbar's groups: the answers, the two ways of "done with this", and where it goes.
-const TOOLBAR: [&[&str]; 3] = [&["reply", "reply-all", "forward"], &["archive", "trash"], &["move-to", "label-as", "snooze"]];
+/// The conversation toolbar's groups: the answers, the three ways of "done with this" (Move to Spam beside Archive and
+/// Trash, as Apple Mail has it, D-0147), and where it goes.
+const TOOLBAR: [&[&str]; 3] = [&["reply", "reply-all", "forward"], &["archive", "trash", "spam"], &["move-to", "label-as", "snooze"]];
 
 fn calendar_menus() -> Vec<MenuRow> {
     let c = |name| command(Table::Calendar, name);
@@ -874,14 +886,19 @@ mod tests {
             let groups = row.items.iter().filter(|item| item.separator).count() + 1;
             assert_eq!(groups, 3, "Apple's Toolbars page: three groups at most");
             let names: Vec<&str> = row.items.iter().filter_map(|item| item.command.as_deref()).collect();
-            assert_eq!(names, ["reply", "reply-all", "forward", "archive", "trash", "move-to", "label-as", "snooze"]);
+            assert_eq!(names, ["reply", "reply-all", "forward", "archive", "trash", "spam", "move-to", "label-as", "snooze"]);
         }
         let view = menus(App::Mail, &[]).into_iter().find(|row| row.key == "view").expect("View");
         assert!(view.items.iter().any(|item| item.command.as_deref() == Some("next-message")), "the steps on their keys in View");
+        assert!(!view.items.iter().any(|item| item.command.as_deref().is_some_and(|command| command.ends_with("person-pane"))), "no person pane on the Mac (D-0147)");
+        let opposites = menus(App::Mail, &[]).into_iter().find(|row| row.key == "toolbar-opposites").expect("the opposites");
+        let pairs: Vec<Option<&str>> = opposites.items.iter().map(|item| item.command.as_deref()).collect();
+        assert_eq!(pairs, [Some("spam"), Some("not-spam")], "Move to Spam drawn as Not Spam in Spam");
+        assert!(opposites.items.iter().all(|item| item.served));
     }
 
     #[test]
-    fn customize_toolbar_offers_star_unread_spam_print_and_the_steps_but_a_viewer_has_no_steps() {
+    fn customize_toolbar_offers_star_unread_print_and_the_steps_but_a_viewer_has_no_steps() {
         let names = |key: &str| -> Vec<Vec<String>> {
             let row = menus(App::Mail, &[]).into_iter().find(|row| row.key == key).expect("the offered row");
             row.items
@@ -890,15 +907,14 @@ mod tests {
                 .collect()
         };
         let offered = names("toolbar-offered");
-        assert_eq!(offered.len(), 6);
+        assert_eq!(offered.len(), 5);
         assert_eq!(offered[0], ["star", "unstar"]);
         assert_eq!(offered[1], ["mark-unread", "mark-read"]);
-        assert_eq!(offered[2], ["spam", "not-spam"]);
-        assert_eq!(offered[3], ["print"]);
-        assert_eq!(offered[4], ["previous-message"]);
-        assert_eq!(offered[5], ["next-message"]);
+        assert_eq!(offered[2], ["print"]);
+        assert_eq!(offered[3], ["previous-message"]);
+        assert_eq!(offered[4], ["next-message"]);
         let viewer = names("viewer-toolbar-offered");
-        assert_eq!(viewer.len(), 4, "a viewer has no list to step in");
+        assert_eq!(viewer.len(), 3, "a viewer has no list to step in");
         // Nothing offered is in the default, and every offered command is a real one with a title.
         let default = names("toolbar").concat();
         for command in offered.concat() {

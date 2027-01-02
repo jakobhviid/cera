@@ -175,7 +175,6 @@ pub fn action_of(name: &str) -> &str {
         "unstar" => "star",
         "search-messages" | "search-field" => "search",
         "hide-sidebar" | "show-sidebar" => "sidebar",
-        "hide-person-pane" | "show-person-pane" => "person-pane",
         other => other,
     }
 }
