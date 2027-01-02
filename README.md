@@ -76,9 +76,10 @@ turned on in Settings, Search.
 
 Cera needs glibc 2.43, GNOME 49's libraries (libadwaita 1.8, GTK 4.18) and WebKitGTK 6.0 or newer: Fedora 44 and
 newer, Ubuntu 26.04 LTS and newer, Arch and other rolling distributions. Install WebKitGTK 6.0 from your distribution
-if it is missing (`webkitgtk6.0` on Fedora, `libwebkitgtk-6.0-4` on Ubuntu and Debian); Cera says so when it starts. It also needs Poppler's glib
-library, which draws a PDF in the attachment preview (`poppler-glib` on Fedora and Arch, `libpoppler-glib8t64` on
-Ubuntu and Debian), usually there already.
+if it is missing (`webkitgtk6.0` on Fedora, `libwebkitgtk-6.0-4` on Ubuntu and Debian); Cera says so when it starts,
+naming any library it lacks and the package that has it. The attachment preview draws a PDF with Poppler's glib
+library (`poppler-glib` on Fedora and Arch, `libpoppler-glib8t64` on Ubuntu and Debian), usually there already;
+without it Cera starts, and the preview says what to install.
 Message bodies are drawn on the CPU always, as Geary and Evolution do. To try the GPU, start Cera with
 `CERA_WEBKIT_GPU=on`; if a body's web process crashes, Cera falls back to the CPU for the rest of the run.
 You sign in in your browser, on Proton's own page; Cera keeps the session in the desktop's keyring and never your

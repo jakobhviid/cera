@@ -3331,7 +3331,8 @@ under Open Meet Links In:
     named (two rustls providers are linked once Meet's core is in); a publisher this client offers (its tracks
     announced first, its data channels) and one subscriber LiveKit offers and renegotiates, carrying every remote
     track, answered as the DTLS client; a keyframe asked of one remote track at most once a second.
-  - *Video* (feature `video`, Vox Nubis's `video` module on the system's libvpx): VP8 and VP9 encoders and decoders
+  - *Video* (feature `video`, Vox Nubis's `video` module on libvpx: the system's in a build of one's own and the
+    Flatpak's runtime's, built in for the tarball and the Mac, "Linux", "Only the desktop's base is linked"): VP8 and VP9 encoders and decoders
     in software, the traits a platform's encoders and decoders come in by (`video::EncoderFactory`,
     `DecoderFactory`, and `video::probe`'s checks that one really encodes, with keyframes on request, and decodes),
     and `video::FrameDecoder`, which decodes the room's opened frames (`ReceivedFrame`) for one remote track through
@@ -3817,7 +3818,7 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   for their buttons there; the search provider has a KRunner runner beside it (`org.kde.krunner1`) answering from the
   same code; the clock format follows Plasma's setting (the 12 or 24-hour choice of the panel's digital clock in
   `plasma-org.kde.plasma.desktop-appletsrc`, watched, else the region's). The libraries are the system's: Kinoite and
-  Fedora 45 have OpenSSL 4 where the tarball's SQLCipher needs `libcrypto.so.3` (`openssl3-libs`; the launcher says so). The system calendar's mirror reaches Plasma's clock through
+  Fedora 45 have OpenSSL 4, and the tarball's SQLCipher carries its own (below). The system calendar's mirror reaches Plasma's clock through
   Akonadi ("The system's calendars and contacts").
 - **SQLCipher's OpenSSL is built in** (decided 2026-12-28): on Linux `cera-core` turns on `libsqlite3-sys`'s
   `bundled-sqlcipher-vendored-openssl`, so `openssl-sys` builds OpenSSL from the source `openssl-src` ships (OpenSSL
@@ -3838,6 +3839,36 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   `libcrypto` (a binary for OpenSSL 3 or for 4, never both), a `libcrypto.so.3` carried in the tarball (the same
   update cost, with a second shared copy and an rpath). **Flatpak impact:** none; the Flatpak builds the same, and
   the runtime's OpenSSL stays its libraries' own.
+- **Only the desktop's base is linked** (D-0163, the maintainer, 2027-01-02: "if a file is missing, we cannot accept
+  that everything dies, this would make cera very fragile"). The tarball's window (`libexec/cera`) links the system's
+  GLib, GTK 4 with its Pango, Cairo, GdkPixbuf and Graphene, libadwaita, WebKitGTK 6.0 with its JavaScriptCore and
+  libsoup, GStreamer with its base plugins' libraries (`app`, `audio`, `video`, `pbutils`), the C++ runtime and
+  glibc, and nothing else: each comes with the GNOME or Plasma desktop that runs Cera, and WebKitGTK alone needs
+  GStreamer's. The launcher (`cera-launcher.sh`, its `libraries`) looks for every one of them before it starts the
+  window, in the loader's cache read once and by shell alone (about a tenth of a second), and a system without one
+  is told which library and the package that has it on Fedora, Ubuntu and Debian, and Arch, in a dialog from the app
+  grid (zenity, else a notification) and on stderr, never nothing. `cera-tarball.sh` holds the window's `NEEDED` to
+  that list, both ways, so a new link stops the build until it is built in, loaded when used, or named in the
+  launcher. What is not base:
+  - *libvpx* (Meet's VP8 and VP9) is built from source at a pinned commit (1.17.0, as `mac/build-rust.sh` and Vox
+    Nubis's tarball) into a static library the window links (`VPX_LIB_DIR`, `VPX_STATIC` for `libvpx-native-sys`),
+    exporting none of its symbols. 3.0's tarball linked the toolbox's `libvpx.so.9`, which Bazzite 45 (libvpx 1.17,
+    `libvpx.so.12`) lacks, and started nowhere else; each distribution has its own soname. Not chosen: a
+    `libvpx.so` in the tarball's `lib/` with an `$ORIGIN` rpath, which would sit in the process's global scope where
+    GStreamer's vpx plugin, linked to the system's libvpx, binds to it (Vox Nubis's "abi mismatch"). The build needs
+    nasm; about a minute, once per target folder.
+  - *Poppler* (the attachment preview's PDF) is loaded the first time a PDF is shown (`poppler.rs`, `dlopen` of
+    `libpoppler-glib.so.8` and the six functions `preview_pdf` calls), so without it Cera starts as any other and
+    the preview says "This system lacks Poppler's PDF library", naming the packages. D-0158's helper process later
+    takes Poppler out of the window's process altogether.
+  - *OpenSSL* and Google's *audio processing module* with its abseil are built in (above, and `cera-tarball.sh`).
+  **The release refuses a window a current system cannot load** (`ci/libraries-check.sh`, a step of
+  `ci/release.sh build`): in podman containers of a current Fedora (`fedora:latest`) and of Bazzite
+  (`ghcr.io/ublue-os/bazzite:stable`), with the launcher's base installed as it names it, the loader lists the
+  window's libraries, and one not found fails the build with its name and the system. 3.0's tarball fails it
+  (`libvpx.so.9` on Bazzite). **Flatpak impact:** none. The Flatpak links libvpx from the GNOME runtime, as before
+  (`libvpx-native-sys` through pkg-config, no `VPX_*` set there), and builds Poppler as a module in `/app/lib`, which
+  the sandbox's loader finds for `poppler.rs` as it found it for the link.
 - Packaging as Vox Nubis's: a release tarball with a launcher that checks the system's floor, the Homebrew casks in
   the maintainer's tap installing it, and a Flatpak; no rpm or deb (Vox Nubis's ARCHITECTURE.md, "Not chosen: rpm and
   deb packages": systems below the tarball's floor get the Flatpak). A Flatpak kept possible (every design change states its
@@ -3974,7 +4005,7 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
     keys (in the Flatpak inside the same sandbox, narrowed further), and sends the pages back as pictures, so a fault
     in Poppler reaches nothing of an account's, as GNOME's glycin isolates image decoding. As built, below, it runs in
     Cera's own process.
-  - *PDF, as built*: Poppler (`poppler-glib`, the `poppler-rs` bindings, `preview_pdf.rs`), its pages in a column, each drawn
+  - *PDF, as built*: Poppler (`poppler-glib`, loaded when a PDF is first shown by `poppler.rs`, `preview_pdf.rs`), its pages in a column, each drawn
     into an image of its own only while it is in view, so a long report holds a screen of pages. Poppler is C reading a file from the mail, in the process: the limit
     is the size above, Poppler runs no script and follows no link, and a PDF that is locked or damaged says so.
     Chosen over a renderer in Rust because it is what the desktop's own viewers use and draws what mail carries
@@ -3992,8 +4023,9 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   **Flatpak impact:** Poppler is built as a module of the manifest (its glib wrapper alone, version 26.12.0; the runtime
   has cairo, FreeType, fontconfig, lcms2, libjpeg, libpng and OpenJPEG; poppler-data, the CJK maps for fonts a PDF does
   not embed, is left out). GStreamer, its decoders and the codecs extension (H.264, AAC, HEVC) are the runtime's, as
-  Meet already uses them, and VA-API's drivers come from its extensions; no new permission. The tarball links
-  `libpoppler-glib.so.8` from the system, and its launcher names it, with the packages, where it is missing. Not in this
+  Meet already uses them, and VA-API's drivers come from its extensions; no new permission. The tarball loads
+  `libpoppler-glib.so.8` from the system when a PDF is first shown, and where it is missing the preview names it, with
+  the packages ("Linux", "Only the desktop's base is linked"). Not in this
   package: a picture drawn without a copy to memory, and GStreamer's hardware decoders for a preview (`playbin`
   chooses what the system ranks highest, which on a GPU with VA-API is its decoder already).
 

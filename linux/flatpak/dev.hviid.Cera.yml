@@ -81,7 +81,8 @@ modules:
       - type: archive
         url: https://download.gnome.org/sources/libspelling/0.4/libspelling-0.4.11.tar.xz
         sha256: 52e53ec3fba0f604cfd0931e26af7f7241a0d4f0208dd5574f43b3589f6d28b2
-  # Poppler, the PDF library of the attachment preview (`preview_pdf`, through the `poppler-rs` bindings), GPL-2.0-or-later
+  # Poppler, the PDF library of the attachment preview (`preview_pdf`, loaded by `poppler.rs` from /app/lib as a PDF
+  # is first shown; the window does not link it), GPL-2.0-or-later
   # (compatible with Cera's AGPL-3.0), which the runtime lacks. Its glib wrapper alone: no Qt, no command line tools, no
   # boost (the Splash backend is slower without it, a preview's few pages no matter), no curl, NSS or GPG (no signature
   # is checked and nothing is fetched), no TIFF writer and no brotli. Cairo, FreeType, fontconfig, GLib, libjpeg, lcms2,

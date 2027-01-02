@@ -1,18 +1,19 @@
 //! A PDF's pages in the preview (DESIGN.md, "Attachments, built on GNOME"), drawn by the system's PDF library, Poppler
-//! (`poppler-glib`, through the `poppler-rs` bindings): a scrolling column of pages, each at the width the dialog has, on
+//! (`poppler-glib`, loaded when first needed, [`crate::poppler`]): a scrolling column of pages, each at the width the dialog has, on
 //! white as paper is, only the pages in view drawn and held (a long report is no memory of its pages). No link is followed, no form filled and no script run: Poppler shows a page and nothing more.
 //! Poppler is C in this process reading a file that came in the mail: the preview is only for a file within
-//! `PREVIEW_BYTES`, and ARCHITECTURE.md ("Attachments previewed") says what that costs and what the Flatpak carries.
+//! `PREVIEW_BYTES`, and ARCHITECTURE.md ("Attachments previewed") says what that costs and what the Flatpak carries. A
+//! system without Poppler shows the preview's words of what it lacks, not a page.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{cairo, glib};
+use gtk::cairo;
 
 /// The page `page` drawn on white, as paper is, `pixels` wide, at the height its shape gives; none where it has no size
 /// or the surface cannot be made.
-pub fn render(page: &poppler::Page, pixels: i32) -> Option<cairo::ImageSurface> {
+pub fn render(page: &crate::poppler::Page, pixels: i32) -> Option<cairo::ImageSurface> {
     let (width, height) = page.size();
     if width <= 0.0 || height <= 0.0 || pixels < 1 {
         return None;
@@ -29,13 +30,30 @@ pub fn render(page: &poppler::Page, pixels: i32) -> Option<cairo::ImageSurface> 
     Some(surface)
 }
 
+/// The words of a PDF this system has no library to draw: which library, and the packages that have it, as the
+/// launcher names a missing one (`cera-launcher.sh`).
+pub fn no_library_words(name: &str) -> (&'static str, String) {
+    (
+        "No Preview",
+        format!(
+            "This system lacks Poppler's PDF library ({}), which draws the pages: install poppler-glib (Ubuntu and \
+             Debian: libpoppler-glib8t64). Open {name} with another app, or save it.",
+            crate::poppler::LIBRARY
+        ),
+    )
+}
+
 /// The pages of the PDF in `data` as a view, or the words of why there are none (a PDF locked with a password, or one
 /// that is damaged).
 pub fn view(name: &str, data: &[u8]) -> gtk::Widget {
-    let document = match poppler::Document::from_bytes(&glib::Bytes::from(data), None) {
+    let document = match crate::poppler::Document::from_bytes(data) {
         Ok(document) => document,
-        Err(error) => {
-            let (title, words) = cera_core::files::no_pdf_words(name, error.matches(poppler::Error::Encrypted));
+        Err(why) => {
+            let (title, words) = match why {
+                crate::poppler::Refused::NoLibrary => no_library_words(name),
+                crate::poppler::Refused::Locked => cera_core::files::no_pdf_words(name, true),
+                crate::poppler::Refused::Unreadable => cera_core::files::no_pdf_words(name, false),
+            };
             return crate::preview::status(title, &words, "x-office-document-symbolic").upcast();
         }
     };
@@ -119,7 +137,7 @@ mod tests {
     /// the surface it is given; a file that is no PDF is an error, not a page.
     #[test]
     fn poppler_draws_a_page_and_refuses_what_is_no_pdf() {
-        let document = poppler::Document::from_bytes(&gtk::glib::Bytes::from(&one_page()[..]), None).expect("a PDF");
+        let Ok(document) = crate::poppler::Document::from_bytes(&one_page()) else { panic!("a PDF") };
         assert_eq!(document.n_pages(), 1);
         let page = document.page(0).expect("its page");
         assert_eq!(page.size(), (595.0, 842.0));
@@ -130,6 +148,14 @@ mod tests {
         // The rectangle is 100 points tall from 600 above the bottom: rows 142 to 242 from the top.
         assert_eq!(at(200, 190), [0x33, 0x66, 0xcc], "the blue rectangle");
         assert_eq!(at(10, 10), [255, 255, 255], "paper elsewhere");
-        assert!(poppler::Document::from_bytes(&gtk::glib::Bytes::from(&b"not a pdf at all"[..]), None).is_err());
+        assert!(matches!(crate::poppler::Document::from_bytes(b"not a pdf at all"), Err(crate::poppler::Refused::Unreadable)));
+    }
+
+    /// With no Poppler, the preview names the library and the packages, and the file still opens elsewhere.
+    #[test]
+    fn no_library_names_it_and_its_packages() {
+        let (title, words) = super::no_library_words("report.pdf");
+        assert_eq!(title, "No Preview");
+        assert!(words.contains("libpoppler-glib.so.8") && words.contains("poppler-glib") && words.contains("report.pdf"), "{words}");
     }
 }

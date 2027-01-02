@@ -1,9 +1,10 @@
 #!/bin/sh
 # Cera's launcher, `bin/cera` in the release tarball (ARCHITECTURE.md, "Packaging"). The window, libexec/cera beside
-# it, needs glibc 2.43, GNOME 49's libraries (libadwaita 1.8, GTK 4.18) and WebKitGTK 6.0 (for message bodies), and
-# binds every symbol as it loads, so on a system without them the loader stops it before it can say anything, and
-# someone who opened it from the app grid sees nothing. This looks first: an older C library, a libadwaita older or
-# missing, or no WebKitGTK 6.0, and it says why on stderr and, to someone without a terminal, in a dialog or a
+# it, needs glibc 2.43, GNOME 49's libraries (libadwaita 1.8, GTK 4.18), WebKitGTK 6.0 (for message bodies) and
+# GStreamer, and binds every symbol as it loads, so on a system without one of them the loader stops it before it can
+# say anything, and someone who opened it from the app grid sees nothing. This looks first: an older C library, a
+# libadwaita older or missing, or any library the window links that this system lacks (`libraries` below, every one
+# of them), and it says which and what to install on stderr and, to someone without a terminal, in a dialog or a
 # notification, and exits with 1. Otherwise it becomes the window, with the arguments as given. Adapted from Vox
 # Nubis's (THIRD-PARTY-NOTICES.md).
 #
@@ -23,25 +24,38 @@ case $(uname -m) in
     *) abi=x86-64 triplet=x86_64-linux-gnu ;;
 esac
 
-# The library NAME the loader takes: the first in LD_LIBRARY_PATH, else the one in the loader's cache (ldconfig, which
-# may not be on a user's PATH), else one in the usual folders.
+# The names in the loader's cache for this machine, one a line, read once (ldconfig, which may not be on a user's PATH).
+cached=""
+for ldconfig in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
+    if cache=$("$ldconfig" -p 2>/dev/null); then
+        cached=$(printf '%s\n' "$cache" | sed -n "s/^[[:space:]]*\([^[:space:]]*\) (.*$abi.*) => .*/\1/p")
+        break
+    fi
+done
+
+# The library NAME the loader takes, in `found`: the first in LD_LIBRARY_PATH, else one in the loader's cache (its
+# name alone, as the loader finds it by its name), else one in the usual folders; empty where there is none. Shell
+# alone, no program started, as it runs for each of the window's libraries before every start.
 find_library() {
     name=$1
     found=""
-    for folder in $(printf '%s\n' "${LD_LIBRARY_PATH-}" | tr ':' ' '); do
-        if [ -f "$folder/$name" ]; then
+    saved_ifs=$IFS
+    IFS=:
+    for folder in ${LD_LIBRARY_PATH-}; do
+        if [ -n "$folder" ] && [ -f "$folder/$name" ]; then
             found=$folder/$name
             break
         fi
     done
+    IFS=$saved_ifs
     if [ -z "$found" ]; then
-        for ldconfig in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
-            if cache=$("$ldconfig" -p 2>/dev/null); then
-                escaped=$(printf '%s' "$name" | sed 's/\./\\./g')
-                found=$(printf '%s\n' "$cache" | sed -n "s/^[[:space:]]*$escaped (.*$abi.*) => //p" | head -n 1)
-                break
-            fi
-        done
+        case "
+$cached
+" in
+            *"
+$name
+"*) found=$name ;;
+        esac
     fi
     if [ -z "$found" ]; then
         for folder in /usr/lib64 "/usr/lib/$triplet" /lib64 "/lib/$triplet" /usr/lib /lib; do
@@ -51,13 +65,50 @@ find_library() {
             fi
         done
     fi
-    printf '%s\n' "$found"
 }
 
-adwaita=$(find_library libadwaita-1.so.0)
-webkit=$(find_library libwebkitgtk-6.0.so.4)
-# Poppler's glib library, which draws a PDF in the attachment preview (linked in, so without it the program does not start).
-poppler=$(find_library libpoppler-glib.so.8)
+# libadwaita's file, whose symbols say its version (below): where the cache has it, the path the cache names.
+find_library libadwaita-1.so.0
+adwaita=$found
+if [ "$adwaita" = libadwaita-1.so.0 ]; then
+    adwaita=$(printf '%s\n' "$cache" | sed -n "s/^[[:space:]]*libadwaita-1\.so\.0 (.*$abi.*) => //p" | head -n 1)
+fi
+
+# Every library the window links (its NEEDED, `readelf -d libexec/cera`) but glibc's own (libc, libm, the loader),
+# whose version is checked below, each with what it is and the package that has it on Fedora, on Ubuntu and Debian,
+# and on Arch. These are the desktop's base (GLib, GTK 4, libadwaita, WebKitGTK 6.0, GStreamer's and the C++ runtime's
+# libraries), which a GNOME or Plasma desktop that runs Cera has; anything else the window needs is built in (libvpx,
+# OpenSSL, the echo canceller) or loaded when it is used (Poppler, for a PDF's preview). cera-tarball.sh refuses a
+# window that links a library not on this list, so a new one is looked for here or the build stops (ARCHITECTURE.md,
+# "Linux", "Only the desktop's base is linked").
+libraries='libglib-2.0.so.0|GLib|glib2|libglib2.0-0t64|glib2
+libgobject-2.0.so.0|GLib|glib2|libglib2.0-0t64|glib2
+libgio-2.0.so.0|GLib|glib2|libglib2.0-0t64|glib2
+libgtk-4.so.1|GTK 4|gtk4|libgtk-4-1|gtk4
+libgraphene-1.0.so.0|GTK 4|graphene|libgraphene-1.0-0|graphene
+libpango-1.0.so.0|GTK 4|pango|libpango-1.0-0|pango
+libcairo.so.2|GTK 4|cairo|libcairo2|cairo
+libcairo-gobject.so.2|GTK 4|cairo-gobject|libcairo-gobject2|cairo
+libgdk_pixbuf-2.0.so.0|GTK 4|gdk-pixbuf2|libgdk-pixbuf-2.0-0|gdk-pixbuf2
+libadwaita-1.so.0|libadwaita|libadwaita|libadwaita-1-0|libadwaita
+libwebkitgtk-6.0.so.4|WebKitGTK 6.0|webkitgtk6.0|libwebkitgtk-6.0-4|webkitgtk-6.0
+libjavascriptcoregtk-6.0.so.1|WebKitGTK 6.0|javascriptcoregtk6.0|libjavascriptcoregtk-6.0-1|webkitgtk-6.0
+libsoup-3.0.so.0|WebKitGTK 6.0|libsoup3|libsoup-3.0-0|libsoup3
+libgstreamer-1.0.so.0|GStreamer|gstreamer1|libgstreamer1.0-0|gstreamer
+libgstbase-1.0.so.0|GStreamer|gstreamer1|libgstreamer1.0-0|gstreamer
+libgstapp-1.0.so.0|GStreamer|gstreamer1-plugins-base|libgstreamer-plugins-base1.0-0|gst-plugins-base-libs
+libgstvideo-1.0.so.0|GStreamer|gstreamer1-plugins-base|libgstreamer-plugins-base1.0-0|gst-plugins-base-libs
+libgstpbutils-1.0.so.0|GStreamer|gstreamer1-plugins-base|libgstreamer-plugins-base1.0-0|gst-plugins-base-libs
+libstdc++.so.6|the C++ runtime|libstdc++|libstdc++6|gcc-libs
+libgcc_s.so.1|the C++ runtime|libgcc|libgcc-s1|gcc-libs'
+
+# Each library on the list this system lacks, as `NAME (WHAT; Fedora: P; Ubuntu and Debian: P; Arch: P)`, one a line.
+missing=$(printf '%s\n' "$libraries" | while IFS='|' read -r library what fedora debian arch; do
+    find_library "$library"
+    if [ -z "$found" ]; then
+        printf '%s (%s; Fedora: %s; Ubuntu and Debian: %s; Arch: %s)\n' "$library" "$what" "$fedora" "$debian" "$arch"
+    fi
+done)
 
 # The C library's version, as `glibc 2.43`.
 glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p')
@@ -74,7 +125,7 @@ adwaita_new_enough() {
     [ -n "$adwaita" ] && LC_ALL=C grep -q adw_shortcuts_dialog_new "$adwaita" 2>/dev/null
 }
 
-if glibc_new_enough && adwaita_new_enough && [ -n "$webkit" ] && [ -n "$poppler" ]; then
+if glibc_new_enough && adwaita_new_enough && [ -z "$missing" ]; then
     # This launcher's path as it was started, links kept (Homebrew's bin/cera): what a restart for an update starts,
     # which by then is the new version's (ARCHITECTURE.md, "Restarting for an update").
     case $0 in /*) CERA_PROGRAM=$0 && export CERA_PROGRAM ;; esac
@@ -88,10 +139,10 @@ elif [ -z "$adwaita" ]; then
     reason="$needs, and this system has no libadwaita."
 elif ! adwaita_new_enough; then
     reason="$needs, and this system's libadwaita is older."
-elif [ -z "$webkit" ]; then
-    reason="$needs, and this system has no WebKitGTK 6.0 (Fedora: webkitgtk6.0; Ubuntu and Debian: libwebkitgtk-6.0-4)."
+elif [ "$(printf '%s\n' "$missing" | wc -l)" -eq 1 ]; then
+    reason="Cera needs a library this system lacks: $missing."
 else
-    reason="Cera needs Poppler's glib library, which draws a PDF in the attachment preview, and this system has none (Fedora: poppler-glib; Ubuntu and Debian: libpoppler-glib8t64; Arch: poppler-glib)."
+    reason=$(printf 'Cera needs libraries this system lacks:\n%s' "$missing")
 fi
 systems="New enough: Fedora 44 and newer, Ubuntu 26.04 LTS and newer, Arch and other rolling distributions."
 printf 'error: %s\n%s\nSee %s\n' "$reason" "$systems" "$address" >&2

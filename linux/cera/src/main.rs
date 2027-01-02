@@ -57,6 +57,7 @@ mod popovers;
 mod place_menus;
 mod preferences;
 mod preview;
+mod poppler;
 mod preview_pdf;
 #[cfg(feature = "preview-media")]
 mod preview_media;

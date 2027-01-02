@@ -17,7 +17,8 @@
 # A build: a clean worktree of REF in ~/.cache/cera-release/cera; the version from ci/version.sh there (or --version);
 # the build number the UTC time to the minute; the gate (clippy twice and the tests) in the toolbox `cera`; the
 # AppStream <releases> written into the worktree; the tarball (linux/packaging/cera-tarball.sh), which holds
-# `bin/cera --version` to "Cera VERSION (build BUILD)"; the Flatpak bundle from the same tree, version and build
+# `bin/cera --version` to "Cera VERSION (build BUILD)"; its window's libraries looked up in a current Fedora and in
+# Bazzite (ci/libraries-check.sh, podman), a library either lacks failing the build with its name; the Flatpak bundle from the same tree, version and build
 # number (linux/flatpak/source-archive.sh in the toolbox, then linux/flatpak/build.sh --from in a podman container,
 # whose manifest holds `cera --version` to the same line); SHA256SUMS; and manifest.json (the commit, the version, the
 # build number, whether the gate ran, the toolchain, each file's sha256 and size). The Rust caches are kept in
@@ -218,6 +219,13 @@ PY
   local tarball=cera-$version-$build-x86_64.tar.gz
   mv "$out/stage/cera-x86_64.tar.gz" "$out/$tarball"
   rm -rf "$out/stage"
+
+  step "libraries"
+  # The window's libraries looked up in a current Fedora and in Bazzite, with the desktop's base the launcher names
+  # installed (ci/libraries-check.sh): a library either lacks stops the build with its name (D-0163).
+  "$root/ci/libraries-check.sh" "$out/$tarball" > "$out/logs/libraries.log" 2>&1 ||
+    { grep -E '^NOT FOUND|^libraries-check' "$out/logs/libraries.log" >&2; die "the window needs a library a current Fedora or Bazzite lacks: $out/logs/libraries.log"; }
+  grep -E '^every library found' "$out/logs/libraries.log"
 
   step "flatpak"
   # The source from the same worktree, with its <releases>, vendored in the toolbox (cargo); then built in a container,

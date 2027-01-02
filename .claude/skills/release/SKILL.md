@@ -31,7 +31,11 @@ needs none.
 (`~/.cache/cera-release/cera`), the version from `ci/version.sh` there (or `--version`; the first release has no tag
 to count from and needs it), the build number `date -u +%Y%m%d%H%M`, then, each step's log in `logs/`: the gate in
 the toolbox `cera`; the AppStream `<releases>` written into the worktree; `linux/packaging/cera-tarball.sh`, which
-holds `bin/cera --version` to "Cera VERSION (build BUILD)" and every library to the toolbox's; the Flatpak bundle
+holds `bin/cera --version` to "Cera VERSION (build BUILD)", every library to the toolbox's and the window's links to the
+launcher's list (libvpx built in at a pinned commit, which needs `nasm` in the toolbox); the libraries check
+(`ci/libraries-check.sh`, `logs/libraries.log`): the window's libraries looked up by the loader in podman containers
+of a current Fedora and of Bazzite with the launcher's base installed, a library not found failing the build with its
+name; the Flatpak bundle
 from the same worktree (`linux/flatpak/source-archive.sh` in the toolbox vendors the crates and writes the version
 in, then `linux/flatpak/build.sh --from` runs `flatpak-builder` in the podman image `localhost/cera-flatpak-builder`,
 the manifest holding `cera --version` to the same line; `logs/flatpak.log`); `SHA256SUMS` of every file; `manifest.json`,
@@ -147,6 +151,13 @@ publish (`gh run list -R jakobhviid/homebrew-tap --limit 3`).
   a newer OpenSSL is out; take it on develop with its own commit (`fix(build): OpenSSL X.Y.Z`), and the gate, before
   building. The tarball's script stops a window that needs the system's `libssl` or `libcrypto`, or exports OpenSSL's
   symbols.
+- **A library the window links that a system lacks** kills it before it can say anything (3.0: `libvpx.so.9`, which
+  Bazzite 45 has not; D-0163). The window links the desktop's base alone (ARCHITECTURE.md, "Linux", "Only the
+  desktop's base is linked"); the tarball's script stops a link the launcher does not name, and the libraries step
+  stops one a current Fedora or Bazzite lacks. Never answer either by adding the library to the launcher's list
+  unless every desktop that runs Cera has it: build it in, or load it when it is used. The first check pulls
+  Bazzite's image (several GB) and installs the base into it once (`localhost/cera-libraries-*`); `ci/libraries-check.sh
+  TARBALL` runs it alone.
 - **One crate from two sources:** `cargo vendor` (the Flatpak's sources) refuses a crate at one version from two
   sources, which a build accepts, so 2.5.0's first build failed at the Flatpak after a green gate (Meet's core asked
   crates.io for `email_address`, the SDK Proton's fork). A `[patch]` in the workspace's Cargo.toml sends every
