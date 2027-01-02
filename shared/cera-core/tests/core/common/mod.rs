@@ -145,6 +145,8 @@ pub struct FakeProton {
     /// The account's Proton user ID: the SDK's fixtures' (`TEST_USER_ID`) unless the fake was made with another
     /// ([`FakeProton::with_user`]), so a test of two accounts can tell them apart.
     pub user_id: String,
+    /// How many events each calendar's answers have made, by calendar ([`FakeProton::events_made`]).
+    events_made: std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicUsize>>>,
 }
 
 impl Drop for FakeProton {
@@ -170,6 +172,13 @@ impl Drop for FakeProton {
 }
 
 impl FakeProton {
+    /// How many events Proton has been asked to make in `calendar`, shared by every answer this fake gives for it, so
+    /// the events those answers name ("ev1", "ev2", in the order they were made) are never named twice.
+    pub fn events_made(&self, calendar: &str) -> Arc<std::sync::atomic::AtomicUsize> {
+        let mut made = self.events_made.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(made.entry(calendar.to_owned()).or_default())
+    }
+
     /// Proton with the account's user, settings, address, labels and counters ready to be fetched once.
     pub async fn new() -> Self {
         Self::with(message_body_test_params()).await
@@ -216,6 +225,7 @@ impl FakeProton {
             stops_expected: std::sync::atomic::AtomicBool::new(false),
             keyring: Arc::default(),
             user_id: user_id.to_owned(),
+            events_made: Default::default(),
         }
     }
 

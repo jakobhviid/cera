@@ -238,15 +238,8 @@ async fn an_invitations_copy_moves_to_another_calendar() {
         .respond_with(ResponseTemplate::new(200).set_body_json(other))
         .mount(fake.server())
         .await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/calendar/v1/{OTHER}/events/sync")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "Code": 1001,
-            "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev2" } } }],
-        })))
-        .expect(1)
-        .mount(fake.server())
-        .await;
+    // Proton keeps the copy made in the other calendar and answers with it, under the ID it names it.
+    crate::calendar::next_made_in(&fake, OTHER, "ev2", Value::Null).await;
     Mock::given(method("GET"))
         .and(path(format!("/api/calendar/v1/{OTHER}/modelevents/latest")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m1" })))

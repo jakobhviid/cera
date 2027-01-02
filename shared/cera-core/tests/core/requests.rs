@@ -1997,11 +1997,7 @@ async fn an_invitations_own_copy_dragged_onto_another_calendar_asks_its_two_writ
     let mut bootstrap = serde_json::to_value(crate::calendar::bootstrap()).expect("JSON");
     bootstrap["Code"] = json!(1000);
     Mock::given(method("GET")).and(path(format!("/api/calendar/v1/{OTHER}/bootstrap"))).respond_with(ResponseTemplate::new(200).set_body_json(bootstrap)).mount(fake.server()).await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/calendar/v1/{OTHER}/events/sync")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev2" } } }] })))
-        .mount(fake.server())
-        .await;
+    crate::calendar::next_made_in(&fake, OTHER, "ev2", serde_json::Value::Null).await;
     crate::calendar::latest(&fake, OTHER).await;
     // The person's copy of an invitation from someone else, as Proton keeps it, listed for every range asked.
     let me = mail_common::test_utils::message_body::message_body_test_addresses()[0].email.clone();

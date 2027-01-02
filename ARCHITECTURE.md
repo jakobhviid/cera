@@ -722,6 +722,15 @@ scenario of its own. A write joins the same file with its count and what each re
 to Trash and back, a read receipt's save); the writes still in `tests/core/guard.rs` move there when their code next
 changes (maintainer, 2027-01-01).
 
+The fake answers a calendar write as Proton does, so a count of a write is never the re-read a poorer answer would
+cause: the event as Proton now keeps it, under the ID it names it (`ev1`, `ev2`, in the order Proton makes them in that
+calendar), or a code alone for a delete. The store then keeps the event at once, as it does against Proton; an answer
+that named the event alone would make the calendar's ranges be fetched again at the next read. The calendar fixtures
+(`calendar::calendar_with`) mount this answer (`remote::answers_sync_as_proton_at`); a test that needs an event under
+a name of its own mounts `calendar::next_made_in` over it. A test that made an event there reads the store as Proton
+left it: after a change, the event is what Proton kept, so a test that changes the same series twice starts each
+change on its own account.
+
 The other counts on the fake Proton (`FakeProton::settled_count`, `tests/core/guard.rs` and the rest) settle the same
 way, exactly, with no quiet moment, the drafts' too. With `CERA_SETTLE_LATE` set, `settled_count` waits a quiet moment
 as well and prints any request that came after the core said its work was done (`cera-settle-late`, with the test's

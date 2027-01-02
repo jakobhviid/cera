@@ -81,14 +81,9 @@ pub(crate) async fn calendar_with(fake: FakeProton, bootstrap: &CalendarBootstra
         .respond_with(ResponseTemplate::new(200).set_body_json(answer))
         .mount(fake.server())
         .await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "Code": 1001,
-            "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev1" } } }],
-        })))
-        .mount(fake.server())
-        .await;
+    // Proton's answer to a change, as Proton gives it (`answers_sync_as_proton`), at the default priority: a test's own
+    // answer, mounted at a lower number, takes over.
+    crate::remote::answers_sync_as_proton_at(&fake, CALENDAR, Value::Null, 5).await;
     latest(&fake, CALENDAR).await;
     // The Calendar app's sidebar lists the booking pages as GNOME's window does: a free plan's answer, an empty list,
     // unless a test makes pages of its own (`booking::bookings`, which takes precedence).
@@ -124,7 +119,7 @@ pub(crate) fn kept(sent: &Value, key_packet: &Value) -> Value {
 /// One event of a change as Proton would keep it, with its key packet.
 pub(crate) fn kept_event(event: &Value, key_packet: &Value) -> Value {
     let authored = |cards: &Value| -> Value {
-        cards.as_array().expect("cards").iter().map(|card| {
+        cards.as_array().into_iter().flatten().map(|card| {
             let mut card = card.clone();
             card["Author"] = json!(message_body_test_addresses()[0].email);
             card
@@ -356,15 +351,8 @@ async fn an_event_moves_to_another_calendar() {
         .respond_with(ResponseTemplate::new(200).set_body_json(other))
         .mount(fake.server())
         .await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/calendar/v1/{OTHER}/events/sync")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "Code": 1001,
-            "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev2" } } }],
-        })))
-        .expect(1)
-        .mount(fake.server())
-        .await;
+    // Proton keeps the copy made in the other calendar and answers with it, under the ID it names it.
+    next_made_in(&fake, OTHER, "ev2", Value::Null).await;
     latest(&fake, OTHER).await;
     let (_core, account) = fake.sign_in().await;
 
@@ -572,15 +560,14 @@ fn jiff_moment_off_the_rule() -> cera_calendar::recurrence::Moment {
 /// A weekly event split and moved: deleted from one occurrence on (an UNTIL the day before, the changed occurrences
 /// from there deleted); changed from one occurrence on (ended there, a new series with a UID of its own); and
 /// changed as a whole from one changed occurrence (moved as far as it was, and its changed occurrences gone).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_series_is_split_and_moved() {
+/// A weekly series with two changed occurrences (the second and the fifth, each its own event), as Proton keeps them,
+/// on an account of its own: a write is kept by the store as Proton answered it, so each change below starts from the
+/// series as Proton first had it.
+async fn series_with_two_changes() -> (FakeProton, cera_core::core::Core, cera_core::core::OpenAccount, Value, Vec<Value>) {
     use cera_core::calendar::Occurrences;
     let fake = calendar().await;
-    let (_core, account) = fake.sign_in().await;
+    let (core, account) = fake.sign_in().await;
     let series = weekly(&fake, &account).await;
-    let uid = series["UID"].as_str().expect("a UID").to_owned();
-
-    // Two changed occurrences, the second and the fifth.
     let mut edits = Vec::new();
     for (n, weeks) in [(1, 1), (2, 4)] {
         let mut changed = account.occurrence(CALENDAR, "ev1", moment(weeks)).await.expect("an occurrence");
@@ -593,6 +580,13 @@ async fn a_series_is_split_and_moved() {
         stored(&fake, &edit).await;
         edits.push(edit);
     }
+    (fake, core, account, series, edits)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_series_is_split_and_moved() {
+    use cera_core::calendar::Occurrences;
+    let (fake, _core, account, series, edits) = series_with_two_changes().await;
 
     // Deleted from the fourth on: ended the day before, the fifth's change gone, the second's kept.
     chained(&fake, &[&series, &edits[0], &edits[1]]).await;
@@ -603,13 +597,17 @@ async fn a_series_is_split_and_moved() {
     let clear = signed(&ended["Events"][1]["Event"]);
     assert!(clear.contains("RRULE:FREQ=WEEKLY;UNTIL=20270117T225959Z\r\n"), "{clear}");
 
-    // Changed from the third on: the series ends before it, a new one starts there.
+    // Changed from the third on: the series ends before it, a new one starts there (on the series as first kept).
+    let (fake, _core, account, series, edits) = series_with_two_changes().await;
+    let uid = series["UID"].as_str().expect("a UID").to_owned();
     chained(&fake, &[&series, &edits[0], &edits[1]]).await;
     let mut third = account.occurrence(CALENDAR, "ev1", moment(2)).await.expect("the third");
     third.title = "Lab weekly, new room".to_owned();
     let new = account.update_occurrences(CALENDAR, "ev1", moment(2), Occurrences::ThisAndFollowing, &third).await.expect("split");
-    assert_eq!(new, "ev1", "the fake's answer");
-    let split = sent(&fake, 4).await;
+    // The new series is the fourth event Proton has made here (the series and its two changed occurrences came first),
+    // and Proton names it so.
+    assert_eq!(new, "ev4", "the fake's answer");
+    let split = sent(&fake, 3).await;
     let items = split["Events"].as_array().expect("changes");
     assert_eq!(items.len(), 3);
     assert_eq!(items[0], json!({ "ID": "edit4", "DeletionReason": 0 }));
@@ -623,13 +621,14 @@ async fn a_series_is_split_and_moved() {
     assert!(made.contains("SEQUENCE:0") && !made.contains("RECURRENCE-ID"), "{made}");
 
     // Changed as a whole from the second's change, an hour later: the series moves an hour, its changes go.
+    let (fake, _core, account, series, edits) = series_with_two_changes().await;
     chained(&fake, &[&series, &edits[0], &edits[1]]).await;
     let mut all = account.occurrence(CALENDAR, "edit1", moment(1)).await.expect("the second");
     let (start, end) = (week(1).checked_add(jiff::Span::new().hours(1)).expect("a time"), week(1).checked_add(jiff::Span::new().hours(2)).expect("a time"));
     all.when = When::Timed { start, end };
     all.repeat = Some("FREQ=WEEKLY".to_owned());
     account.update_occurrences(CALENDAR, "edit1", moment(1), Occurrences::All, &all).await.expect("moved");
-    let moved = sent(&fake, 5).await;
+    let moved = sent(&fake, 3).await;
     let items = moved["Events"].as_array().expect("changes");
     assert_eq!(items.len(), 3, "{moved}");
     assert_eq!((items[0]["ID"].as_str(), items[1]["ID"].as_str()), (Some("edit1"), Some("edit4")));
@@ -642,8 +641,13 @@ async fn a_series_is_split_and_moved() {
 /// Proton answers the next change as it does, with each event as it now keeps it: a changed one under its ID (sealed
 /// with `key_packet`, the series' own), one made under `id`, as a split makes the new series.
 pub(crate) async fn next_made(fake: &FakeProton, id: &'static str, key_packet: Value) {
+    next_made_in(fake, CALENDAR, id, key_packet).await;
+}
+
+/// [`next_made`] in `calendar`.
+pub(crate) async fn next_made_in(fake: &FakeProton, calendar: &str, id: &'static str, key_packet: Value) {
     Mock::given(method("PUT"))
-        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .and(path(format!("/api/calendar/v1/{calendar}/events/sync")))
         .respond_with(move |request: &wiremock::Request| {
             let body: Value = request.body_json().expect("JSON");
             let responses: Vec<Value> = body["Events"]
@@ -747,15 +751,19 @@ async fn a_split_series_is_joined_back_by_undo() {
 /// again. The calendar's bootstrap is kept the same way, and fetched again when its keys change.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_range_is_kept_and_followed_from_the_change_log() {
-    let fake = calendar().await;
+    let keys = bootstrap();
+    let fake = calendar_with(FakeProton::new().await, &keys).await;
     let (_core, account) = fake.sign_in().await;
-    // The event, and as it will be once changed elsewhere, both made before the store keeps anything: the fake's
-    // answer to a change lacks the event's parts, which makes the store forget the calendar.
-    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
-    account.create_event(CALENDAR, &fields("Lab review, moved", 12, 13)).await.expect("made");
-    let created = sent(&fake, 0).await;
+    // The event, and as it will be once changed elsewhere, as Proton keeps them: made on another fake with the same
+    // calendar keys, whose account the bytes are taken from, so this account's store holds neither until it reads them
+    // (Proton's answer to a change makes the store keep the event at once, and the range would read both).
+    let scratch = calendar_with(FakeProton::new().await, &keys).await;
+    let (_maker_core, maker) = scratch.sign_in().await;
+    maker.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    maker.create_event(CALENDAR, &fields("Lab review, moved", 12, 13)).await.expect("made");
+    let created = sent(&scratch, 0).await;
     let first = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
-    let changed = sent(&fake, 1).await;
+    let changed = sent(&scratch, 1).await;
     let second = kept(&changed, &changed["Events"][0]["Event"]["SharedKeyPacket"]);
     assert_eq!(first["StartTime"], at(10).timestamp().as_second(), "the mock's times as Proton's");
     listing(&fake, &first, 4).await;
@@ -1113,9 +1121,15 @@ async fn a_watch_rings_when_the_store_changes() {
 async fn reminders_come_from_protons_alarms() {
     let fake = calendar().await;
     let (_core, account) = fake.sign_in().await;
+    // The calendar known to the store (its keys, its log), and the event one Proton lists and this account's store
+    // lacks: made here and deleted again, its bytes are Proton's to list from elsewhere. (Left made, Proton's answer
+    // would have put it in the store, and the reminder of an event just made asks for nothing.)
     account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
     let created = sent(&fake, 0).await;
-    stored(&fake, &kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"])).await;
+    let first = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    delete_answered(&fake).await;
+    account.delete_event(CALENDAR, "ev1").await.expect("deleted");
+    stored(&fake, &first).await;
     let fires = at(10).checked_sub(jiff::Span::new().minutes(15)).expect("a time");
     let alarms = json!({ "Code": 1000, "Alarms": [{
         "ID": "a1", "CalendarID": CALENDAR, "EventID": "ev1", "MemberID": "member1", "Action": 1,
@@ -1191,7 +1205,14 @@ pub(crate) async fn invitations(fake: &FakeProton) -> std::sync::Arc<std::sync::
                     *kept_packet.lock().expect("the packet") = event["SharedKeyPacket"].clone();
                     json!([{ "Index": 0, "Response": { "Code": 1000, "Event": kept_event(event, &event["SharedKeyPacket"]) } }])
                 }
-                Some(_) => json!([{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev1" } } }]),
+                Some(event) => {
+                    // A change is answered with the event as Proton keeps it, under its ID, in the packet it was made with.
+                    let held = kept_packet.lock().expect("the packet").clone();
+                    let packet = if event["SharedKeyPacket"].is_string() { event["SharedKeyPacket"].clone() } else { held };
+                    let mut kept = kept_event(event, &packet);
+                    kept["ID"] = item["ID"].clone();
+                    json!([{ "Index": 0, "Response": { "Code": 1000, "Event": kept } }])
+                }
             };
             ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
         })
@@ -1325,7 +1346,9 @@ async fn an_event_with_attendees_goes_with_its_invitations() {
     let mails = fake.requests("POST", "/mail/v4/messages/send/direct").await;
     assert_eq!(mails.len(), 3);
     let last: Value = mails[2].body_json().expect("JSON");
-    assert_eq!(last["Message"]["ToList"].as_array().expect("to").len(), 2, "the event as Proton still gave it");
+    // The event as Proton now keeps it, after the outside attendee was taken off, names the one left (the store kept
+    // Proton's answer; the old answer named the event alone, and the store read it again as it had first been given).
+    assert_eq!(last["Message"]["ToList"].as_array().expect("to").len(), 1, "the event as Proton now keeps it");
     assert!(sent(&fake, 3).await["Events"][0].get("DeletionReason").is_some());
 }
 
@@ -1543,14 +1566,7 @@ async fn a_first_calendar_is_made_with_a_key_the_sdk_opens() {
         .respond_with(ResponseTemplate::new(200).set_body_json(answer))
         .mount(fake.server())
         .await;
-    Mock::given(method("PUT"))
-        .and(path(format!("/api/calendar/v1/{MADE}/events/sync")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "Code": 1001,
-            "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev9" } } }],
-        })))
-        .mount(fake.server())
-        .await;
+    next_made_in(&fake, MADE, "ev9", Value::Null).await;
     latest(&fake, MADE).await;
     assert_eq!(account.create_event(MADE, &fields("In the new calendar", 10, 11)).await.expect("made there"), "ev9");
 }
@@ -1752,7 +1768,8 @@ async fn a_new_event_nothing_was_changed_in_is_never_sent() {
         let mut draft = Draft::new(CALENDAR, fields("", 10, 11).when);
         change(&mut draft);
         let done = account.make_draft(&draft).await.expect("made").unwrap_or_else(|| panic!("{what} makes it"));
-        assert_eq!(done.undo, Some(Undo::Delete { calendar_id: CALENDAR.into(), event_id: "ev1".into() }), "{what}");
+        // Proton names each event it makes (the fake's ev1, ev2, in the order made), as it does.
+        assert_eq!(done.undo, Some(Undo::Delete { calendar_id: CALENDAR.into(), event_id: format!("ev{}", n + 1) }), "{what}");
         assert_eq!(syncs().await, n + 1, "{what}: one request");
         // The words are encrypted; the times, signed in the clear, show which change went.
         let clear = signed(&sent(&fake, n).await["Events"][0]["Event"]);

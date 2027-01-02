@@ -1744,13 +1744,23 @@ pub(crate) async fn kept_calendars_holding(event: cera_core::calendar::EventFiel
 }
 
 /// Answers each change to `calendar`'s events as Proton does: each event made or changed as Proton now keeps it, so the
-/// store keeps it at once (an item with no event, a deletion, answered with its code alone). The fake's usual answer
-/// names the event alone, which makes the calendar's ranges fetched again at the next read (`keep_answers`), a read no
-/// count of a change is about. `key_packet` stands for an event's key packet where a change carries none.
+/// store keeps it at once (an item with no event, a deletion, answered with its code alone). An answer that names the
+/// event alone would make the calendar's ranges fetched again at the next read (`keep_answers`), a read no count of a
+/// change is about; the calendar fixtures (`calendar::calendar_with`) answer this way by default. A change that carries no key packet is answered with the event's own, as Proton keeps it
+/// (the packet the event was made with under this answer), or `key_packet` where the event was made elsewhere.
 pub(crate) async fn answers_sync_as_proton(fake: &FakeProton, calendar: &str, key_packet: serde_json::Value) {
+    answers_sync_as_proton_at(fake, calendar, key_packet, 1).await;
+}
+
+/// [`answers_sync_as_proton`] at `priority`: 1 takes the answer over whatever a test mounted, the default (5) is what
+/// the calendar fixtures mount, which a test's own answer mounted after at a lower number takes over.
+pub(crate) async fn answers_sync_as_proton_at(fake: &FakeProton, calendar: &str, key_packet: serde_json::Value, priority: u8) {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
-    let made = std::sync::atomic::AtomicUsize::new(0);
+    let made = fake.events_made(calendar);
+    // The key packet of each event made here, which Proton keeps and answers with when the event is changed by a
+    // request that carries none.
+    let packets = std::sync::Mutex::new(std::collections::HashMap::<String, serde_json::Value>::new());
     let id = calendar.to_owned();
     Mock::given(method("PUT"))
         .and(path(format!("/api/calendar/v1/{calendar}/events/sync")))
@@ -1766,19 +1776,24 @@ pub(crate) async fn answers_sync_as_proton(fake: &FakeProton, calendar: &str, ke
                     let Some(event) = item.get("Event").filter(|event| event.get("SharedEventContent").is_some()) else {
                         return serde_json::json!({ "Index": index, "Response": { "Code": 1000 } });
                     };
-                    let packet = event.get("SharedKeyPacket").filter(|packet| !packet.is_null()).unwrap_or(&key_packet);
+                    let event_id = match item["ID"].as_str() {
+                        Some(id) => id.to_owned(),
+                        None => format!("ev{}", made.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1),
+                    };
+                    let mut packets = packets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Some(sent) = event.get("SharedKeyPacket").filter(|packet| !packet.is_null()) {
+                        packets.insert(event_id.clone(), sent.clone());
+                    }
+                    let packet = packets.get(&event_id).unwrap_or(&key_packet);
                     let mut kept = crate::calendar::kept_event(event, packet);
                     kept["CalendarID"] = serde_json::json!(id);
-                    kept["ID"] = match item["ID"].as_str() {
-                        Some(id) => serde_json::json!(id),
-                        None => serde_json::json!(format!("made-{}", made.fetch_add(1, std::sync::atomic::Ordering::SeqCst))),
-                    };
+                    kept["ID"] = serde_json::json!(event_id);
                     serde_json::json!({ "Index": index, "Response": { "Code": 1000, "Event": kept } })
                 })
                 .collect();
             ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1001, "Responses": responses }))
         })
-        .with_priority(1)
+        .with_priority(priority)
         .mount(fake.server())
         .await;
 }
