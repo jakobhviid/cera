@@ -1937,6 +1937,16 @@ async fn the_trays_reading_asks_nothing() {
     for _ in 0..3 {
         assert_eq!(account.tray_reading(&now, &Shown::default(), false).await.expect("again"), read);
     }
+    // A calendar hidden on this computer stays out of the list (D-0099): Up Next, the tray, the menu bar panel and Go To's
+    // next event all read it. Hidden, none of its events; shown again, as before; asked nothing either way.
+    let mut hidden = Shown::default();
+    hidden.set(&account.user_id, CALENDAR, false);
+    let without = account.tray_reading(&now, &hidden, false).await.expect("read");
+    assert!(without.events.is_empty(), "the calendar is hidden here: {:?}", without.events);
+    assert_eq!(account.tray_reading(&now, &hidden, true).await.expect("read").events, read.events, "with the checks kept in step with Proton, the choice kept here is left aside (Proton shows it)");
+    hidden.set(&account.user_id, CALENDAR, true);
+    assert_eq!(account.tray_reading(&now, &hidden, false).await.expect("read"), read, "shown again");
+    assert_eq!(settled_count(&fake).await - looked, 0, "the hidden or shown reading asked Proton for something");
     // The unread count's scope (Preferences, General: Unread Count) is made from the same reading, never from another:
     // the Inbox's count and all mail's come together from the places in the store, and each scope is a choice between
     // them with no further request.
