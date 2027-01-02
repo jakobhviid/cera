@@ -12,15 +12,6 @@ publish.workspace = true
 # for the core's tests and cera-dev.
 crate-type = ["lib", "staticlib", "cdylib"]
 
-# UniFFI's bindings generator, at this crate's UniFFI version, as cera-bridge's (mac/build-rust.sh).
-[[bin]]
-name = "uniffi-bindgen-client"
-path = "src/bin/uniffi-bindgen-client.rs"
-required-features = ["bindgen"]
-
-[features]
-bindgen = ["uniffi/cli"]
-
 # Plain Rust over `cera-wire`: no SDK, no store, no state but what the core sends, and UniFFI for the apps' Swift.
 [dependencies]
 cera-wire = { workspace = true }

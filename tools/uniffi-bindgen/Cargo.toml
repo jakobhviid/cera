@@ -1,0 +1,18 @@
+[package]
+name = "cera-uniffi-bindgen"
+description = "UniFFI's bindings generator for the Mac's two libraries, a crate of its own (mac/build-rust.sh)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The generator reads the bindings from the built library (`generate --library`), so it needs none of the bridge's or
+# the client's code: built in its own small crate, a release run of mac/build-rust.sh no longer builds a development
+# copy of the whole bridge to get it. The version is the bridge's and the client's.
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/main.rs"
+
+[dependencies]
+uniffi = { version = "0.32", features = ["cli"] }

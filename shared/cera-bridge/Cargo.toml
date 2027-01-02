@@ -11,16 +11,6 @@ publish.workspace = true
 # `staticlib` is what the Xcode project links; `cdylib` is what UniFFI reads the bindings from; `lib` is for tests.
 crate-type = ["lib", "staticlib", "cdylib"]
 
-# UniFFI's bindings generator, at this crate's UniFFI version. A feature keeps its command-line dependencies out of
-# every other build: `cargo run -p cera-bridge --features bindgen --bin uniffi-bindgen -- ...` (mac/build-rust.sh).
-[[bin]]
-name = "uniffi-bindgen"
-path = "src/bin/uniffi-bindgen.rs"
-required-features = ["bindgen"]
-
-[features]
-bindgen = ["uniffi/cli"]
-
 # The core and its process alone: nothing of Linux's crosses to the Mac (ARCHITECTURE.md, "The Mac").
 [dependencies]
 cera-calendar = { workspace = true }

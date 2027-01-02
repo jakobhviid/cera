@@ -148,7 +148,7 @@ fi
 
 # Never an empty array: macOS's bash 3.2 calls one unbound under `set -u`.
 # Left, with its reason (D-0073): an unoptimized link of the bridge (a debug build, the tests, Xcode's Debug link of the
-# static library, and the bindings generator's dev link below, even in a release run) warns "__eh_frame section too
+# static library) warns "__eh_frame section too
 # large (max 16MB) to encode dwarf unwind offsets in compact unwind table", since Proton Meet's core and the call
 # engine came in (MN5): 28 MB of unwind tables unoptimized, 10.9 MB in the release build that ships, which does not
 # warn. It says only that a panic unwinds more slowly in those builds; quieting it means optimizing every dependency in
@@ -170,13 +170,15 @@ client_native=$(cargo rustc -p cera-client --lib "${cargo_profile[@]}" --target 
   | tee /dev/stderr | sed -n 's/.*native-static-libs: //p' | tail -n 1)
 [ -n "$client_native" ] || { echo "rustc named no native libraries for the client" >&2; exit 1; }
 
-# bindings CRATE BINDGEN LIBRARY XCFRAMEWORK GENERATED HEADERS: a library's Swift bindings, from its own metadata so
-# they always match what was built, and the xcframework of its static library with their header.
+# bindings LIBRARY XCFRAMEWORK GENERATED HEADERS: a library's Swift bindings, from its own metadata so
+# they always match what was built, written by the small crate tools/uniffi-bindgen (it needs none of the library's
+# code, so a release run builds no development copy of the bridge for it), and the xcframework of its static library
+# with their header.
 bindings() {
-  local crate=$1 bindgen=$2 library=$3 framework=$4 generated=$5 headers=$6
+  local library=$1 framework=$2 generated=$3 headers=$4
   rm -rf "$out/$framework" "$out/$generated" "$out/$headers"
   mkdir -p "$out/$generated" "$out/$headers"
-  cargo run -q -p "$crate" --features bindgen --bin "$bindgen" -- generate \
+  cargo run -q -p cera-uniffi-bindgen -- generate \
     --library "target/$target/$profile/lib$library.dylib" --language swift --out-dir "$out/$generated"
   # In a folder named as the module, so the two xcframeworks' module maps do not meet in the build's include/, and
   # Clang finds each by its name.
@@ -186,8 +188,8 @@ bindings() {
   xcodebuild -create-xcframework -library "target/$target/$profile/lib$library.a" -headers "$out/$headers" \
     -output "$out/$framework" >/dev/null
 }
-bindings cera-bridge uniffi-bindgen cera_bridge CeraBridge.xcframework Generated headers
-bindings cera-client uniffi-bindgen-client cera_client CeraClient.xcframework GeneratedClient client-headers
+bindings cera_bridge CeraBridge.xcframework Generated headers
+bindings cera_client CeraClient.xcframework GeneratedClient client-headers
 # Xcode copies the xcframework's library and headers into each build folder once and does not copy them again when
 # the bridge changes, so the build then fails at the bindings' checksums (Vox Nubis's lesson): forgetting each build
 # folder's build database makes the next build copy them again, and costs seconds. The headers it copied go too, so
