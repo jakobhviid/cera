@@ -438,15 +438,17 @@ pub struct RowWords {
     /// The number of messages in a conversation, shown where it is more than one.
     pub count: Option<u64>,
     /// What a screen reader says for it, in order: unread, starred, who, subject, messages, attachments, time, where it
-    /// was found.
+    /// was found, and last the preview line where the row shows one (Relaxed: D-0106), so a person who moves on has
+    /// heard the rest first and one who waits hears what a sighted person sees.
     pub spoken: String,
     /// Where a search's row was found, said in its tooltip, never as a mark.
     pub found: Option<&'static str>,
 }
 
 /// The words of `feed`'s row for an account (`user_id`), naming people by `names`; with `recipients`, who it went to.
-/// `time` is the row's time as the window words it.
-pub fn row_words(feed: &FeedRow, names: &CardNames, user_id: Option<&str>, recipients: bool, time: &str) -> RowWords {
+/// `time` is the row's time as the window words it; `preview` is the preview line the row shows (Relaxed's, where the
+/// store holds the body), none where its density draws none.
+pub fn row_words(feed: &FeedRow, names: &CardNames, user_id: Option<&str>, recipients: bool, time: &str, preview: Option<&str>) -> RowWords {
     let row = &feed.row;
     let (person, address) = if recipients {
         let to = names.recipients(user_id, row);
@@ -469,8 +471,9 @@ pub fn row_words(feed: &FeedRow, names: &CardNames, user_id: Option<&str>, recip
     let messages = if row.messages > 1 { format!(", {} messages", row.messages) } else { String::new() };
     let attachment = if row.attachments { ", with attachments" } else { "" };
     let found_said = found.map(|words| format!(". {words}")).unwrap_or_default();
+    let preview_said = preview.map(str::trim).filter(|text| !text.is_empty()).map(|text| format!(". {text}")).unwrap_or_default();
     let spoken = format!(
-        "{unread}{starred}{} {person}, {subject}{messages}{attachment}, {time}{found_said}",
+        "{unread}{starred}{} {person}, {subject}{messages}{attachment}, {time}{found_said}{preview_said}",
         if recipients { "To" } else { "From" }
     );
     RowWords { person, first, address, subject, count: (row.messages > 1).then_some(row.messages), spoken, found }
@@ -558,7 +561,7 @@ mod tests {
     fn a_row_says_who_and_what_with_fallbacks_for_nothing() {
         let names = CardNames::default();
         let mut row = feed("", true, true);
-        let words = row_words(&row, &names, None, false, "09:05");
+        let words = row_words(&row, &names, None, false, "09:05", None);
         assert_eq!((words.person.as_str(), words.first.as_str(), words.subject.as_str()), (NO_SENDER, "", NO_SUBJECT));
         assert_eq!(words.spoken, "Unread. Starred. From (No Sender), (No Subject), 09:05");
         row.row.from = "anna@example.org".into();
@@ -566,13 +569,27 @@ mod tests {
         row.row.subject = "Hello".into();
         row.row.messages = 3;
         row.row.attachments = true;
-        let words = row_words(&row, &names, None, false, "09:05");
+        let words = row_words(&row, &names, None, false, "09:05", None);
         assert_eq!(words.person, "Anna Berg");
         assert_eq!(words.address.as_deref(), Some("anna@example.org"));
         assert_eq!(words.count, Some(3));
         assert_eq!(words.spoken, "Unread. Starred. From Anna Berg, Hello, 3 messages, with attachments, 09:05");
-        let to = row_words(&row, &names, None, true, "09:05");
+        let to = row_words(&row, &names, None, true, "09:05", None);
         assert_eq!((to.person.as_str(), to.first.as_str()), (NO_RECIPIENTS, ""));
+    }
+
+    /// A Relaxed row's screen-reader label ends with its preview line, after sender, subject and time (and where a search
+    /// found it); a row whose density draws no preview, or whose body is not held yet, says none (D-0106).
+    #[test]
+    fn a_relaxed_rows_label_ends_with_its_preview_line() {
+        let names = CardNames::default();
+        let mut row = feed("Hello", false, false);
+        row.row.from = "anna@example.org".into();
+        let plain = row_words(&row, &names, None, false, "09:05", None).spoken;
+        assert_eq!(plain, "From anna@example.org, Hello, 09:05");
+        let said = row_words(&row, &names, None, false, "09:05", Some("  The plan for Monday is ready.  ")).spoken;
+        assert_eq!(said, "From anna@example.org, Hello, 09:05. The plan for Monday is ready.");
+        assert_eq!(row_words(&row, &names, None, false, "09:05", Some("")).spoken, plain, "a line not held yet says nothing");
     }
 
     #[test]

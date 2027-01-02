@@ -262,7 +262,7 @@ fn colours(row: &Row) -> ColourMenu {
         palette()
             .into_iter()
             .map(|(name, hex)| Swatch {
-                name: name.to_owned(),
+                name: crate::colour_picker::titled(name),
                 hex: hex.to_owned(),
                 current: place.color.as_deref().is_some_and(|current| current.eq_ignore_ascii_case(hex)),
             })

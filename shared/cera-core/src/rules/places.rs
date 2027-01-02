@@ -171,12 +171,12 @@ impl Editor {
     pub fn rows(&self, session: u64) -> Vec<SettingsRow> {
         let mut rows = Rows::new(session);
         rows.text("name", if self.label() { "Label Name" } else { "Folder Name" }, &self.name, "");
-        let mut colours: Vec<Choice> = Vec::new();
-        if self.id.is_none() {
-            colours.push(Choice { key: String::new(), title: "Automatic".to_owned() });
-        }
-        colours.extend(palette().into_iter().map(|(name, hex)| Choice { key: hex.to_owned(), title: name.to_owned() }));
-        let meaning = if self.colour.is_empty() { "One of Proton's colours, chosen from the name" } else { "" };
+        // The one colour picker's swatches (`crate::colour_picker`): Automatic first where the place is new.
+        let colours: Vec<Choice> = crate::colour_picker::swatches(self.id.is_none())
+            .into_iter()
+            .map(|swatch| Choice { key: swatch.hex.unwrap_or_default(), title: swatch.name })
+            .collect();
+        let meaning = if self.colour.is_empty() { crate::colour_picker::AUTOMATIC_MEANING } else { "" };
         rows.choice("colour", &spelled(self.platform, "Colour"), meaning, colours, &self.colour);
         if !self.label() {
             let (ids, words, _) = parent_list(&self.places, self.id);

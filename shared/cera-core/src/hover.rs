@@ -127,6 +127,13 @@ pub struct Button {
     pub command: &'static str,
 }
 
+impl Button {
+    /// It deletes (Move to Trash): drawn grey at rest and destructive on hover and focus (`crate::deleting`).
+    pub fn deletes(&self) -> bool {
+        crate::deleting::deletes(self.command)
+    }
+}
+
 /// The buttons a row in `place` shows, for the actions `chosen`, in the one order: at most [`MOST`], and only those that
 /// apply to the row here (maintainer, 2026-12-28): Snooze only in the Inbox, no Archive in Archive, no Trash in Trash.
 /// What does not apply is not shown, so fewer buttons show in some places; the order of the rest never changes.
@@ -191,6 +198,14 @@ mod tests {
     #[test]
     fn the_default_is_read_archive_and_trash() {
         assert_eq!(HoverActions::default().chosen(), [HoverAction::Read, HoverAction::Archive, HoverAction::Trash]);
+    }
+
+    /// Move to Trash is the one hover action that deletes, drawn red on hover and focus (D-0135).
+    #[test]
+    fn only_trash_deletes() {
+        let row = row(true, false, true);
+        let deleting: Vec<&str> = HoverAction::ALL.iter().filter_map(|action| button(*action, Some(Kind::Inbox), &row)).filter(Button::deletes).map(|button| button.command).collect();
+        assert_eq!(deleting, ["trash"]);
     }
 
     /// Whatever three are chosen, and in whatever order they were turned on, they show in the one order: Read or Unread

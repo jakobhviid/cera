@@ -53,8 +53,9 @@ pub struct Context {
     pub viewer: bool,
     /// The folders sidebar shows (it is hidden and shown with F9, and kept per window).
     pub sidebar: bool,
-    /// The person pane beside the conversation (`person_pane`): none where it has no place (no message shown, a window
-    /// too narrow for four panes, a viewer), else whether it shows.
+    /// The Mac's person inspector (`person_pane`), which the designer's pass removes: none where a window has none, and
+    /// always none on GNOME, whose person pane is gone (D-0150; the popover and the Contacts card serve), else whether
+    /// it shows.
     pub person_pane: Option<bool>,
     /// How many Favorites the sidebar lists now, of which the first nine are on keys (`favorites`).
     pub favorites: usize,
@@ -551,14 +552,14 @@ pub const COMMANDS: &[Definition] = &[
     },
     Definition {
         aliases: "hide inspector, hide sender, hide person",
-        linux: &["<Control><Alt>i"],
+        linux: &[],
         mac: Some("⌥⌘I"),
         places: &[Menu, Key],
         ..command("hide-person-pane", "Hide Person Pane", |context| context.person_pane == Some(true))
     },
     Definition {
         aliases: "inspector, sender, person",
-        linux: &["<Control><Alt>i"],
+        linux: &[],
         mac: Some("⌥⌘I"),
         places: &[Menu, Key],
         ..command("show-person-pane", "Show Person Pane", |context| context.person_pane == Some(false))
@@ -1052,14 +1053,14 @@ mod tests {
         assert!(!in_viewer("hide-sidebar") && !in_viewer("show-sidebar"), "a viewer has no sidebar");
     }
 
-    /// Ctrl+Alt+I shows and hides the person pane where the window has one, the one that applies in Go To with the key;
-    /// not where it has no place (no message, a narrow window) and not in a viewer.
+    /// Go To offers Show or Hide Person Pane only where a window has the Mac's inspector, the one that applies, with no
+    /// GNOME key (GNOME has no such pane, D-0150); not where it has no place and not in a viewer.
     #[test]
     fn the_person_pane_is_shown_and_hidden_by_one_key_where_it_has_a_place() {
         let at = |person_pane| shown(&Context { person_pane, ..Context::default() });
-        assert_eq!(row(&at(Some(false)), "Show Person Pane").expect("show").key.as_deref(), Some("<Control><Alt>i"));
+        assert_eq!(row(&at(Some(false)), "Show Person Pane").expect("show").key, None, "GNOME binds no key");
         assert!(row(&at(Some(false)), "Hide Person Pane").is_none());
-        assert_eq!(row(&at(Some(true)), "Hide Person Pane").expect("hide").key.as_deref(), Some("<Control><Alt>i"));
+        assert_eq!(row(&at(Some(true)), "Hide Person Pane").expect("hide").key, None);
         assert!(row(&at(Some(true)), "Show Person Pane").is_none());
         let none = at(None);
         assert!(row(&none, "Show Person Pane").is_none() && row(&none, "Hide Person Pane").is_none());

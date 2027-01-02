@@ -87,6 +87,9 @@ pub struct Row {
     pub aliases: Vec<String>,
     /// Asks first, so never shown before anything is typed.
     pub destructive: bool,
+    /// The act deletes (Move to Trash, Delete, Delete Forever, Remove, Discard: `crate::deleting`), so the apps draw it
+    /// in their destructive look where it is drawn as a control; undone or not, it asks nothing by being so.
+    pub deletes: bool,
     /// How many coarse tiers lower it ranks: a place with a move of the same name ranks below the move.
     pub rank_offset: u8,
     /// Said dimly at the row's end, before its kind: what else Enter does ("new in Work"), or why it does nothing.
@@ -109,8 +112,10 @@ pub struct Note {
 
 impl Row {
     pub fn new(id: impl Into<String>, kind: RowKind, title: impl Into<String>) -> Self {
+        let id = id.into();
+        let deletes = crate::deleting::deletes(&id);
         Row {
-            id: id.into(),
+            id,
             title: title.into(),
             detail: None,
             kind,
@@ -120,6 +125,7 @@ impl Row {
             name: None,
             aliases: Vec::new(),
             destructive: false,
+            deletes,
             rank_offset: 0,
             note: None,
             in_view: false,
