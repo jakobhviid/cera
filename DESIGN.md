@@ -4700,18 +4700,21 @@ capsule beside it, and at the end, once in the meeting, **Chat** (a toggle for t
 destructive style. Its pages, one at a time:
 - **Opening:** "Opening the meeting…" with a spinner, while the core reads the meeting.
 - **The lobby:** the meeting's name, "Your meeting is end-to-end encrypted.", **Your Name** (the account's display
-  name, changeable), the Microphone and Camera switches each with its device's row under it (**Microphone Device**,
-  **Camera Device**, and **Speakers** last), and **Join Meeting** ("Ask to Join" where the meeting has a waiting
+  name, changeable), the Microphone and Camera switches each with its device's row under it (**Microphone**,
+  **Camera**, and **Speakers** last; D-0113), and **Join Meeting** ("Ask to Join" where the meeting has a waiting
   room, saying so; "This meeting is locked." where it is locked). What is wrong with a device is said in words under
   the rows ("No camera was found.").
 - **Waiting:** "Waiting for the host to let you in…", with Cancel.
-- **The meeting:** a grid of tiles, one per person, you first: each person's picture while their camera sends (your
+- **The meeting:** Vox Nubis's call layout, adapted from its code (the maintainer, 2027-01-02, D-0113: "Approved. And the column thing, make that fix too. We already have working layouts etc already developed and understood."):
+  a grid of 16:9 tiles, one per person, you first, two to four across by how many there are and one to a line below
+  600 points, never stretched out of 16:9: each person's picture while their camera sends (your
   own mirrored, as call apps show it, D-0105),
   otherwise their initials' avatar, their name under it ("You" for you, "Host" marked), a muted microphone's mark
   where they are muted, and an accent outline while they speak; asking to join shows as a line with **Admit** and
-  **Deny** for the host. A screen shared is a tile of its own in the same grid, before the people ("Your Screen",
-  "Anna Berg’s Screen"), the whole screen shown inside the tile with nothing cut off, and the person's own carrying a
-  **Stop Sharing** button on it. Under the grid the microphone and camera buttons, their tooltips saying what they do
+  **Deny** for the host. A screen shared takes the stage while it is shared ("Your Screen",
+  "Anna Berg’s Screen"), the whole screen shown with nothing cut off, with the people in a strip of small tiles beside
+  it on a wide window or under it on a narrow one, whichever leaves the stage the larger (Vox Nubis's, and Proton's web
+  app's layout, D-0113); the person's own carries a **Stop Sharing** button on it. Under the grid the microphone and camera buttons, their tooltips saying what they do
   ("Mute Microphone", "Turn Camera Off"), each with a small menu button beside it (the microphone's and the
   camera's devices), then the **Share Screen** button ("Stop Sharing" while it is on) and the speakers' menu button.
   What is wrong with a device or the share shows as a line above the grid. **Chat** opens a side pane: the meeting's messages, each with its sender,
@@ -4726,9 +4729,10 @@ speakers each have a choice of the devices the computer has, in the lobby as a r
 list opening on the row) and in the meeting as a menu beside the button. It is a list like the others: each row says
 its device's name and the one in use carries a check mark, so the person can tell from the screen what Enter on a row
 does (it uses that device), with no box to tick, no Apply and no key of its own. The list is **System Default** first,
-then the devices by name (two of one name told apart by "(2)"). The choice is kept for the person, for each account,
+then the devices by name (two of one name told apart by "(2)"). The choice is kept for the computer, whichever account joins (D-0113),
 and a device chosen that is no longer there falls back to System Default, the choice kept for when it returns. A
-headset plugged in or taken out shows in the lists within a moment, in the lobby and in the meeting, and the media
+headset plugged in or taken out shows in the lists within a moment, in the lobby and in the meeting (the devices looked
+at every 5 seconds while a Meet window is open, and never without one, D-0113), and the media
 move to it (the microphone and speakers at once, the camera if it is on); nothing is asked of Proton. **Problems** are
 said in the core's words: "No microphone was found.", "Cera is not allowed to use the camera. Allow it in the system's
 privacy settings.", "The microphone did not start."; a kind the app could not list shows no picker and no problem.
@@ -4761,7 +4765,7 @@ window leaves the meeting; quitting Cera Mail during one asks first, "Leave the 
 syncing does (D-0107). No keyboard shortcuts of its own yet, as on GNOME.
 
 **Devices and the screen on the Mac** (MN8; the rows and words are the core's, the same as on GNOME): in the lobby the
-form has a picker under each switch (**Microphone Device**, **Camera Device**) and a **Speakers** row, each a menu
+form has a picker under each switch (**Microphone**, **Camera**) and a **Speakers** row, each a menu
 whose first row is System Default and whose chosen one carries a check mark, with no Apply and no key of its own. In
 the meeting each of the microphone and camera buttons has a small chevron menu beside it with the same list, the
 speakers are a button with a menu of theirs, and **Share Screen** is a button between them (filled while sharing,
