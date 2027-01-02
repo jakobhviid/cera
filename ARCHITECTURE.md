@@ -2239,8 +2239,15 @@ follower's cards in silence. What each step does, and why:
   either on its own, off (Ask) by default. A copy edited elsewhere is noted ("changed outside") and replaced by main's
   at the next change to it, and one deleted elsewhere is made again then; nothing is overwritten the moment it is
   seen, so the Sync page can say it first. A card Proton refuses is noted and not tried again until main's changes.
-- **Turning a follower off** (`leave`) removes its copies (one request) or keeps them as ordinary cards, and clears
-  its record; kept copies keep their UIDs, so following again finds them with no request.
+- **The copies' mark is the bond's state, on every computer** (the maintainer, 2027-01-02, D-0152 and D-0155, to be
+  built): nothing of Cera's is kept at Proton but the cards, so whether a follower's marked copies exist is what every
+  computer reads. A computer that finds an account holding marked copies picks the bond up by itself: Save Contacts
+  In set to the account the copies name, the copies linked by their UIDs with no request, a backup written first,
+  the follower's own contacts asked about only if it has any. **Turning a follower off** (`leave`) removes its copies
+  (one request) or keeps them as the follower's own cards, each written again with a plain UID at the first copy's
+  pace (or made anew and the old deleted, if Proton will not change a UID in place), so nothing picks them up again;
+  a computer that followed and finds the marked copies gone stops by itself and makes none again. (As built today,
+  kept copies keep their UIDs, and a copy deleted elsewhere is made again at main's next change.)
 - **The Sync page is read here, and drawn by the window** (`bond/page.rs`, `page::read`; DESIGN.md, "Sync"): from the
   open accounts, Save Contacts In's choice (the page calls it Main Contacts Account) and the data folder it gives the
   page's whole content in the core's words, so the Mac's Settings can draw the same: the main account and its count,

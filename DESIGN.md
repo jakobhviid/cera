@@ -4392,10 +4392,11 @@ port, turn this off and on again." and Cera serves nowhere else; "Starting…" w
     (no request). Where the bond records a main account other than Main Contacts Account now (Save Contacts In
     changed), the account's row says so ("Its copies follow Business, not Private. Turn this off to remove or keep
     them") and the switch is the way out; the copies do not follow the new main account in silence. An account that
-    holds Cera's copies of the main account's contacts with no bond here (another computer's, or one turned off
-    keeping them) says so ("Work holds 390 of Cera's copies of Private's contacts already; turning this on finds them
-    again", known by the copies' IDs): they are hidden only by a bond made on this computer, since a copy kept as an
-    ordinary card cannot be told from one apart from the follower's record.
+    holds Cera's copies of another account's contacts is picked up by itself on any computer, with nothing for the
+    person to do: the bond is made as the copies name it, the copies found again with nothing written (the maintainer,
+    2027-01-02, D-0152: "it should just automatically pickup that it's a copy repo from another account, and be
+    automatically configured for it"). Turning it off removes the copies or keeps them as the account's own cards,
+    no longer Cera's copies, so the stop holds on every computer (D-0155).
   - **With Other Apps on This Computer** ("Calendars and contacts that other apps here can read, or that Cera reads from
     them. The arrow says which way each goes."): **Show Events in the System Calendar** (Cera → System), **Calendars
     from the System** and **Contacts from the System** (System → Proton), **Serve to Other Apps**, per account (both
