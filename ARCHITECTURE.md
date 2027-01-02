@@ -2681,8 +2681,8 @@ edits, drags, makes and deletes one, and counts no request on the fake Proton.
   `predicateForCompletedReminders(withCompletionDateStarting:ending:calendars:)` through `fetchReminders(matching:)`,
   their dates as `dueDateComponents` (a day's reminder has no hour), a repeat as an `EKRecurrenceRule`; written with
   `save(_:commit:)` and `remove(_:commit:)`; followed through `EKEventStoreChanged`. Show in Reminders opens the
-  reminder's `x-apple-reminderkit://REMCDReminder/<id>` link, else the app. EventKit keeps no flag, so the Mac's popover
-  has none. **A trap:** after the person allows access, `EKEventStore.authorizationStatus(for: .reminder)` keeps
+  reminder's `x-apple-reminderkit://REMCDReminder/<id>` link, else the app. EventKit keeps no flag, so no platform shows one
+  (D-0110). **A trap:** after the person allows access, `EKEventStore.authorizationStatus(for: .reminder)` keeps
   saying "not determined" in the same process until it starts again (macOS 27, found on the VM 2027-01-02); the
   adapter keeps the request's answer and makes its store again. The system calendars' adapter
   (`mac/Core/SystemCalendars`) has the same trap for `.event` and the same answer: it keeps the grant the request gave

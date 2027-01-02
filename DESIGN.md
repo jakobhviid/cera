@@ -1890,7 +1890,13 @@ dragging mail in.
   setting over, for every window at once). Flatpak impact: none.
 - **Reminders** (the maintainer, 2027-01-01, D-0082: "The reminders stuff is approved"; built 2027-01-02 on both):
   the Calendar window shows this computer's reminders as Apple's Calendar shows Apple's: on the Mac Apple's Reminders
-  (EventKit, in the core process), on GNOME Evolution Data Server's task lists. **Only reminders with a date**, at
+  (EventKit, in the core process), on GNOME Evolution Data Server's task lists. **The platform's own, within its
+  limits:** reminders are an outside feature shown in Cera, so on each platform Cera shows and changes only what that
+  platform's reminder store keeps and its own apps show, and adds no field of its own; where the stores differ, the
+  platforms differ (the maintainer, 2027-01-02, D-0110: "just accept the limits of each platform and move on. It’s an
+  outside feature that is sown inside, that should respect the apps limit on each platform"). So there is no flag on
+  either: EventKit exposes none (Reminders' own flag is set there, through Show in Reminders), and Evolution and
+  Endeavour have none. **Only reminders with a date**, at
   their time as a rounded pill with a ring and the time before the title, or in the all-day row when they have no
   time, in their list's colour; a done one dimmed and struck through with its ring filled, an overdue one's time in
   red, a high priority's "!!!" before the title, a repeating one with the repeat glyph and shown at its next date
@@ -1900,8 +1906,7 @@ dragging mail in.
   as Reminders does (decided by the agent). **A click on the title opens its popover** (GNOME; the Mac opens it on
   a click too, the ring's own click completing it; decided by the agent, as a pill has nothing else to select):
   title, date, At a Time and its time (09:00 when turned on, `rules::AT_A_TIME`; decided by the agent), list,
-  priority, Flagged (GNOME only: EventKit keeps no flag, so the Mac's popover has none; Evolution keeps it in
-  `X-CERA-FLAGGED`), repeat (Never, Every Day, Week, Month, Year, and a rule of the store's own shown as Custom and
+  priority, repeat (Never, Every Day, Week, Month, Year, and a rule of the store's own shown as Custom and
   kept), URL and notes, each written as it changes with Undo; then Mark as Completed (or Not Completed), Show in
   Reminders (Show in Evolution or Endeavour on GNOME where one is installed, none in a Flatpak) and Delete, with Undo.
   A read-only list's reminder shows its popover with the fields dimmed. **A drag moves it** (quarter hours in the
