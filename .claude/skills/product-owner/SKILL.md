@@ -212,7 +212,8 @@ A record is `applied` by the orchestrator once its effects are on `develop`; one
   voice over. [...] So as long as it's not in the way of MY use it's fine. Don't change my shortcuts etc."): a detail
   that touches only VoiceOver or Orca (a label, what is read, a check with real VoiceOver keys) is settled by you
   `from-the-record`, quoting this line; anything that changes a shortcut, a layout or what a sighted person sees is
-  asked as before.
+  asked as before. Screen readers are best effort and never win over the design (the maintainer, 2027-01-02,
+  D-0167: "so, figure it out, but not at the cost of the design").
 - **A correction of how you work:** save it to the project's memory as feedback, with their words and the reason,
   and follow it. A rule for the project is a decision, and goes where rules live.
 

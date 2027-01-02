@@ -51,9 +51,14 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
    to draw (PRINCIPLES.md, 2 and 3). No spinners for work nobody asked for, no badges that shout, no
    pull-to-refresh: the core keeps lists current and sets the pace (PRINCIPLES.md, 12 and 13). **Refresh** asks now
    what the core would ask next, for the person who wants it this moment ("Refresh").
-8. **Accessible because native.** Every row, event and card is one accessible element with its actions; the week
-   and month grids, being custom, are made accessible on purpose and work from the keyboard alone. Checked with the
-   screen reader heard, not only the tree read.
+8. **Accessible because native, as best effort.** Every row, event and card is one accessible element with its
+   actions; the week and month grids, being custom, are made accessible on purpose and work from the keyboard alone.
+   Checked with the screen reader heard, not only the tree read. Screen readers never win over the design: "screen
+   readers are fine to support, but they dont win over design in this app. so, figure it out, but not at the cost of
+   the design. nobody uses the screen readers actively, it's a best effort engangement with screen readers"
+   (maintainer, 2027-01-02, D-0167). Labels, reading order and what is announced are made where they cost nothing a
+   sighted person sees; where the two pull apart, the design wins. The keyboard (9) is not a screen reader's, and
+   keeps its weight.
 9. **Keyboard first** (maintainer, 2026-12-26). Everything can be done from the keyboard, triage above all, as
    Superhuman and the modern mail apps do it and Proton's web app and Gmail do not: Go To reaches every command by
    name, and every command has a key with a modifier ("Go To and the keyboard").
