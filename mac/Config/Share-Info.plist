@@ -18,14 +18,19 @@
 		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
 		<key>NSExtensionAttributes</key>
 		<dict>
-			<!-- Text, or one web address: no file, which Cera Mail would upload to Proton as it is attached. -->
+			<!-- Text, or one web address or web page: no file, which Cera Mail would upload to Proton as it is attached.
+			     A web page is read by Preprocessing.js first, for its title, which Safari gives no extension otherwise. -->
 			<key>NSExtensionActivationRule</key>
 			<dict>
 				<key>NSExtensionActivationSupportsText</key>
 				<true/>
 				<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
 				<integer>1</integer>
+				<key>NSExtensionActivationSupportsWebPageWithMaxCount</key>
+				<integer>1</integer>
 			</dict>
+			<key>NSExtensionJavaScriptPreprocessingFile</key>
+			<string>Preprocessing</string>
 		</dict>
 	</dict>
 </dict>

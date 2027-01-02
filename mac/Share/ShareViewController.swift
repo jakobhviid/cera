@@ -27,8 +27,22 @@ final class ShareViewController: NSViewController {
             if shared.title.isEmpty { shared.title = item.attributedTitle?.string ?? "" }
             if shared.text.isEmpty { shared.text = item.attributedContentText?.string ?? "" }
             for provider in item.attachments ?? [] {
-                // Safari's page title: the item has no attributed title on the Mac, and its web address's provider names
-                // the page as its suggested name (the name a drag of it would give a file).
+                // Safari's page title: Safari gives an extension the page's web address alone, with no title; the page's
+                // own script (Preprocessing.js) says the title and address in a property list.
+                if provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) {
+                    group.enter()
+                    provider.loadItem(forTypeIdentifier: UTType.propertyList.identifier, options: nil) { loaded, _ in
+                        if let dictionary = loaded as? [String: Any],
+                           let page = dictionary[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: Any] {
+                            if let title = page["title"] as? String, !title.isEmpty { shared.suggest(title: title) }
+                            if let address = page["URL"] as? String, let url = URL(string: address), !url.isFileURL { shared.suggest(link: address) }
+                        }
+                        group.leave()
+                    }
+                    continue
+                }
+                // Else the web address's provider may name the page as its suggested name (the name a drag of it would
+                // give a file), which an app that shares a web address with a title gives.
                 if provider.canLoadObject(ofClass: URL.self), let name = provider.suggestedName, !name.isEmpty {
                     log.notice("a web address with a suggested name of \(name.count) characters")
                     shared.suggest(title: name)
@@ -98,6 +112,8 @@ private final class Shared: @unchecked Sendable {
     func set(link: String) { lock.withLock { words.link = link } }
     /// A title where the item gave none.
     func suggest(title: String) { lock.withLock { if words.title.isEmpty { words.title = title } } }
+    /// An address where the item gave none.
+    func suggest(link: String) { lock.withLock { if words.link.isEmpty { words.link = link } } }
     func set(text: String) { lock.withLock { words.text = text } }
     var values: (String, String, String) { lock.withLock { (words.title, words.text, words.link) } }
 }
