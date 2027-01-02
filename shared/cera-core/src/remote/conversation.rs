@@ -648,6 +648,13 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
                 }
             }
         }
+        ReadingRequest::ReadReceipt { .. } => match open.send_read_receipt(message).await {
+            Ok(()) => (ReadingAnswer::Done { said: Some(crate::read_receipt::SENT.to_owned()) }, Vec::new()),
+            Err(error) => {
+                open.note(&error);
+                refused(crate::read_receipt::failed(&error), reading::retry_helps(&error))
+            }
+        },
         // The person inspector's lists: every open account's store read, no request, as the Contacts card reads them.
         ReadingRequest::PersonLists { address, .. } => {
             let lists_from: Vec<crate::one_list::people::Labelled> = {
@@ -924,6 +931,8 @@ fn notice_offer(act: reading::NoticeAct, showing: &BodyShowing) -> BodyOffer {
         NoticeAct::NotSpam => offer.command = Some("not-spam".to_owned()),
         // Asked as a reading of the message (`ReadingRequest::Unsubscribe`), the app saying `UNSUBSCRIBING` meanwhile.
         NoticeAct::Unsubscribe => {}
+        // Asked as a reading of the message (`ReadingRequest::ReadReceipt`).
+        NoticeAct::SendReadReceipt => {}
         NoticeAct::EditScheduled => {
             let (title, words, cancel, confirm) = reading::EDIT_SCHEDULED;
             offer.asks = Some(Question { title: title.to_owned(), words: words.to_owned(), confirm: confirm.to_owned(), cancel: cancel.to_owned() });

@@ -8,6 +8,7 @@
 //! - **Block Sender…** asks first, then Undo (Ctrl+Z, the toast) unblocks again; Preferences, Accounts lists them.
 //! - **Unsubscribe** asks the list's own link at once and says so; it cannot be taken back.
 //! - **Not Spam** (the notice's button) moves the message to the Inbox and tells Proton, which allows the sender.
+//! - **Send Read Receipt** (the notice's button, `cera_core::read_receipt`) sends the receipt the sender asked for.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,6 +32,7 @@ pub fn notice_button(notice: &Notice) -> Option<(&'static str, NoticeAct)> {
     match notice {
         Notice::Phishing { .. } | Notice::Spam { .. } => Some((cera_core::reading::NoticeAct::NotSpam.title(), not_spam)),
         Notice::Unsubscribe { already: false } => Some((cera_core::reading::NoticeAct::Unsubscribe.title(), unsubscribe_notice)),
+        Notice::ReadReceipt { sent: false } => Some((cera_core::reading::NoticeAct::SendReadReceipt.title(), read_receipt_notice)),
         _ => None,
     }
 }
@@ -149,6 +151,19 @@ fn unsubscribe_notice(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, 
             }
             Err(error) => window.toast(&cera_core::reading::unsubscribe_failed(&error)),
         }
+    });
+}
+
+/// Send Read Receipt, on the notice of a message that asks for one (D-0058): one request, sent only on this press;
+/// the notice then says it is sent.
+fn read_receipt_notice(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, reload: Rc<dyn Fn()>) {
+    let (window, account) = (window.clone(), Arc::clone(account));
+    tasks::run(async move { account.send_read_receipt(id).await }, move |sent| match sent {
+        Ok(()) => {
+            window.toast(cera_core::read_receipt::SENT);
+            reload();
+        }
+        Err(error) => window.toast(&cera_core::read_receipt::failed(&error)),
     });
 }
 

@@ -2133,6 +2133,46 @@ async fn request_read_receipt_on_the_mac_asks_nothing_of_its_own() {
     process.quit();
 }
 
+/// Send Read Receipt (D-0058, `cera_core::read_receipt`): a message whose sender asks for a read receipt
+/// (`Disposition-Notification-To`) shows the notice with Send Read Receipt, read from the store (the body fetched ahead
+/// as the newest unread mail), asking nothing, the first time or again; pressing it is one request, `POST mail/v4/messages/{ID}/receipt`, as
+/// Proton's web app sends it, after which the notice says it is sent, and a second press asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn send_read_receipt_asks_one_request_and_its_notice_nothing() {
+    use cera_core::bodies::{Notice, Showing};
+    let mut message = crate::bodies::message_with("<p>Did you get this?</p>");
+    message.body.parsed_headers.insert("Disposition-Notification-To".into(), json!("Ann <ann@example.com>"));
+    let remote = message.metadata.id.to_string();
+    let fake = crate::bodies::inbox_holding(&message, |_| {}).await;
+    Mock::given(method("POST"))
+        .and(path(format!("/api/mail/v4/messages/{remote}/receipt")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in_counted().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    let receipt = |notices: &[Notice]| notices.iter().find_map(|notice| match notice {
+        Notice::ReadReceipt { sent } => Some(*sent),
+        _ => None,
+    });
+    let mut again = Again::new(&fake);
+    again
+        .flow("the body with its read receipt notice", 0, 0, || async {
+            let opened = account.open(id, Showing::default()).await.expect("opened");
+            assert_eq!(receipt(&opened.notices), Some(false), "{:?}", opened.notices);
+        })
+        .await;
+    again
+        .flow("Send Read Receipt", 1, 0, || async {
+            account.send_read_receipt(id).await.expect("sent");
+            let opened = account.open(id, Showing::default()).await.expect("opened");
+            assert_eq!(receipt(&opened.notices), Some(true), "{:?}", opened.notices);
+        })
+        .await;
+    again.checked();
+    assert_eq!(fake.requests("POST", &format!("/mail/v4/messages/{remote}/receipt")).await.len(), 1, "one receipt");
+}
+
 /// A message sent, shown in its conversation at once (DESIGN.md, "The composer", Sending): the store has it as a
 /// message, no longer a draft, as soon as the send is queued, and its body opens from what the composer wrote. As
 /// Proton's web app keeps the send's own answer, nothing is asked beyond the send itself, the first time or again.

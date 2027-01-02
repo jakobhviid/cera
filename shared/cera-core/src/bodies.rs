@@ -198,6 +198,8 @@ pub enum Notice {
     UnableToDecrypt,
     /// The sender's domain failed its authentication (SPF, DKIM or DMARC).
     SenderNotAuthenticated,
+    /// The sender asks for a read receipt (`read_receipt`), and whether it has been sent.
+    ReadReceipt { sent: bool },
 }
 
 impl From<MessageBanner> for Notice {
@@ -233,6 +235,7 @@ impl Notice {
                 | Self::ScheduledSend(_)
                 | Self::RemoteContentHidden
                 | Self::EmbeddedImagesHidden
+                | Self::ReadReceipt { sent: false }
         )
     }
 
@@ -245,6 +248,7 @@ impl Notice {
             Self::Expires(_) | Self::AutoDeleted(_) | Self::ScheduledSend(_) | Self::Snoozed(_) => 2,
             Self::RemoteContentHidden | Self::EmbeddedImagesHidden => 3,
             Self::Unsubscribe { .. } => 4,
+            Self::ReadReceipt { .. } => 5,
         }
     }
 }
@@ -537,7 +541,11 @@ impl OpenAccount {
         // The tracker pass is Cera's to run, one at a time per message (`privacy`).
         let mut output = body.transformed_without_tracker_pass(from.as_clear_text_str(), options, &tether).await;
         self.check_trackers(id, output.remote_urls.clone(), std::mem::take(&mut output.utm_stripped));
-        let notices: Vec<Notice> = output.body_banners.into_iter().map(Notice::from).collect();
+        let mut notices: Vec<Notice> = output.body_banners.into_iter().map(Notice::from).collect();
+        // A read receipt asked for, from the store's header and flags (D-0058).
+        if let Some(sent) = self.read_receipt(id, &body.metadata.parsed_headers.headers).await {
+            notices.push(Notice::ReadReceipt { sent });
+        }
         let flagged = notices
             .iter()
             .any(|notice| matches!(notice, Notice::Phishing { .. } | Notice::Spam { .. } | Notice::SenderNotAuthenticated));

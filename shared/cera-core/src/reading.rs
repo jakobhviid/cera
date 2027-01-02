@@ -107,6 +107,8 @@ pub enum NoticeAct {
     NotSpam,
     /// Unsubscribe from the mailing list, at Proton.
     Unsubscribe,
+    /// Send Read Receipt, at Proton (`read_receipt`).
+    SendReadReceipt,
 }
 
 impl NoticeAct {
@@ -117,6 +119,7 @@ impl NoticeAct {
             Self::EditScheduled => "Edit…",
             Self::NotSpam => "Not Spam",
             Self::Unsubscribe => "Unsubscribe",
+            Self::SendReadReceipt => crate::read_receipt::SEND,
         }
     }
 
@@ -128,6 +131,7 @@ impl NoticeAct {
             Self::EditScheduled => "edit-scheduled",
             Self::NotSpam => "not-spam",
             Self::Unsubscribe => "unsubscribe",
+            Self::SendReadReceipt => "send-read-receipt",
         }
     }
 }
@@ -153,6 +157,8 @@ pub fn notice_words(notice: &Notice, at: &dyn Fn(u64) -> String) -> String {
                 .into()
         }
         Notice::SenderNotAuthenticated => "The sender's address could not be verified".into(),
+        Notice::ReadReceipt { sent: false } => "The sender has asked for a read receipt".into(),
+        Notice::ReadReceipt { sent: true } => crate::read_receipt::SENT.into(),
     }
 }
 
@@ -163,6 +169,7 @@ pub fn notice_acts(notice: &Notice) -> Vec<NoticeAct> {
         Notice::ScheduledSend(_) => vec![NoticeAct::EditScheduled],
         Notice::Phishing { .. } | Notice::Spam { .. } => vec![NoticeAct::NotSpam],
         Notice::Unsubscribe { already: false } => vec![NoticeAct::Unsubscribe],
+        Notice::ReadReceipt { sent: false } => vec![NoticeAct::SendReadReceipt],
         Notice::EmbeddedImagesHidden => vec![NoticeAct::ShowPictures],
         Notice::RemoteContentHidden => vec![NoticeAct::LoadRemote],
         _ => Vec::new(),

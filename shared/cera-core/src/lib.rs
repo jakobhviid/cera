@@ -107,6 +107,7 @@ pub mod plan;
 pub mod problem;
 pub mod product;
 pub mod reading;
+pub mod read_receipt;
 pub mod recipients;
 pub mod refresh;
 pub mod rules;

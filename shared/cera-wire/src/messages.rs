@@ -151,6 +151,9 @@ pub enum ReadingRequest {
     /// Unsubscribe on a newsletter's notice: the list's own link asked, the message marked at Proton;
     /// [`ReadingAnswer::Done`] once Proton has it.
     Unsubscribe { view: ViewId, message: u64 },
+    /// Send Read Receipt on the notice of a message that asks for one (`cera_core::read_receipt`): one request;
+    /// [`ReadingAnswer::Done`] once Proton has it, the body then asked for again to show the notice sent.
+    ReadReceipt { view: ViewId, message: u64 },
     /// The calendar card of the message (an invitation, or an attendee's answer to an event the person organizes):
     /// [`ReadingAnswer::Invitation`]. `afresh` the first time the conversation shows the message, which reads it
     /// through the SDK's RSVP support; else what was read then, asking Proton nothing.
@@ -226,6 +229,7 @@ impl ReadingRequest {
             | Self::Link { view, message, .. }
             | Self::EditScheduled { view, message }
             | Self::Unsubscribe { view, message }
+            | Self::ReadReceipt { view, message }
             | Self::Invitation { view, message, .. }
             | Self::InvitationAnswer { view, message, .. }
             | Self::InvitationNote { view, message, .. }

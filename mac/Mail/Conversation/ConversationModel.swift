@@ -425,6 +425,12 @@ final class ConversationModel {
             ask(.editScheduled(message: card.id))
         case "unsubscribe":
             ask(.unsubscribe(message: card.id))
+        case "send-read-receipt":
+            // Sent only on this press (D-0058); the body asked again so its notice says it is sent.
+            ask(.readReceipt(message: card.id)) { [weak self] in
+                guard let self, let showing = self.bodies[card.id]?.showing else { return }
+                self.load(card.id, showing: showing)
+            }
         case "trackers":
             shieldAsked = card.id
         default:
@@ -542,12 +548,14 @@ final class ConversationModel {
     }
 
     /// Asks the core something of a message and says its answer: done with its words, or refused.
-    private func ask(_ asking: ReadingAsk) {
+    private func ask(_ asking: ReadingAsk, then done: @escaping @MainActor () -> Void = {}) {
         guard let view else { return }
         Task {
             let reply = await view.reading(ask: asking)
             switch reply.answer {
-            case .done(let said): if let said { ClientModel.shared.say(said) }
+            case .done(let said):
+                if let said { ClientModel.shared.say(said) }
+                done()
             case .refused(let words, _): ClientModel.shared.say(words)
             default: break
             }

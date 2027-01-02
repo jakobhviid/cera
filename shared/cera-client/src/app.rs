@@ -1766,6 +1766,7 @@ pub enum ReadingAsk {
     Link { message: u64, href: String },
     EditScheduled { message: u64 },
     Unsubscribe { message: u64 },
+    ReadReceipt { message: u64 },
     Invitation { message: u64, afresh: bool },
     InvitationAnswer { message: u64, answer: String },
     /// [`Self::InvitationAnswer`] with Reply with a Note's words, which go to every participant with the answer.
@@ -1796,6 +1797,7 @@ impl ReadingAsk {
             Self::Link { message, href } => ReadingRequest::Link { view, message, href },
             Self::EditScheduled { message } => ReadingRequest::EditScheduled { view, message },
             Self::Unsubscribe { message } => ReadingRequest::Unsubscribe { view, message },
+            Self::ReadReceipt { message } => ReadingRequest::ReadReceipt { view, message },
             Self::Invitation { message, afresh } => ReadingRequest::Invitation { view, message, afresh },
             Self::InvitationAnswer { message, answer } => ReadingRequest::InvitationAnswer { view, message, answer, note: None },
             Self::InvitationAnswerNoted { message, answer, note } => ReadingRequest::InvitationAnswer { view, message, answer, note: Some(note) },

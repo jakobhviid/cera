@@ -121,6 +121,8 @@ pub struct OpenAccount {
     file_locks: crate::files::FileLocks,
     /// The bodies' pictures from the web, kept for the run (`bodies`).
     kept_pictures: crate::bodies::KeptPictures,
+    /// The read receipts this run has sent, until Proton's event marks each message (`read_receipt`).
+    receipts_sent: crate::read_receipt::Sent,
     /// The tracker passes running, one a message (`privacy`).
     tracker_passes: std::sync::Arc<crate::privacy::Passes>,
     /// What each message opened was read as for the calendar (an invitation, an answer, nothing), kept for the run
@@ -167,6 +169,10 @@ impl OpenAccount {
 
     pub(crate) fn kept_pictures(&self) -> &crate::bodies::KeptPictures {
         &self.kept_pictures
+    }
+
+    pub(crate) fn receipts_sent(&self) -> &crate::read_receipt::Sent {
+        &self.receipts_sent
     }
 
     pub(crate) fn tracker_passes(&self) -> &std::sync::Arc<crate::privacy::Passes> {
@@ -662,6 +668,7 @@ impl Core {
             refreshing: Default::default(),
             file_locks: Default::default(),
             kept_pictures: Default::default(),
+            receipts_sent: Default::default(),
             tracker_passes: Default::default(),
             read_for_calendar: Default::default(),
             work: Default::default(),
