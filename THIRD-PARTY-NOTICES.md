@@ -7,7 +7,7 @@ itself is AGPL-3.0-only ([LICENSE](LICENSE)), which may include MIT code.
 
 Go To's engine (`shared/quickpick`, copied whole; `shared/quickpick/NOTICE.md` names the revision), the call engine
 (`shared/cera-call`'s engine, codecs, audio and video, copied from `vox-call`; `shared/cera-call/NOTICE.md` names the
-revision and what changed), the desktop's clock format (`linux/cera/src/clock.rs`), the versioning and release scripts (`ci/version.sh`, `ci/release.sh`,
+revision and what changed), the desktop's clock format (`linux/cera/src/clock.rs`), the attachment preview's video and sound player (`linux/cera/src/preview_player.rs`, from `vox-linux`'s player) and its HEIC test picture (`shared/cera-core/tests/data/probe.heic`), the versioning and release scripts (`ci/version.sh`, `ci/release.sh`,
 `ci/cask.py`) and the `release` skill, the restart as the new version after an update
 (`shared/cera-core/src/update_restart.rs`, `linux/cera/src/restart.rs`, the cask's postflight step), the release
 tarball's scripts (`linux/packaging/cera-tarball.sh`, `cera-launcher.sh`, `third-party-licenses.py`), and the website's

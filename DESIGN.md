@@ -1171,15 +1171,25 @@ address.
   it, has its card): the file type's icon, its name (cut in the
   middle), its size as Proton's apps say it, and a "…" menu with Preview, Open and Save…. No thumbnail: a file is not
   fetched to draw its card. A click or Space (Return) previews it in a dialog titled by its name, with **Open** and
-  **Save…** in its bar: a picture is shown scaled down to fit, a plain-text file as monospace text (the first 200 KB,
-  said when cut), anything else says "No Preview" and offers Open. **To be built (the maintainer, 2027-01-02, D-0136:
-  "Approved. This is high priority btw. (Not critical)"):** the preview shows what Proton's web app previews, in the app: pictures with HEIC (through the
-  system's image loading, as Vox Nubis's), PDF (pages drawn by the system's PDF library), video and sound (Vox Nubis's
-  player, GStreamer), and text; on the Mac through Quick Look; one fetch, as Open makes. "No Preview" stays for the
-  rest. A picture previews only as a PNG, JPEG, GIF or
-  WebP told by its bytes (never by the type the sender declared, so no rare format reaches a decoder), of at most 50
+  **Save…** in its bar, and shows what Proton's web app previews, in the app (the maintainer, 2027-01-02, D-0136:
+  "Approved. This is high priority btw. (Not critical)"; built 2027-01-02, W27P3): a **picture** (PNG, JPEG, GIF, WebP
+  and HEIC, shown scaled down to fit), a **PDF** (its pages one under the other, each as wide as the dialog, on white
+  as paper is, drawn by the system's Poppler; a PDF locked with a password or damaged says so), a **video** or a
+  **sound** (played, with play and pause, the time line, the time and the volume under its picture; **Space** plays or
+  pauses, **Left** and **Right** step five seconds, **Up** and **Down** the volume, and a click on the picture plays or
+  pauses; a sound shows a sound's icon, and a video stops at its last picture), and a plain-text file as monospace
+  text (the first 200 KB, said when cut). A video or a sound the system lacks a part to play says "Cannot Be Played"
+  with the part's name as GStreamer gives it ("H.264 decoder") and offers Open and Save…; one whose sound alone lacks
+  a decoder plays, with a banner saying what is not played. HEIC is decoded by the system's image loading, which on a
+  system without HEVC (Fedora's own packages; the Flatpak has it through its runtime's codecs) says "No Preview: This
+  system cannot read this kind of picture"; anything else with no preview says "No Preview" and offers Open. A file
+  over 40 MB says "Too Large to Preview" and is not fetched for it, and the preview is one fetch, as Open's: the same
+  bytes, asked of Proton once and kept, so looking again, or Open after a look, asks Proton nothing. What a file
+  previews as is told by its declared type, and by its extension only where the sender declared none
+  (`application/octet-stream`); a picture previews only as a PNG, JPEG, GIF, WebP or HEIC told by its bytes (never by
+  the type the sender declared, so no rare format reaches a decoder), of at most 50
   megapixels by its header, decoded on a worker thread and scaled as it decodes to 2048 pixels on its longer side, so
-  a large photo never stops the window; a file over 40 MB is not fetched for the preview. **Open** decrypts the file into the account's
+  a large photo never stops the window. Closing the dialog stops what plays and lets go of the file. **Open** decrypts the file into the account's
   private folder (`0700`, cleared when Cera starts and stops) and hands it to the default app through the portal
   (`gtk::FileLauncher`); **Save…** asks where with the file chooser (the portal in a Flatpak), the name proposed, and
   writes the file there from memory, so no other decrypted copy is made; **Save All…** asks for a folder and writes each
@@ -1205,7 +1215,9 @@ address.
   `$XDG_RUNTIME_DIR`. A receiving app outside the sandbox cannot read a path there from a `text/uri-list`, so in a
   Flatpak the drag also offers the file-transfer portal's type and, when the receiver asks for it, stages the file
   and hands it to the portal (GTK does the same for an event's or a contact's file list); built, not yet tried with
-  another app on the lab VM. Not yet: Quick Look's Space on the Mac (D-0136).
+  another app on the lab VM. The preview adds Poppler (PDF) and GStreamer's playbin (video and sound) to the Flatpak: the
+  manifest builds Poppler as a module and takes GStreamer, its codecs (`org.freedesktop.Platform.codecs-extra`, for H.264,
+  AAC and HEVC) and its VA-API drivers from the runtime and its extensions, as Meet already does (no new permission). Not yet: Quick Look's Space on the Mac (D-0136, W27P4).
 - **A message's answers (maintainer, 2026-12-29):** each open message has its own Reply, Reply All and Forward in its
   head, as Proton's web app and Thunderbird have them; the header bar's Reply keeps acting on the conversation's
   newest message. **On GNOME** they are flat icon buttons (`mail-reply-sender-symbolic`, `mail-reply-all-symbolic`,

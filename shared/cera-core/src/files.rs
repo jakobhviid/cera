@@ -212,26 +212,61 @@ impl FileLocks {
     }
 }
 
-/// The picture formats the preview shows: the common four, each told from its first bytes, never from the type the
-/// sender declared, so a rare format never reaches a decoder (`docs` of the preview: DESIGN.md, "Attachments").
+/// The picture formats the preview shows: the common four and HEIF (HEIC, a phone camera's), each told from its first
+/// bytes, never from the type the sender declared, so a rare format never reaches a decoder (`docs` of the preview:
+/// DESIGN.md, "Attachments").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PictureFormat {
     Png,
     Jpeg,
     Gif,
     Webp,
+    /// HEIF, HEIC among them: decoded by the system's image loading where it has HEVC, else no preview.
+    Heif,
 }
 
 impl PictureFormat {
-    /// The decoder's name for it (gdk-pixbuf's loaders go by these).
-    pub fn loader(self) -> &'static str {
+    /// The decoder's name for it (gdk-pixbuf's loaders go by these); none for HEIF, whose loader is found by the
+    /// bytes, as the system has it (glycin's, with libheif).
+    pub fn loader(self) -> Option<&'static str> {
         match self {
-            Self::Png => "png",
-            Self::Jpeg => "jpeg",
-            Self::Gif => "gif",
-            Self::Webp => "webp",
+            Self::Png => Some("png"),
+            Self::Jpeg => Some("jpeg"),
+            Self::Gif => Some("gif"),
+            Self::Webp => Some("webp"),
+            Self::Heif => None,
         }
     }
+}
+
+/// The brands an ISO file names first (after `ftyp`) when it holds HEIF pictures.
+const HEIF_BRANDS: [&[u8; 4]; 11] = [b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"msf1", b"heif"];
+
+/// How much of a HEIF file is searched for its picture's size: the boxes that describe it come before the pixels.
+const HEIF_HEAD: usize = 1024 * 1024;
+
+/// A HEIF file's size: the largest picture its properties name (`ispe`, image spatial extents), which is the whole
+/// picture where it is made of tiles. None where the file is no HEIF one, or names no size.
+fn heif_size(data: &[u8]) -> Option<(u32, u32)> {
+    if data.get(4..8) != Some(b"ftyp") || !HEIF_BRANDS.iter().any(|brand| data.get(8..12) == Some(&brand[..])) {
+        return None;
+    }
+    let head = &data[..data.len().min(HEIF_HEAD)];
+    let mut best: Option<(u32, u32)> = None;
+    let mut from = 0;
+    while let Some(found) = head[from..].windows(4).position(|window| window == b"ispe") {
+        let at = from + found + 4;
+        // Version and flags (4 bytes), then the width and the height.
+        if let (Some(width), Some(height)) = (head.get(at + 4..at + 8), head.get(at + 8..at + 12)) {
+            let width = u32::from_be_bytes(width.try_into().ok()?);
+            let height = u32::from_be_bytes(height.try_into().ok()?);
+            if width > 0 && height > 0 && best.is_none_or(|(w, h)| u64::from(width) * u64::from(height) > u64::from(w) * u64::from(h)) {
+                best = Some((width, height));
+            }
+        }
+        from = at;
+    }
+    best
 }
 
 /// The most pixels a picture may say it has to be previewed: a phone's 48-megapixel photo, with room. Past it a
@@ -249,7 +284,9 @@ pub fn picture_size(data: &[u8]) -> Option<(PictureFormat, u32, u32)> {
     let u16_le = |at: usize| Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]) as u32);
     let u24_le = |at: usize| Some(u32::from_le_bytes([*data.get(at)?, *data.get(at + 1)?, *data.get(at + 2)?, 0]));
     let u32_be = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
-    let found = if data.starts_with(b"\x89PNG\r\n\x1a\n") && data.get(12..16) == Some(b"IHDR") {
+    let found = if let Some((width, height)) = heif_size(data) {
+        (PictureFormat::Heif, width, height)
+    } else if data.starts_with(b"\x89PNG\r\n\x1a\n") && data.get(12..16) == Some(b"IHDR") {
         (PictureFormat::Png, u32_be(16)?, u32_be(20)?)
     } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
         (PictureFormat::Gif, u16_le(6)?, u16_le(8)?)
@@ -308,6 +345,83 @@ pub fn preview_size(width: u32, height: u32) -> (u32, u32) {
     }
     let scale = |side: u32| ((u64::from(side) * u64::from(PREVIEW_SIDE) / u64::from(longest)) as u32).max(1);
     (scale(width), scale(height))
+}
+
+/// What a file's preview shows (DESIGN.md, "Attachments, built on GNOME"): what Proton's web app previews, in the app.
+/// Told by the declared type, and by the name's extension where the sender declared none (`application/octet-stream`);
+/// the bytes are checked again where they are read (a picture's header, a PDF's parser, GStreamer's type finding), so a
+/// type that lies shows nothing rather than reaching a reader it was not meant for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewKind {
+    /// A picture: PNG, JPEG, GIF, WebP or HEIF ([`PictureFormat`]).
+    Picture,
+    /// A PDF, its pages drawn by the system's PDF library.
+    Pdf,
+    /// A video, played.
+    Video,
+    /// A sound, played.
+    Sound,
+    /// Plain text, its start ([`crate::reading::PREVIEW_TEXT`]).
+    Text,
+    /// Nothing: the preview says so and offers Open and Save.
+    Nothing,
+}
+
+impl PreviewKind {
+    /// What `mime` (as the sender declared it) and `name` say the file is.
+    pub fn of(mime: &str, name: &str) -> Self {
+        let mime = mime.trim().to_ascii_lowercase();
+        let extension = name.rsplit_once('.').map(|(_, extension)| extension.trim().to_ascii_lowercase()).unwrap_or_default();
+        let unsaid = mime.is_empty() || mime == "application/octet-stream";
+        let by = |extensions: &[&str]| unsaid && extensions.contains(&extension.as_str());
+        if (mime.starts_with("image/") && !mime.contains("svg")) || by(&["heic", "heif", "png", "jpg", "jpeg", "gif", "webp"]) {
+            Self::Picture
+        } else if mime == "application/pdf" || mime == "application/x-pdf" || by(&["pdf"]) {
+            Self::Pdf
+        } else if mime.starts_with("video/") || by(&["mp4", "m4v", "mov", "webm", "mkv"]) {
+            Self::Video
+        } else if mime.starts_with("audio/") || by(&["mp3", "m4a", "ogg", "oga", "opus", "flac", "wav", "aac"]) {
+            Self::Sound
+        } else if (mime.starts_with("text/") && !mime.contains("html")) || by(&["txt"]) {
+            Self::Text
+        } else {
+            Self::Nothing
+        }
+    }
+
+    /// Whether the preview fetches the file to show it.
+    pub fn shows(self) -> bool {
+        self != Self::Nothing
+    }
+}
+
+/// The words of a preview that shows nothing: its title and what to do instead.
+pub fn no_preview_words(name: &str) -> (&'static str, String) {
+    ("No Preview", format!("Open {name} with another app, or save it."))
+}
+
+/// The words of a file that is too large to preview: it is not fetched for it, and Open and Save take any size.
+pub fn too_large_words(name: &str) -> (&'static str, String) {
+    ("Too Large to Preview", format!("{name} is over {} MB. Open it with another app, or save it.", PREVIEW_BYTES / (1024 * 1024)))
+}
+
+/// The words of a picture the preview could not decode (a HEIC on a system without HEVC, a damaged file).
+pub fn no_picture_words(name: &str, heif: bool) -> (&'static str, String) {
+    let why = if heif { "This system cannot read this kind of picture." } else { "The picture could not be read." };
+    ("No Preview", format!("{why} Open {name} with another app, or save it."))
+}
+
+/// The words of a PDF the preview could not show (damaged, or locked with a password).
+pub fn no_pdf_words(name: &str, locked: bool) -> (&'static str, String) {
+    let why = if locked { "This PDF is locked with a password." } else { "The PDF could not be read." };
+    ("No Preview", format!("{why} Open {name} with another app, or save it."))
+}
+
+/// The words of a video or a sound the system cannot play, with the parts it lacks (`missing`, as GStreamer names
+/// them), or what went wrong.
+pub fn cannot_play_words(name: &str, missing: &[String]) -> (&'static str, String) {
+    let what = if missing.is_empty() { String::from("This system could not play it.") } else { format!("This system lacks what plays it: {}.", missing.join(", ")) };
+    ("Cannot Be Played", format!("{what} Open {name} with another app, or save it."))
 }
 
 /// Whether a message keeps its files as cards: the ones that are not pictures of its body.
@@ -524,6 +638,48 @@ mod tests {
         assert_eq!(preview_size(800, 600), (800, 600));
         assert_eq!(preview_size(8000, 6000), (2048, 1536));
         assert_eq!(preview_size(1, 100_000), (1, 2048), "never below a pixel");
+    }
+
+
+    /// What a file previews as follows its declared type, and its extension only where the type says nothing.
+    #[test]
+    fn a_file_previews_as_its_declared_type_says() {
+        use super::PreviewKind as K;
+        assert_eq!(K::of("image/png", "a.png"), K::Picture);
+        assert_eq!(K::of("image/heic", "IMG_0001.HEIC"), K::Picture);
+        assert_eq!(K::of("application/octet-stream", "IMG_0001.heic"), K::Picture);
+        assert_eq!(K::of("image/svg+xml", "logo.svg"), K::Nothing, "a drawing runs no reader here");
+        assert_eq!(K::of("application/pdf", "report"), K::Pdf);
+        assert_eq!(K::of("application/octet-stream", "Report.PDF"), K::Pdf);
+        assert_eq!(K::of("video/mp4", "clip.mp4"), K::Video);
+        assert_eq!(K::of("video/quicktime", "clip"), K::Video);
+        assert_eq!(K::of("audio/mpeg", "song.mp3"), K::Sound);
+        assert_eq!(K::of("", "voice.m4a"), K::Sound);
+        assert_eq!(K::of("text/plain", "notes"), K::Text);
+        assert_eq!(K::of("application/octet-stream", "notes.txt"), K::Text);
+        assert_eq!(K::of("text/html", "page.html"), K::Nothing);
+        assert_eq!(K::of("application/zip", "a.pdf"), K::Nothing, "a declared type is not overruled by the name");
+        assert_eq!(K::of("application/vnd.ms-excel", "sheet.xls"), K::Nothing);
+        assert!(K::Video.shows() && !K::Nothing.shows());
+    }
+
+    /// A HEIF file's size is the largest its properties name, found before anything decodes it; the 64-pixel HEIC
+    /// (HEVC, as phones write them) Vox Nubis probes with is told by its bytes.
+    #[test]
+    fn a_heif_pictures_size_is_read_from_its_boxes() {
+        let heic = include_bytes!("../tests/data/probe.heic");
+        assert_eq!(picture_size(heic), Some((PictureFormat::Heif, 64, 64)));
+        assert_eq!(PictureFormat::Heif.loader(), None);
+        // A grid of tiles: the whole picture's extents are the largest.
+        let mut grid = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1".to_vec();
+        for (width, height) in [(512u32, 512u32), (1024, 1024), (512, 512)] {
+            grid.extend_from_slice(b"\0\0\0\x14ispe\0\0\0\0");
+            grid.extend_from_slice(&width.to_be_bytes());
+            grid.extend_from_slice(&height.to_be_bytes());
+        }
+        assert_eq!(picture_size(&grid), Some((PictureFormat::Heif, 1024, 1024)));
+        assert_eq!(picture_size(b"\0\0\0\x18ftypmp42\0\0\0\0mp42isomispe"), None, "a video is no picture");
+        assert_eq!(picture_size(b"\0\0\0\x18ftypheic"), None, "no size named");
     }
 
     use super::{Risk, cards, clear_staging, free_name, named_risk, risk, safe_name};

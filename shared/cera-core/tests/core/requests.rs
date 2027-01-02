@@ -411,6 +411,51 @@ async fn mail_again_asks_nothing() {
     again.checked();
 }
 
+/// An attachment previewed in the app (`cera_core::files::PreviewKind`, GNOME's dialog): the preview reads the file
+/// through `message_file_data`, the bytes Open, Save and a drag out read. The first look asks Proton for the file's
+/// bytes, once, and nothing else (not the message, not its other files); the second look, and Open after a preview, read
+/// the store and ask nothing. A file of a kind that has no preview is never fetched for one, and one over the preview's
+/// size is not fetched either (the window decides by `PreviewKind` and `PREVIEW_BYTES`; here the counts of what it asks).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attachment_previewed_asks_once_and_again_nothing() {
+    use cera_core::bodies::Showing;
+    use cera_core::files::PreviewKind;
+    let fake = crate::files::inbox_with_files(None).await;
+    let (_core, account) = fake.sign_in_counted().await;
+    counted_again(&fake).await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    // The list's prefetch of the body comes first, as when a person opens a message they have seen listed.
+    fake.settled_exactly().await;
+    account.open(id, Showing::default()).await.expect("opened");
+    let files = account.message_files(id).await.expect("the files");
+    let kinds: Vec<PreviewKind> = files.iter().map(|file| PreviewKind::of(&file.mime, &file.name)).collect();
+    assert_eq!(kinds.iter().filter(|kind| **kind == PreviewKind::Pdf).count(), 2, "the two reports preview as PDFs: {kinds:?}");
+    assert!(kinds.contains(&PreviewKind::Picture), "the photo previews as a picture: {kinds:?}");
+    assert!(files.len() >= 3, "{files:?}");
+    let mut again = Again::new(&fake);
+    again
+        // A preview opened: the file's bytes, once; opened again: the store's.
+        .flow("an attachment previewed", 1, 0, || async {
+            let data = account.message_file_data(files[1].id).await.expect("previewed");
+            assert!(!data.is_empty());
+        })
+        .await;
+    again
+        // Open after its preview, and a drag out: the same bytes, kept.
+        .flow("the same attachment opened after its preview", 0, 0, || async {
+            account.message_file(files[1].id).await.expect("opened");
+        })
+        .await;
+    again.checked();
+    // What the one request is: the attachment's bytes, by its id, and nothing else.
+    let before = fake.settled_exactly().await;
+    account.message_file_data(files[2].id).await.expect("another file previewed");
+    fake.settled_exactly().await;
+    let asked = fake.requests_after(before).await;
+    assert_eq!(asked.len(), 1, "{asked:#?}");
+    assert!(asked[0].starts_with("GET /api/mail/v4/attachments/file-"), "the attachment's bytes: {asked:#?}");
+}
+
 /// A body's inline pictures shown, and a conversation listed, opened and each of its messages read.
 #[tokio::test(flavor = "multi_thread")]
 async fn pictures_and_conversations_again_ask_nothing() {

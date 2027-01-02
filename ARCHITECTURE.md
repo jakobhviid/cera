@@ -3901,6 +3901,41 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   (`context().user()`: paid Mail plan, used and maximum space), so showing them asks Proton nothing, checked by
   `tests/core/guard.rs`; the plan's name is a request of Proton's payments service and is not made. **Flatpak impact:**
   none for either (the file sits in the app's data folder; no request, no permission).
+- **Attachments previewed (W27P3, D-0136)**: the GNOME window previews what Proton's web app previews, in a dialog
+  (`linux/cera/src/preview.rs`). The core decides which files preview and says the words (`cera_core::files`:
+  `PreviewKind::of`, told by the declared type and by the extension only where the sender declared none, and the
+  words of each case); the window reads the bytes through `OpenAccount::message_file_data`, which Open, Save and a drag
+  out read too, so Proton is asked for a file once and a second look, or Open after a look, asks nothing (counted in
+  `tests/core/requests.rs`, `an_attachment_previewed_asks_once_and_again_nothing`). A file is fetched for a preview
+  only when it is a kind that shows and at most `PREVIEW_BYTES` (40 MB, more than Proton's 25 MB message holds). What
+  reads the bytes, each in the window's own process and none handed more than it was meant for:
+  - *pictures*: the system's image loading, GdkPixbuf (glycin's loaders and libheif underneath), on a worker thread,
+    scaled as it decodes to 2048 pixels and held to 50 megapixels by the header (`picture_size`, which tells PNG, JPEG,
+    GIF, WebP and HEIF by their bytes, and reads a HEIF's size from its `ispe` boxes) and again by the decoder's own
+    size. HEIC needs HEVC, which Fedora's own packages lack (`libheif-freeworld`), and which the Flatpak's runtime has
+    through its codecs extension; a system without it says "No Preview" with the reason, never a crash.
+  - *PDF*: Poppler (`poppler-glib`, the `poppler-rs` bindings, `preview_pdf.rs`), its pages in a column, each drawn
+    into an image of its own only while it is in view, so a long report holds a screen of pages. Poppler is C reading a file from the mail, in the process: the limit
+    is the size above, Poppler runs no script and follows no link, and a PDF that is locked or damaged says so.
+    Chosen over a renderer in Rust because it is what the desktop's own viewers use and draws what mail carries
+    (embedded and standard fonts, JPEG 2000 and the rest); the price is the C library's attack surface, taken only for
+    a file the person asks to preview.
+  - *video and sound*: GStreamer's `playbin` (`preview_player.rs`, ported from Vox Nubis's player with its
+    seekable `appsrc` over the file's bytes in memory, a feeding thread of its own, and every state change on a thread
+    of its own), its pictures converted to RGB for a texture (`preview_media.rs`: play and pause, the timeline, the
+    volume, Space, Left, Right, Up and Down, and a codec the system lacks said by name, "H.264 decoder"). GStreamer
+    typefinds the bytes, so the declared type only chooses the view. It is stopped and dropped when the dialog closes.
+    Left out of Vox Nubis's player: the YUV upload (GTK 4.20), the codec installer and the teardown's bookkeeping.
+  - *text*: the first 200 KB.
+  Decrypted bytes live in the preview's memory only (the player's `appsrc` too), so no decrypted copy is written for a
+  preview; Open alone writes the private folder it always did.
+  **Flatpak impact:** Poppler is built as a module of the manifest (its glib wrapper alone, version 26.12.0; the runtime
+  has cairo, FreeType, fontconfig, lcms2, libjpeg, libpng and OpenJPEG; poppler-data, the CJK maps for fonts a PDF does
+  not embed, is left out). GStreamer, its decoders and the codecs extension (H.264, AAC, HEVC) are the runtime's, as
+  Meet already uses them, and VA-API's drivers come from its extensions; no new permission. The tarball links
+  `libpoppler-glib.so.8` from the system, and its launcher names it, with the packages, where it is missing. Not in this
+  package: a picture drawn without a copy to memory, and GStreamer's hardware decoders for a preview (`playbin`
+  chooses what the system ranks highest, which on a GPU with VA-API is its decoder already).
 
 ## The wire
 

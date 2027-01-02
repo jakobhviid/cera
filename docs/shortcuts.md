@@ -151,6 +151,10 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Show Headers | Ctrl+Shift+H | ⇧⌘H | Mail's All Headers; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Show Original | Ctrl+Alt+U | ⌥⌘U | Mail's Raw Source; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Preview attachment | Space on the card | Space, ⌘Y | Quick Look | unverified |
+| Play or pause, in a video or sound preview (the Play button has the focus when it opens; a click on the picture does the same) | Space | Space (Quick Look) | GNOME Videos; Quick Look | GNOME verified (VM, 2027-01-02) |
+| Step back or forward five seconds, in a video or sound preview | Left, Right | ←, → (Quick Look) | GNOME Videos; Quick Look | GNOME verified (Right, VM, 2027-01-02; Left unverified) |
+| Volume down or up, in a video or sound preview | Down, Up | none | GNOME Videos | GNOME built (`preview_media.rs`); unverified |
+| Close the preview | Escape | Escape, Space (Quick Look) | libadwaita's dialog; Quick Look | GNOME verified (VM, 2027-01-02) |
 | Load Remote Content | none (the notice's Load, the message's "…" menu, Go To) | none | Geary's Ctrl+I is the HIG's Italic | unverified |
 | Save as File… | Ctrl+Shift+S | ⇧⌘S | both HIGs' Save As; `docs/design/drag-and-drop.md` | GNOME verified (VM, 2026-12-27) |
 | Print | Ctrl+P | ⌘P | both HIGs | GNOME built (the menu on the VM, 2026-12-27); key unverified |

@@ -56,6 +56,12 @@ mod pictures;
 mod popovers;
 mod place_menus;
 mod preferences;
+mod preview;
+mod preview_pdf;
+#[cfg(feature = "preview-media")]
+mod preview_media;
+#[cfg(feature = "preview-media")]
+mod preview_player;
 mod refresh;
 mod restart;
 mod search_field;

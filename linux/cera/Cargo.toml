@@ -30,6 +30,11 @@ gstreamer-video = { version = "0.25", optional = true }
 # Vox Nubis's call window uses them (`meet_screen`, `meet_devices`).
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "camera"], optional = true }
 cera-linux = { workspace = true }
+# A PDF's pages in the attachment preview: the system's Poppler (`poppler-glib`), as `preview_pdf` draws them.
+poppler-rs = { version = "0.26", features = ["v0_82"] }
+# Video and sound in the attachment preview (the feature `preview-media`): GStreamer's playbin, as Vox Nubis's player
+# has it (`preview_player`); the codecs a file lacks are told by its pbutils.
+gstreamer-pbutils = { version = "0.25", optional = true }
 gtk = { workspace = true }
 jiff = { workspace = true }
 tokio = { workspace = true }
@@ -41,7 +46,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [features]
-default = ["meet"]
+default = ["meet", "preview-media"]
+# Videos and sound files played in the attachment preview, through GStreamer (`preview_media`, `preview_player`).
+preview-media = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video", "dep:gstreamer-pbutils"]
 # Echo cancellation (`cera-call/apm`): Google's audio processing module, the system's (Fedora's, Debian's and Arch's
 # webrtc-audio-processing 2, and the Flatpak's runtime's), or built in with `apm-bundled` (the release tarball), as
 # Vox Nubis's window links it.

@@ -56,6 +56,8 @@ find_library() {
 
 adwaita=$(find_library libadwaita-1.so.0)
 webkit=$(find_library libwebkitgtk-6.0.so.4)
+# Poppler's glib library, which draws a PDF in the attachment preview (linked in, so without it the program does not start).
+poppler=$(find_library libpoppler-glib.so.8)
 
 # The C library's version, as `glibc 2.43`.
 glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p')
@@ -72,7 +74,7 @@ adwaita_new_enough() {
     [ -n "$adwaita" ] && LC_ALL=C grep -q adw_shortcuts_dialog_new "$adwaita" 2>/dev/null
 }
 
-if glibc_new_enough && adwaita_new_enough && [ -n "$webkit" ]; then
+if glibc_new_enough && adwaita_new_enough && [ -n "$webkit" ] && [ -n "$poppler" ]; then
     # This launcher's path as it was started, links kept (Homebrew's bin/cera): what a restart for an update starts,
     # which by then is the new version's (ARCHITECTURE.md, "Restarting for an update").
     case $0 in /*) CERA_PROGRAM=$0 && export CERA_PROGRAM ;; esac
@@ -86,8 +88,10 @@ elif [ -z "$adwaita" ]; then
     reason="$needs, and this system has no libadwaita."
 elif ! adwaita_new_enough; then
     reason="$needs, and this system's libadwaita is older."
-else
+elif [ -z "$webkit" ]; then
     reason="$needs, and this system has no WebKitGTK 6.0 (Fedora: webkitgtk6.0; Ubuntu and Debian: libwebkitgtk-6.0-4)."
+else
+    reason="Cera needs Poppler's glib library, which draws a PDF in the attachment preview, and this system has none (Fedora: poppler-glib; Ubuntu and Debian: libpoppler-glib8t64; Arch: poppler-glib)."
 fi
 systems="New enough: Fedora 44 and newer, Ubuntu 26.04 LTS and newer, Arch and other rolling distributions."
 printf 'error: %s\n%s\nSee %s\n' "$reason" "$systems" "$address" >&2
