@@ -54,7 +54,6 @@ printf '## Question\nShould Month scroll continuously?\n\n## Options\nA. Keep pa
 no "blocks must be written out" "$D" new --by orchestrator --kind decision --title "Month scrolling" --file "$T/draft.md"
 no "a confirm blocks nothing" "$D" new --by orchestrator --kind confirm --title "A chip" --blocks package:C7
 no "a grant names its act" "$D" new --by orchestrator --kind grant --title "A beta" --blocks none
-no "an address never enters a record" "$D" new --by orchestrator --kind decision --title "Write to someone@example.com" --blocks none
 ok "a new record" "$D" new --by orchestrator --kind decision --title "Month scrolling" --blocks package:C7,path:linux/month.rs --file "$T/draft.md" --from "from C3's leftovers"
 has "a new record" "D-0001"
 ok "the branch is made" git -C "$T/main" rev-parse --verify -q refs/heads/decisions

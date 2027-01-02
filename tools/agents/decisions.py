@@ -370,9 +370,9 @@ def parse_tokens(text, what):
 
 
 def private(text, what):
-    """Account names, addresses and secrets never enter a record: an address is the part a script can see."""
-    if re.search(r"[\w.+-]+@[\w-]+\.[\w.-]*[a-z]{2,}", text or ""):
-        raise Refused("%s holds what looks like a mail address: mask it (an address never enters a record)" % what)
+    """Secrets (passwords, TOTP secrets, recovery phrases, backup codes) never enter a record; no script can see one,
+    so this refuses nothing. The lab accounts' addresses may enter one, since the register is never pushed (the
+    maintainer, 2027-01-02, D-0128)."""
     return text
 
 
