@@ -249,6 +249,9 @@ A brief is the agent's only context. Every Cera brief carried, and should carry:
 - the gate (`tools/agents/gate.sh`), and for a live check the VM lock taken as its own command, acting only on TAKEN,
   with `CERA_VM_HOLDER` and the main checkout's lab scripts, released after; lab cleanup is the agent's;
 - "never run CPU burners, never hold the gate lock for a loop of your own" (other agents share the machine);
+- the gate run in the foreground with a long limit (up to 7200000 ms), never started in the background with the turn
+  ended to wait for it: a session that closes while idle takes its background commands with it (2027-01-02, MN5's
+  gate died after its second clippy when its session closed);
 - a product question met on the way goes in the report under "To decide:" (build what every outcome needs) or
   "Decided by me, to confirm:" (a detail inside the package, written in DESIGN.md as built); the agent asks nobody
   and waits for nothing;
