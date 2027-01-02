@@ -4311,7 +4311,15 @@ port, turn this off and on again." and Cera serves nowhere else; "Starting…" w
   is no eye button), New Password…. Calendar takes it as an Other CalDAV Account (Advanced: the username, the
   password, `localhost`, `/dav/`, the port, SSL off), which the server answers by Digest, the only way macOS's client
   sends a password over http. Built (MP, 2027-01-01), checked on the VM: Calendar listed a lab account's calendars and
-  events.
+  events. Apple's Contacts refuses a CardDAV server over plain http (W24P1, 2027-01-02).
+  **Use SSL** (to be built, both platforms; the maintainer, 2027-01-02, D-0134: "it should be added so it’s working, but the user needs to explicitly understand that a certificate will be created locally, and added and trusted in the keychain, and tell the user that this is not recommended unless they know what this means. disabling the option should remove it again. it should auto add it, but the user will be prompted for their password to make it work. it should be an option to add SSL, and the user should know on the mac that calendar requires it. on gnome the same applies to creating and trusting the certificate. the user should only supply the password."): a switch
+  under the server's rows, off by default. On the Mac its line says Apple's Contacts needs it. Turning it on first says
+  plainly what happens: Cera creates a certificate on this computer, adds it to the system's keychain (the Mac's
+  Keychain; GNOME's system trust store) and trusts it for this server, and this is not recommended unless the person
+  knows what that means; on confirming, Cera does it all itself, the person only typing their password when the system
+  asks, and the server then speaks https on the same port (the Server row's URL changing to `https://`). Turning it
+  off removes the certificate and its trust again. Flatpak impact: the host's trust store is outside the sandbox and
+  has no portal; how the switch works in the Flatpak is to be worked out, and asked if it needs a sandbox escape.
 - **Sync** (Preferences' page, built on GNOME 2026-12-31 as package S3; the maintainer chose the plain page over a
   guided one, 2026-12-31: "It's well enough explained"; the design pass's prototype of both is in the history, commit
   df9427c3; checked on the VM the same day with both lab accounts: the page, the preview, a bond made through it, the
