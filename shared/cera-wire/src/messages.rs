@@ -151,8 +151,15 @@ pub enum ReadingRequest {
     /// A picture the body asks for at `url` (`cid:`, `proton-https:`), through Proton's proxy for one from the web:
     /// [`ReadingAnswer::Picture`], its bytes the tail.
     Picture { view: ViewId, message: u64, url: String },
-    /// A file of the message, decrypted: [`ReadingAnswer::File`], its bytes the tail.
-    File { view: ViewId, message: u64, file: u64 },
+    /// A file of the message, decrypted: [`ReadingAnswer::File`], its bytes the tail. `preview` asks it for Quick
+    /// Look: a file over the preview's size ([`crate::PROTOCOL`] 90) is refused in the preview's words, not fetched.
+    File {
+        view: ViewId,
+        message: u64,
+        file: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        preview: bool,
+    },
     /// Show Headers (`original` false) or Show Original: [`ReadingAnswer::Text`], the text the tail.
     Text { view: ViewId, message: u64, original: bool },
     /// A link in the body clicked: what to do with it ([`ReadingAnswer::Link`]).
@@ -1937,6 +1944,19 @@ mod tests {
         assert_eq!(serde_json::from_value::<Question>(json).expect("read"), deleting);
         let old: Question = serde_json::from_str(r#"{"title":"t","words":"w","confirm":"c","cancel":"x"}"#).expect("an older sender's");
         assert!(!old.destructive);
+    }
+
+    /// A file asked for Quick Look says so; an ordinary ask (Open, Save, a drag) carries no flag, as an older app's.
+    #[test]
+    fn a_file_asked_for_a_preview_says_so() {
+        let open = ReadingRequest::File { view: 1, message: 2, file: 3, preview: false };
+        assert!(serde_json::to_value(&open).expect("JSON").get("preview").is_none());
+        let look = ReadingRequest::File { view: 1, message: 2, file: 3, preview: true };
+        let json = serde_json::to_value(&look).expect("JSON");
+        assert_eq!(json["preview"], true);
+        assert_eq!(serde_json::from_value::<ReadingRequest>(json).expect("read"), look);
+        let old: ReadingRequest = serde_json::from_str(r#"{"asks":"file","view":1,"message":2,"file":3}"#).expect("an older app's");
+        assert_eq!(old, open);
     }
 
     #[test]

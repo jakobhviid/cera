@@ -336,7 +336,7 @@ private struct Notices: View {
     }
 }
 
-/// The files of a message, a card each: a click is Quick Look, its menu Open and Save; Save All… for several.
+/// The files of a message, a card each: a click or Space is Quick Look, its menu Open and Save; Save All… for several.
 private struct FilesStrip: View {
     let model: ConversationModel
     let card: MessageCard
@@ -367,6 +367,9 @@ private struct FilesStrip: View {
                             .background(.background, in: RoundedRectangle(cornerRadius: 6))
                         }
                         .buttonStyle(.plain)
+                        .focusable()
+                        // Space on a selected card is Quick Look, as in Apple Mail.
+                        .onKeyPress(.space) { model.look(at: card, file); return .handled }
                         .onDrag { model.fileProvider(card, file) }
                         .help(file.tooltip)
                         .accessibilityLabel(file.spoken)

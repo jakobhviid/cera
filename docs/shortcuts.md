@@ -150,7 +150,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Find in message | Ctrl+F | ⌘F | Geary; Mail (Everywhere) | Mac verified; GNOME not built |
 | Show Headers | Ctrl+Shift+H | ⇧⌘H | Mail's All Headers; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Show Original | Ctrl+Alt+U | ⌥⌘U | Mail's Raw Source; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
-| Preview attachment | Space on the card | Space, ⌘Y | Quick Look | unverified |
+| Preview attachment | Space on the card | Space on the card (W27P4; ⌘Y is not bound) | Quick Look | GNOME verified; Mac built, unverified |
 | Play or pause, in a video or sound preview (the Play button has the focus when it opens; a click on the picture does the same) | Space | Space (Quick Look) | GNOME Videos; Quick Look | GNOME verified (VM, 2027-01-02) |
 | Step back or forward five seconds, in a video or sound preview | Left, Right | ←, → (Quick Look) | GNOME Videos; Quick Look | GNOME verified (Right, VM, 2027-01-02; Left unverified) |
 | Volume down or up, in a video or sound preview | Down, Up | none | GNOME Videos | GNOME built (`preview_media.rs`); unverified |

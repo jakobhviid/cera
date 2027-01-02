@@ -24,7 +24,16 @@ final class ConversationModel {
     /// Each open message's body as the core last gave it.
     private(set) var bodies: [UInt64: Body] = [:]
     /// The files fetched for Quick Look and Open, kept until the conversation closes.
-    var preview: URL?
+    /// The file Quick Look shows: a copy of Cera's own in `previewFolder`, gone when the panel closes.
+    var preview: URL? {
+        didSet {
+            if preview == nil, let folder = previewFolder {
+                try? FileManager.default.removeItem(at: folder)
+                previewFolder = nil
+            }
+        }
+    }
+    private var previewFolder: URL?
     /// Each message's calendar card, or the line an attendee's answer says, as the core last gave it (10G3).
     private(set) var invitations: [UInt64: InvitationShown] = [:]
     /// The messages whose calendar part was asked for: once, when the conversation first shows the message.
@@ -181,6 +190,8 @@ final class ConversationModel {
         tookBack = [:]
         seeded = false
         preview = nil
+        if let folder = previewFolder { try? FileManager.default.removeItem(at: folder) }
+        previewFolder = nil
         if let files { try? FileManager.default.removeItem(at: files) }
         files = nil
     }
@@ -594,15 +605,26 @@ final class ConversationModel {
 
     /// The file `file` of the message `id`, fetched from the core and kept for this conversation: its place on disk,
     /// and what the core asks before it is opened.
-    func file(_ id: UInt64, _ file: UInt64) async -> (URL, Question?)? {
+    /// With `preview` it is Quick Look's: a file over the core's preview size is refused in its words, and the bytes
+    /// go to a folder of their own that is removed when the panel closes (`preview`), not the conversation's.
+    func file(_ id: UInt64, _ file: UInt64, preview: Bool = false) async -> (URL, Question?)? {
         guard let view else { return nil }
-        let reply = await view.reading(ask: .file(message: id, file: file))
+        let reply = await view.reading(ask: preview ? .preview(message: id, file: file) : .file(message: id, file: file))
         switch reply.answer {
         case .file(let name, _, let asks):
-            let folder = files ?? FileManager.default.temporaryDirectory
-                .appendingPathComponent("attachments", isDirectory: true)
-                .appendingPathComponent(UUID().uuidString, isDirectory: true)
-            files = folder
+            let folder: URL
+            if preview {
+                if let old = previewFolder { try? FileManager.default.removeItem(at: old) }
+                folder = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("previews", isDirectory: true)
+                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                previewFolder = folder
+            } else {
+                folder = files ?? FileManager.default.temporaryDirectory
+                    .appendingPathComponent("attachments", isDirectory: true)
+                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                files = folder
+            }
             let place = folder.appendingPathComponent("\(id)-\(file)", isDirectory: true)
             do {
                 try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
@@ -637,7 +659,7 @@ final class ConversationModel {
     /// Quick Look on a file: fetched, then shown in the system's preview.
     func look(at card: MessageCard, _ file: FileCard) {
         Task {
-            guard let (url, _) = await self.file(card.id, file.id) else { return }
+            guard let (url, _) = await self.file(card.id, file.id, preview: true) else { return }
             preview = url
         }
     }

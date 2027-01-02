@@ -1238,7 +1238,13 @@ address.
   and hands it to the portal (GTK does the same for an event's or a contact's file list); built, not yet tried with
   another app on the lab VM. The preview adds Poppler (PDF) and GStreamer's playbin (video and sound) to the Flatpak: the
   manifest builds Poppler as a module and takes GStreamer, its codecs (`org.freedesktop.Platform.codecs-extra`, for H.264,
-  AAC and HEVC) and its VA-API drivers from the runtime and its extensions, as Meet already does (no new permission). Not yet: Quick Look's Space on the Mac (D-0136, W27P4).
+  AAC and HEVC) and its VA-API drivers from the runtime and its extensions, as Meet already does (no new permission). **On the Mac** (built 2027-01-02, W27P4) a click or Space on a card (Space on a card that has the focus, as in Apple Mail) opens
+  Quick Look, the system's own panel, which draws every kind itself (pictures with HEIC, PDFs, video, sound, text,
+  Office files, archives); the core decides only whether to fetch: a file over 40 MB says "Too Large to Preview" in the
+  core's words and is not fetched (Open and Save take any size). The preview is one fetch, as Open's (the same store
+  bytes, so a second look asks Proton nothing). The decrypted file is written only where Quick Look needs a file: a
+  folder of Cera's own in the app container's temporary folder (`tmp/previews/`), never one a person browses, removed
+  when the panel closes and when the conversation does.
 - **A message's answers (maintainer, 2026-12-29):** each open message has its own Reply, Reply All and Forward in its
   head, as Proton's web app and Thunderbird have them; the header bar's Reply keeps acting on the conversation's
   newest message. **On GNOME** they are flat icon buttons (`mail-reply-sender-symbolic`, `mail-reply-all-symbolic`,

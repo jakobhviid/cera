@@ -594,11 +594,16 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
             }
             Err(error) => refused(error.to_string(), false),
         },
-        ReadingRequest::File { file, .. } => {
+        ReadingRequest::File { file, preview, .. } => {
             let files = open.message_files(message).await.unwrap_or_default();
             let Some(found) = files.iter().find(|known| known.id == file) else {
                 return refused("This file is not in the message.".to_owned(), false);
             };
+            if preview && found.size > crate::files::PREVIEW_BYTES {
+                // Too large to look at: not fetched for it; Open and Save take any size.
+                let (title, words) = crate::files::too_large_words(&found.name);
+                return refused(format!("{title}. {words}"), false);
+            }
             // Decrypted into memory and handed over in the frame's tail: the SDK's decrypted copy on disk
             // (`message_file`) is refused in the Mac core's sandbox ("Operation not permitted"), and the app keeps its
             // own copy for Quick Look.

@@ -1846,6 +1846,8 @@ pub enum ReadingAsk {
     Body { message: u64, showing: BodyShowing },
     Picture { message: u64, url: String },
     File { message: u64, file: u64 },
+    /// A file for Quick Look: as `File`, but one over the preview's size is refused in the preview's words.
+    Preview { message: u64, file: u64 },
     Text { message: u64, original: bool },
     Link { message: u64, href: String },
     EditScheduled { message: u64 },
@@ -1876,7 +1878,8 @@ impl ReadingAsk {
         match self {
             Self::Body { message, showing } => ReadingRequest::Body { view, message, showing },
             Self::Picture { message, url } => ReadingRequest::Picture { view, message, url },
-            Self::File { message, file } => ReadingRequest::File { view, message, file },
+            Self::File { message, file } => ReadingRequest::File { view, message, file, preview: false },
+            Self::Preview { message, file } => ReadingRequest::File { view, message, file, preview: true },
             Self::Text { message, original } => ReadingRequest::Text { view, message, original },
             Self::Link { message, href } => ReadingRequest::Link { view, message, href },
             Self::EditScheduled { message } => ReadingRequest::EditScheduled { view, message },
