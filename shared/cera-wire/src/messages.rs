@@ -1874,7 +1874,7 @@ pub enum ReminderEdit {
     Title { text: String },
     /// `YYYY-MM-DD`, its time kept.
     Date { date: String },
-    /// `HH:MM`, or none for a day's reminder (At a Time off).
+    /// `HH:MM`, empty for At a Time turned on (the core's time), or none for a day's reminder (At a Time off).
     Time { time: Option<String> },
     /// The list's key, one of the popover's `lists`.
     List { list: String },
@@ -1976,8 +1976,8 @@ pub enum CalendarAnswer {
     /// The new event's card.
     NewCard { card: crate::calendar::NewCard },
     /// Done, or waiting to tell people: what the window says (with who is told and when), whether Undo has something to
-    /// take back now, and the occurrence's key of an event made, once the period lays it out; `seconds` the wait before
-    /// it is sent, where it tells people.
+    /// take back now, and the occurrence's key of an event made, once the period lays it out (for a reminder made, `r:`
+    /// and its ID, the end of its period row's key); `seconds` the wait before it is sent, where it tells people.
     Done { said: String, undo: bool, key: Option<String>, seconds: u32 },
     /// Kept by the card until it leaves the event: the line at its foot.
     Held { held: crate::calendar::HeldBar },

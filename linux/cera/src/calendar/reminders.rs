@@ -300,7 +300,13 @@ pub fn pill(window: &CalendarWindow, shown: &Shown, area: AreaKind) -> gtk::Widg
     let title = rules::pill_title(reminder);
     let time = reminder.due.as_ref().and_then(|due| rules::time_words(due, &zone, &clock));
     let label = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(1).hexpand(true).css_classes(["cera-event-title"]).build();
+    let overdue = rules::overdue(reminder, &now);
     match &time {
+        // An overdue one's time in red, as Reminders shows it (Adwaita's error colour for the style shown).
+        Some(time) if overdue => {
+            let red = if adw::StyleManager::default().is_dark() { "#ff7b63" } else { "#c01c28" };
+            label.set_markup(&format!("<span weight=\"normal\" foreground=\"{red}\">{}</span> {}", glib::markup_escape_text(time), glib::markup_escape_text(&title)));
+        }
         Some(time) => label.set_markup(&format!("<span weight=\"normal\" alpha=\"75%\">{}</span> {}", glib::markup_escape_text(time), glib::markup_escape_text(&title))),
         None => label.set_label(&title),
     }
@@ -322,7 +328,7 @@ pub fn pill(window: &CalendarWindow, shown: &Shown, area: AreaKind) -> gtk::Widg
         pill.add_css_class("done");
         ring.add_css_class("done");
     }
-    if rules::overdue(reminder, &now) {
+    if overdue {
         pill.add_css_class("overdue");
     }
     if !shown.writable {
@@ -564,7 +570,7 @@ fn content(window: &CalendarWindow, pane: &Pane, popover: &gtk::Popover, fresh: 
         let (window, id, entry) = (window.clone(), id.clone(), time.clone());
         timed.connect_active_notify(move |switch| {
             entry.set_sensitive(switch.is_active());
-            let at = switch.is_active().then(|| cera_calendar::editing::parse_clock(&entry.text()).unwrap_or(jiff::civil::Time::constant(9, 0, 0, 0)));
+            let at = switch.is_active().then(|| cera_calendar::editing::parse_clock(&entry.text()).unwrap_or(rules::AT_A_TIME));
             if let Some(at) = at {
                 entry.set_text(&clock(at));
             }

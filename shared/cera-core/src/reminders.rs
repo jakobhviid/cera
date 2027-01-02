@@ -420,7 +420,7 @@ impl Reminders {
             Some(list) if lists.iter().any(|each| each.id == list && each.writable) => list,
             _ => lists.iter().find(|each| each.writable).map(|each| each.id.clone()).ok_or_else(|| NO_LIST.to_owned())?,
         };
-        let reminder = Reminder { list, title: new.title.trim().to_owned(), due: Some(new.due.clone()), ..Reminder::default() };
+        let reminder = Reminder { list, title: rules::title_words(&new.title), due: Some(new.due.clone()), ..Reminder::default() };
         let id = self.store.make(&reminder).await?;
         locked(&self.known).insert(id.clone(), Reminder { id: id.clone(), ..reminder.clone() });
         locked(&self.undos).push(Undoable { what: rules::UNDO_ADD, taking: Taking::Remove { id: id.clone() } });

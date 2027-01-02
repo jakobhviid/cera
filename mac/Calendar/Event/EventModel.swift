@@ -157,8 +157,8 @@ final class EventModel {
             repeatPage = page
         case .slot(let chosen):
             slot = chosen
-        case .nothing, .sheet, .confirm, .job, .file, .share, .copied:
-            // The calendars' sheets' answers are CalendarSheets', Share Calendar's ShareModel's.
+        case .nothing, .sheet, .confirm, .job, .file, .share, .copied, .reminder:
+            // The calendars' sheets' answers are CalendarSheets', Share Calendar's ShareModel's, a reminder's ReminderModel's.
             break
         }
     }
@@ -194,6 +194,12 @@ final class EventModel {
     }
 
     func dismissSaid() { said = nil }
+
+    /// What the core says of a change to a reminder (ReminderModel): the same foot line, and Undo as the core says.
+    func reminderSaid(_ words: String, undo: Bool) {
+        canUndo = undo
+        say(words, undo: undo)
+    }
 
     /// What the core says of a change after its answer: told to every Calendar window.
     fileprivate func heard(_ words: String, undo: Bool) {
@@ -592,6 +598,15 @@ final class EventModel {
     }
 
     /// Escape or a click elsewhere: nothing is made.
+    /// The new event's card's Reminder switch: what the core read from the sentence, at the card's time, made a reminder
+    /// instead; the card closes with nothing added.
+    func newAsReminder() {
+        let card = newCard
+        let at = card.map(\.starts).flatMap { $0.isEmpty ? nil : $0 } ?? (newTimes.start.isEmpty ? nil : newTimes.start)
+        dismissNew()
+        ReminderModel.shared.newReminder(title: card?.reminderTitle ?? "", at: at)
+    }
+
     func dismissNew() {
         newShown = false
         newCard = nil

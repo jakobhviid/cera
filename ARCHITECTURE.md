@@ -2621,6 +2621,50 @@ one request (`PUT calendar/v1/{id}/events/sync`), the event renamed and an occur
 requests a minute were those of the accounts' own loops meanwhile (8 or 9, 19 to 21 in a start's first). **Flatpak
 impact:** none; GNOME's Preferences now takes its words and its calendars' state from the core.
 
+### This computer's reminders (D-0082, built for GNOME and the Mac)
+
+The Calendar window shows the reminders this computer keeps (DESIGN.md, "Reminders"): Apple's Reminders on the Mac,
+Evolution Data Server's task lists on GNOME. They never reach Proton, which has no tasks, and no Proton request is
+made for them: `tests/core/reminders.rs` turns them on through the core process, rings, undoes, opens a popover,
+edits, drags, makes and deletes one, and counts no request on the fake Proton.
+
+- **The rules are the core's.** `cera_calendar::reminders` says which show (those with a date, completed ones a year
+  back), where (at their time or in the all-day row), their words (the pill's title and marks, the ring's words, what
+  a screen reader says, each change's toast), what a drop means (quarter hours in the hours, days in the all-day row or
+  Month, a time gained or lost between them) and how a repeat moves on (a plain daily, weekly, monthly or yearly rule
+  moves its date on when rung, as Reminders does; a rule of the store's own is kept as it is and the reminder
+  completed). `cera_calendar::reminder_text` reads and writes a VTODO for GNOME's store.
+- **One service, one store trait.** `cera_core::reminders::Reminders` holds the setting (Show Reminders, off by
+  default, in the core process's settings file on the Mac and the window's settings on GNOME), reads the store for the days
+  laid out, keeps the one Undo of the last change, and rings when anything changed; the window's one Undo takes the
+  newer of it and the events' (`last_change`). The platform gives a `Store` (access and asking, lists, reminders in a
+  range, write, make, remove, show in the system's app, the app's name, the sidebar's heading, and whether it keeps a
+  flag). `MemoryStore` is the tests'.
+- **The Mac: EventKit in the core process** (`mac/Core/SystemReminders`, behind cera-bridge's foreign trait
+  `SystemReminders` and its adapter `Reminding`). Asked only when the person turns Scheduled Reminders on, with
+  `EKEventStore.requestFullAccessToReminders` (macOS 14 and later; the core's Info.plist has
+  `NSRemindersFullAccessUsageDescription`, and the sandbox's calendars entitlement covers reminders); read with
+  `predicateForIncompleteReminders(withDueDateStarting:ending:calendars:)` and
+  `predicateForCompletedReminders(withCompletionDateStarting:ending:calendars:)` through `fetchReminders(matching:)`,
+  their dates as `dueDateComponents` (a day's reminder has no hour), a repeat as an `EKRecurrenceRule`; written with
+  `save(_:commit:)` and `remove(_:commit:)`; followed through `EKEventStoreChanged`. Show in Reminders opens the
+  reminder's `x-apple-reminderkit://REMCDReminder/<id>` link, else the app. EventKit keeps no flag, so the Mac's popover
+  has none. **A trap:** after the person allows access, `EKEventStore.authorizationStatus(for: .reminder)` keeps
+  saying "not determined" in the same process until it starts again (macOS 27, found on the VM 2027-01-02); the
+  adapter keeps the request's answer and makes its store again.
+- **GNOME: Evolution Data Server's task lists** (`cera_linux::eds_tasks::EdsTasks`), over the session bus as libecal's
+  `ECalClient` does: the registry (`org.gnome.evolution.dataserver.Sources5`) names the task lists, the calendar
+  factory (`org.gnome.evolution.dataserver.Calendar8`, `/org/gnome/evolution/dataserver/CalendarFactory`,
+  `OpenTaskList`) opens each, and the list's object (`org.gnome.evolution.dataserver.Calendar`: `Open`,
+  `GetObjectList`, `CreateObjects`, `ModifyObjects` with `all`, `RemoveObjects`, `Close`) reads and writes **bare
+  VTODO components** (a VCALENDAR around one is refused as "Invalid object"). An opened list lives as long as the D-Bus
+  connection that opened it. Evolution's lists are read again each minute and after each change, since Cera follows
+  no change signal of EDS's; a reminder moved to another list is made there under its UID and then removed from the
+  first, as Evolution moves a task. Show in Evolution starts Evolution's Tasks, else Endeavour, where installed.
+- **Flatpak impact: none new.** The two EDS names are those Calendars from the System and the events mirror already
+  ask for; GNOME's runtime has no EDS of its own, so it is the host's either way. A Flatpak has no Show in Evolution,
+  which would start a host app. On the Mac, nothing beyond the usage string.
+
 ## The local CalDAV and CardDAV server
 
 Programs on this computer that cannot speak to Proton (Thunderbird, GNOME Evolution, a DAV client of the person's

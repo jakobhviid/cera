@@ -165,7 +165,15 @@ private struct CalendarSplit: View {
         }
         // New Event alone at the sidebar's edge.
         ToolbarItem(placement: .navigation) {
-            Button { events.newEvent() } label: { Image(systemName: "plus") }
+            // New Event, its menu New Reminder (D-0082), as Apple's Calendar's + has both.
+            Menu {
+                Button(CalendarWords.newEvent) { events.newEvent() }
+                Button(CalendarWords.newReminder) { ReminderModel.shared.newReminder() }
+            } label: {
+                Image(systemName: "plus")
+            } primaryAction: {
+                events.newEvent()
+            }
                 .help(CalendarWords.newEvent)
                 .accessibilityLabel(CalendarWords.newEvent)
                 .popover(isPresented: Binding(get: { events.newShown }, set: { if !$0 { events.dismissNew() } })) { NewEventCard() }
@@ -329,6 +337,9 @@ enum CalendarWords {
     static var ends: String { word(15) }
     static var allDay: String { word(16) }
     static var calendars: String { word(17) }
+    static var event: String { word(18) }
+    static var reminder: String { word(19) }
+    static var newReminder: String { word(20) }
 }
 
 // MARK: The sidebar
@@ -397,6 +408,9 @@ private struct CalendarSidebar: View {
             switch line.kind {
             case "calendar":
                 CalendarLine(calendar: calendar, line: line).tag(line.calendar)
+            case "reminders":
+                // This computer's Scheduled Reminders (D-0082), untagged: it is no calendar a new one goes to.
+                ReminderLine(calendar: calendar, line: line)
             case "booking-heading":
                 BookingHeading(calendar: calendar, line: line)
             case "booking":

@@ -301,6 +301,7 @@ final class CalendarModel {
             self.rows = rows
             openIfShown()
             EventModel.shared.rowsChanged(rows)
+            ReminderModel.shared.rowsChanged(rows)
             if let opened, !rows.contains(where: { $0.key == opened }), !found.contains(where: { $0.key == opened }) {
                 // The same event under its new place (moved by a ring), else the card closes.
                 let key = eventKey(opened)

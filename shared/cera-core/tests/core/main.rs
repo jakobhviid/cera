@@ -45,6 +45,7 @@ mod person_lists;
 mod pickers;
 mod process;
 mod recipients;
+mod reminders;
 mod remote;
 mod places;
 mod public_key;

@@ -60,7 +60,9 @@ pub(super) fn edit_of(edit: ReminderEdit) -> Option<Edit> {
     Some(match edit {
         ReminderEdit::Title { text } => Edit::Title(text),
         ReminderEdit::Date { date } => Edit::Date(date.parse::<Date>().ok()?),
+        // An empty time is At a Time turned on: the rules' time.
         ReminderEdit::Time { time } => Edit::Time(match time {
+            Some(time) if time.is_empty() => Some(cera_calendar::reminders::AT_A_TIME),
             Some(time) => Some(time.parse::<Time>().ok()?),
             None => None,
         }),
@@ -176,7 +178,8 @@ async fn new_reminder(inner: &Arc<Inner>, title: &str, at: Option<&str>, list: O
         }
     }
     match reminders.make(New { title: title.to_owned(), due, list }, &zone, &clock).await {
-        Ok((_, said)) => CalendarAnswer::Done { said: said.words, undo: true, key: None, seconds: 0 },
+        // Its ID, which its row's key ends with, so the window opens its popover once the period lays it out.
+        Ok((id, said)) => CalendarAnswer::Done { said: said.words, undo: true, key: Some(format!("r:{id}")), seconds: 0 },
         Err(words) => refused(words),
     }
 }

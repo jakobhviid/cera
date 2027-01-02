@@ -24,6 +24,9 @@ use crate::recurrence::When;
 /// usual zoom, so a pill never hides the event under it and two at the same time stand side by side.
 pub const PILL_MINUTES: i64 = 30;
 
+/// The time a day's reminder takes when At a Time is turned on in its popover: nine in the morning, as Reminders gives.
+pub const AT_A_TIME: jiff::civil::Time = jiff::civil::Time::constant(9, 0, 0, 0);
+
 /// A reminder with no title, as Reminders calls a new one.
 pub const UNTITLED: &str = "New Reminder";
 

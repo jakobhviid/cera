@@ -648,6 +648,12 @@ pub struct NewCard {
     /// and sends it back with each [`crate::messages::CalendarRequest::NewCard`] and `Make` of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<NewSeed>,
+    /// What the card's Reminder switch makes instead (D-0082, `CalendarRequest::NewReminder`): the title read from the
+    /// sentence (empty where none was typed) and when the card is, `YYYY-MM-DDTHH:MM`, or the day for an all-day one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reminder_title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub starts: String,
 }
 
 /// What a new event's card starts from besides the sentence typed (`cera_core::calendar::messages`, as GNOME's

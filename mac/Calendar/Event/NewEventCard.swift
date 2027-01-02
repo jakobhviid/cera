@@ -14,6 +14,15 @@ struct NewEventCard: View {
     var body: some View {
         let card = events.newCard
         VStack(alignment: .leading, spacing: 10) {
+            // Event | Reminder (D-0082): Reminder makes what is typed, at the card's time, a reminder of this Mac's
+            // instead, adding no event (the core reads both).
+            Picker("", selection: Binding(get: { 0 }, set: { if $0 == 1 { events.newAsReminder() } })) {
+                Text(CalendarWords.event).tag(0)
+                Text(CalendarWords.reminder).tag(1)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: .infinity)
             TextField(card?.hint ?? "", text: $events.newText)
                 .textFieldStyle(.roundedBorder)
                 .font(.title3)

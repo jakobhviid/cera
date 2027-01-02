@@ -14,7 +14,8 @@
 // there. A click on empty time chooses it, the arrows move it (Shift shorter or longer), Return makes an event there and
 // Paste pastes there, as the core steps it. An all-day bar and a bar in Month move by days when dragged, and out of the
 // window as a system drag, as a tile does. While the move keys move an event, its ghost shows where it goes until the
-// core makes the change.
+// core makes the change. This computer's reminders (D-0082) are laid out among the events as pills with a ring
+// (ReminderModel.swift draws them and opens their popover).
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
@@ -33,7 +34,7 @@ struct DaysView: View {
 
     /// Every day laid out, the lead days on each side of Week's seven included.
     private var days: [PeriodRow] { calendar.rows.filter { $0.kind == "day" }.sorted { $0.day < $1.day } }
-    private var allDay: [PeriodRow] { calendar.rows.filter { ($0.kind == "event" || $0.kind == "more") && $0.area == "all-day" } }
+    private var allDay: [PeriodRow] { calendar.rows.filter { ($0.kind == "event" || $0.kind == "more" || $0.kind == "reminder") && $0.area == "all-day" } }
     private var secondary: Bool { !(calendar.hours?.secondary.isEmpty ?? true) }
     private var left: CGFloat { secondary ? gutter * 2 : gutter }
     /// The first day shown among those laid out, and how many are shown (the core's head).
@@ -156,6 +157,10 @@ struct DaysView: View {
                                 .frame(width: w, height: allDayLine - 3, alignment: .leading)
                                 .offset(x: place + 4, y: CGFloat(row.row) * allDayLine + 2)
                                 .accessibilityLabel(row.spoken)
+                        } else if row.kind == "reminder" {
+                            ReminderBar(row: row, dayWidth: width)
+                                .frame(width: w, height: allDayLine - 3)
+                                .offset(x: place, y: CGFloat(row.row) * allDayLine + 2)
                         } else {
                             EventBar(calendar: calendar, row: row, dayWidth: width)
                                 .frame(width: w, height: allDayLine - 3)
@@ -537,6 +542,7 @@ private struct TimeGrid: NSViewRepresentable {
         let view = TimeGridView()
         view.pinch = pinch
         CardPopover.register(grid: view)
+        ReminderPopover.register(grid: view)
         return view
     }
 
@@ -622,7 +628,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
 
     override func layout() {
         super.layout()
-        tiles = rows.filter { ($0.kind == "event" || $0.kind == "more") && $0.area == "grid" }.map { row in
+        tiles = rows.filter { ($0.kind == "event" || $0.kind == "more" || $0.kind == "reminder") && $0.area == "grid" }.map { row in
             let x = xOf(Int(row.day)) + CGFloat(row.left) / 10_000 * dayWidth
             let width = CGFloat(row.width) / 10_000 * dayWidth
             let top = y(row.start)
@@ -670,6 +676,12 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         return tiles.first { $0.row.kind == "event" && matches($0.row.key) }?.rect
     }
 
+    /// The rectangle of the reminder `key`'s pill, for its popover to point at.
+    func reminderRect(_ key: String) -> NSRect? {
+        if needsLayout { layoutSubtreeIfNeeded() }
+        return tiles.first { $0.row.kind == "reminder" && $0.row.key == key }?.rect
+    }
+
     /// The event of the tile at `point`, the one drawn on top.
     func tileKey(at point: NSPoint) -> String? {
         guard point.x >= left else { return nil }
@@ -678,6 +690,9 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
 
     /// VoiceOver's press on a tile: the event selected and its popover open.
     fileprivate func press(_ key: String) {
+        if let tile = tiles.first(where: { $0.row.key == key }), tile.row.kind == "reminder" {
+            return ReminderModel.shared.open(key, from: self, at: tile.rect)
+        }
         guard let tile = tiles.first(where: { $0.row.key == key }), tile.row.kind == "event" else { return }
         EventModel.shared.open(key)
         CardPopover.show(key: key, from: self, at: tile.rect)
@@ -777,7 +792,10 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         (down, now, copying) = (point, nil, event.modifierFlags.contains(.option))
-        if point.x >= left, let tile = tiles.last(where: { $0.rect.contains(point) }), tile.row.kind == "event" {
+        if point.x >= left, let tile = tiles.last(where: { $0.rect.contains(point) }), tile.row.kind == "reminder" {
+            // A reminder's pill: its ring completes it at the click's end, a drag moves it, no edge resizes it.
+            grab = .tile(tile.row, tile.rect, edge: .none)
+        } else if point.x >= left, let tile = tiles.last(where: { $0.rect.contains(point) }), tile.row.kind == "event" {
             let resizes = tile.rect.height > 18
             let edge: Edge = resizes && point.y > tile.rect.maxY - 6 ? .bottom : (resizes && point.y < tile.rect.minY + 5 ? .top : .none)
             grab = .tile(tile.row, tile.rect, edge: edge)
@@ -804,7 +822,7 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         // An event held past the window's edge goes out as a system drag: its `.ics` and its words to another app, Cera's
         // own item to a composer (docs/design/drag-and-drop.md, section 5, "On the Mac").
         // Held over the sidebar, beside the grid, it goes the same way: a calendar's row takes it there.
-        if case .tile(let row, _, edge: .none) = grab, let content = window?.contentView,
+        if case .tile(let row, _, edge: .none) = grab, row.kind == "event", let content = window?.contentView,
            !content.bounds.contains(content.convert(event.locationInWindow, from: nil))
             || now.map({ $0.x < bounds.minX - 6 || $0.x > bounds.maxX + 6 }) == true {
             dragOut(row, with: event)
@@ -818,6 +836,13 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
         (grab, now) = (nil, nil)
         needsDisplay = true
         switch grabbed {
+        case .tile(let row, let rect, _) where row.kind == "reminder" && !moved:
+            // The ring completes it; anywhere else on the pill opens its popover.
+            if ReminderTile.ringRect(in: rect).insetBy(dx: -3, dy: -3).contains(down) {
+                ReminderModel.shared.ring(row.key)
+            } else {
+                ReminderModel.shared.open(row.key, from: self, at: rect)
+            }
         case .tile(let row, let rect, let edge):
             guard moved else {
                 EventModel.shared.open(row.key)
@@ -995,6 +1020,10 @@ final class TimeGridView: NSView, NSViewToolTipOwner {
     }
 
     private func draw(_ row: PeriodRow, in rect: NSRect) {
+        if row.kind == "reminder" {
+            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return ReminderTile.draw(row, in: rect, dark: dark, selected: ReminderModel.shared.key == row.key && ReminderPopover.isShown)
+        }
         if row.kind == "more" {
             let text = NSAttributedString(string: row.title, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor])
             text.draw(in: rect.insetBy(dx: 3, dy: 2))
@@ -1162,7 +1191,7 @@ struct MonthView: View {
     private var cells: [PeriodRow] { calendar.rows.filter { $0.kind == "day" } }
     private var weeks: Int { Int((cells.map(\.row).max() ?? 4) + 1) }
     private var weekNumbers: [PeriodRow] { calendar.rows.filter { $0.kind == "week" } }
-    private var bars: [PeriodRow] { calendar.rows.filter { ($0.kind == "event" || $0.kind == "more") && ($0.area == "month" || $0.area == "dot") } }
+    private var bars: [PeriodRow] { calendar.rows.filter { ($0.kind == "event" || $0.kind == "more" || $0.kind == "reminder") && ($0.area == "month" || $0.area == "dot") } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1273,6 +1302,10 @@ private struct MonthBar: View {
             .frame(width: frame.width, height: frame.height, alignment: .leading)
             .offset(x: frame.minX + 4, y: frame.minY)
             .accessibilityLabel(bar.spoken)
+        } else if bar.kind == "reminder" {
+            // A reminder, a bar or a dot row alike: its pill.
+            ReminderBar(row: bar, dayWidth: dayWidth, weekHeight: weekHeight)
+                .frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
         } else if bar.area == "dot" {
             DotRow(row: bar).modifier(DaysDrag(row: bar, dayWidth: dayWidth, weekHeight: weekHeight))
                 .frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)

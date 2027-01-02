@@ -411,6 +411,8 @@ pub struct NewCard {
     pub people_settled: bool,
     pub text: String,
     pub seed: Option<NewSeed>,
+    pub reminder_title: String,
+    pub starts: String,
 }
 
 #[uniffi::remote(Record)]

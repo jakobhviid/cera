@@ -1215,6 +1215,11 @@ pub(super) async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str,
         people_settled: !people.is_empty() && cera_calendar::new_card::last_word_settled(text),
         text: String::new(),
         seed: seed.cloned(),
+        reminder_title: reading.title.clone(),
+        starts: match &reading.when {
+            Times::Timed { start, .. } => start.with_time_zone(zone.clone()).strftime("%Y-%m-%dT%H:%M").to_string(),
+            Times::AllDay { first, .. } => first.to_string(),
+        },
     };
     CalendarAnswer::NewCard { card }
 }

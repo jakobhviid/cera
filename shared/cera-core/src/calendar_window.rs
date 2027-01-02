@@ -676,6 +676,11 @@ pub fn control_words(view: View) -> Vec<String> {
     words.push(ALL_DAY.to_owned());
     // The toolbar's button that shows the calendars in the sidebar, beside Invitations (D-0081).
     words.push(CALENDARS.to_owned());
+    // The new event's card's Event | Reminder switch and the + button's New Reminder (D-0082).
+    {
+        use cera_calendar::reminders::words;
+        words.extend([words::EVENT.to_owned(), words::REMINDER.to_owned(), words::NEW_REMINDER.to_owned()]);
+    }
     words
 }
 

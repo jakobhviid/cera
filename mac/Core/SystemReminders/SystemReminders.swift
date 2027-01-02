@@ -19,6 +19,9 @@ final class SystemReminders: CeraCoreBridge.SystemReminders, @unchecked Sendable
     /// One store for the core's life, made again once the person allows access (a store made before lists nothing).
     private var store = EKEventStore()
     private let lock = NSLock()
+    /// The person allowed access in this process: EventKit's `authorizationStatus` keeps saying "not determined" after
+    /// the grant until the process starts again (seen on macOS 27, 2027-01-02), so the answer to the request is kept.
+    private var granted = false
     /// Called when EventKit says its store changed (Reminders, a sync): the core reads them again.
     var changed: (() -> Void)?
     private var observer: NSObjectProtocol?
@@ -49,7 +52,7 @@ final class SystemReminders: CeraCoreBridge.SystemReminders, @unchecked Sendable
 
     func access() -> CalendarAccess {
         switch EKEventStore.authorizationStatus(for: .reminder) {
-        case .notDetermined: .notAsked
+        case .notDetermined: locked { granted } ? .allowed : .notAsked
         case .fullAccess: .allowed
         // Write-only access cannot read them back.
         case .writeOnly, .denied, .restricted: .denied
@@ -60,9 +63,10 @@ final class SystemReminders: CeraCoreBridge.SystemReminders, @unchecked Sendable
     func ask() -> CalendarAccess {
         guard access() == .notAsked else { return access() }
         let answered = DispatchSemaphore(value: 0)
-        locked { store }.requestFullAccessToReminders { [log] granted, error in
+        locked { store }.requestFullAccessToReminders { [log, weak self] granted, error in
             if let error { log.notice("the Mac's reminders were not allowed: \(error.localizedDescription, privacy: .public)") }
             log.notice("the Mac's reminders allowed: \(granted, privacy: .public)")
+            if let self { self.locked { self.granted = granted } }
             answered.signal()
         }
         answered.wait()
@@ -75,7 +79,7 @@ final class SystemReminders: CeraCoreBridge.SystemReminders, @unchecked Sendable
     }
 
     private func allowed() throws {
-        guard access() == .allowed else { throw SystemError.Refused(said: "not allowed") }
+        guard access() == .allowed else { throw SystemError.Refused(said: "Cera may not use your reminders: System Settings, Privacy & Security, Reminders") }
     }
 
     // MARK: Lists
