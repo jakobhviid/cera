@@ -2676,7 +2676,7 @@ dragging mail in.
   shown, as the time box would (the event's zones kept, the change held and told as any time change, with Undo where
   it tells people); it says what it does, and Enter does exactly that. The organiser's own calendar is not among the
   slots (the grid shows their events beside). Not on the new event's card, whose time is its sentence: More… takes it to
-  the pane, which has the line (decided by the agent, 2027-01-02, to confirm). Asks Proton nothing: the list and the
+  the pane, which has the line (the maintainer, 2027-01-02, D-0131: "Approved."). Asks Proton nothing: the list and the
   line are made from the same read (`tests/core/requests.rs`, "busy times from the calendar app"). The lab accounts
   are free plans, so it is checked on the fake; on a paid plan with the beta (ROADMAP.md, "For the maintainer to
   check live"). Flatpak impact: none. **On the Mac** the same words come with each person's words (`BusyPerson::hide` and `show`, set where their
