@@ -432,7 +432,7 @@ extension CoreDelegate {
         switch chosen {
         case .open(let app): open(Kind(app), why: "the menu bar item", presenting: false)
         case .link(let url, let app):
-            CoreDelegate.open(Routed(href: url, app: app))
+            CoreDelegate.open(Routed(href: url, app: app, meeting: false))
         case .quit: quitCera()
         // Update Cera…: Sparkle's window, from the core, which the click lets come forward.
         case .update: Updates.shared?.check()

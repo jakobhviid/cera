@@ -18,7 +18,7 @@ final class MeetingPictures: PictureListener, @unchecked Sendable {
     private var latest: [String: CVPixelBuffer] = [:]
     private var views: [String: [Weak]] = [:]
     /// Told on the main actor when a tile's picture comes or goes, so its tile shows the picture or the initials.
-    @MainActor var changed: ((String, Bool) -> Void)?
+    var changed: (@MainActor (String, Bool) -> Void)?
 
     private struct Weak {
         weak var view: MeetingTileNSView?
