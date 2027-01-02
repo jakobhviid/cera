@@ -61,7 +61,8 @@ pub(super) fn ask(over: &impl IsA<gtk::Widget>, question: &Question, destructive
 
 /// The rows as the page shows them: what a change of text or of a choice leaves to its widget is not part of the shape.
 fn shape(rows: &[SettingsRow]) -> Vec<SettingsRow> {
-    let mut rows = rows.to_vec();
+    // Not the head: it says the page's title, which follows the name typed, and the page's title is not drawn again here.
+    let mut rows = body(rows).to_vec();
     for row in &mut rows {
         for slot in &mut row.slots {
             match &mut slot.control {
@@ -69,6 +70,11 @@ fn shape(rows: &[SettingsRow]) -> Vec<SettingsRow> {
                 Control::Choice { selected, .. } => {
                     selected.clear();
                     row.meaning.clear();
+                }
+                // The question a button asks names what it is for (a place's own name): asked of the form as it is when pressed.
+                Control::Button { asks: Some(question), .. } => {
+                    question.title.clear();
+                    question.words.clear();
                 }
                 _ => {}
             }
@@ -90,6 +96,8 @@ struct Hooks {
     change: Change,
     /// A row that opens another form: its act, `open:<what>[:<id>]`.
     open: Rc<dyn Fn(&str)>,
+    /// What the button `key` asks now, in the form's words as they are when it is pressed.
+    asks: Rc<dyn Fn(&str) -> Option<Question>>,
     /// A row that opens another form is drawn: the page may add to it (`level` the em spaces its title began with).
     decorate: Option<Decorate>,
 }
@@ -188,16 +196,18 @@ fn draw(row: &SettingsRow, hooks: &Hooks) -> Option<gtk::Widget> {
                 }
             }
             _ => {
-                let widget = adw::ButtonRow::builder().title(glib::markup_escape_text(label)).build();
-                if *destructive {
-                    widget.add_css_class("destructive-action");
-                }
-                let (change, asks, destructive) = (Rc::clone(&hooks.change), asks.clone(), *destructive);
-                widget.connect_activated(move |widget| match &asks {
+                // The class is set as the page was made before (GNOME's own Delete… rows): the builder's, not added.
+                let widget = if *destructive {
+                    adw::ButtonRow::builder().title(glib::markup_escape_text(label)).css_classes(["destructive-action"]).build()
+                } else {
+                    adw::ButtonRow::builder().title(glib::markup_escape_text(label)).build()
+                };
+                let (change, now, asked, destructive) = (Rc::clone(&hooks.change), Rc::clone(&hooks.asks), asks.is_some(), *destructive);
+                widget.connect_activated(move |widget| match asked.then(|| now(&key)).flatten() {
                     Some(question) => {
                         let change = Rc::clone(&change);
                         let key = key.clone();
-                        ask(widget, question, destructive, move || change(&key, Value::Press));
+                        ask(widget, &question, destructive, move || change(&key, Value::Press));
                     }
                     None => change(&key, Value::Press),
                 });
@@ -316,7 +326,18 @@ impl Page {
                 }
             })
         };
-        *page.hooks.borrow_mut() = Some(Hooks { change, open, decorate: page.decorate.clone() });
+        let asks: Rc<dyn Fn(&str) -> Option<Question>> = {
+            let weak = Weak::clone(&weak);
+            Rc::new(move |key| {
+                let page = weak.upgrade()?;
+                let rows = page.rows();
+                rows.iter().find(|row| key_of(row) == key).and_then(control).and_then(|control| match control {
+                    Control::Button { asks, .. } => asks.clone(),
+                    _ => None,
+                })
+            })
+        };
+        *page.hooks.borrow_mut() = Some(Hooks { change, open, asks, decorate: page.decorate.clone() });
         let rows = page.rows();
         let wants_save = rows.iter().any(|row| key_of(row) == "save");
         let button = wants_save.then(|| {
@@ -338,7 +359,10 @@ impl Page {
         });
         *page.save.borrow_mut() = button.clone();
         page.redraw(true);
-        push(&rules.dialog, &title, &page.content, button.as_ref());
+        let shown = push(&rules.dialog, &title, &page.content, button.as_ref());
+        // The widgets hold the page only weakly, so the navigation page keeps it while it is there.
+        let kept = Rc::clone(&page);
+        shown.connect_destroy(move |_| drop(Rc::clone(&kept)));
         page
     }
 
@@ -459,7 +483,7 @@ mod tests {
     }
 
     fn hooks() -> Hooks {
-        Hooks { change: Rc::new(|_, _| {}), open: Rc::new(|_| {}), decorate: None }
+        Hooks { change: Rc::new(|_, _| {}), open: Rc::new(|_| {}), asks: Rc::new(|_| None), decorate: None }
     }
 
     /// Every Choice of colours is drawn as dots: Automatic first where the core offers it, then Proton's twenty in the
@@ -555,16 +579,21 @@ mod tests {
         });
     }
 
-    /// A change of text or of a choice the widget shows is no reason to draw the page again; a new row is.
+    /// A change of text or of a choice the widget shows is no reason to draw the page again (the sheet's title, which
+    /// follows the name of a place typed, is not a row drawn); a new row is.
     #[test]
     fn a_page_is_drawn_again_only_when_what_it_shows_differs_from_what_is_drawn() {
         use cera_core::commands::Platform;
-        use cera_core::places::{Kind, Places};
+        use cera_core::places::{Kind, Place, Places};
         use cera_core::rules::places::Editor;
-        let mut editor = Editor::new(Kind::Folder, Places::default(), Platform::Linux);
+        let work = Place { id: 3, name: "Work".to_owned(), kind: Kind::Folder, color: Some("#273EB2".to_owned()), count: 0, children: Vec::new() };
+        let all = Places { folders: vec![work.clone()], ..Places::default() };
+        let mut editor = Editor::of(&work, all, 0, Platform::Linux);
         let before = shape(&Form::Place(Box::new(editor.clone())).rows(0));
         editor.set("name", &Value::Text("Receipts".to_owned())).expect("named");
         editor.set("colour", &Value::Choice("#C44800".to_owned())).expect("coloured");
-        assert_eq!(shape(&Form::Place(Box::new(editor)).rows(0)), before);
+        let typed = Form::Place(Box::new(editor));
+        assert_eq!(typed.title(), "Receipts", "the head follows the name");
+        assert_eq!(shape(&typed.rows(0)), before, "but nothing drawn differs");
     }
 }

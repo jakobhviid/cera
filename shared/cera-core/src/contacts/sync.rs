@@ -1087,6 +1087,19 @@ mod tests {
         assert_eq!(names, ["FN", "EMAIL", "TEL"], "{properties:?}");
     }
 
+    /// A contact of Evolution's address book, as the VM's EDS writes one (vCard 3.0: `TYPE=INTERNET`, a `REV`), sent to
+    /// Proton and read back as Proton kept it (seen on the GNOME VM, 2027-01-02: the signed card has the name and the
+    /// address in a group with `PREF=1`, the encrypted card has the structured name): the read-back has the key of what
+    /// was sent, so the first change made after the copy is not taken for a change made in Proton.
+    #[test]
+    fn an_evolution_contact_read_back_from_proton_has_the_key_of_what_was_sent() {
+        let system = card("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:pas-id-5d23\r\nFN:Cera test W22P4 Beta\r\nN:Beta;Cera test W22P4;;;\r\nEMAIL;TYPE=INTERNET:w22p4-beta@example.invalid\r\nREV:2027-01-02T03:59:45Z\r\nEND:VCARD\r\n");
+        let sent = to_write("cera-system-x-y", &system, None);
+        let mut back = vcard::parse("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:cera-system-x-y\r\nFN:Cera test W22P4 Beta\r\nITEM1.EMAIL;PREF=1:w22p4-beta@example.invalid\r\nEND:VCARD\r\n");
+        back.extend(vcard::parse("BEGIN:VCARD\r\nVERSION:4.0\r\nN:Beta;Cera test W22P4;;;\r\nEND:VCARD\r\n"));
+        assert_eq!(key_of(&back), key_of(&sent), "sent: {sent:?}\nback: {back:?}");
+    }
+
     #[test]
     fn the_key_of_a_card_read_back_from_protons_split_cards_is_the_key_of_what_was_sent() {
         let system = card("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Test Ada\r\nEMAIL:ada@example.com\r\nTEL:+45 1\r\nNOTE:a long note that goes on and on so that the line is folded when it is written out\r\nEND:VCARD\r\n");
