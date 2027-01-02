@@ -179,7 +179,6 @@ the package that touches that window. How many run at once follows the week's pa
 
 | ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|---|
-| W23P1 | 1 of 3 | **The core's tests: the unsteady round and the calendar writes' answers** | "Tests unsteady under load" (every entry, the three-apps mailbox test first); "Request tests: what is left" (the 77 calendar-write tests onto `answers_sync_as_proton`) | `shared/cera-core/tests/core/`, the fake Proton, `cera_core::settle` | | L | Sonnet, high |
 | W23P3 | 3 of 3 | **GNOME: one media loop for Meet, and the lab's own sign-in** | From MN5 (GNOME's `meet_media.rs` onto `cera_meet::media`); from MN6 (the device menu's popover seen); from W22P4 (the Turn Off dialog with a real bond; the lab sign-in kept as a script in `lab/`); from MN7 (`cera-upstream`'s `settle.rs` record) | `linux/cera/src/meet_media.rs`, `cera_meet::media`, `lab/gnome-vm/`, `third_party/upstream.toml`, `tools/` | | M | Sonnet, high |
 
 **W24** (cut 2027-01-02, one package while W23 runs: the Mac's Mail leftovers, the keys on a Danish keyboard and the card's key mark share the Mac's windows, the wire's question and key words, and the same VM start-up). Why together: every Mac Mail check left after W23P2's drag tool, the red-button flag the wire needs for both platforms, the Mac build's warnings, the Danish keys on the Mac ("After the basics", 4) and the card's "No key" (shown the same on both platforms, so the core's) are one agent's start-up in `mac/Mail/`, `mac/Shared/`, `cera-wire` and the core's key words.
@@ -188,7 +187,7 @@ the package that touches that window. How many run at once follows the week's pa
 |---|---|---|---|---|---|---|---|
 | W24P1 | 1 of 1 | **The Mac's Mail leftovers, its Danish keys and the card's key mark** | From W21P6, W22P7 and W23P2 (every line); from MR (the spinner); from W23P2 (the Mac build's warnings); from W22P5 (John Smith's "No key"); from MP and W22P3 (Contacts.app's CardDAV sheet); "After the basics", 4 (the Mac on a Danish keyboard) | `mac/Mail/`, `mac/Shared/` outside `Person`, `cera-wire` (the question's flag, `keys`), the core's key words, the local DAV server | | L | Sonnet, high |
 
-**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095 (unused), W22P5 0096 to 0097 (unused), W23P1 0098 to 0099, W23P2 0100 to 0101 (unused), W23P3 0102 to 0103, W24P1 0104 to 0105; MN8 0088 to 0089 unused; the next free 0106). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
+**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095 (unused), W22P5 0096 to 0097 (unused), W23P1 0098 (0099 unused), W23P2 0100 to 0101 (unused), W23P3 0102 to 0103, W24P1 0104 to 0105; MN8 0088 to 0089 unused; the next free 0106). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
 maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
 clear, from MN2, patched by MN6 (meet/0007), whether Proton is told waits on D-0114).
@@ -291,12 +290,8 @@ GT built the counting the maintainer approved on 2026-12-31 (ARCHITECTURE.md, "C
 when its work is done in every core a test opens (`cera_core::settle`, SDK patches 0031 to 0033), the test holds the
 event loops' clock, the properties and scenarios are exact (`tests/core/requests.rs`), and the per-flow read tests
 they cover are gone; FR (merged 2027-01-01) counted the rest but the drafts, removed the quiet wait elsewhere and
-guarded the SDK's waste it found (patches 0034 to 0038; the next is 0039). Left:
-- **Calendar-write tests whose fake gives the incomplete sync answer** count a re-read Proton's answer would not cause:
-  onto `answers_sync_as_proton` (FR). FI moved `a_new_event_dismissed…` (its counts unchanged); giving every calendar
-  test the whole answer broke about 40 that lean on the fake's `ev1`-only answer for other reasons, so each needs a
-  look of its own. FE (merged 2027-01-01) counted 77 calendar-write tests still on the `ev1`-only answer: a test round
-  of their own.
+guarded the SDK's waste it found (patches 0034 to 0038). W23P1 (2027-01-02) moved every calendar-write test onto
+Proton's whole answer. Nothing is left here.
 
 ## Priority: following Proton's changes, the API's part
 
@@ -730,7 +725,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72 and W22P6 73; MN8 74, W22P3 75, W22P7 77; W23P1 80, W23P3 81 and W24P1 82 (reserved), W23P2 79 unused; MN8 left 74 unused, W22P4 76, W22P5 78; W21P8's 64 stands; the next free is 83.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72 and W22P6 73; MN8 74, W22P3 75, W22P7 77; W23P3 81 and W24P1 82 (reserved), W23P2 79 and W23P1 80 unused; MN8 left 74 unused, W22P4 76, W22P5 78; W21P8's 64 stands; the next free is 83.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
@@ -848,32 +843,13 @@ is the worked example). Left:
 
 ## Tests unsteady under load
 
-- **EAGAIN in the core tests** (`views::`, `public_key::`, 2026-12-30): the gate's toolbox reached podman's 2048
-  tasks (the SDK's runtimes start blocking threads for SQLite). The gate toolboxes now allow 8192 (`gate.sh`); seen
-  green since. If it comes back, count `pids.peak` in the toolbox's cgroup.
 Each passes alone and has failed in a gate while other agents built on the machine. A test that fails only under
 load measures by time: it is fixed by what it measures (a signal from the code that its work is done, a clock the
 test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31). A test fixed leaves this list.
 
-- `requests::an_account_proton_signed_out_is_forgotten_asking_nothing` (2027-01-01, FM2's full run): the SDK's
-  background sign-out requests counted before they settle; it passed alone three times. Again in MN4's gate and in 2 of 5
-  of W21P8's (2027-01-02): the SDK's ping and second sessions request not yet made when the count settled. Again in
-  W22P5's first gate (2027-01-02).
-
-- `guard::a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page` (`tests/core/guard.rs:9457`,
-  2027-01-01, MN7's gate at load 15, a branch touching only `tools/`): three apps' lists asked more than GNOME's one
-  list alone; the count is read after the lists show a page, not once the core says its work is done. Failed again
-  2027-01-02 in three gates (W22P2's, MN8's and W22P4's first, each green on the rerun): the first to fix in the next round.
-
-- `scale::twenty_thousand_contacts_read_and_search_within_their_bounds` (`tests/core/scale.rs:226`, the same gate):
-  a test of time (the read under 600 ms, a keystroke under 60 ms) that failed on a loaded machine.
-
-- `frame::each_apps_frame_says_what_is_its_own` (`tests/core/frame.rs:42`, 2027-01-01, a gate while other agents
-  built): an app's frame had "Updating…" on though it had asked nothing yet; it passed alone three times running.
-
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
-  time (`RUST_BACKTRACE=1`).
+  time (`RUST_BACKTRACE=1`); `cera-dev` prints a backtrace with every panic since W23P1 (2027-01-02).
 
 ## To decide with the maintainer
 
