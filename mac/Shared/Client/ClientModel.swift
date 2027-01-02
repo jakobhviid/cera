@@ -287,8 +287,8 @@ final class ClientModel {
     /// A button of the Settings window: the act it names, or a press of its row's setting, asking first where the
     /// core says to.
     func press(_ row: SettingsRow, _ slot: Slot) {
-        guard case .button(_, let act, let url, let words, _, let asks) = slot.control else { return }
-        if let asks, !confirm(asks, noDefault: true) { return }
+        guard case .button(_, let act, let url, let words, let destructive, let asks) = slot.control else { return }
+        if let asks, !confirm(asks, noDefault: true, destructive: destructive) { return }
         guard let act else {
             change(row.setting, account: slot.account, to: .press)
             return
@@ -550,13 +550,16 @@ final class ClientModel {
 
     /// The core's question, its first button doing it and the second (the default) not; with `noDefault` neither is
     /// the default (Sign Out: a Return never signs an account out, nor answers for the person), Escape cancelling.
-    func confirm(_ question: Question, noDefault: Bool = false) -> Bool {
+    /// The first button takes the destructive look (red) only where the act destroys something, as Apple's guidelines
+    /// say: the core says so where it knows (a Settings button's `destructive`); a question that does not say keeps the
+    /// look it always had.
+    func confirm(_ question: Question, noDefault: Bool = false, destructive: Bool = true) -> Bool {
         let alert = NSAlert()
         alert.messageText = question.title
         alert.informativeText = question.words
         alert.addButton(withTitle: question.confirm)
         alert.addButton(withTitle: question.cancel)
-        alert.buttons[0].hasDestructiveAction = true
+        alert.buttons[0].hasDestructiveAction = destructive
         alert.buttons[0].keyEquivalent = ""
         alert.buttons[1].keyEquivalent = noDefault ? "\u{1b}" : "\r"
         return alert.runModal() == .alertFirstButtonReturn
