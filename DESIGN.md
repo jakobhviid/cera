@@ -712,6 +712,13 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   with the actions for all (`cera_core::mail_window::several_selected`; built on GNOME 2026-12-31): Mark as Read or
   Unread, Star or Unstar, Move To…, Label As…, Snooze or Unsnooze, Move to Spam or Not Spam, Archive, Move to Trash and
   Delete Forever, each the row context menu's entry of the same name and key, a button in a column under the words. On the Mac (MB2) the core sends the title and the actions with the selection's reply (`Selection.several`) and the detail pane draws them; a button runs its command on the rows selected.
+- **Every delete is marked red** (the maintainer, 2027-01-02, D-0135: "moving to trash is a delete function too, but
+  can be undone, but i would expect it to be red too (with red i mean, the button, on hover, the text, the icon,
+  whatever fits the design)"): the control of each act that deletes (Move to Trash, Delete, Delete Forever, Remove,
+  Discard), in every window, as Discard Draft's is: on GNOME grey at rest and libadwaita's destructive red on hover
+  and keyboard focus; on the Mac in the menu's destructive style in the menu bar and context menus, a swipe action
+  red, a toolbar item as Apple's Mail draws it. Which acts delete is the core's. A question's red button is another
+  thing: it says the act cannot be undone, so Move to Trash, undone from its toast, asks none.
 - **Context menu:** rows have the selection's commands in sections, in the message's one order, ordered for a menu
   (maintainer, 2026-12-29: a menu opens at the pointer, so its top costs least; the frequent first, the destructive
   last in a group of its own, as GNOME's and Apple's guidelines and Files, Finder and Thunderbird have it): **Open in
