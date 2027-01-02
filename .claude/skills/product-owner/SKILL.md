@@ -208,6 +208,11 @@ A record is `applied` by the orchestrator once its effects are on `develop`; one
 - **A defect they found:** a record of kind `find` with their words (`new --kind find --blocks none --words-file`),
   settled at once (`answer --read-as approves --asked "said by them, unasked"`), its effect a "ROADMAP: add to The
   next batch" line in their words. What it should do instead, when the design does not say, is a question.
+- **Screen readers are yours to settle** (the maintainer, 2027-01-02, D-0102: "Voice over you decide. I never use
+  voice over. [...] So as long as it's not in the way of MY use it's fine. Don't change my shortcuts etc."): a detail
+  that touches only VoiceOver or Orca (a label, what is read, a check with real VoiceOver keys) is settled by you
+  `from-the-record`, quoting this line; anything that changes a shortcut, a layout or what a sighted person sees is
+  asked as before.
 - **A correction of how you work:** save it to the project's memory as feedback, with their words and the reason,
   and follow it. A rule for the project is a decision, and goes where rules live.
 
