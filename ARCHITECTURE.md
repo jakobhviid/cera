@@ -437,7 +437,7 @@ stops it.
 | On a From change the SDK swaps the old address's key for the new one's only when the account's setting attaches keys, and then whether this draft carried one or not: with the setting off the old address's key stayed, with it on a key taken off came back | `OpenDraft::change_sender` keeps the draft's choice for the new address, either way (tested with the setting off and on); the composer carries it across a move to another account too |
 | The SDK's list of a draft's keys (`public_key_attachments`) keeps a key while its removal is under way, so a From change just after the key was taken off removed it a second time, and failed ("Attachment Metadata for Attachment 2 does not exist") | `set_public_key` and a From change wait until the keys taken off have left the list, for 3 s at most (offline it ends once back online): not for Cera's own removal alone, since a From change makes the SDK queue one for the old key too, which runs beside Cera's, so Cera's can end while the SDK's is still under way (tested: met in the From-change test before the guard, and again under load, two keys listed) |
 | The SDK reads a draft's files in two steps, the files and then their records (`DraftAttachment::build_list`): a file whose removal ends between the two reads as there, uploaded, with its record gone | `OpenDraft::files` reads the SDK's list until two reads in a row agree (local reads, nothing asked of Proton), so a file that ends its removal between the two steps shows for no read of Cera's; a removal of the key that fails because the file is gone is taken as done, the files read again to be sure (met in the From-change test, which saw the key again for one read) |
-| On a free plan the SDK writes Proton's line into a new draft as text under the signature (`get_full_signature`, "Sent from Proton Mail." with a link), where Proton's web app keeps it as a block of its own (`protonmail_signature_block-proton`, "Sent with Proton Mail secure email."); the composer showed it as the person's own words, to edit or delete | `Document::from_html` reads the SDK's line under the signature block (the web's, the Android and iOS forms) as a kept block, `KeptKind::Footer`, written back as the web app's block, so the composer shows it as Proton's footer, the way the web composer does, and a new message with nothing but it is still blank. Unit-tested in `cera_core::composer` |
+| On a free plan the SDK writes Proton's line into a new draft as text under the signature (`get_full_signature`, "Sent from Proton Mail." with a link), where Proton's web app keeps it as a block of its own (`protonmail_signature_block-proton`, "Sent with Proton Mail secure email."); the composer showed it as the person's own words, to edit or delete | `Document::from_html` reads the SDK's line under the signature block (the web's, the Android and iOS forms) as a kept block, `KeptKind::Footer`, written back as the web app's block, so the composer shows it as Proton's footer, the way the web composer does, and a new message with nothing but it is still blank; a plain-text draft's SDK line, "Sent from Proton Mail.", is read as the same block and written as "Sent with Proton Mail secure email." with its link after it (`footer_of_plain`, D-0092). Unit-tested in `cera_core::composer` |
 | The SDK saves every draft with no flags (`DraftFlags: 0` in `actions/draft/save.rs`) and keeps none on a draft, so a draft cannot ask for a read receipt; and it signs mail to outside recipients only as the account's setting says (`MailSettings::crypto_mail_settings`, read at each send), with no choice for one message | Patch 0041: the draft keeps a receipt flag, carried by each save in the message's `Flags` (65536, as the web composer sends it; Proton does not keep it from the SDK's `DraftFlags`, found on the lab) and set on the stored message, read back from the message's flags when a draft opens; Request Read Receipt is a check item in GNOME's composer (`OpenDraft::request_read_receipt`, which makes the next save due and asks nothing itself). Tested: `requests::a_read_receipt_asked_for_goes_with_the_drafts_next_save_and_is_read_back`. Sign is not offered: Sign for one message is offered by none of Proton's apps |
 | The SDK has no call to send a read receipt, and keeps no sign of one sent, so a received message asking for one (`Disposition-Notification-To`) could not be answered | `read_receipt`: the notice offers Send Read Receipt where the message's parsed headers ask and its flags do not say one went (`RECEIPT_SENT`, 1 << 11), read from the store only; pressing it asks Proton's own request once (`POST mail/v4/messages/{id}/receipt`, as the web app does), refused where the message does not ask or is the account's own, and keeps what it sent in the core for the run (`read_receipt::Sent`), so a second press asks nothing. Never sent by itself. Tested: `requests::send_read_receipt_asks_one_request_and_its_notice_nothing` |
 | The SDK checks no recipient of a draft held with its default options; Proton's apps turn the checks on (`address_validation_enabled`) and with them its own saving, which would save to Proton at each change | `drafts::OpenDraft` holds its draft with the checks on and the SDK's saving off: Cera saves as one types (`OpenDraft::save`), and the SDK checks each address put on the draft (`OpenDraft::set_recipients`) in the background |
@@ -1176,7 +1176,14 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   that reached the store after its row was drawn shows (tested:
   `a_contacts_photo_kept_after_its_row_was_drawn_shows_once_the_contacts_change`). Proton's own domains and aliases
   (proton.me, proton.ch, pm.me, passmail.net and the rest) are shared providers, so no domain picture is searched for
-  them.
+  them. **Read by address** (`senders::kept_picture`, the maintainer, 2027-01-02, D-0115): a place that has no list
+  row, a recipient's or an @mention's row in the composer, reads a person's picture from what is kept, asking nothing:
+  the contact's photo from the card that names the address in any open account (Save Contacts In first), else the rules
+  above run over the newest mail the stores hold from the address with no step that asks (`picture_by` with `asks`
+  off: Proton's logo only as far as the list's look-ups kept it for the process, a domain known only by the contacts and
+  `known.json`, the Gravatar picture, registry and website icon as kept), so a person looks the same there as in the
+  list whether or not the list drew them this run. No request: counted with the composer's flows in
+  `tests/core/requests.rs`.
 - **Website icons** (`cera_core::site_icons`, DESIGN.md, "Sender pictures", 5; the maintainer's decision, 2026-12-29)
   are their own step (`OpenAccount::fill_website_icons`), run by the platform a while after start and every 20 minutes
   after, not on a metered network: the account's own sending domains, then the organisations of the authenticated,
@@ -1331,12 +1338,28 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   person's `mailto:`, which the document keeps as any link and the sent HTML carries as `<a href="mailto:...">`),
   what Backspace takes back (`shortened`, a word at a time) and whom the mentions put in To and take out again
   (`Added::follow`: a person the text added leaves To with the last mention of them; one the person put in To
-  stays). Adding to To is the one request, the recipient's lookup, as any address typed there.
+  stays). Adding to To is the one request, the recipient's lookup, as any address typed there. In a plain-text draft
+  (D-0093) a chosen person is written as the clean name (`written_plain`, no "@" and no link: a plain message has
+  neither), and GNOME's text view marks the name's run with a tag of no look while the composer is open, so To follows
+  it and Backspace shortens it by words (`shortened_name`) as in a rich draft; reopened, it is plain words. The card on
+  hovering a mention is the person popover (`person_popover::hover_person`), which takes no focus.
 - **Escape on an empty composer throws its draft away** (`composer::window::escape`): a window closes, an inline
   reply closes only when it began there with nothing written, and a draft with nothing added is deleted (at Proton
   too when it was saved), so none is left in Drafts.
 - **A draft's footer is the person's own** (`composer::proton_footer`, `drafts::footer`): the referral link when the
-  person has one, else Proton Mail's home, read from the SDK's store ("Using the SDK").
+  person has one, else Proton Mail's home, read from the SDK's store ("Using the SDK"). In a plain-text draft it is
+  Proton's desktop words too (the maintainer, 2027-01-01, D-0092): the SDK's plain "Sent from Proton Mail." line is read
+  as the same kept footer block (`composer::footer_of_plain`, in `drafts::plain_document`), and a plain message writes
+  the block as "Sent with Proton Mail secure email. <link>" (`Document::to_text`), the link in angle brackets as a plain
+  mail writes an address; a footer saved so reads back as the block, and one with nothing else written is a message with
+  nothing written.
+- **The recipients' list matches an address as well as a name** (`recipients::typing::Completion`): the engine folds
+  "@" and "." to spaces, so an address typed ("jakob@hviid.phd") folds to the whole name of a contact ("Jakob Hviid,
+  PhD") and every address of the contact tied, the first in the list's order highlighted. What is typed as an address
+  (an "@" in it) therefore puts the contact address that is it, then those it begins, ahead of the engine's order
+  (`Completion::ranked`, tested), for the fields and the @mention list alike; each person's row carries their initials
+  and picture (`RecipientRow`, wire protocol 94), read by address (`senders::kept_picture`), for GNOME's and the Mac's
+  lists.
 - **Search** is Proton's on the server (subjects, senders and recipients, with the tokens as Proton's own fields:
   sender, attachments, dates), over every mailbox or in the place the list showed. The search field's suggestions and
   when Proton is asked are under "Commands, Go To and typed times".

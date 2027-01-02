@@ -1518,8 +1518,16 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   recipients are among them), ranked by Go To's engine on what is typed. The list under the field is a list on the
   engine and keeps Go To's rules: the first row highlighted, Up and Down (Page Up, Page Down) move, Enter or a click
   takes the highlighted row, Escape closes the list and only a second Escape is the composer's; each row a person
-  (name, the address under it, "Person" dim at the end) or a group ("3 members", "Group"); an address typed that no
-  row has shows as the last row ("Address"), so what Enter makes is on the screen; no checkboxes. Return makes a
+  (their picture, the name, the address under it, "Person" dim at the end) or a group ("3 members", "Group"); an
+  address typed that no row has shows as the last row ("Address"), so what Enter makes is on the screen; no checkboxes.
+  **A typed address is matched as well as a name** (the maintainer, 2027-01-02, D-0147: "when i write the email, the
+  autocomplete is useless as it shows and marks the wrong email"; built in the core, 2027-01-02, for both platforms):
+  with an "@" in what is typed, the row whose address is the text typed comes first and is the highlighted one, then
+  the rows whose address it begins, then the rest as the engine ranks them, so "jakob@hviid.phd" highlights that
+  address of "Jakob Hviid, PhD", never another address of the same name; the same for the @mention list. **Each person's
+  row carries their picture** where the store has one: the contact's photo, else what the sender pictures keep for the
+  address by the Mail list's rules (the kept logo, website icon or Gravatar picture), else their initials, read from
+  what is kept with nothing asked of Proton (D-0115, "Sender pictures"), so a person looks the same as in the list. Return makes a
   token of an address typed when no row shows; a comma or a semicolon after an address makes it a token; a pasted
   list becomes tokens, anything in it that is no address left as text; leaving the field makes a token of an
   address typed in it. An address already in the field is not added again. A token is a pill: the lock (end to end;
@@ -1638,8 +1646,9 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
     first row highlighted from the start, Up and Down (Page Up, Page Down) move, Enter or a click takes the highlighted
     row, Escape closes the list and the "@" stays text (that "@" opens nothing more; a new one does), no modifier on
     Enter, no checkbox; the rows follow the text typed before Return acts (rule 7). Each row is a person's row as in
-    every list ("One list, everywhere"): the picture (the contact's photo where the store holds one, else what the
-    Mail list drew for that sender, else their initials; the row carries it, so the window fetches nothing), the name,
+    every list ("One list, everywhere"): the picture (the contact's photo where the store holds one, else the picture the
+    sender pictures keep for the address, by the Mail list's rules, whether or not the list drew that sender this run:
+    D-0115; else their initials; the row carries it, so the window fetches nothing), the name,
     their work and the address under it, "Person" dim at its end; someone already a recipient has "In To", "In Cc" or "In Bcc" beside it, since Enter then puts no one in
     To. A row that matches nothing is not shown; with no row the list closes and the text stays as typed. The text
     keeps the focus throughout.
@@ -1661,7 +1670,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
     words begin with "@" (`<a href="mailto:anna@example.com">@Anna Berg</a>`), kept at Proton as any link, read back as
     a mention when the draft opens, and sent as it is: every mail app shows it as a link that writes to the person.
     Outlook's and Gmail's mentions are the same kind of link, so a mention in a reply's own text reads as one.
-  - **On GNOME** (built 2027-01-01): a popover under the "@" that takes no focus, the rows drawn as Go To's person rows
+  - **On GNOME** (built 2027-01-01; a plain-text draft's names and the hover card 2027-01-02): a popover under the "@" that takes no focus, the rows drawn as Go To's person rows
     (the picture, the name over their work and the address, the note and the kind), the link in the accent colour as
     every link of the text. **On the Mac** (built 2027-01-01, W21P2): a panel under the "@" that never takes the focus (a child window of the
     composer's, so the text keeps the caret and the keys), not `NSTextView`'s own completion panel, which shows words
