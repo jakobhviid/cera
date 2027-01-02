@@ -4319,7 +4319,10 @@ port, turn this off and on again." and Cera serves nowhere else; "Starting…" w
   knows what that means; on confirming, Cera does it all itself, the person only typing their password when the system
   asks, and the server then speaks https on the same port (the Server row's URL changing to `https://`). Turning it
   off removes the certificate and its trust again. Flatpak impact: the host's trust store is outside the sandbox and
-  has no portal; how the switch works in the Flatpak is to be worked out, and asked if it needs a sandbox escape.
+  has no portal, so in the Flatpak the switch is dimmed and its line says Use SSL needs Cera outside the sandbox,
+  pointing to that version for those who want it; no sandbox escape (the maintainer, 2027-01-02, D-0138: "the flatpack
+  version should disable the function and point to the non sandboxed version if this features is something they wish
+  to use").
 - **Sync** (Preferences' page, built on GNOME 2026-12-31 as package S3; the maintainer chose the plain page over a
   guided one, 2026-12-31: "It's well enough explained"; the design pass's prototype of both is in the history, commit
   df9427c3; checked on the VM the same day with both lab accounts: the page, the preview, a bond made through it, the
