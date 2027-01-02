@@ -165,6 +165,23 @@ Lab A in Cera on the VM, lab B on the workstation (W23P3, 2027-01-02; A alone in
    opened of A's microphone and camera. Leave, then Close, with the window's buttons.
 4. `pkill -x cera` does not stop the app (it ignores SIGTERM): `deploy.sh` or `vm pkill -9 -x cera`.
 
+## Evolution Data Server's calendars and books, for the system sync
+
+`lab/gnome-vm/eds.sh` makes, changes and removes events and contacts in the session's EDS through libecal and libebook
+(PyGObject, run in the session by `eds.py`; `eds.sh calendar SOURCE list|create|modify MOD|remove UID [RID [MOD]]`,
+`eds.sh book SOURCE list|create|modify|remove`, `\r\n` in an argument is a line end, `@file:PATH` a VM file's text). EDS's
+objects live only while the opener's connection does, so `busctl` one call at a time cannot drive a backend. Each call
+takes about half a minute. `EREBUS_DIR` must be set when it runs from a worktree.
+
+A CalDAV test calendar without anyone's account: `dnf -y install radicale` as root, run it as the user (`systemd-run
+--user --unit=NAME python3 -m radicale --storage-filesystem-folder=... --auth-type=none`; `/usr/sbin/radicale` refuses
+any user but its own; MKCOL the collection's parent before the calendar), and a source file in
+`~/.config/evolution/sources/` with `[Calendar]` and `[WebDAV Backend]` pointing at it. Take it all away after: the
+source file, the unit, the data and `dnf history undo` of the install. Objects a check makes are named as a test's and
+removed from EDS; Cera's sync deletes their copies from the lab account only while the calendar has other events (an
+emptied one never empties Proton), so the last ones are deleted at Proton with `cera-dev delete-event` or
+`delete-contact`, and set the source's choice back to Off in Preferences, Sync.
+
 ## The Flatpak
 
 The VMs carry no Flatpak; a check of the bundle (`linux/flatpak/build.sh`, or a build's `.flatpak`) brings it and
