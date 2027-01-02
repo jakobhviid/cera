@@ -1889,47 +1889,46 @@ dragging mail in.
   (`calendar_window::MENU_COMMANDS`, after the zoom items' words), sends the `show-up-next` command (it turns the
   setting over, for every window at once). Flatpak impact: none.
 - **Reminders** (the maintainer, 2027-01-01, D-0082: "The reminders stuff is approved"; built 2027-01-02 on both):
-  the Calendar window shows this computer's reminders as Apple's Calendar shows Apple's: on the Mac Apple's Reminders
-  (EventKit, in the core process), on GNOME Evolution Data Server's task lists. **The platform's own, within its
+  Cera Calendar on the Mac shows Apple's Reminders as Apple's Calendar does (EventKit, in the core process). **Not on
+  GNOME:** GNOME's own Calendar shows no tasks, so Cera on GNOME shows none; data that is not Proton's is shown only
+  where the platform's own app of that kind shows it (PRINCIPLES.md, 14; the maintainer, 2027-01-02, D-0130: "I
+  concur with your conclusion. Approved."), and Evolution Data Server's task lists, built on GNOME on 2027-01-02, come
+  out. **The platform's own, within its
   limits:** reminders are an outside feature shown in Cera, so on each platform Cera shows and changes only what that
   platform's reminder store keeps and its own apps show, and adds no field of its own; where the stores differ, the
   platforms differ (the maintainer, 2027-01-02, D-0110: "just accept the limits of each platform and move on. It’s an
-  outside feature that is sown inside, that should respect the apps limit on each platform"). So there is no flag on
-  either: EventKit exposes none (Reminders' own flag is set there, through Show in Reminders), and Evolution and
-  Endeavour have none. **Only reminders with a date**, at
+  outside feature that is sown inside, that should respect the apps limit on each platform"). So there is no flag:
+  EventKit exposes none (Reminders' own flag is set there, through Show in Reminders). **Only reminders with a date**, at
   their time as a rounded pill with a ring and the time before the title, or in the all-day row when they have no
   time, in their list's colour; a done one dimmed and struck through with its ring filled, an overdue one's time in
   red, a high priority's "!!!" before the title, a repeating one with the repeat glyph and shown at its next date
   only (decided by the agent, 2027-01-02: a reminder is one thing to do, not a series of events). Completed ones are
   read back a year (decided by the agent). **The ring completes it at once**, with Undo ("Completed “Water the
   plants”"); a repeating one with a plain rule moves on to its next date instead ("…, next Thursday 7 January, 18:00"),
-  as Reminders does (decided by the agent). **A click on the title opens its popover** (GNOME; the Mac opens it on
-  a click too, the ring's own click completing it; decided by the agent, as a pill has nothing else to select):
+  as Reminders does (decided by the agent). **A click on the title opens its popover** (the ring's own click
+  completing it; decided by the agent, as a pill has nothing else to select):
   title, date, At a Time and its time (09:00 when turned on, `rules::AT_A_TIME`; decided by the agent), list,
   priority, repeat (Never, Every Day, Week, Month, Year, and a rule of the store's own shown as Custom and
   kept), URL and notes, each written as it changes with Undo; then Mark as Completed (or Not Completed), Show in
-  Reminders (Show in Evolution or Endeavour on GNOME where one is installed, none in a Flatpak) and Delete, with Undo.
+  Reminders and Delete, with Undo.
   A read-only list's reminder shows its popover with the fields dimmed. **A drag moves it** (quarter hours in the
   hours, a day in the all-day row or Month; dropped on the all-day row it loses its time, dropped in the hours it gains
-  one), with Undo. **New Reminder:** the Mac's + is a menu (New Event, New Reminder) whose click is still New Event;
-  on GNOME New Reminder is in the main menu's calendars section (+ stays New Event; decided by the agent, as GNOME's
-  header keeps one button per act), and both have the new event card's **Event | Reminder** switch, which makes a
-  reminder of what is typed at the time chosen. A new reminder is made at once ("New Reminder" where it has no title;
+  one), with Undo. **New Reminder:** + makes a new event, as Apple's Calendar's does, with no menu, and the new
+  event card's **Event | Reminder** switch makes a reminder of what is typed at the time chosen (the maintainer,
+  2027-01-02, D-0130: "I think it’s just add event like on Mac. Then there is a “switch to being a reminder” thing on the layover just like Apple calendar. That removes the need for a button extra."). A new reminder is made at once ("New Reminder" where it has no title;
   decided by the agent) at the time chosen, else the next whole hour, in Reminders' default list, and its popover
-  opens with the title selected. **The sidebar's group for this computer** ("On My Mac", "On This Computer" on GNOME)
+  opens with the title selected. **The sidebar's group for this computer** ("On My Mac")
   holds one row, **Scheduled Reminders** (decided by the agent, as Apple's Calendar names it), off until the person
-  turns it on; turning it on asks the system the first time (macOS's question in Cera's words; Evolution needs none).
+  turns it on; turning it on asks the system the first time (macOS's question in Cera's words).
   Turning it off hides them and reads nothing more. **Go To** has **New Reminder** and **Show Reminders** or **Hide
   Reminders** (each says what Enter does; the second is the sidebar row's other state, `cera_core::calendar_commands`,
-  on both platforms, with no key; offered only where the computer keeps reminders). **In Month a timed reminder is a row
+  with no key). **In Month a timed reminder is a row
   as an event's is** (the core lays it out in the `dot` area: its ring where an event has its dot, its time light and
-  small, its title semibold, no fill; the ring completes it), and an all-day one a bar. Evolution's lists are read again each minute and after each change
-  (it has no change signal Cera follows; decided by the agent); EventKit says when its store changed. Cera sends no
+  small, its title semibold, no fill; the ring completes it), and an all-day one a bar. EventKit says when its store changed. Cera sends no
   notification of its own for a reminder (Reminders already does) and nothing of them to Proton, which has no tasks.
   Left out: undated reminders, subtasks, tags, smart lists, location reminders, copying them into Proton. The rules
   (which show, where, the words, the ring, a drop, a repeat moving on) are the core's (`cera_calendar::reminders`,
-  `cera_core::reminders`); each platform's store is an adapter. Flatpak impact: none new, Evolution Data Server's names
-  are already asked for by Calendars from the system.
+  `cera_core::reminders`); the Mac's store is an adapter. Flatpak impact: none (GNOME shows no reminders).
 - **Sidebar:** a mini month (dots on days with events; **the period shown marked** (built on GNOME 2026-12-30, the
   calendar review's finding 9): Week's days a band of the accent's tint across the week, rounded at its ends, Day's day
   ringed, nothing in Month, Year and Agenda, whose period is the month or year itself; today the accent's filled

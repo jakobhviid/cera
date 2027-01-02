@@ -48,3 +48,10 @@ marked so.
 13. **Gentle with Proton.** Cera's traffic looks like the person using Proton's own web app: no more requests than
     that app would make, and it backs off when Proton asks it to. Proton can block an unofficial client at any time;
     Cera gives it no reason to.
+
+14. **Proton's data, and the platform's only where its own app shows it.** Cera is a client for Proton. Data that is
+    not Proton's (this computer's reminders, say) is shown only where the platform's own app of that kind shows it, as
+    that app shows it and within what its store keeps, adding no field of its own; only once the person turns it on,
+    and named by where it lives, never as if it were Proton's. Cera Calendar on the Mac shows Reminders because Apple's
+    Calendar does; on GNOME, whose Calendar shows no tasks, it shows none (the maintainer, 2027-01-02, D-0110 and
+    D-0130).
