@@ -3366,7 +3366,11 @@ under Open Meet Links In:
   gives: the list of cameras is empty until the person turns the camera on (no "No camera was found" before), and the
   pickers of the microphone and speakers list what the sound server shows through the socket. A camera or a screen the
   person refuses is said in the core's words. Open Meet Links In offers Proton's Meet app only where GIO sees one,
-  which in the sandbox it does not.
+  which in the sandbox it does not. Checked on the GNOME VM (W22P4, 2027-01-02): the bundle installed, lab account A
+  signed in inside it, a meeting in lab B's Personal room joined through Open Meet Links In, Cera (two people, the other
+  one `meet-try`), and GNOME's own Share Screen chooser answered, the screen shown as "Your Screen" and GNOME's
+  screencast mark in the top bar; the VM has no camera, and the camera said so ("No camera was found") through the
+  Camera portal, so the camera's own prompt is not yet seen.
 
 ## Linux
 
