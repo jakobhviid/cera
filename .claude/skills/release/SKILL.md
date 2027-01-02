@@ -127,6 +127,16 @@ publish (`gh run list -R jakobhviid/homebrew-tap --limit 3`).
 
 ## Traps
 
+- **A build lives in the checkout that ran `build`:** `target/builds/` of that checkout, not the main one's. An agent
+  that builds in its own worktree leaves the build there; `publish` from the main checkout finds nothing until the
+  build's folder is copied into its `target/builds/` unchanged (`cp -a --reflink=auto`; the manifest holds every
+  file's digest, so a copy is checked like the original). 3.0.0's beta, 2027-01-02.
+- **`build --vm` needs `EREBUS_DIR`:** it defaults to a folder beside the checkout, which a worktree lacks; set it to
+  the main checkout's sibling (`EREBUS_DIR=$HOME/developer/Private/erebus`) or the VM step says
+  `no lib/erebus.sh in EREBUS_DIR` and skips.
+- **An agent's build is killed by a tool's limit:** a build takes about 40 minutes; an agent starts it detached
+  (`setsid nohup ci/release.sh build ... > LOG 2>&1 < /dev/null &`) and waits on it in commands of a few minutes each,
+  never as one foreground command or a background one whose turn ends (3.0.0's first build was killed at 30 minutes).
 - **The signing key:** tags are signed with the SSH agent's key. An empty agent stops `publish`: ask the maintainer to
   load it (`just auth`), never tag unsigned.
 - **The repository must be public** for Homebrew to fetch a release's files anonymously.
