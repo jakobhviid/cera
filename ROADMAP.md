@@ -52,6 +52,10 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
+- **From W27P3 (attachments previewed on GNOME, merged 2027-01-02):** to see on a VM: a HEIC picture where the system
+  decodes HEVC (the lab's Fedora has none: install a decoder on the VM for the check, removed after), a PDF with CJK or
+  unembedded fonts, Left, Up and Down in the video preview; the Flatpak built once with the new `poppler` module and a
+  PDF previewed in it (at the next release build).
 - **From W26P1 (reminders out of GNOME, merged 2027-01-02, wire protocol 86):** GNOME's window was not looked at on a VM
   after the removal: the calendar's sidebar, the new card
   without its Event | Reminder switch and Go To without reminder rows, with the next GNOME Calendar package.
@@ -125,7 +129,7 @@ for the Mac's rustc (the DAV write's future).
 **High priority, not critical** (the maintainer, 2027-01-02, D-0136: "This is high priority btw. (Not critical)"),
 ahead of the ordinary next batch:
 - Meet's video codecs, hardware first (D-0136, approved 2027-01-02; the core and GNOME built by W27P1, 2027-01-02, the Mac's half left, W27P2): port the platform halves of Vox Nubis's capability probe and codec choice (GStreamer's va and nvcodec elements on Linux, VideoToolbox on the Mac) onto cera-call's CodecPlan and video::probe, already copied and unused; encode with the first hardware codec among AV1, VP9 and H.264 that Proton's clients take, else VP8 in software, with LiveKit's VP8 backup codec; decode AV1, VP9, H.264 and VP8 with hardware where it works, else software (H.264 only through the system); measure first whether Proton's web client sends H.264 today; Vox Nubis's Echo Cancellation and Noise Suppression switches, on by default, on both platforms; requests to Proton unchanged. Flatpak impact: GStreamer's va elements and the codecs extension, as Vox Nubis's Flatpak has them.
-- Attachments previewed in the app, as Proton's web app does (D-0136, approved 2027-01-02): on GNOME pictures with HEIC (the system's image loading, Vox Nubis's heif.rs), PDF (the system's PDF library), video and sound (Vox Nubis's player, GStreamer), text; on the Mac Quick Look for every attachment; one fetch, as Open; Flatpak impact of the PDF library to be checked.
+- Attachments previewed in the app, as Proton's web app does (D-0136, approved 2027-01-02; GNOME's built by W27P3, 2027-01-02, the Mac's Quick Look left, W27P4): on GNOME pictures with HEIC (the system's image loading, Vox Nubis's heif.rs), PDF (the system's PDF library), video and sound (Vox Nubis's player, GStreamer), text; on the Mac Quick Look for every attachment; one fetch, as Open; Flatpak impact of the PDF library to be checked.
 - The Mac app's design pass (D-0148, the maintainer 2027-01-02): one designer, started with a 1-million-token context so it is not summarised mid-pass, audits every Mac window on a VM beside Apple's Mail, Calendar and Contacts (what is wrong, what does not work, where Cera drew its own in place of a native control, D-0149), reports to the maintainer with screenshots, then builds the design fixes itself so they are connected: D-0142 and D-0144 (Calendar) and D-0147 (Mail) are its first. Not a review of every package: "i dont think we should do this expensive design pass for everything we do, but i think it's important when we fix design issues that they are connected". Audit done (docs/design/mac-design-audit.md, 2027-01-02); fixes built in its order; M3, M4 and K9 wait on the maintainer (D-0156). Its audit lists each of the Mac app's own interface components beside the native one it could be, and replaces it where the native one does the job (PRINCIPLES.md, 7, D-0149); GNOME is not audited or reworked for this rule.
 
 **The next batch** (errors the maintainer finds in use, collected here and built together as one package when the
@@ -195,7 +199,6 @@ the package that touches that window. How many run at once follows the week's pa
 | ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|---|
 | W27P2 | 2 of 4 | **Meet's codecs, hardware first: the Mac** | The same line's Mac half: VideoToolbox in the probe and the choice, Echo Cancellation and Noise Suppression on the Mac | `shared/cera-call` (the Mac's half), `mac/` Meet window | W27P1 | M | Opus, medium |
-| W27P3 | 3 of 4 | **Attachments previewed in the app: GNOME** | "High priority", the second line, GNOME's half: pictures with HEIC, PDF, video and sound through Vox Nubis's player, text; the PDF library's Flatpak impact | `linux/cera/src/` (the attachment viewer), the Flatpak manifest | | M | Sonnet, high |
 | W27P4 | 4 of 4 | **Attachments previewed in the app: the Mac** | The same line's Mac half: Quick Look for every attachment, one fetch as Open | `mac/Mail/` (attachments) | | S | Sonnet, medium |
 
 **W28** merged whole (W28P1, 2027-01-02): the build Mac keeps no built app, so Spotlight lists only the installed Cera apps, Cera Calendar and Cera Contacts found once each as D-0020 chose (D-0140, D-0153).
