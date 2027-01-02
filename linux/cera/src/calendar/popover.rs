@@ -713,9 +713,15 @@ impl Card {
         let when_line = Line::new(Icon::Named("preferences-system-time-symbolic", "When"), &day, Some(&times), if can { Does::Edits } else { Does::Reads });
         // The zone's line in the pane, said again as the times change.
         let zone_line: Rc<RefCell<Option<Line>>> = Rc::default();
+        // Find a Time (the people's) says its answer again as the times change: their length is what it looks for.
+        let time_told: super::people::Told = Rc::default();
         let said_when: Rc<dyn Fn()> = {
-            let (window, item, when_line, when_now, repeat_words, zone_line) = (window.clone(), item.clone(), when_line.downgrade(), Rc::clone(&when_now), Rc::clone(&repeat_words), Rc::clone(&zone_line));
+            let (window, item, when_line, when_now, repeat_words, zone_line, time_told) = (window.clone(), item.clone(), when_line.downgrade(), Rc::clone(&when_now), Rc::clone(&repeat_words), Rc::clone(&zone_line), Rc::clone(&time_told));
             Rc::new(move || {
+                let told = time_told.borrow().clone();
+                if let Some(told) = told {
+                    told();
+                }
                 if let Some(line) = when_line.upgrade()
                     && !line.is_editing()
                 {
@@ -846,7 +852,21 @@ impl Card {
         // The invitees: in the card summarised, in the pane as rows.
         let organizing = can && occurrence.invited.is_none();
         let (people_summary, people_rows) = if pane {
-            let people = super::people::People::new(window, item, pending, organizing, &lines);
+            // Find a Time puts the event at the time found: the change the time box makes, its zones kept.
+            let retime = super::people::Retime {
+                told: Rc::clone(&time_told),
+                when: Rc::clone(&when_now),
+                apply: {
+                    let (window, item, pending, named, when_now, said_when) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named), Rc::clone(&when_now), Rc::clone(&said_when));
+                    Rc::new(move |when: When| {
+                        let when = cera_core::calendar_edits::in_zones_of(when, &when_now.borrow());
+                        when_now.replace(when.clone());
+                        hold_time(&window, &item, &pending, &named, when, cera_core::calendar_edits::TIME_CHANGED);
+                        said_when();
+                    })
+                },
+            };
+            let people = super::people::People::new(window, item, pending, organizing, &lines, can.then_some(retime));
             if let Some(people) = &people {
                 groups.push((Group::People, people.first()));
             }

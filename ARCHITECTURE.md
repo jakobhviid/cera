@@ -1765,8 +1765,13 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   through `CalendarRequest::Busy` (an event's invitees) and `BusyNew` (the new event card's people, once
   `NewCard::people_settled`), answered by `calendar_busy::people`: each person's lines, their row's words and their colour
   (`cera_calendar::busy::colours` over the account's calendars' colours, the first ten whose times Proton can give), the
-  same requests as GNOME's and only when the person opens the Busy Times line or a person's page. **Flatpak
-  impact:** none.
+  same requests as GNOME's and only when the person opens the Busy Times line or a person's page.
+  **Find a Time** (W25P2, wire protocol 84) is a pure function of what is held: `cera_calendar::busy::find_a_time` over
+  each invitee's slots and whether Proton could give them, the event's length, the days shown and the working hours
+  (`Preferences::day_starts` and `day_ends`); `cera_core::calendar_busy::find` makes the line from the read times and
+  the GNOME window and the Mac's popover show it (`CalendarAnswer::Busy { find }`, `FindTime`, for an event with people,
+  the length from the times held for it, `Edits::times_held`). It asks nothing: the same read that gives the list
+  gives the line (`tests/core/requests.rs`). **Flatpak impact:** none.
 - **Calendar settings in Preferences:** the calendar's `user-settings` (`CalendarSetting`: Show Week Numbers, Default
   Calendar, the secondary zone (which an account that never chose one has as `null`) and its toggle, Add Invitations Automatically, Add Proton Meet Links Automatically) are
   read once and kept as the list is, each change one request and none for a value the account has already

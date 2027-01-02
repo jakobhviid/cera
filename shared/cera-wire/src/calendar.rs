@@ -570,6 +570,21 @@ pub struct BusyPerson {
     pub show: String,
 }
 
+/// The Find a Time line of an event's people (DESIGN.md, "Busy Times", "Find a Time"; `cera_calendar::busy::find_a_time`):
+/// its title, what it says under it (the time found, "Tue 09:00 to 10:30", with "Availability unknown for 2 people"
+/// where some invitees' times are not known; or why there is none), and the time it sets, `YYYY-MM-DDTHH:MM` in the zone
+/// shown, empty where none was found (the line then only says why). Pressing it changes the event's times to these,
+/// as the time box does (`EventEdit::When`); no request goes to Proton.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindTime {
+    pub title: String,
+    pub said: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub start: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub end: String,
+}
+
 /// One busy time of a person drawn on the grid (DESIGN.md, "Busy Times"): its day, its minutes from the day's midnight,
 /// and the person's place among those drawn, each place one edge's width further in so two people busy at once show
 /// both.

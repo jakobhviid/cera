@@ -4,7 +4,7 @@
 //! limits are `cera_calendar::busy`'s.
 
 use cera_calendar::busy::{self as words, Slot};
-use cera_wire::calendar::{BusyBlock, BusyPerson};
+use cera_wire::calendar::{BusyBlock, BusyPerson, FindTime};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 
@@ -57,6 +57,33 @@ pub fn people(emails: &[String], read: &[BusyTimes], taken: &[String], days: &[D
             BusyPerson { colour, blocks, hide, show, ..person(email, times, days, zone, clock) }
         })
         .collect()
+}
+
+/// Find a Time's line for an event `minutes` long (DESIGN.md, "Busy Times", "Find a Time"): the earliest time, no sooner
+/// than `now` (Unix seconds), on the `days` shown and between the working `hours`, at which every invitee whose times
+/// were read is free (`cera_calendar::busy::find_a_time`), or why there is none. An invitee with no entry in `read`, or
+/// whose times Proton cannot give, counts as unknown. Made from what the core already holds: no request goes to Proton.
+pub fn find(emails: &[String], read: &[BusyTimes], (minutes, now): (i64, i64), (days, zone, hours): (&[Date], &TimeZone, (u8, u8)), clock: &dyn Fn(Time) -> String) -> FindTime {
+    let people: Vec<words::Invitee<'_>> = emails
+        .iter()
+        .map(|email| match read.iter().find(|times| times.email.eq_ignore_ascii_case(email)) {
+            Some(times) => words::Invitee { slots: &times.slots, known: times.accessible },
+            None => words::Invitee { slots: &[], known: false },
+        })
+        .collect();
+    let found = words::find_a_time(&words::FindATime { people: &people, minutes, from: now, days, zone, hours });
+    let said = words::find_words(
+        &found,
+        zone,
+        |day| day.strftime("%a").to_string(),
+        |minute| clock(Time::constant(i8::try_from((minute / 60) % 24).unwrap_or(0), i8::try_from(minute % 60).unwrap_or(0), 0, 0)),
+    );
+    let local = |seconds: i64| jiff::Timestamp::from_second(seconds).map(|at| at.to_zoned(zone.clone()).strftime("%Y-%m-%dT%H:%M").to_string()).unwrap_or_default();
+    let (start, end) = match found {
+        words::Found::At { start, end, .. } => (local(start), local(end)),
+        words::Found::None(_) => Default::default(),
+    };
+    FindTime { title: words::FIND_A_TIME.to_owned(), said, start, end }
 }
 
 fn said(slots: &[Slot], days: &[Date], zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Vec<String> {

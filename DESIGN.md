@@ -2658,9 +2658,28 @@ dragging mail in.
   and Enter on it does exactly that), offered only where their times are drawn (none for someone Proton cannot give
   times for, nor past the ten drawn). Hidden, the person's blocks leave the grid and their dot becomes a ring in the
   same colour; the others' stay where they were, and nothing is asked of Proton (a view choice, kept while the same
-  event is invited to; `cera_calendar::busy::toggle_words`). No switch turns them all off (the maintainer, D-0077) and
-  no "Find a Time" is offered yet (it goes after the first release's basics, from the slots already fetched, no request
-  more). **On the Mac** the same words come with each person's words (`BusyPerson::hide` and `show`, set where their
+  event is invited to; `cera_calendar::busy::toggle_words`). No switch turns them all off (the maintainer, D-0077).
+  **Find a Time** (D-0077, approved 2027-01-01; built 2027-01-02, W25P2): under Add People in the event's pane, where the
+  person organises a timed event and its people's busy times are shown (so never on a free plan, in Month, Year or
+  Agenda, under 600sp, or while Proton is asked), a line "Find a Time" with the answer under it: the earliest time all
+  invited are free, "Tue 09:00 to 10:30", or why there is none. It is worked out from the slots already held, no
+  request more, by one function of the core (`cera_calendar::busy::find_a_time`, its words `find_words`): the
+  invitees whose times are known, the event's length (as the time box has it now, a held change of the time included),
+  the days shown, the working hours (Preferences' Day Starts and Day Ends, 8 to 18 until the person chooses), and no
+  sooner than now, a start a whole five minutes; each day in order, the first gap all known invitees are free for the
+  event's length, an all-day busy time taking its day, the event's own slot (an invitee who already accepted) counting
+  as busy like any other. **When it says no time:** "No time in the days shown is free for everyone" (the line is
+  dimmed, pressing does nothing), "Longer than the working day", or, where no invitee's times are known,
+  "Availability unknown for everyone invited". **Where some invitees' times are not known** (outside Proton, not
+  sharing, past the ten asked) the time found says so after it, "Tue 09:00 to 10:30 · Availability unknown for 2
+  people": they are counted, never taken for free or busy. **Pressing it** sets the event's times to the time
+  shown, as the time box would (the event's zones kept, the change held and told as any time change, with Undo where
+  it tells people); it says what it does, and Enter does exactly that. The organiser's own calendar is not among the
+  slots (the grid shows their events beside). Not on the new event's card, whose time is its sentence: More… takes it to
+  the pane, which has the line (decided by the agent, 2027-01-02, to confirm). Asks Proton nothing: the list and the
+  line are made from the same read (`tests/core/requests.rs`, "busy times from the calendar app"). The lab accounts
+  are free plans, so it is checked on the fake; on a paid plan with the beta (ROADMAP.md, "For the maintainer to
+  check live"). Flatpak impact: none. **On the Mac** the same words come with each person's words (`BusyPerson::hide` and `show`, set where their
   times are drawn; the app keeps which people it has hidden and shows the one of the two the state needs); the Mac Calendar
   draws them on its card's rows and person page (W22P6, above; the person's page inside the event's popover was built by FE).
   **Requests:** the plan's entitlements once,

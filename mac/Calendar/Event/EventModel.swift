@@ -50,6 +50,9 @@ final class EventModel {
     /// the popover's Busy Times, asked only once the person opens them (DESIGN.md, "Busy Times").
     private(set) var busyPeople: [String: BusyPerson] = [:]
     private(set) var busyAsking = false
+    /// Find a Time's line, made by the core from the times it read (DESIGN.md, "Busy Times"): the time found or why there
+    /// is none, with the time it sets. Only for a timed event the person organises whose Busy Times were read.
+    private(set) var findTime: FindTime?
     /// Whose busy times the person hid on the grid (Hide Busy Times), by address in lower case: this window's view state,
     /// kept while the same event is open and cleared when the event changes or the new card closes; never saved
     /// (D-0104, 3). The words of the line, and where it is offered (a colour is set), are the core's (`BusyPerson`).
@@ -146,13 +149,14 @@ final class EventModel {
             invitations = given
         case .note(let state):
             noteState = state
-        case .busy(let people):
+        case .busy(let people, let find):
             let byAddress = Dictionary(people.map { ($0.email.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
             if case .busyNew = request {
                 newBusy = byAddress
             } else {
                 busyPeople = byAddress
                 busyAsking = false
+                findTime = find
             }
         case .show(let app, let route):
             // A message or a new one in Mail (Show Invitation, Show Message, Email Attendees…).
@@ -221,7 +225,7 @@ final class EventModel {
         // An event chosen: the empty time chosen before is no longer what the keys act on.
         slot = nil
         if let paneKey, paneKey != key { leave(); CardPopover.close() }
-        if paneKey != key { scopeChosen = nil; timeOpen = false; repeatPage = nil; personPage = nil; busyPeople = [:]; busyAsking = false; hiddenBusy = [] }
+        if paneKey != key { scopeChosen = nil; timeOpen = false; repeatPage = nil; personPage = nil; busyPeople = [:]; busyAsking = false; findTime = nil; hiddenBusy = [] }
         paneKey = key
         CalendarModel.shared.opened = key
         if pane.map({ CalendarModel.shared.eventKey(key) != $0.key }) ?? false { pane = nil }
@@ -298,7 +302,14 @@ final class EventModel {
     /// A field of the popover changed, for the events of a series its first control says.
     func edit(_ edit: EventEdit) {
         guard let key = paneKey else { return }
-        ask(.edit(key: key, edit: edit, scope: scope))
+        // A change of the time changes how long a time Find a Time looks for: its line made again from what the core holds
+        // (no request to Proton: the times were read).
+        let retimed: Bool
+        if case .when = edit { retimed = true } else { retimed = false }
+        ask(.edit(key: key, edit: edit, scope: scope)) { [weak self] _ in
+            guard let self, retimed, !self.busyPeople.isEmpty else { return }
+            self.wantBusy()
+        }
     }
 
     /// The popover's first control, which events of a series its changes are for: the person's choice, else the

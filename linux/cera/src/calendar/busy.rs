@@ -344,6 +344,26 @@ pub fn sub_page_words(window: &CalendarWindow, said: &Said) -> Option<String> {
     }
 }
 
+/// Find a Time's line for an event `minutes` long (DESIGN.md, "Busy Times", "Find a Time"): the earliest time after now, in
+/// the days shown and the working hours, at which every invitee whose times were read is free, or why there is none
+/// (`cera_core::calendar_busy::find`, made of what the window already holds, asking nothing). None where busy times are not
+/// shown (the plan has none, the days shown are not Day or Week beside the pane, Proton is being asked, or the event is not
+/// being invited to).
+pub fn find(window: &CalendarWindow, event: &str, minutes: i64) -> Option<cera_wire::calendar::FindTime> {
+    let (people, times) = {
+        let state = window.busy().0.borrow();
+        let user_id = state.user_id.as_ref()?;
+        if state.event.as_deref() != Some(event) || state.offered.get(user_id) != Some(&true) || state.range.is_none() || state.asking || state.people.is_empty() {
+            return None;
+        }
+        (state.people.clone(), state.times.clone())
+    };
+    let hours = crate::settings::get();
+    let zone = window.zone_of();
+    let clock = |time: jiff::civil::Time| super::views::clock(time);
+    Some(cera_core::calendar_busy::find(&people, &times, (minutes, jiff::Timestamp::now().as_second()), (&days_shown(window), &zone, (hours.day_starts, hours.day_ends)), &clock))
+}
+
 /// What a test sets of the busy times of `people` (each with whether Proton can give their times) being invited to
 /// `event` of `user_id`, as if the plan had busy slots and the core had read them for the days shown: one slot each for
 /// those it can give.
@@ -404,6 +424,36 @@ mod tests {
             assert_eq!(toggle_words(&said(&window, "bo@example.com")), Some("Hide Busy Times"), "Bo's is his own");
             toggle(&window, "anna@example.com");
             assert_eq!(shown(&window), [0, 1]);
+            window.window().close();
+        });
+    }
+
+    /// Find a Time is made of the times the window holds: a line for the event being invited to (its words the core's,
+    /// the time a start and an end, or why none), none for another event, and where no one's times are known it says so.
+    #[test]
+    fn find_a_time_is_the_cores_line_from_the_times_held() {
+        crate::gtk_test::run("find_a_time_is_the_cores_line_from_the_times_held", || {
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.calendar.busy.find").build();
+            let _ = app.register(gtk::gio::Cancellable::NONE);
+            let window = CalendarWindow::new(&app);
+            window.window().set_default_size(1280, 800);
+            window.present();
+            crate::gtk_test::spin(std::time::Duration::from_millis(300));
+            set_for_test(&window, "u", "e", &[("anna@example.com", true), ("bo@example.com", true), ("cy@example.org", false)]);
+            let line = find(&window, "e", 60).expect("a line where the times are known");
+            assert_eq!(line.title, "Find a Time");
+            assert_eq!(line.start.is_empty(), line.end.is_empty());
+            if line.start.is_empty() {
+                assert_eq!(line.said, "No time in the days shown is free for everyone");
+            } else {
+                assert!(line.said.ends_with("Availability unknown for 1 person"), "Cy's times are not known: {}", line.said);
+            }
+            assert!(find(&window, "another", 60).is_none(), "only for the event being invited to");
+            set_for_test(&window, "u", "e", &[("cy@example.org", false)]);
+            let unknown = find(&window, "e", 60).expect("a line");
+            assert_eq!((unknown.start.as_str(), unknown.said.as_str()), ("", "Availability unknown for everyone invited"));
+            stop(&window);
+            assert!(find(&window, "e", 60).is_none(), "not while the event is not invited to");
             window.window().close();
         });
     }

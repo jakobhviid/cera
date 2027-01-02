@@ -119,6 +119,29 @@ struct PeopleInner {
     dots: RefCell<Vec<RowDot>>,
     /// What an open sub-page says of its person's busy times, told as they change.
     page_told: RefCell<Option<Rc<dyn Fn()>>>,
+    /// Find a Time, under Add People, for a timed event the person organises (DESIGN.md, "Busy Times").
+    find: Option<FindATime>,
+}
+
+/// The Find a Time line and what it sets: the event's times as the pane holds them now, the change that puts the event
+/// at the time found (held as the time box's is), and the time the line says now.
+struct FindATime {
+    line: Line,
+    when: Rc<RefCell<When>>,
+    apply: Rc<dyn Fn(When)>,
+    found: RefCell<Option<(String, String)>>,
+    told: Told,
+}
+
+/// A place for a line to be told, set by the one that wants telling.
+pub type Told = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
+/// What the pane gives People to find a time with: the event's times as they are now, and the change to them.
+pub struct Retime {
+    /// Set to say Find a Time's line again when the event's times change.
+    pub told: Told,
+    pub when: Rc<RefCell<When>>,
+    pub apply: Rc<dyn Fn(When)>,
 }
 
 /// The people's rows in the pane.
@@ -141,7 +164,7 @@ fn answer_of(answer: Option<cera_core::invitations::Answer>) -> Option<words::An
 impl People {
     /// The rows of `item`'s people, appended to `lines`; `organizing`: the person organises it and may change them.
     /// None for an event with no one and nothing to add.
-    pub fn new(window: &CalendarWindow, item: &Item, pending: &Pending, organizing: bool, lines: &Lines) -> Option<Self> {
+    pub fn new(window: &CalendarWindow, item: &Item, pending: &Pending, organizing: bool, lines: &Lines, retime: Option<Retime>) -> Option<Self> {
         let occurrence = &item.occurrence;
         if occurrence.attendees.is_empty() && occurrence.organizer.is_none() && (!organizing || occurrence.cancelled) {
             return None;
@@ -158,6 +181,13 @@ impl People {
         add.set_hint(true);
         add.row().set_visible(organizing && !occurrence.cancelled);
         lines.append(&add);
+        // Find a Time, only for a timed event the person organises: it says its answer once busy times are read.
+        let find = retime.filter(|_| organizing && !occurrence.cancelled && matches!(occurrence.occurrence.when, When::Timed { .. })).map(|retime| {
+            let line = Line::new(Icon::Named("system-search-symbolic", cera_calendar::busy::FIND_A_TIME), cera_calendar::busy::FIND_A_TIME, None, Does::Acts);
+            line.row().set_visible(false);
+            lines.append(&line);
+            FindATime { line, when: retime.when, apply: retime.apply, found: RefCell::default(), told: retime.told }
+        });
         let this = People(Rc::new(PeopleInner {
             window: window.clone(),
             item: item.clone(),
@@ -173,9 +203,11 @@ impl People {
             told: RefCell::default(),
             dots: RefCell::default(),
             page_told: RefCell::default(),
+            find,
         }));
         this.show();
         this.add_editor();
+        this.find_acts();
         this.goes_to_people(this.0.add.row().upcast_ref());
         // Shown again after a change to the same event: its busy times stay shown.
         if super::busy::invites(window, &item.event_key()) {
@@ -305,6 +337,58 @@ impl People {
             let said = super::busy::said(&inner.window, &row.email);
             let line = rows.iter().find(|(each, _)| each.eq_ignore_ascii_case(&row.email)).map(|(_, line)| line);
             say_busy(row, &said, line);
+        }
+        drop(rows);
+        self.said_find();
+    }
+
+    /// Pressing Find a Time puts the event at the time the line says: the change the time box makes, held with the
+    /// people told as it leaves the event.
+    fn find_acts(&self) {
+        let Some(find) = &self.0.find else { return };
+        let weak = Rc::downgrade(&self.0);
+        // The event's times changed (the time box, the time zone): the time looked for is as long as the event is now.
+        let again = Rc::downgrade(&self.0);
+        find.told.replace(Some(Rc::new(move || {
+            if let Some(inner) = again.upgrade() {
+                People(inner).said_find();
+            }
+        })));
+        find.line.on_press(move |_| {
+            let Some(inner) = weak.upgrade() else { return };
+            let Some(find) = &inner.find else { return };
+            let Some((start, end)) = find.found.borrow().clone() else { return };
+            let zone = inner.window.zone_of();
+            let read = |text: &str| text.parse::<jiff::civil::DateTime>().ok().and_then(|at| at.to_zoned(zone.clone()).ok());
+            if let (Some(start), Some(end)) = (read(&start), read(&end)) {
+                (find.apply)(When::Timed { start, end });
+            }
+        });
+    }
+
+    /// Find a Time says the earliest time all invited are free, or why there is none, from the busy times read: shown
+    /// once they are, dimmed and saying why where there is no time.
+    fn said_find(&self) {
+        let inner = &self.0;
+        let Some(find) = &inner.find else { return };
+        let minutes = match &*find.when.borrow() {
+            When::Timed { start, end } => (end.timestamp().as_second() - start.timestamp().as_second()) / 60,
+            When::AllDay { .. } => 0,
+        };
+        let said = if inner.busy_wanted.get() { super::busy::find(&inner.window, &inner.item.event_key(), minutes) } else { None };
+        let row = find.line.row();
+        match said {
+            Some(said) => {
+                find.line.set_text(&said.title, &said.said);
+                let found = (!said.start.is_empty()).then_some((said.start, said.end));
+                row.set_sensitive(found.is_some());
+                find.found.replace(found);
+                row.set_visible(true);
+            }
+            None => {
+                find.found.replace(None);
+                row.set_visible(false);
+            }
         }
     }
 

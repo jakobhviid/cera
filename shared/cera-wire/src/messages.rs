@@ -2080,8 +2080,13 @@ pub enum CalendarAnswer {
     /// Reply with a Note's field as typed.
     Note { state: crate::calendar::NoteState },
     /// The invitees' busy times (`CalendarRequest::Busy`), each person in the event's order; none where the plan has no
-    /// busy slots or the event is not the person's to invite to.
-    Busy { people: Vec<crate::calendar::BusyPerson> },
+    /// busy slots or the event is not the person's to invite to; and Find a Time's line (`find`) for a timed event they
+    /// organise whose people's times are read.
+    Busy {
+        people: Vec<crate::calendar::BusyPerson>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        find: Option<crate::calendar::FindTime>,
+    },
     /// Show this in the app `app` (`mail`, `calendar`, `contacts`: the Mail app's message, a composer): the app in front
     /// opens it and yields its activation to it, as Go To's Show.
     Show { app: String, route: Route },

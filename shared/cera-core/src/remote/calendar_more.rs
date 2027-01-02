@@ -102,25 +102,30 @@ pub(super) async fn busy(inner: &Arc<Inner>, key: &str, view: CalendarView, date
     let (open, item) = (&found.open, &found.item);
     let occurrence = &item.occurrence;
     if occurrence.invited.is_some() || occurrence.cancelled {
-        return CalendarAnswer::Busy { people: Vec::new() };
+        return CalendarAnswer::Busy { people: Vec::new(), find: None };
     }
     let own = item.calendar.email.to_lowercase();
     let emails: Vec<String> = occurrence.attendees.iter().map(|attendee| attendee.person.email.clone()).filter(|email| email.to_lowercase() != own).collect();
     let taken: Vec<String> = found.calendars.iter().map(|calendar| calendar.color.clone()).collect();
     let zone = zone_shown();
     let first = crate::calendar::found::first_day(&occurrence.occurrence.when, &zone);
-    busy_of(inner, open, &emails, &taken, (view, date, first, sideways)).await
+    // Find a Time is for a timed event: its length is the length it keeps.
+    let minutes = match &inner.calendar_edits.times_held(key, &occurrence.occurrence.when, &zone) {
+        cera_calendar::recurrence::When::Timed { start, end } => Some((end.timestamp().as_second() - start.timestamp().as_second()) / 60),
+        cera_calendar::recurrence::When::AllDay { .. } => None,
+    };
+    busy_of(inner, open, &emails, &taken, (view, date, first, sideways), minutes).await
 }
 
 /// The same for the people a new event's card names once they are settled (`CalendarRequest::BusyNew`): the event goes
 /// to the default calendar of `account`, as the card's does, and the days are those of `view` holding `date`.
 pub(super) async fn busy_new(inner: &Arc<Inner>, account: Option<&str>, people: &[String], view: CalendarView, date: &str, sideways: Option<&str>) -> CalendarAnswer {
-    let Some((open, calendar, _)) = inner.calendars.new_event_calendar_in(account) else { return CalendarAnswer::Busy { people: Vec::new() } };
+    let Some((open, calendar, _)) = inner.calendars.new_event_calendar_in(account) else { return CalendarAnswer::Busy { people: Vec::new(), find: None } };
     let own = calendar.email.to_lowercase();
     let emails: Vec<String> = people.iter().filter(|email| email.to_lowercase() != own).cloned().collect();
     let taken: Vec<String> = inner.calendars.listed().unwrap_or_default().iter().filter(|each| Arc::ptr_eq(&each.open, &open)).flat_map(|each| each.calendars.iter().map(|calendar| calendar.color.clone())).collect();
     let Ok(first) = date.parse::<jiff::civil::Date>() else { return refused("That day does not read", false) };
-    busy_of(inner, &open, &emails, &taken, (view, date, first, sideways)).await
+    busy_of(inner, &open, &emails, &taken, (view, date, first, sideways), None).await
 }
 
 /// The busy times of `emails` in the days of `view` holding `date` in Day and Week, else on `first`: only on a plan with
@@ -133,9 +138,10 @@ async fn busy_of(
     emails: &[String],
     taken: &[String],
     (view, date, first, sideways): (CalendarView, &str, jiff::civil::Date, Option<&str>),
+    minutes: Option<i64>,
 ) -> CalendarAnswer {
     use cera_calendar::view::View;
-    let none = || CalendarAnswer::Busy { people: Vec::new() };
+    let none = || CalendarAnswer::Busy { people: Vec::new(), find: None };
     if emails.is_empty() {
         return none();
     }
@@ -152,7 +158,12 @@ async fn busy_of(
     }
     let read = open.read_busy_times(emails, &range).await;
     let clock = clock_of(inner, &zone);
-    CalendarAnswer::Busy { people: crate::calendar_busy::people(emails, &read, taken, &days, &zone, &clock) }
+    // Find a Time, for a timed event: from the times just read, no request more.
+    let find = minutes.map(|minutes| {
+        let hours = inner.serving.data.as_deref().map(|data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default();
+        crate::calendar_busy::find(emails, &read, (minutes, jiff::Timestamp::now().as_second()), (&days, &zone, (hours.day_starts, hours.day_ends)), &clock)
+    });
+    CalendarAnswer::Busy { people: crate::calendar_busy::people(emails, &read, taken, &days, &zone, &clock), find }
 }
 
 /// The mail the event `key` names: its invitation's message (`show-invitation`), the message it was made from

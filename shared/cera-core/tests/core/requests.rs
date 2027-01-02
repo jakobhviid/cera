@@ -2919,24 +2919,35 @@ async fn the_macs_week_scrolled_sideways_reads_whole_weeks_once() {
         month = month.checked_add(1.month()).expect("a month on");
     }
     let first = month.checked_add(17.days()).expect("the 18th");
-    let mut open = app.open(period(today, false)).await.expect("open");
-    crate::remote::until(&mut open, read).await;
-    // Each scroll a view of its own, the one before closed once it is open, as the Mac's grid makes them.
-    let runs: [(&[i64], usize, &str); 3] = [
-        (&[0], CALENDAR_APP_SIDEWAYS, "a week opened sideways"),
-        (&[0, 1, -1, 2, -2, 7, -7], 0, "again and scrolled a day, two days or a week"),
-        (&[14, -14], CALENDAR_APP_SIDEWAYS_PAST_THE_MONTH, "two weeks on and two weeks back"),
-    ];
-    for (scrolls, asked, what) in runs {
-        let before = fake.settled_exactly().await;
-        for days in scrolls {
-            let next = app.open(period(first.checked_add(days.days()).expect("a day"), true)).await.expect("open");
-            drop(std::mem::replace(&mut open, next));
-            crate::remote::until(&mut open, read).await;
+    let mut today_open = app.open(period(today, false)).await.expect("open");
+    crate::remote::until(&mut today_open, read).await;
+    // Each scroll a view of its own, the one before closed once it is open, as the Mac's grid makes them; a flow is its
+    // scrolls in order, counted the first time it is made and again (D-0103).
+    let scrolled = |scrolls: &'static [i64]| {
+        let (app, period) = (&app, &period);
+        async move {
+            let mut open = None;
+            for days in scrolls {
+                let mut next = app.open(period(first.checked_add(days.days()).expect("a day"), true)).await.expect("open");
+                crate::remote::until(&mut next, read).await;
+                open = Some(next);
+            }
+            open
         }
-        assert_eq!(fake.settled_exactly().await - before, asked, "{what}: {:#?}", fake.requests_after(before).await);
-    }
-    drop(open);
+    };
+    let mut again = Again::new(&fake);
+    again
+        .flow("a week opened sideways", CALENDAR_APP_SIDEWAYS, 0, || scrolled(&[0]))
+        .await;
+    again
+        // Scrolled a day, two days or a week either way: those weeks are read, so the same again and nothing.
+        .flow("the week scrolled a day, two days or a week either way", 0, 0, || scrolled(&[0, 1, -1, 2, -2, 7, -7]))
+        .await;
+    again
+        .flow("the week scrolled two weeks on and two weeks back", CALENDAR_APP_SIDEWAYS_PAST_THE_MONTH, 0, || scrolled(&[14, -14]))
+        .await;
+    again.checked();
+    drop(today_open);
     drop((sidebar, app));
     process.quit();
 }
@@ -3163,14 +3174,19 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
         let app = &app;
         async move {
             let answer = app.calendar(CalendarRequest::Busy { key, view: CalendarView::Week, date: "2026-12-28".into(), first: None }).await.expect("answer");
-            let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
+            let CalendarAnswer::Busy { people, find } = answer else { panic!("not busy times: {answer:?}") };
+            // Find a Time's line is made of what was read: it comes with the list, asking nothing of its own.
+            let find = find.expect("Find a Time's line for a timed event with people");
+            assert_eq!(find.title, "Find a Time");
+            assert!(!find.said.is_empty(), "it says a time or why there is none: {find:?}");
             people
         }
     };
     let mut again = Again::new(&fake);
     again
-        // The entitlements once (core/v5/entitlements) and anna's four kinds of slot for the week shown.
-        .flow("an event's Busy Times, the list opened", 1 + 4, 0, || async {
+        // The entitlements once (core/v5/entitlements) and anna's four kinds of slot for the week shown; the list opened
+        // again asks nothing, Find a Time's line with it (made of what was read).
+        .flow("an event's Busy Times and Find a Time, the list opened", 1 + 4, 0, || async {
             let people = busy(key.clone()).await;
             assert_eq!(people.len(), 1, "{people:?}");
             assert_eq!(people[0].email, "anna@example.com");
@@ -3184,7 +3200,7 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
                 .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2026-12-28".into(), first: None })
                 .await
                 .expect("answer");
-            let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
+            let CalendarAnswer::Busy { people, .. } = answer else { panic!("not busy times: {answer:?}") };
             assert_eq!(people.len(), 1, "{people:?}");
         })
         .await;
@@ -3195,7 +3211,7 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
                 .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2027-01-04".into(), first: None })
                 .await
                 .expect("answer");
-            let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
+            let CalendarAnswer::Busy { people, .. } = answer else { panic!("not busy times: {answer:?}") };
             assert_eq!(people.len(), 1, "{people:?}");
         })
         .await;
@@ -3212,7 +3228,7 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
                 })
                 .await
                 .expect("answer");
-            let CalendarAnswer::Busy { people } = answer else { panic!("not busy times: {answer:?}") };
+            let CalendarAnswer::Busy { people, .. } = answer else { panic!("not busy times: {answer:?}") };
             assert_eq!(people.len(), 2, "{people:?}");
         })
         .await;
@@ -3238,7 +3254,7 @@ async fn busy_times_from_the_calendar_app_ask_what_the_core_asks_and_once() {
                 .calendar(CalendarRequest::BusyNew { account: None, people: vec!["anna@example.com".into()], view: CalendarView::Week, date: "2026-12-28".into(), first: None })
                 .await
                 .expect("answer");
-            assert!(matches!(&answer, CalendarAnswer::Busy { people } if people.is_empty()), "{answer:?}");
+            assert!(matches!(&answer, CalendarAnswer::Busy { people, .. } if people.is_empty()), "{answer:?}");
         })
         .await;
     again.checked();

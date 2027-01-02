@@ -274,6 +274,21 @@ impl Edits {
         }
     }
 
+    /// The event `key`'s times once the changes held for it are made (the last `When` held, in `zone`), else as it is
+    /// stored: Find a Time looks for a time as long as the event will be.
+    pub(super) fn times_held(&self, key: &str, stored: &Times, zone: &TimeZone) -> Times {
+        let kept = locked(&self.kept);
+        let mut when = stored.clone();
+        for edit in kept.get(key).into_iter().flatten() {
+            if let EventEdit::When { all_day, start, end } = edit
+                && let Some(held) = pane::when_of(*all_day, start, end, zone)
+            {
+                when = held.into();
+            }
+        }
+        when
+    }
+
     fn held_bar(&self, key: &str, item: &Item, names: &CardNames) -> Option<HeldBar> {
         let kept = locked(&self.kept);
         let edits = kept.get(key).filter(|edits| !edits.is_empty())?;

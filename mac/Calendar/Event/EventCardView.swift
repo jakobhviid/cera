@@ -375,6 +375,8 @@ private struct GroupLine: View {
             }
             // Where the plan may have busy slots: the invitees' busy times, asked for once opened.
             if let busy = group.busy { BusyTimesList(events: events, offer: busy, people: group.people) }
+            // Find a Time, once the busy times are read: the earliest time all are free, which pressing sets.
+            if group.busy != nil, let find = events.findTime { FindTimeLine(find: find) { events.edit(.when(allDay: false, start: find.start, end: find.end)) } }
             if !group.add.isEmpty {
                 AddField(prompt: group.add) { events.edit(.addPeople(text: $0)) }
                     // Contacts dropped here are invited as the addresses typed are (mac/Calendar/Event/EventDrops.swift).
@@ -610,6 +612,28 @@ private struct BusyTimesList: View {
         }
         .font(.callout)
         .onChange(of: open) { _, now in if now { events.wantBusy() } }
+    }
+}
+
+/// Find a Time (DESIGN.md, "Busy Times"): the core's line, its title and under it the time it found (or why there is none),
+/// which pressing puts the event at. Dimmed where no time was found: there is nothing for it to do.
+private struct FindTimeLine: View {
+    let find: FindTime
+    let set: () -> Void
+
+    var body: some View {
+        Button(action: set) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(find.title).font(.callout)
+                Text(find.said).font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(find.start.isEmpty)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(find.title), \(find.said)")
     }
 }
 

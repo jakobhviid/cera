@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{BusyBlock, BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodJoin, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ReminderChoice, ReminderPane, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
+use cera_wire::calendar::{FindTime, BusyBlock, BusyOffer, BusyPerson, PersonPageWords, TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodJoin, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ReminderChoice, ReminderPane, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint, VividFill};
 use cera_wire::composer::{
     ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FreeCell, FreeDay, FreeWeek, FlightOffer, MentionRow, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -366,6 +366,14 @@ pub struct BusyPerson {
     pub blocks: Vec<BusyBlock>,
     pub hide: String,
     pub show: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct FindTime {
+    pub title: String,
+    pub said: String,
+    pub start: String,
+    pub end: String,
 }
 
 #[uniffi::remote(Record)]
@@ -736,7 +744,7 @@ pub enum CalendarAnswer {
     File { name: String, said: String },
     Invitations { invitations: Invitations },
     Note { state: NoteState },
-    Busy { people: Vec<BusyPerson> },
+    Busy { people: Vec<BusyPerson>, find: Option<FindTime> },
     Show { app: String, route: Route },
     Repeat { page: RepeatPage },
     Slot { chosen: Option<ChosenTime> },

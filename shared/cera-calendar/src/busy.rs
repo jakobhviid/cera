@@ -177,6 +177,127 @@ pub fn blocks(people: &[(&[Slot], bool)], days: &[Date], zone: &TimeZone) -> Vec
     blocks
 }
 
+/// One invited person as Find a Time sees them: their busy slots as Proton gave them, and whether Proton could give them
+/// at all (`known`). Someone whose times are not known (outside Proton, not sharing, beyond the ten asked, not read yet)
+/// is counted, never guessed free or busy.
+#[derive(Clone, Copy, Debug)]
+pub struct Invitee<'a> {
+    pub slots: &'a [Slot],
+    pub known: bool,
+}
+
+/// What Find a Time is asked (DESIGN.md, "Busy Times", "Find a Time"): the earliest start, no sooner than `from` (Unix
+/// seconds), on the `days` shown, between `hours` (the working day's first and last hour, 8 and 18), for an event
+/// `minutes` long, at which every invitee whose times are known is free.
+#[derive(Clone, Copy, Debug)]
+pub struct FindATime<'a> {
+    pub people: &'a [Invitee<'a>],
+    pub minutes: i64,
+    pub from: i64,
+    pub days: &'a [Date],
+    pub zone: &'a TimeZone,
+    pub hours: (u8, u8),
+}
+
+/// Why no time is found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoTime {
+    /// No one's times are known (or no one is invited): nothing to find a time from.
+    Unknown,
+    /// The event is longer than the working day.
+    TooLong,
+    /// In the days shown, between the hours, and from `from` on, there is no time all whose times are known are free.
+    Busy,
+}
+
+/// The answer: a start and an end (Unix seconds) and how many invitees' times are not known (free or not is said of
+/// the rest only), or why there is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    At { start: i64, end: i64, unknown: usize },
+    None(NoTime),
+}
+
+/// Rounds a time up to a whole five minutes.
+fn five_up(seconds: i64) -> i64 {
+    (seconds + 299).div_euclid(300) * 300
+}
+
+/// The earliest time all invited whose busy times are known are free (DESIGN.md, "Find a Time"): from the busy slots
+/// already held, no request more. Each day shown is searched in order between the working hours, no sooner than
+/// `from`, for the first gap of the event's length among the joined busy spans of everyone known; an all-day busy time
+/// takes its day; a start is a whole five minutes.
+pub fn find_a_time(ask: &FindATime<'_>) -> Found {
+    let known: Vec<&Invitee<'_>> = ask.people.iter().filter(|person| person.known).collect();
+    if known.is_empty() {
+        return Found::None(NoTime::Unknown);
+    }
+    let unknown = ask.people.len() - known.len();
+    let (first, last) = (i64::from(ask.hours.0), i64::from(ask.hours.1));
+    if ask.minutes <= 0 || ask.minutes > (last - first) * 60 {
+        return Found::None(NoTime::TooLong);
+    }
+    let at = |day: Date, hour: i64| -> Option<i64> {
+        let (hour, extra) = if hour >= 24 { (0, 1) } else { (hour, 0) };
+        let day = if extra == 1 { day.checked_add(1.day()).ok()? } else { day };
+        Some(day.at(i8::try_from(hour).ok()?, 0, 0, 0).to_zoned(ask.zone.clone()).ok()?.timestamp().as_second())
+    };
+    for day in ask.days {
+        let (Some(opens), Some(closes)) = (at(*day, first), at(*day, last)) else { continue };
+        let all_day = known.iter().any(|person| person.slots.iter().any(|slot| slot.all_day && all_day_dates(slot).is_some_and(|(from, to)| from <= *day && *day <= to)));
+        if all_day {
+            continue;
+        }
+        let mut busy: Vec<(i64, i64)> = known
+            .iter()
+            .flat_map(|person| person.slots.iter())
+            .filter(|slot| !slot.all_day && slot.end > opens && slot.start < closes)
+            .map(|slot| (slot.start, slot.end))
+            .collect();
+        busy.sort_unstable();
+        let mut start = five_up(opens.max(ask.from));
+        for (from, to) in busy {
+            if from >= start + ask.minutes * 60 {
+                break;
+            }
+            start = start.max(five_up(to));
+        }
+        if start + ask.minutes * 60 <= closes {
+            return Found::At { start, end: start + ask.minutes * 60, unknown };
+        }
+    }
+    Found::None(NoTime::Busy)
+}
+
+/// What the Find a Time line says under its words (the person chooses by reading it; pressing it does what it says):
+/// the time found, "Tue 09:00 to 10:30", and where some invitees' times are not known, "· Availability unknown for 2
+/// people"; or why there is none. `day_name` names the day ("Tue"), `clock` a time of day ("09:00"), both of the zone
+/// shown.
+pub fn find_words(found: &Found, zone: &TimeZone, day_name: impl Fn(Date) -> String, clock: impl Fn(i64) -> String) -> String {
+    match found {
+        Found::At { start, end, unknown } => {
+            let (Ok(from), Ok(to)) = (Timestamp::from_second(*start), Timestamp::from_second(*end)) else { return String::new() };
+            let (from, to) = (from.to_zoned(zone.clone()), to.to_zoned(zone.clone()));
+            let minutes = |at: &jiff::Zoned| i64::from(at.hour()) * 60 + i64::from(at.minute());
+            let time = format!("{} {} to {}", day_name(from.date()), clock(minutes(&from)), clock(minutes(&to)));
+            match unknown {
+                0 => time,
+                1 => format!("{time} \u{b7} {AVAILABILITY_UNKNOWN} for 1 person"),
+                more => format!("{time} \u{b7} {AVAILABILITY_UNKNOWN} for {more} people"),
+            }
+        }
+        Found::None(NoTime::Unknown) => format!("{AVAILABILITY_UNKNOWN} for everyone invited"),
+        Found::None(NoTime::TooLong) => FIND_TOO_LONG.to_owned(),
+        Found::None(NoTime::Busy) => FIND_NONE.to_owned(),
+    }
+}
+
+/// The line's title, in the event's pane and popover.
+pub const FIND_A_TIME: &str = "Find a Time";
+/// Why no time is found: the event is longer than the working day; or everyone known is busy in the days shown.
+pub const FIND_TOO_LONG: &str = "Longer than the working day";
+pub const FIND_NONE: &str = "No time in the days shown is free for everyone";
+
 /// A busy block on the grid to a screen reader and in its tooltip: "Anna Berg: busy 09:00 to 10:30".
 pub fn block_words(name: &str, start: &str, end: &str) -> String {
     format!("{name}: busy {start} to {end}")
@@ -261,5 +382,93 @@ mod tests {
         let clock = |minute: i64| format!("{:02}:{:02}", minute / 60, minute % 60);
         let said = said(&slots, &days, &zone, 5, |day| day.strftime("%a").to_string(), clock);
         assert_eq!(said, ["Mon 09:00 to 10:30", "Tue all day"]);
+    }
+
+    fn find<'a>(people: &'a [Invitee<'a>], days: &'a [Date], from: i64, minutes: i64, zone: &'a TimeZone) -> Found {
+        find_a_time(&FindATime { people, minutes, from, days, zone, hours: (8, 18) })
+    }
+
+    /// No one busy: the first hour of the working day, or the first five minutes from `from` that are inside it.
+    #[test]
+    fn find_a_time_with_no_one_busy_is_the_start_of_the_day() {
+        let zone = TimeZone::UTC;
+        let monday = jiff::civil::date(2027, 1, 4);
+        let days = [monday, monday.tomorrow().expect("a day")];
+        let people = [Invitee { slots: &[], known: true }, Invitee { slots: &[], known: true }];
+        let long_ago = at(monday, 0, 0, &zone) - 86_400 * 30;
+        assert_eq!(find(&people, &days, long_ago, 60, &zone), Found::At { start: at(monday, 8, 0, &zone), end: at(monday, 9, 0, &zone), unknown: 0 });
+        assert_eq!(find(&people, &days, at(monday, 10, 2, &zone), 30, &zone), Found::At { start: at(monday, 10, 5, &zone), end: at(monday, 10, 35, &zone), unknown: 0 }, "no sooner than now, in whole five minutes");
+        assert_eq!(find(&people, &days, at(monday, 17, 40, &zone), 30, &zone), Found::At { start: at(days[1], 8, 0, &zone), end: at(days[1], 8, 30, &zone), unknown: 0 }, "the day's end passed: the next day");
+    }
+
+    /// The earliest gap of the event's length among everyone's busy times, joined; a gap too short is passed over.
+    #[test]
+    fn find_a_time_is_the_first_gap_all_fit() {
+        let zone = TimeZone::UTC;
+        let monday = jiff::civil::date(2027, 1, 4);
+        let slot = |from: (i8, i8), to: (i8, i8)| Slot { start: at(monday, from.0, from.1, &zone), end: at(monday, to.0, to.1, &zone), all_day: false };
+        let anna = [slot((8, 0), (9, 30)), slot((10, 0), (11, 0))];
+        let bo = [slot((9, 0), (10, 15))];
+        let people = [Invitee { slots: &anna, known: true }, Invitee { slots: &bo, known: true }];
+        let long_ago = at(monday, 0, 0, &zone);
+        // 8:00 to 11:00 is taken by one or the other; 11:00 is the first hour free for both.
+        assert_eq!(find(&people, &[monday], long_ago, 60, &zone), Found::At { start: at(monday, 11, 0, &zone), end: at(monday, 12, 0, &zone), unknown: 0 });
+        // A shorter event has no earlier gap: Anna is busy from 10:00 to 11:00, joined with Bo's.
+        assert_eq!(find(&people, &[monday], long_ago, 15, &zone), Found::At { start: at(monday, 11, 0, &zone), end: at(monday, 11, 15, &zone), unknown: 0 });
+        // A gap between two busy times is used when the event fits in it.
+        let gap = [slot((8, 0), (9, 0)), slot((9, 45), (12, 0))];
+        let people = [Invitee { slots: &gap, known: true }];
+        assert_eq!(find(&people, &[monday], long_ago, 45, &zone), Found::At { start: at(monday, 9, 0, &zone), end: at(monday, 9, 45, &zone), unknown: 0 });
+        assert_eq!(find(&people, &[monday], long_ago, 46, &zone), Found::At { start: at(monday, 12, 0, &zone), end: at(monday, 12, 46, &zone), unknown: 0 });
+    }
+
+    /// Everyone busy the whole working day, or an all-day busy time: the day is passed; none free in the days shown says so.
+    #[test]
+    fn find_a_time_says_when_no_day_has_room() {
+        let zone = TimeZone::UTC;
+        let monday = jiff::civil::date(2027, 1, 4);
+        let tuesday = monday.tomorrow().expect("a day");
+        let utc = |date: Date| date.to_zoned(TimeZone::UTC).expect("a day").timestamp().as_second();
+        let all_monday = [Slot { start: utc(monday), end: utc(tuesday), all_day: true }];
+        let tuesday_busy = [Slot { start: at(tuesday, 7, 0, &zone), end: at(tuesday, 19, 0, &zone), all_day: false }];
+        let people = [Invitee { slots: &all_monday, known: true }, Invitee { slots: &tuesday_busy, known: true }];
+        let long_ago = at(monday, 0, 0, &zone);
+        assert_eq!(find(&people, &[monday, tuesday], long_ago, 30, &zone), Found::None(NoTime::Busy));
+        let wednesday = tuesday.tomorrow().expect("a day");
+        assert_eq!(find(&people, &[monday, tuesday, wednesday], long_ago, 30, &zone), Found::At { start: at(wednesday, 8, 0, &zone), end: at(wednesday, 8, 30, &zone), unknown: 0 }, "the first day with room");
+    }
+
+    /// Someone whose times are not known is counted and never blocks; if no one's are known there is nothing to find; an
+    /// event longer than the working day fits no day.
+    #[test]
+    fn find_a_time_counts_those_whose_times_are_unknown() {
+        let zone = TimeZone::UTC;
+        let monday = jiff::civil::date(2027, 1, 4);
+        let long_ago = at(monday, 0, 0, &zone);
+        let busy = [Slot { start: at(monday, 8, 0, &zone), end: at(monday, 9, 0, &zone), all_day: false }];
+        let people = [Invitee { slots: &busy, known: true }, Invitee { slots: &[], known: false }, Invitee { slots: &[], known: false }];
+        assert_eq!(find(&people, &[monday], long_ago, 60, &zone), Found::At { start: at(monday, 9, 0, &zone), end: at(monday, 10, 0, &zone), unknown: 2 });
+        let nobody = [Invitee { slots: &[], known: false }];
+        assert_eq!(find(&nobody, &[monday], long_ago, 60, &zone), Found::None(NoTime::Unknown));
+        assert_eq!(find(&[], &[monday], long_ago, 60, &zone), Found::None(NoTime::Unknown), "no one invited");
+        assert_eq!(find(&people, &[monday], long_ago, 11 * 60, &zone), Found::None(NoTime::TooLong));
+    }
+
+    /// The line says the time found with the count of those not known, or why none.
+    #[test]
+    fn find_a_time_is_said_in_words() {
+        let zone = TimeZone::UTC;
+        let monday = jiff::civil::date(2027, 1, 4);
+        let clock = |minute: i64| format!("{:02}:{:02}", minute / 60, minute % 60);
+        let day = |date: Date| date.strftime("%a").to_string();
+        let found = Found::At { start: at(monday, 9, 0, &zone), end: at(monday, 10, 30, &zone), unknown: 0 };
+        assert_eq!(find_words(&found, &zone, day, clock), "Mon 09:00 to 10:30");
+        let found = Found::At { start: at(monday, 9, 0, &zone), end: at(monday, 10, 30, &zone), unknown: 1 };
+        assert_eq!(find_words(&found, &zone, day, clock), "Mon 09:00 to 10:30 \u{b7} Availability unknown for 1 person");
+        let found = Found::At { start: at(monday, 9, 0, &zone), end: at(monday, 10, 30, &zone), unknown: 3 };
+        assert_eq!(find_words(&found, &zone, day, clock), "Mon 09:00 to 10:30 \u{b7} Availability unknown for 3 people");
+        assert_eq!(find_words(&Found::None(NoTime::Busy), &zone, day, clock), "No time in the days shown is free for everyone");
+        assert_eq!(find_words(&Found::None(NoTime::TooLong), &zone, day, clock), "Longer than the working day");
+        assert_eq!(find_words(&Found::None(NoTime::Unknown), &zone, day, clock), "Availability unknown for everyone invited");
     }
 }
