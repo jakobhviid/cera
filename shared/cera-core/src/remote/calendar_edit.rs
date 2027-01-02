@@ -283,7 +283,7 @@ impl Edits {
             if let EventEdit::When { all_day, start, end } = edit
                 && let Some(held) = pane::when_of(*all_day, start, end, zone)
             {
-                when = held.into();
+                when = held;
             }
         }
         when
