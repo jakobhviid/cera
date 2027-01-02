@@ -4665,12 +4665,15 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 
 **Open Meet Links In** (maintainer, 2026-12-31: "Let's have it on both platforms."). Settings, General, under Proton
 Meet on the Mac, and Preferences, General, under Proton Meet on GNOME: **Open Meet Links In**, a choice, its line "Where
-a Proton Meet link opens" (short, so the value chosen beside it is never cut and Cera's keeps its Beta). Its choices, in this order: **Default Browser**, the default; **Cera (Beta)**, offered only where Cera's
+a Proton Meet link opens" (short, so the value chosen beside it is never cut and Cera's keeps its Beta). Its choices, in this order: **Default Browser**, the default while Cera's Meet
+window is in beta; **Cera (Beta)**, which becomes the default for anyone who has not chosen once Meet in Cera is stable
+(its Beta gone, on the maintainer's word; the maintainer, 2027-01-02, D-0105: "Approved. And when proton meet in cera is stable it becomes the default."), offered only where Cera's
 Meet window is built (GNOME's; the Mac's with its window), Beta in its title since a choice in a list has no capsule of
 its own; and **Proton Meet**, as the system names the app, offered only where the system has an app other than Cera
 that opens `proton-meet:` links (GNOME asks GIO which apps open the scheme, the Mac asks NSWorkspace), launched by
 name and never as the scheme's default, so a link never comes back to Cera. A choice no longer offered (the app
-removed) opens in the browser and stays chosen. Go To finds the row under "General · Proton Meet". Every word is the
+removed) stays chosen, and its row says where links go now, "Proton Meet is not installed; links open in your
+browser" (D-0105), as they open in the browser. Go To finds the row under "General · Proton Meet". Every word is the
 core's (`settings_rows`, `cera_core::meet::words`). Someone who had turned on the earlier switch, Open Proton Meet in
 Cera, finds Cera (Beta) chosen.
 
@@ -4695,7 +4698,8 @@ destructive style. Its pages, one at a time:
   room, saying so; "This meeting is locked." where it is locked). What is wrong with a device is said in words under
   the rows ("No camera was found.").
 - **Waiting:** "Waiting for the host to let you in…", with Cancel.
-- **The meeting:** a grid of tiles, one per person, you first: each person's picture while their camera sends,
+- **The meeting:** a grid of tiles, one per person, you first: each person's picture while their camera sends (your
+  own mirrored, as call apps show it, D-0105),
   otherwise their initials' avatar, their name under it ("You" for you, "Host" marked), a muted microphone's mark
   where they are muted, and an accent outline while they speak; asking to join shows as a line with **Admit** and
   **Deny** for the host. A screen shared is a tile of its own in the same grid, before the people ("Your Screen",
@@ -4707,7 +4711,8 @@ destructive style. Its pages, one at a time:
   and "Message everyone" below; one being sent says "Sending…", one that failed "Not sent".
 - **Ended:** why it ended, in the core's words ("Meeting ended", or that the host ended it), with Close.
 Closing the window leaves the meeting. The noise of the microphone is suppressed as Vox Nubis's calls do; the camera
-runs at 640 by 360 and 15 frames a second, only while it is on. No keyboard shortcuts of its own yet.
+runs at 640 by 360 and 15 frames a second, only while it is on. Keys for mute, camera, chat and leave are planned,
+written in docs/shortcuts.md first, before the Mac's window has them (D-0105); none are bound yet.
 
 **Devices** (MN6; the core's rows and words, `cera_core::meeting::device_rows`): the microphone, the camera and the
 speakers each have a choice of the devices the computer has, in the lobby as a row under the switch (a combo row, its
