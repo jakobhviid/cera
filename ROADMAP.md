@@ -98,8 +98,8 @@ either (a design question for the maintainer before it is built).
   title bar (shown about half a second, too brief for W23P2 to catch; the notification banner covers the corner).
 - **From MP and W22P3 (the system's contacts and the local DAV server on the Mac, merged 2027-01-01 and 02):**
   Contacts.app's CardDAV sheet refuses plain http on every local port tried, and its manual mode tries https and fails
-  (TLS error -9836), so it can add the local server only if the server speaks TLS (W24P1; whether it should waits on
-  D-0134); Restore… of a bond backup unchecked. The build Mac: a Dev build's
+  (TLS error -9836), so it can add the local server only if the server speaks TLS (W24P1; the Use SSL switch, D-0134,
+  in The next batch); Restore… of a bond backup unchecked. The build Mac: a Dev build's
   nested apps come back in Launch Services seconds after `ci/mac.sh audit --clean`.
 - **From MG3 (Sync and Folders and Labels on the Mac, merged 2027-01-01):** Inherit Colour from Parent Folder is shown only
   while Use Folder Colours is on, under it, as Proton's web app does: the core's form (cera_core::rules::places) gives
@@ -157,6 +157,7 @@ maintainer says; each with where it is and how it shows):
 - GNOME's Meet window takes Vox Nubis's call layout, adapted from its code (../vox-nubis, DESIGN.md's call window and its GTK code), not built anew (D-0113, approved with the maintainer's change 2027-01-02): a grid of 16:9 tiles two to four across by count, one to a line below 600 points (mn6-share-on.png's one-column stretch fixed); a shared screen on the stage, whole, with the people in a strip beside it on a wide window or under it on a narrow one; device choices kept per computer, not per account; the core's picker words Microphone, Camera and Speakers (both platforms); the 5-second device look only while a Meet window is open. The Mac's tiles (D-0107) start from Vox Nubis's SwiftUI layout likewise.
 - A mention row's picture is read by address from what the sender pictures keep (the contact's photo, else the kept logo, website icon or Gravatar picture, by the list's rules), asking nothing, in place of the 500-address memory of what the list drew (Inner::drawn goes); its count unchanged in tests/core/requests.rs (D-0115, approved 2027-01-02).
 - The Mac's Cera Mail, from W22P7's details (D-0120, approved 2027-01-02): a composer-alone route starts Cera Mail with no main window, so none flashes on a cold launch (the window made at start and closed 0.3 s later goes); a recipient chip's tooltip and VoiceOver label carry the lock's words from Proton ("End-to-end encrypted to verified recipient" for a pinned key) beside "Actions for NAME".
+- The local DAV server's Use SSL switch, both platforms (D-0134, approved with the maintainer's design 2027-01-02): off by default; turning it on explains that a certificate is created on this computer and added to and trusted in the system's keychain, not recommended unless the person knows what that means; Cera makes the certificate (localhost) and adds and trusts it itself, the person only typing their password in the system's prompt (the Mac: Keychain trust settings; GNOME: the system trust store through pkexec), and the server speaks https on its port; turning it off removes the certificate and trust; on the Mac the line says Apple's Contacts needs it; checked on a Mac VM with Apple's Contacts adding the server (lab accounts). Flatpak: to be worked out, asked if it needs a sandbox escape.
 
 ### The found work's next waves (planned 2027-01-01)
 
