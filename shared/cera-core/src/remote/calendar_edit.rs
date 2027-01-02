@@ -438,6 +438,12 @@ async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
         let applying = Applying { zone: zone.clone(), week_start: inner.calendars.week_start(), details: details.clone() };
         held_shown(&mut item, fields, &kept, &applying);
     }
+    // A change of the event still waiting to tell its people (`read_target` laid it over the fields) shows its people
+    // here too: the list item this card was found among may have been read before the change was held, so the
+    // invitee just added was a tile's and not yet a row of the card's (seen twice on a single event, W21P7 and W22P6).
+    if let Some(fields) = fields.as_ref().filter(|_| open.holds().changes(&item.occurrence.calendar_id, &item.occurrence.event_id) && item.occurrence.invited.is_none()) {
+        people_as(&mut item, fields);
+    }
     let name_of = names_of(&names, &item.user_id);
     let now = Zoned::now().with_time_zone(zone.clone());
     // An invitation standing: the person's copy as the store keeps it (no request), for their note and what the
@@ -482,26 +488,30 @@ fn held_shown(item: &mut Item, fields: &mut EventFields, kept: &[EventEdit], app
     for edit in kept {
         apply(fields, edit, applying);
     }
-    let occurrence = &mut item.occurrence;
     for edit in kept {
         match edit {
-            EventEdit::Title { .. } => occurrence.summary.clone_from(&fields.title),
-            EventEdit::Place { .. } => occurrence.location = Some(fields.location.clone()).filter(|place| !place.is_empty()),
-            EventEdit::When { .. } | EventEdit::Zone { .. } => occurrence.occurrence.when = fields.when.clone().into(),
-            EventEdit::AddPeople { .. } | EventEdit::RemovePerson { .. } => {
-                occurrence.attendees.retain(|attendee| fields.attendees.iter().any(|invitee| invitee.email.eq_ignore_ascii_case(&attendee.person.email)));
-                for invitee in &fields.attendees {
-                    if !occurrence.attendees.iter().any(|attendee| attendee.person.email.eq_ignore_ascii_case(&invitee.email)) {
-                        let person = crate::invitations::Person { name: None, email: invitee.email.clone() };
-                        occurrence.attendees.push(crate::calendar::Attendee { person, answer: None });
-                    }
-                }
-                if occurrence.organizer.is_none() && !occurrence.attendees.is_empty() {
-                    occurrence.organizer = Some(crate::invitations::Person { name: None, email: item.calendar.email.clone() });
-                }
-            }
+            EventEdit::Title { .. } => item.occurrence.summary.clone_from(&fields.title),
+            EventEdit::Place { .. } => item.occurrence.location = Some(fields.location.clone()).filter(|place| !place.is_empty()),
+            EventEdit::When { .. } | EventEdit::Zone { .. } => item.occurrence.occurrence.when = fields.when.clone().into(),
+            EventEdit::AddPeople { .. } | EventEdit::RemovePerson { .. } => people_as(item, fields),
             _ => {}
         }
+    }
+}
+
+/// The people of `item`'s event as `fields` say them: those no longer named go, those newly named are added waiting
+/// for an answer, and an event that had no organiser is the person's own once it has people.
+fn people_as(item: &mut Item, fields: &EventFields) {
+    let occurrence = &mut item.occurrence;
+    occurrence.attendees.retain(|attendee| fields.attendees.iter().any(|invitee| invitee.email.eq_ignore_ascii_case(&attendee.person.email)));
+    for invitee in &fields.attendees {
+        if !occurrence.attendees.iter().any(|attendee| attendee.person.email.eq_ignore_ascii_case(&invitee.email)) {
+            let person = crate::invitations::Person { name: None, email: invitee.email.clone() };
+            occurrence.attendees.push(crate::calendar::Attendee { person, answer: None });
+        }
+    }
+    if occurrence.organizer.is_none() && !occurrence.attendees.is_empty() {
+        occurrence.organizer = Some(crate::invitations::Person { name: None, email: item.calendar.email.clone() });
     }
 }
 

@@ -136,6 +136,11 @@ impl Holds {
         found.sort_by_key(|found| found.occurrence.moment);
     }
 
+    /// Whether a change of the event `event_id` in `calendar_id` is waiting to tell its people (what `fields_over` lays over).
+    pub(crate) fn changes(&self, calendar_id: &str, event_id: &str) -> bool {
+        self.lock().1.iter().any(|entry| matches!(&entry.shown, Shown::Changed { .. }) && entry.shown.event() == Some((calendar_id, event_id)))
+    }
+
     /// Lays the last change waiting of the event `event_id` in `calendar_id` over `fields`, the event (or one of its
     /// occurrences) as read from the store: its words, people and rule, and its times as the views show them.
     pub(crate) fn fields_over(&self, calendar_id: &str, event_id: &str, fields: &mut EventFields) {
