@@ -288,6 +288,13 @@ static GUARD: std::sync::OnceLock<Arc<cera_core::guard::Guard>> = std::sync::Onc
 static REQUESTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() -> ExitCode {
+    // A panic says where it was, always: "task 64 was cancelled" after `update-event` (2026-12-29) had no backtrace to
+    // find the join that panicked by, and nobody ran the command again with `RUST_BACKTRACE=1`.
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        default(panic);
+        eprintln!("backtrace of the panic:\n{}", std::backtrace::Backtrace::force_capture());
+    }));
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|first| first == "--requests") {
         args.remove(0);
