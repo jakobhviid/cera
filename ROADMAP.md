@@ -21,13 +21,14 @@ the standard tables.
 `ci/release.sh build`, the VM checks, then `publish BUILD beta` once the maintainer says so (the `release` skill).
 
 **Next, in order:**
-1. Meet's native packages, MN4 to MN7 ("Proton Meet inside Cera"), in the next free slots, ahead of the packages still planned, and in the Mac's first stable release (the maintainer, 2027-01-01, D-0095).
-2. The found work's next waves ("The found work's next waves"): FM1b, the Mac revamp's rest on
+1. Meet's native packages (D-0095) are merged, MN8 last (2027-01-02); left of them: a meeting joined from the Flatpak (W22P4) and the checks in "Proton Meet inside Cera".
+2. W22 (under M3's waves): the found work on both platforms, side by side.
+3. The found work's next waves ("The found work's next waves"): FM1b, the Mac revamp's rest on
    FM3's frame, Settings and shared states (merged 2027-01-01) (high priority: in before the Mac's first stable release, D-0049), with FF and FE in
    the slots beside it.
-3. What is left of the request tests ("Request tests: what is left"), with FE.
-4. The live checks with a beta ("For the maintainer to check live").
-5. What built work left, in its feature's section below (the first steps, M1, GNOME's packages, M2, After the basics,
+4. What is left of the request tests ("Request tests: what is left"), with FE.
+5. The live checks with a beta ("For the maintainer to check live").
+6. What built work left, in its feature's section below (the first steps, M1, GNOME's packages, M2, After the basics,
    M3), planned into packages of related work when it suits.
 
 **Left of the first steps** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
@@ -225,7 +226,7 @@ the package that touches that window. How many run at once follows the week's pa
 | W22P3 | 3 of 7 | **The Mac's Settings, frame and core app: the rest** | From MG3 (the Just Now row, Inherit Color from Parent Folder dimmed as GNOME does, the Sync page's arrows, its VM checks); from FM3 (the Dock tile drawing the date with the app not running); from FF (Share's page title, the menu bar panel's alerts, Join and Today, on a VM); from MG1 (Sync with both lab accounts); from MP (the system's contacts and the local DAV server on a VM); the SDK's `get_attachment` in the Mac core's sandbox; from W21P8 (`SystemCalendars.swift`'s EventKit access after a grant); from W22P2 (the Signatures sheet's Edit, no Save and "That form is not open.") | `mac/Shared/Settings`, `mac/DockTile`, `mac/Core/` (MenuBar, SystemContacts), `mac/Share` | | M | Sonnet, high |
 | W22P4 | 4 of 7 | **GNOME: Preferences on the core's forms, the launcher's cache, the system's calendars run** | GNOME drawing the core's `rules::copy` and `rules::places` forms (and MG3's last duplicate layout); from MN4 (the launcher entry shadowing the installed one, no mimeinfo.cache); GNOME's Contacts and Calendars from the System run on the VM (FP); from MN6: a meeting joined from the Flatpak on a GNOME VM (the Camera and ScreenCast portals; a lab account signed in inside the Flatpak as the `lab-desktop-vm` skill signs one in), and GNOME's real ScreenCast chooser seen in a meeting | `linux/cera/src/` (Preferences, the launcher), `cera_core::remote::rules` | | M | Sonnet, high |
 | W22P5 | 5 of 7 | **A person's history on the contact card, in two columns** | "After the basics", 5 (D-0041 and D-0062, with its designer's pass first); the card's two columns when wide, fields left and history right (D-0072) | `cera_core` (the card's lists), GNOME's contact card, `mac/Contacts/`, `mac/Shared/Person` | | L | Opus, high (the designer's pass, derived lists on both platforms) |
-| W22P7 | 7 of 7 | **The Mac's Cera Mail: the VM round** | From W22P1 (`one_list::needs` on the Mac, built; the checks it did not reach: W21P6's, MB's, MB2's, MA's, MD's, MC's label chip, a modified press's drag); from 9C (the Dev build's blank notice icon); from W22P2 (the composer's VM checks: a mention row's photo, VoiceOver on the mention panel, the key chip's tooltip, a kept signature drawn twice) | `mac/Mail/Viewer`, `mac/Mail/Conversation`, `mac/Mail/Composer`, `mac/Shared/`, `cera-wire` (the needs field) | | M | Sonnet, high |
+| W22P7 | 7 of 7 | **The Mac's Cera Mail: the VM round** | From W22P1 (`one_list::needs` on the Mac, built; the checks it did not reach: W21P6's, MB's, MB2's, MA's, MD's, MC's label chip, a modified press's drag); from 9C (the Dev build's blank notice icon); from MN8 (Meet's window: the refused microphone and screen-recording lines, after `tccutil reset` on the VM); from W22P2 (the composer's VM checks: a mention row's photo, VoiceOver on the mention panel, the key chip's tooltip, a kept signature drawn twice) | `mac/Mail/Viewer`, `mac/Mail/Conversation`, `mac/Mail/Composer`, `mac/Mail/Meet`, `mac/Shared/`, `cera-wire` (the needs field) | | M | Sonnet, high |
 
 **Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091, W22P4 0092 to 0093; the next free 0094). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
@@ -256,6 +257,8 @@ it off once it is checked.
 - **The Mac composer's booking link** (MF, W22P2, 2027-01-02): Insert's booking link, which needs a booking page (a paid plan).
 - **The Mac's Meet window** (MN5, 2027-01-02): a real camera, microphone and speakers (the VMs have none); the
   camera prompt's app name; the speaking outline; the waiting room against a paid room.
+- **The Mac's Meet devices** (MN8, 2027-01-02): a real camera, and choosing between several real microphones and
+  speakers; the refused camera's line (the VMs have no camera).
 - **GNOME's Meet window** (MN4, 2027-01-02): the waiting room against a paid room (a guest asking, the host
   admitting and denying); the window with a real camera, microphone and speakers on GNOME (the VMs have none).
 - **Booking pages on the Mac** (MI, 2026-12-31): made, edited, copied and deleted from Cera Calendar's sidebar,
@@ -410,10 +413,8 @@ MN1 (Meet's core in Cera, and the live try), MN2 (the meeting in the core) and M
 Left of MT1: the Mac's invitation card in Mail routes its Join through it when the card is built; GNOME registers
 `proton-meet:` with GNOME's Meet window; the Calendar's Join sends no account (the route needs none today).
 
-**The native packages left** (estimated from `docs/design/meet-native-spike.md`; each gated and merged alone; on MT1's
-switch and route):
-   - *MN8, screen share and devices on the Mac* (Sonnet, high: ScreenCaptureKit in the core process; MN5 and MN6 merged): screen share through the Mac's
-     picker, device choice, the camera and microphone permissions, in MN5's window, on MN6's core.
+**The native packages** (from `docs/design/meet-native-spike.md`, on MT1's switch and route) are all merged, MN8 last
+(the Mac's screen share and devices, 2027-01-02, wire unchanged); what is left of them is below.
    Left of MN4 (GNOME's Meet window and Open Meet Links In, merged 2027-01-02, wire protocol 66), to check: the Flatpak
    builds and installs with meet (MN6, 38 MB; a meeting joined from it, with the Camera and ScreenCast portals, is W22P4's); the Mac's Open Meet Links In row and the
    Meet app opening, seen on a Mac test VM (MN5 saw Cera offered and chosen there; the Meet app's choice is left). MN4 turned native Meet on by default in GNOME's build, so the
