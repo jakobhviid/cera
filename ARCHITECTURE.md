@@ -3914,7 +3914,12 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
     GIF, WebP and HEIF by their bytes, and reads a HEIF's size from its `ispe` boxes) and again by the decoder's own
     size. HEIC needs HEVC, which Fedora's own packages lack (`libheif-freeworld`), and which the Flatpak's runtime has
     through its codecs extension; a system without it says "No Preview" with the reason, never a crash.
-  - *PDF*: Poppler (`poppler-glib`, the `poppler-rs` bindings, `preview_pdf.rs`), its pages in a column, each drawn
+  - *PDF, to be changed* (the maintainer, 2027-01-02, D-0158: "approved - c"): Poppler runs in a small helper
+    process of Cera's, with no network, no file but the one PDF handed to it and none of the accounts' sessions or
+    keys (in the Flatpak inside the same sandbox, narrowed further), and sends the pages back as pictures, so a fault
+    in Poppler reaches nothing of an account's, as GNOME's glycin isolates image decoding. As built, below, it runs in
+    Cera's own process.
+  - *PDF, as built*: Poppler (`poppler-glib`, the `poppler-rs` bindings, `preview_pdf.rs`), its pages in a column, each drawn
     into an image of its own only while it is in view, so a long report holds a screen of pages. Poppler is C reading a file from the mail, in the process: the limit
     is the size above, Poppler runs no script and follows no link, and a PDF that is locked or damaged says so.
     Chosen over a renderer in Rust because it is what the desktop's own viewers use and draws what mail carries
