@@ -110,6 +110,11 @@ not found).
   after a move in Mail, Chosen Folders with real folders.
 - **From MB (the Mac's Mail list, merged 2027-01-01, wire protocol 36):** on a Mac VM, Compact and Relaxed, Back to the List and the
   label chip after Label As (MB2's VM check).
+- **From MN5 (the Mac's Meet window, merged 2027-01-02, wire protocol 69):** Cera Mail crashes at launch now and then in
+  `CustomizableToolbar.Watcher.enable` (NSToolbar's setAllowsUserCustomization assertion; seen on VM 2 on develop's build
+  202701012321 and on MN5's; a second launch runs). GNOME's `meet_media.rs` onto `cera_meet::media` (one media loop for
+  both platforms). `mac/build-rust.sh`'s bindings generator builds a dev cdylib of the whole bridge even in a release
+  run; a small crate of its own for uniffi-bindgen would save minutes. The Dev links' `__eh_frame` note waits on D-0108.
 - **From W21P5 (the preview line and the whole drag, merged 2027-01-02, wire protocol 68):** on the Mac, a row dragged
   with ⌘ or ⇧ held still gives only its first message's file (the table's own drag; low priority).
 - **From MN4 (GNOME's Meet window, merged 2027-01-02, wire protocol 66):** with a non-default App Icon, Cera writes its
@@ -224,7 +229,7 @@ the package that touches that window. How many run at once follows the week's pa
 |---|---|---|---|---|---|---|---|
 | W21P8 | 8 of 8 | **Reminders in the Calendar window** | D-0082 (above): Apple's Reminders on the Mac through EventKit and Evolution Data Server's task lists on GNOME, the rules in the core (DESIGN.md, "Reminders, planned") | `cera_calendar` (reminders), `mac/Calendar/`, GNOME's Calendar window | W21P7 | L | Opus, high (two new system APIs) |
 
-**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079, MN6 0080 to 0081; the next free 0082). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
+**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081; the next free 0082). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
 maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
 clear, from MN2, goes with MN6, MN4 having merged without it).
@@ -250,6 +255,8 @@ it off once it is checked.
   composer's recipient menu and the event popover's own layout still in their own order, the Mac); the tray
   icon telling new mail at a glance, and its click showing what it should with no second step.
 - **Busy Times and Show others when I'm busy on a paid plan** (E6, built on GNOME 2027-01-01; the Mac's by FE, 2027-01-01): the invitees' busy slots on the grid in Day and Week, each person's dot and Availability unknown, the one entitlements read and the busy-schedule counts, and the Calendar Settings switch writing MakesUserBusy (checked on the fake only; the lab accounts are free); on the Mac, the busy blocks W21P7 drew on the grid (2027-01-01) as GNOME draws them; Show or Hide Busy Times per person and the card's dots (W21P4, 2027-01-01).
+- **The Mac's Meet window** (MN5, 2027-01-02): a real camera, microphone and speakers (the VMs have none); the
+  camera prompt's app name; the speaking outline; the waiting room against a paid room.
 - **GNOME's Meet window** (MN4, 2027-01-02): the waiting room against a paid room (a guest asking, the host
   admitting and denying); the window with a real camera, microphone and speakers on GNOME (the VMs have none).
 - **Booking pages on the Mac** (MI, 2026-12-31): made, edited, copied and deleted from Cera Calendar's sidebar,
@@ -406,8 +413,6 @@ Left of MT1: the Mac's invitation card in Mail routes its Join through it when t
 
 **The native packages left** (estimated from `docs/design/meet-native-spike.md`; each gated and merged alone; on MT1's
 switch and route):
-   - *MN5, the Mac's Meet window* (Opus, medium, not the Sonnet first planned: where the Mac's call media lives is not yet designed, and that part is judgment; MN4 merged): from Vox's SwiftUI call window, through the wire; "Cera"
-     offered in the Mac's "Open Meet links in" once it is built.
    - *MN6, screen share and devices, the core and GNOME* (Sonnet, high: Proton's Meet core's request and the portals'
      threads): screen share through the ScreenCast portal, device choice, the camera and microphone permissions, the
      Flatpak's portals, and the Flatpak built and run with meet (MN4's check); with it, Proton's Meet core sending the
@@ -417,7 +422,7 @@ switch and route):
      picker, device choice, the camera and microphone permissions, in MN5's window, on MN6's core.
    Left of MN4 (GNOME's Meet window and Open Meet Links In, merged 2027-01-02, wire protocol 66), to check: the Flatpak
    builds and runs with meet (GStreamer and libvpx from org.gnome.Platform 51; with MN6); the Mac's Open Meet Links In row and the
-   Meet app opening, seen on a Mac test VM (with MN5). MN4 turned native Meet on by default in GNOME's build, so the
+   Meet app opening, seen on a Mac test VM (MN5 saw Cera offered and chosen there; the Meet app's choice is left). MN4 turned native Meet on by default in GNOME's build, so the
    next release ships it.
    **The release that first ships native Meet is 3.0.0** (maintainer, 2026-12-31: "once meet is released natively,
    that will be a marker for v3.0"): built with `ci/release.sh build --version 3.0.0`, whatever the commit subjects
@@ -767,7 +772,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68 and MN5 69 and MN6 70 (reserved); W21P8's 64 stands; the next free is 71.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68 and MN5 69, MN6 70 (reserved); W21P8's 64 stands; the next free is 71.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
