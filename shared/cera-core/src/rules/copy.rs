@@ -1,8 +1,8 @@
 //! Copy Contacts To's two questions as forms (DESIGN.md, "Sync"): **turning it on**, whose preview is the confirm step
 //! ("Copy Private’s Contacts to Work?", drawn from the stores with no request, Back Up and Copy as the answer and what
 //! becomes of the follower's own contacts as its one choice), and **turning it off** (Keep Them as Ordinary Cards,
-//! Remove the Copies, asked for the follower's copies). GNOME's Preferences asks both in an `AdwAlertDialog`; the Mac
-//! draws each as a sheet over Settings from these rows ([`View::Rules`](cera_wire::views::View::Rules)). The words are
+//! Remove the Copies, asked for the follower's copies). GNOME's Preferences asks both in an `AdwAlertDialog` and the Mac
+//! in a sheet over Settings, each drawn from these rows ([`View::Rules`](cera_wire::views::View::Rules)). The words are
 //! [`crate::contacts::bond::say`]'s and [`crate::contacts::bond::Preview`]'s. A form asks Proton nothing itself: what
 //! each answer does is `remote::sync`'s, the bond's own calls.
 

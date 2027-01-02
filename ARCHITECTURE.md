@@ -3716,7 +3716,7 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   drawing in the data folder, since the Shell reads the entry outside Cera and Cera's cache folder is not in its theme;
   the copies of both styles' looks stay and any other goes. Over a system package's entry (the lab VM's, in
   `/usr/local/share/applications`) Cera writes one of its own in `~/.local/share/applications`, marked in its first
-  line and removed again while the release's own look is named; the user's own entry (Homebrew's cask, a link left
+  line and removed again while the release's own look is named, and the folder's `mimeinfo.cache` is made again with it (`app_icon::refresh_mime_cache`, as `update-desktop-database` makes it): an entry of the user's folder shadows the installed one, and GIO lists the apps for `mailto:`, `webcal:` and `proton-meet:` from the cache of each folder, so without one there it listed none; the user's own entry (Homebrew's cask, a link left
   alone) is changed in its `Icon` line only. KDE Plasma's launcher and task manager show a change at once; GNOME Shell
   when Cera starts again (seen on the lab VM: the dash drew the new look only after a restart), its app grid from the
   next login. **The Dev build** (a debug build, `dev.hviid.Cera.Dev`) draws every look with a blue dot whichever wax is
@@ -3936,8 +3936,16 @@ and drag and drop between the apps and out to others.
   (`rules::places::Editor`: Name, Colour, for a folder Folder Location, Save in one request, Delete… asking first in
   `place_menus::delete_question`'s words), opened by `open:place:<id>`, `open:new-folder` and `open:new-label`; Save
   refuses a name the account has, as the sidebar's does; the list reads again after an editor saved or deleted. A new
-  place's colour is Automatic (`pickers::colour_for`, the sidebar's), a choice the core adds. GNOME's Preferences page
-  reads the same words and questions. Flatpak impact: none.
+  place's colour is Automatic (`pickers::colour_for`, the sidebar's), a choice the core adds. **GNOME's Preferences
+  draws the same rows** (W22P4, `preferences/forms.rs`): a renderer of `SettingsRow`s (a switch, a choice as a combo
+  row or, where its options are colours, as dots, a text as an entry row, a button as a chevron row, a button row or a
+  question; the group's first words as its description; Save in the header bar, a destructive answer in a group of its
+  own) and a session that holds the form and runs its acts, which are the core's too (`rules::acts`: `read_folders`,
+  `read_editor`, `folders_change`, `place_change`, returning what waits for Proton's answer, which `remote::rules`
+  wraps as `Ran` and GNOME hands to `Host::hear`), so GNOME's page and the Mac's core make the same requests, one
+  each, counted in `tests/core/mac_places.rs` and `tests/core/requests.rs`. Copy Contacts To's preview and Turn Off
+  are drawn from `rules::copy::TurnOn`'s and `TurnOff`'s rows in an `AdwAlertDialog` (`preferences/sync.rs`); the
+  acts stay GNOME's own (`bond::say::turn_on`, `bond::leave`), as the process is the window's. Flatpak impact: none.
 - **A change** (`ToCore::Change`: a setting's name, an account where it is an account's, and a value: switch, choice,
   number, text or press) is answered `done` or `refused` in the core's words, with the setting as it was. Cera's own
   settings are saved at once and followed (`settings_page::follow`: Sender Avatars, Website Icons, Allow AI Agents,

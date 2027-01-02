@@ -28,10 +28,13 @@ use cera_core::contacts::bond::say;
 use cera_core::contacts::bond::{self, BackupFile, Leave, Options, Outside, OwnContacts, Preview};
 use cera_core::contacts::{FILL_GAP, IMPORT_GAP};
 use cera_core::core::OpenAccount;
+use cera_core::rules::copy;
+use cera_wire::messages::Value;
+use cera_wire::views::Control;
 use cera_core::settings_rows::{BETWEEN_YOUR_ACCOUNTS, COPY_CONTACTS_TO, SettingId, WITH_OTHER_APPS};
 use gtk::glib;
 
-use super::{Accounts, Host, searchable, system};
+use super::{Accounts, Host, forms, searchable, system};
 use crate::{local_dav, settings, tasks};
 
 /// How often the page reads the stores again while a copy goes on, and while nothing does (each a read of the stores
@@ -508,68 +511,82 @@ impl Panel {
         );
     }
 
-    /// The preview as the confirm step: what is copied and where, the backup, how long it takes, and what becomes of
-    /// the follower's own contacts, with Back Up and Copy as the answer.
+    /// The preview as the confirm step, drawn from the core's rows (`cera_core::rules::copy::TurnOn`, as the Mac's sheet
+    /// is): what is copied and where, the backup, how long it takes, and what becomes of the follower's own contacts,
+    /// with Back Up and Copy as the answer.
     fn confirm(self: &Rc<Self>, preview: Preview, main: Arc<OpenAccount>, follower: Arc<OpenAccount>, main_label: String, follower_label: String) {
-        let dialog = adw::AlertDialog::builder().heading(say::copy_heading(&main_label, &follower_label)).prefer_wide_layout(true).build();
+        let form = Rc::new(RefCell::new(copy::TurnOn::new(preview)));
+        let rows = form.borrow().rows(0);
+        let dialog = adw::AlertDialog::builder().heading(form.borrow().title()).prefer_wide_layout(true).build();
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
-        if let Some(call_out) = preview.call_out() {
-            content.append(&gtk::Label::builder().label(call_out).wrap(true).xalign(0.0).css_classes(["card", "warning"]).build());
-        }
         let facts = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
-        let fact = |title: String, subtitle: Option<String>| {
+        let fact = |title: &str, subtitle: Option<&str>| {
             let row = adw::ActionRow::builder().title(title).use_markup(false).build();
             if let Some(subtitle) = subtitle {
-                row.set_subtitle(&subtitle);
+                row.set_subtitle(subtitle);
             }
             row.set_subtitle_lines(0);
             row.set_title_lines(0);
             row
         };
-        let direction = preview.direction();
-        let (way, follows) = direction.split_once(". ").unwrap_or((direction.as_str(), ""));
-        facts.append(&fact(way.to_owned(), (!follows.is_empty()).then(|| follows.to_owned())));
-        facts.append(&fact(preview.copied(), None));
-        if let Some(found) = preview.copies_found_line() {
-            facts.append(&fact(found, None));
-        }
-        facts.append(&fact(preview.backup_line(), None));
-        if let Some(title) = preview.pace_title() {
-            facts.append(&fact(title, Some(preview.pace_detail())));
-        }
-        content.append(&facts);
-        let own = Rc::new(Cell::new(OwnContacts::default()));
-        if let Some(line) = preview.own_line() {
-            content.append(&gtk::Label::builder().label(line).xalign(0.0).css_classes(["heading"]).margin_top(6).build());
-            let choices = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
-            let mut first: Option<gtk::CheckButton> = None;
-            for (choice, title) in preview.own_choices() {
-                let radio = gtk::CheckButton::builder().valign(gtk::Align::Center).build();
-                radio.set_group(first.as_ref());
-                radio.set_active(choice == own.get());
-                let row = adw::ActionRow::builder().title(title).subtitle(preview.own_choice_line(choice)).use_markup(false).activatable_widget(&radio).build();
-                row.set_subtitle_lines(0);
-                row.add_prefix(&radio);
-                let own = Rc::clone(&own);
-                radio.connect_toggled(move |radio| {
-                    if radio.is_active() {
-                        own.set(choice);
+        let mut answer = say::COPY_RESPONSE.to_owned();
+        let mut rows = rows.iter().peekable();
+        while let Some(row) = rows.next() {
+            match (forms::key_of(row), forms::control(row)) {
+                ("call-out", _) => content.append(&gtk::Label::builder().label(&row.meaning).wrap(true).xalign(0.0).css_classes(["card", "warning"]).build()),
+                // The way, and what follows from it in a line of its own beneath.
+                ("direction", _) => {
+                    let (way, follows) = row.meaning.split_once(". ").unwrap_or((row.meaning.as_str(), ""));
+                    facts.append(&fact(way, (!follows.is_empty()).then_some(follows)));
+                }
+                ("pace", _) => {
+                    let detail = rows.next_if(|next| forms::key_of(next) == "pace-detail");
+                    facts.append(&fact(&row.meaning, detail.map(|detail| detail.meaning.as_str())));
+                }
+                (_, Some(Control::Choice { options, selected })) => {
+                    content.append(&gtk::Label::builder().label(&row.title).xalign(0.0).css_classes(["heading"]).margin_top(6).build());
+                    let choices = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+                    let mut first: Option<gtk::CheckButton> = None;
+                    let lines = form.borrow().preview.own_choices();
+                    for option in options {
+                        let radio = gtk::CheckButton::builder().valign(gtk::Align::Center).build();
+                        radio.set_group(first.as_ref());
+                        radio.set_active(&option.key == selected);
+                        // Each choice says what it does, not only the one chosen.
+                        let said = lines.iter().find(|(choice, _)| choice.key() == option.key).map(|(choice, _)| form.borrow().preview.own_choice_line(*choice));
+                        let row = adw::ActionRow::builder().title(&option.title).subtitle(said.unwrap_or_default()).use_markup(false).activatable_widget(&radio).build();
+                        row.set_subtitle_lines(0);
+                        row.add_prefix(&radio);
+                        let (form, key) = (Rc::clone(&form), option.key.clone());
+                        radio.connect_toggled(move |radio| {
+                            if radio.is_active() {
+                                let _ = form.borrow_mut().set(copy::OWN, &Value::Choice(key.clone()));
+                            }
+                        });
+                        choices.append(&row);
+                        first.get_or_insert(radio);
                     }
-                });
-                choices.append(&row);
-                first.get_or_insert(radio);
+                    content.append(&choices);
+                }
+                (_, Some(Control::Button { title, .. })) => answer = title.clone(),
+                _ if forms::is_said(row) => facts.append(&fact(&row.meaning, None)),
+                _ => {}
             }
-            content.append(&choices);
+            // The facts are the first list in the dialog, after a call-out.
+            if facts.parent().is_none() && facts.first_child().is_some() {
+                content.append(&facts);
+            }
         }
         dialog.set_extra_child(Some(&content));
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("copy", say::COPY_RESPONSE);
+        dialog.add_response("cancel", copy::CANCEL);
+        dialog.add_response("copy", &answer);
         dialog.set_response_appearance("copy", adw::ResponseAppearance::Suggested);
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
         dialog.connect_response(Some("copy"), move |_, _| {
             if let Some(panel) = weak.upgrade() {
-                panel.begin(Arc::clone(&main), main_label.clone(), Arc::clone(&follower), follower_label.clone(), own.get());
+                let own = form.borrow().own;
+                panel.begin(Arc::clone(&main), main_label.clone(), Arc::clone(&follower), follower_label.clone(), own);
             }
         });
         dialog.present(Some(&self.main));
@@ -612,22 +629,26 @@ impl Panel {
                 _ => between.main.as_ref().map(|main| main.label.clone()).unwrap_or_default(),
             }))
             .unwrap_or_default();
-        let dialog = adw::AlertDialog::builder()
-            .heading(say::off_heading(&label))
-            .body(say::off_body(&label, &recorded))
-            .build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("keep", Leave::KeepCopies.title());
-        dialog.add_response("remove", Leave::RemoveCopies.title());
-        dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        // Turn Off's question is the core's form (`copy::TurnOff`): its words, and an answer for each of the rows' buttons.
+        let form = copy::TurnOff { label: label.clone(), recorded };
+        let dialog = adw::AlertDialog::builder().heading(form.title()).build();
+        dialog.add_response("cancel", copy::CANCEL);
+        for row in form.rows(0) {
+            match forms::control(&row) {
+                Some(Control::Button { title, destructive, .. }) => {
+                    dialog.add_response(forms::key_of(&row), title);
+                    if *destructive {
+                        dialog.set_response_appearance(forms::key_of(&row), adw::ResponseAppearance::Destructive);
+                    }
+                }
+                _ if forms::is_said(&row) => dialog.set_body(&row.meaning),
+                _ => {}
+            }
+        }
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
         dialog.connect_response(None, move |_, response| {
-            let leave = match response {
-                "keep" => Leave::KeepCopies,
-                "remove" => Leave::RemoveCopies,
-                _ => return,
-            };
+            let Some(leave) = copy::TurnOff::leave_of(response) else { return };
             let Some(panel) = weak.upgrade() else { return };
             panel.leave(Arc::clone(&follower), label.clone(), leave);
         });

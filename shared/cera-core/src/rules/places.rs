@@ -4,7 +4,7 @@
 //! saved in one request, with Delete… asking first) and New Folder… and New Label… opening it empty. Read from the SDK's
 //! store (no request); the acts are `OpenAccount`'s, as the sidebar's menus make them ([`crate::remote`]'s places).
 //!
-//! GNOME's Preferences builds the same page from the same words (`preferences/folders.rs`); the Mac draws these rows.
+//! The Mac's Settings and GNOME's Preferences (`preferences/forms.rs`) both draw these rows; the acts are `rules::acts`.
 
 use cera_wire::messages::Value;
 use cera_wire::views::{Choice, SettingsRow};

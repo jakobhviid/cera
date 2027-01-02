@@ -45,6 +45,7 @@ mod appearance;
 pub use appearance::apply_style;
 mod blocked;
 mod folders;
+mod forms;
 mod index;
 mod rules;
 mod shortcuts;

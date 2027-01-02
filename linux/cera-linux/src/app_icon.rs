@@ -149,9 +149,75 @@ pub fn apply(preferences: &Preferences) {
     let chosen = [chosen(preferences, false), chosen(preferences, true)];
     let style = usize::from(dark_style());
     let icons = icons_for(&paths.data.join("icons"), chosen).map(|[light, dark]| [light, dark][style].clone());
-    for (launcher, error) in name_launchers(&application_folders(), APP_ID, icons) {
+    let folders = application_folders();
+    for (launcher, error) in name_launchers(&folders, APP_ID, icons) {
         eprintln!("cera: could not give the {launcher:?} launcher entry the app icon {}: {error}", chosen[style].key());
     }
+    // An entry of the user's folder shadows the installed one, and GIO finds the apps for a scheme or a type (mailto:,
+    // webcal:, proton-meet:) in a folder's `mimeinfo.cache`, which this folder has not: so it lists none.
+    if let Some(own) = folders.first()
+        && let Err(error) = refresh_mime_cache(own)
+    {
+        eprintln!("cera: could not refresh the mime cache of {}: {error}", own.display());
+    }
+}
+
+/// What GIO reads of a folder of launcher entries to list the apps for a type or a scheme, `mimeinfo.cache`, made again
+/// as `update-desktop-database` makes it: each `MimeType` of each entry of the folder (its folders' after their name
+/// and a dash), the entries for it in a line. The folder's cache is made where the folder holds an entry Cera wrote, or
+/// had a cache already (Cera's entry may have gone from it); a folder with neither is left as it is. Whether the file
+/// was written.
+pub fn refresh_mime_cache(folder: &Path) -> std::io::Result<bool> {
+    let cache = folder.join("mimeinfo.cache");
+    let mut types: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    let mut ours = false;
+    fn walk(folder: &Path, prefix: &str, types: &mut std::collections::BTreeMap<String, Vec<String>>, ours: &mut bool) {
+        let Ok(entries) = std::fs::read_dir(folder) else { return };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, &format!("{prefix}{name}-"), types, ours);
+            } else if name.ends_with(".desktop")
+                && !name.starts_with('.')
+                && let Ok(text) = std::fs::read_to_string(&path)
+            {
+                *ours |= text.starts_with(WRITTEN);
+                let mut in_entry = false;
+                for line in text.lines() {
+                    if line.starts_with('[') {
+                        in_entry = line.trim() == "[Desktop Entry]";
+                    } else if in_entry && let Some(value) = line.strip_prefix("MimeType=") {
+                        for each in value.split(';').filter(|each| !each.is_empty()) {
+                            let entries = types.entry(each.to_owned()).or_default();
+                            let id = format!("{prefix}{name}");
+                            if !entries.contains(&id) {
+                                entries.push(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    walk(folder, "", &mut types, &mut ours);
+    if !ours && !cache.exists() {
+        return Ok(false);
+    }
+    if types.is_empty() {
+        return match std::fs::remove_file(&cache) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        };
+    }
+    let mut text = String::from("[MIME Cache]\n");
+    for (each, ids) in &types {
+        text.push_str(&format!("{each}={};\n", ids.join(";")));
+    }
+    replace_if_changed(&cache, text.as_bytes())
 }
 
 /// Names each launcher's icon of `icons` (Mail's, Calendar's, Contacts') in its entry, `<app_id>.desktop`,
@@ -352,6 +418,26 @@ mod tests {
         std::fs::remove_file(folders[1].join("dev.hviid.Cera.desktop")).unwrap();
         assert!(name_icon(&folders, ID, "/icons/violet.svg").unwrap());
         assert!(!own.exists(), "the package's entry is gone, so ours goes with it");
+    }
+
+    /// GIO lists the apps for a scheme from the folder's `mimeinfo.cache`: the entry Cera writes over the package's
+    /// is in it, and it goes from it with the entry.
+    #[test]
+    fn the_folder_of_an_entry_cera_wrote_has_a_mime_cache_that_names_it() {
+        let root = tempfile::tempdir().unwrap();
+        let folders = folders(root.path());
+        let cache = folders[0].join("mimeinfo.cache");
+        let entry = ENTRY.replace("Terminal=false\n", "Terminal=false\nMimeType=x-scheme-handler/mailto;text/calendar;\n");
+        assert!(!refresh_mime_cache(&folders[0]).unwrap() && !cache.exists(), "no folder, and no entry of ours: nothing");
+        write(&folders[1].join("dev.hviid.Cera.desktop"), &entry);
+        assert!(name_icon(&folders, ID, "/icons/violet.svg").unwrap());
+        write(&folders[0].join("other.desktop"), "[Desktop Entry]\nName=Other\nMimeType=text/calendar;\n");
+        assert!(refresh_mime_cache(&folders[0]).unwrap());
+        assert_eq!(std::fs::read_to_string(&cache).unwrap(), "[MIME Cache]\ntext/calendar=dev.hviid.Cera.desktop;other.desktop;\nx-scheme-handler/mailto=dev.hviid.Cera.desktop;\n");
+        assert!(!refresh_mime_cache(&folders[0]).unwrap(), "as it is: not written again");
+        assert!(name_icon(&folders, ID, ID).unwrap(), "the release's look: our entry goes");
+        assert!(refresh_mime_cache(&folders[0]).unwrap());
+        assert_eq!(std::fs::read_to_string(&cache).unwrap(), "[MIME Cache]\ntext/calendar=other.desktop;\n");
     }
 
     #[test]

@@ -4559,6 +4559,9 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
     colour. **On GNOME** (built 2027-01-01, W21P4) the editor's Colour row has **Automatic** first, chosen to begin with for a
     new folder or label (an existing one is changed among Proton's twenty), and New Folder… and New Label… in the sidebar
     carry a Colour choice under the name, Automatic first; Save makes the colour from the name as the sidebar does.
+    **GNOME's Preferences draws the core's rows for the list, the editor and Copy Contacts To's two questions** (W22P4; no change
+    to what the person sees, but for one dimmed row: Inherit Colour from Parent Folder, while folder colours are off, is a
+    dimmed row saying "Turn on Use Folder Colours first" where it was a dimmed switch).
     Flatpak impact: none.
   - **Blocked Senders:** the account's list as on the Accounts page.
 

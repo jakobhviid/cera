@@ -12,6 +12,7 @@
 use cera_wire::messages::{Question, Value};
 use cera_wire::views::{Choice, Control, MenuAct, SettingsRow, Slot};
 
+pub mod acts;
 pub mod blocked;
 pub mod copy;
 pub mod filters;
