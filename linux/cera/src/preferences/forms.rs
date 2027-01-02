@@ -222,7 +222,9 @@ fn draw(row: &SettingsRow, hooks: &Hooks) -> Option<gtk::Widget> {
 
 /// Whether a choice is of colours: Proton's, by the hex each option's key is (and an empty key for Automatic).
 fn is_colours(options: &[Choice]) -> bool {
-    !options.is_empty() && options.iter().all(|option| option.key.is_empty() || (option.key.starts_with('#') && option.key.len() == 7))
+    // A list of one empty key (Folder Location, with no folder yet) is not colours: it needs a colour to be one.
+    options.iter().any(|option| option.key.starts_with('#'))
+        && options.iter().all(|option| option.key.is_empty() || (option.key.starts_with('#') && option.key.len() == 7))
 }
 
 /// The colours to choose from as the one picker (`crate::colour_picker`, the core's swatches): `selected` the one a
