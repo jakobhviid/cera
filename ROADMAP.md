@@ -67,6 +67,7 @@ One line each, asked one at a time, removed when answered (the answer written wh
   yes: one more container, a few seconds a build.
 - **The Bazzite image for that check** is 10.9 GB kept on the workstation (W32P1): keep it (the check needs it each
   release), or pull it each time (slower builds)? Recommend keep.
+- **K9, the recipients as NSTokenField, would lose each recipient's lock** (W30P1, group 3): AppKit's token field draws every token as plain text in one style, with no colour, symbol or tooltip per token, so the end-to-end state Proton reports (the blue lock, the orange warning, the red error) and each token's popover could not stay on the person. Options: keep Cera's tokens, restyled as NSTokenField's (PRINCIPLES.md, 7: Cera's own where none does the job); NSTokenField with the state in a line under the field; or a private cell subclass (fragile across macOS updates). Recommendation: keep Cera's tokens, restyled. K9 waits on this; the rest of group 3 goes on.
 - **Review: the Mac design pass's choices so far** (review/cera/w30p1-g1-*.png and w30p1-g2-*.png beside Apple's):
   a selected event filled with its colour; the message's head and rules the pane's full width while its body keeps
   the 900-point column; the account's label dim, the tint a bar at the head's edge.
