@@ -113,8 +113,10 @@ either (a design question for the maintainer before it is built).
   password" with no packet reaching port 8232 (tcpdump on lo0), while `curl --digest` with the same credentials gets a
   207, so macOS refuses it before any traffic; Restore… of a bond backup unchecked. The build Mac: a Dev build's
   nested apps come back in Launch Services seconds after `ci/mac.sh audit --clean`.
-- **From MG3 (Sync and Folders and Labels on the Mac, merged 2027-01-01):** Inherit Color from Parent Folder while folder
-  colours are off waits on D-0118 (both platforms now draw the core's note row, W22P4 and W22P3).
+- **From MG3 (Sync and Folders and Labels on the Mac, merged 2027-01-01):** Inherit Colour from Parent Folder is shown only
+  while Use Folder Colours is on, under it, as Proton's web app does: the core's form (cera_core::rules::places) gives
+  the row only when folder colours are on, and GNOME's Preferences and the Mac's sheet draw it so, the note row "Turn
+  on Use Folder Colours first" gone (D-0118, approved 2027-01-02).
 - **From MI2 (Recent Mail and Upcoming Events on the card, merged 2027-01-01, wire protocol 41):** the Mac's person
   inspector (ME) draws its Recent Mail and Upcoming Events from `cera_core::person_lists`, as DESIGN.md says; on test VM 2, the Mac card's lists read again
   at once on a mail or event change.
