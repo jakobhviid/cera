@@ -368,16 +368,14 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::MeetLinks, Page::General, PROTON_MEET, "Open Meet Links In", Owner::Cera)
     },
     SettingRow {
-        // Vox Nubis's words for its calls (its Preferences, Calls).
+        // Vox Nubis's words for its calls (its Preferences, Calls). GNOME's is AEC3, the Mac's macOS's voice processing.
         meaning: "Removes your speakers' sound from the microphone",
         keywords: "echo, feedback, aec",
-        platforms: LINUX,
         ..row(SettingId::MeetEchoCancellation, Page::General, PROTON_MEET, "Echo Cancellation", Owner::Cera)
     },
     SettingRow {
         meaning: "Cleans the microphone before it is sent",
         keywords: "denoise, background noise, rnnoise",
-        platforms: LINUX,
         ..row(SettingId::MeetNoiseSuppression, Page::General, PROTON_MEET, "Noise Suppression", Owner::Cera)
     },
     SettingRow {

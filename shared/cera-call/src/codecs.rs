@@ -516,6 +516,91 @@ pub fn vp9_header(frame: &[u8]) -> Option<Vp9Header> {
     Some(Vp9Header { keyframe, size })
 }
 
+/// What a VP9 keyframe's uncompressed header says of its stream (VP9 bitstream specification, 6.2 and 7.2), which a
+/// platform decoder is made for (the Mac's VideoToolbox takes it as the `vpcC` box, [`Vp9Format::vpcc`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Vp9Format {
+    pub profile: u8,
+    pub bit_depth: u8,
+    /// VP9's `color_space` (0 unknown, 1 BT.601, 2 BT.709, 3 SMPTE 170, 4 SMPTE 240, 5 BT.2020, 7 sRGB).
+    pub colour_space: u8,
+    pub full_range: bool,
+    /// Chroma subsampled horizontally and vertically (4:2:0 where both).
+    pub subsampling: (bool, bool),
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Vp9Format {
+    /// The VP codec configuration record as an ISO BMFF `vpcC` box's body (version 1, no flags; the VP codec ISO
+    /// media file format binding, 2.2): profile, a level for the picture's size, bit depth, chroma subsampling, range,
+    /// the colour description and no codec initialisation data.
+    pub fn vpcc(&self) -> Vec<u8> {
+        let samples = u64::from(self.width) * u64::from(self.height);
+        // The smallest level whose largest picture holds this one (the VP9 specification, annex A).
+        let level = [(36_864, 10), (73_728, 11), (122_880, 20), (245_760, 21), (552_960, 30), (983_040, 31), (2_228_224, 40), (8_912_896, 50), (35_651_584, 60)]
+            .iter()
+            .find(|(most, _)| samples <= *most)
+            .map_or(62, |(_, level)| *level);
+        let chroma = match self.subsampling {
+            (true, true) => 1,
+            (true, false) => 2,
+            _ => 3,
+        };
+        // ISO/IEC 23091-2's codes: primaries and transfer unspecified (2) where VP9 says nothing of them; its matrix.
+        let (primaries, transfer, matrix) = match self.colour_space {
+            1 | 3 => (6, 6, 6),
+            2 => (1, 1, 1),
+            4 => (7, 7, 7),
+            5 => (9, 14, 9),
+            7 => (1, 13, 0),
+            _ => (2, 2, 2),
+        };
+        vec![1, 0, 0, 0, self.profile, level, (self.bit_depth << 4) | (chroma << 1) | u8::from(self.full_range), primaries, transfer, matrix, 0, 0]
+    }
+}
+
+/// A VP9 keyframe's stream format; none for a frame that is not a keyframe or whose header cannot be read that far.
+pub fn vp9_format(frame: &[u8]) -> Option<Vp9Format> {
+    let mut bits = Bits { data: frame, position: 0 };
+    if bits.read(2)? != 2 {
+        return None;
+    }
+    let profile = (bits.read(1)? | (bits.read(1)? << 1)) as u8;
+    if profile == 3 {
+        bits.read(1)?;
+    }
+    // show_existing_frame, then frame_type (0 a keyframe).
+    if bits.read(1)? == 1 || bits.read(1)? != 0 {
+        return None;
+    }
+    bits.read(2)?;
+    if bits.read(24)? != 0x49_83_42 {
+        return None;
+    }
+    let bit_depth = if profile >= 2 { if bits.read(1)? == 1 { 12 } else { 10 } } else { 8 };
+    let colour_space = bits.read(3)? as u8;
+    let (full_range, subsampling) = if colour_space != 7 {
+        let full_range = bits.read(1)? == 1;
+        let subsampling = if profile == 1 || profile == 3 {
+            let (x, y) = (bits.read(1)? == 1, bits.read(1)? == 1);
+            bits.read(1)?;
+            (x, y)
+        } else {
+            (true, true)
+        };
+        (full_range, subsampling)
+    } else {
+        if profile == 1 || profile == 3 {
+            bits.read(1)?;
+        }
+        (true, (false, false))
+    };
+    let width = bits.read(16)? + 1;
+    let height = bits.read(16)? + 1;
+    Some(Vp9Format { profile, bit_depth, colour_space, full_range, subsampling, width, height })
+}
+
 /// Whether an AV1 temporal unit (OBUs with their sizes) holds a sequence header: senders write one before each
 /// keyframe, as the RTP payload's N bit does.
 fn av1_has_sequence_header(frame: &[u8]) -> bool {
@@ -816,6 +901,19 @@ a=rtpmap:107 rtx/90000\r\na=fmtp:107 apt=106\r\nm=application 9 UDP/DTLS/SCTP we
         assert!(!VideoCodec::Av1.is_keyframe(&[0x12, 0x00, 0x32, 0x02, 0x10, 0x00]));
         assert!(VideoCodec::H264.is_keyframe(&[0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 1, 0x65, 0xb8]));
         assert!(!VideoCodec::H264.is_keyframe(&[0, 0, 0, 1, 0x41, 0x9a, 0x00]));
+    }
+
+    /// A VP9 keyframe's stream format, as the Mac's VP9 decoder is made for it: the probe's 128x96 keyframe (profile
+    /// 0, BT.601, video range) and its `vpcC` record; a delta frame has none.
+    #[test]
+    fn a_vp9_keyframe_says_its_format() {
+        let vp9 = [0x82, 0x49, 0x83, 0x42, 0x20, 0x07, 0xf0, 0x05, 0xf6, 0x00];
+        let format = vp9_format(&vp9).expect("a keyframe");
+        assert_eq!(format, Vp9Format { profile: 0, bit_depth: 8, colour_space: 1, full_range: false, subsampling: (true, true), width: 128, height: 96 });
+        assert_eq!(format.vpcc(), [1, 0, 0, 0, 0, 10, 0x82, 6, 6, 6, 0, 0]);
+        assert_eq!(Vp9Format { width: 640, height: 360, ..format }.vpcc()[5], 21, "level 2.1 for 640 by 360");
+        assert_eq!(vp9_format(&[0x86, 0x00, 0x40]), None);
+        assert_eq!(vp9_format(&vp9[..6]), None, "cut short");
     }
 
     #[test]

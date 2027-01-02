@@ -2,7 +2,8 @@
 // `CallDevices`; ARCHITECTURE.md, "Proton Meet natively", the Mac's media path): what the Mac has of each, the ones
 // the core says to use (the person's choice is the core's, kept per account), the system's own pickers and permission
 // questions, and what goes wrong, told back for the core to word. What the media do between these and the room (RNNoise
-// and Opus, the voices mixed, VP8, the pictures for Cera Mail's window) is the bridge's (`cera_meet::media`).
+// and Opus, the voices mixed, the video codecs, the pictures for Cera Mail's window) is the bridge's
+// (`cera_meet::media`); VideoToolbox's coders are MeetVideo.swift's.
 //
 // Adapted from Vox Nubis's CallAudio.swift and CallVideo.swift (MIT, Jakob Hviid; mac/Core/Meet/NOTICE.md).
 @preconcurrency import AVFoundation
@@ -46,10 +47,10 @@ final class MeetDevices: CallDevices, @unchecked Sendable {
         watching.withLock { $0 = nil }
     }
 
-    func start(feed: CallFeed) {
+    func start(feed: CallFeed, voiceProcessing: Bool) {
         camera.attach(feed)
         screen.attach(feed)
-        audio.start(feed: feed)
+        audio.start(feed: feed, voiceProcessing: voiceProcessing)
         log.notice("a meeting's microphone and speakers started")
     }
 
@@ -249,7 +250,8 @@ enum MeetCoreAudio {
 // MARK: Audio
 
 /// The microphone and speakers: **one AVAudioEngine records and plays,** with macOS's voice processing on its input
-/// node, so the echo canceller hears everything the meeting plays (Vox Nubis's CallAudio).
+/// node where Settings' Echo Cancellation is on, so the echo canceller hears everything the meeting plays (Vox Nubis's
+/// CallAudio).
 /// - The microphone: a tap on the input node, channel 0 converted to 48 kHz mono, into a ring.
 /// - The speakers: an `AVAudioSourceNode` reading 48 kHz mono from a second ring into the main mixer.
 /// - The pump, a thread of its own, moves 10 ms frames between the rings and the meeting every 5 ms: the render
@@ -280,6 +282,9 @@ final class MeetAudio: @unchecked Sendable {
     private var microphoneID: String?
     private var speakersID: String?
     private var running = false
+    /// macOS's voice processing on the microphone (its echo cancellation), as Settings' Echo Cancellation said when the
+    /// call started (the core reads it).
+    private var voiceProcessing = true
     /// Each (re)opening's number, so an answer to the microphone's question that comes late is ignored.
     private var generation = 0
     /// What goes wrong with the microphone or the speakers, for the meeting.
@@ -307,11 +312,12 @@ final class MeetAudio: @unchecked Sendable {
         if again { reopen() }
     }
 
-    func start(feed: CallFeed) {
+    func start(feed: CallFeed, voiceProcessing: Bool) {
         stop()
         self.feed.withLock { $0 = feed }
         lock.lock()
         running = true
+        self.voiceProcessing = voiceProcessing
         lock.unlock()
         reopen()
     }
@@ -330,7 +336,8 @@ final class MeetAudio: @unchecked Sendable {
             defer { lock.unlock() }
             guard running, generation == mine else { return }
             let recording = allowed && MeetCoreAudio.hasDefault(input: true)
-            if !open(recording: recording, voiceProcessing: recording) && recording {
+            let processing = recording && voiceProcessing
+            if !open(recording: recording, voiceProcessing: processing) && processing {
                 // Voice processing fails on some devices only once the engine starts (the test VM's virtual one).
                 log.notice("meeting audio: trying again without voice processing")
                 _ = open(recording: recording, voiceProcessing: false)

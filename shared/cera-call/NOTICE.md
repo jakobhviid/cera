@@ -29,14 +29,34 @@ much stays clear, the start codes made four bytes, the IV drawn again until an I
 It is a rewrite in Rust to Cera's `FrameKey`, not a copy; its tests use LiveKit's own vectors. Apache-2.0 allows it
 in Cera's AGPL-3.0 with this notice.
 
+## The SPS's VUI, as libwebrtc writes it (W27P2)
+
+`src/frames.rs`'s `h264::with_vui` follows libwebrtc's `common_video/h264/sps_vui_rewriter.cc` (BSD-3-Clause, the
+WebRTC project authors; THIRD-PARTY-NOTICES.md, "WebRTC"): an SPS with no VUI is given `ParseAndRewriteSps`'s VUI
+(bitstream restriction only, no reordering, `max_dec_frame_buffering` the SPS's `max_num_ref_frames`), the rest of its
+bits copied after it, so Chrome's depacketizer, which rewrites an incoming SPS that lacks it, leaves a sealed keyframe's
+clear bytes as they were sealed. A rewrite in Rust, not a copy.
+
 ## The GNOME app's encoders and decoders (W27P1)
 
 `linux/cera/src/meet_video.rs` follows Vox Nubis's `linux/vox-linux/src/probe.rs`, `encoder.rs` and `video.rs` at
 revision `def56ab`, the same MIT code: the candidates in their order (VA-API low-power, VA-API, NVIDIA, software),
 each element tried with a real picture through `cera_call::video::probe`, an H.264 encoder checked for constrained
 baseline, the encoders' bitrate and keyframe properties, and the GStreamer encoder and decoder behind
-`cera_call::video`'s traits. Cut to Meet's codecs: no dmabuf import (hardware decodes to memory) and VP8 and VP9
-decoded by libvpx. A fix on either side is carried over by hand.
+`cera_call::video`'s traits. Cut to Meet's codecs: no dmabuf import (hardware decodes to memory), VP8 decoded by
+libvpx, and VP9 by the GPU where the probe found a decoder working there, else by libvpx (W27P2, D-0141). A fix on
+either side is carried over by hand.
+
+## The Mac's encoders and decoders (W27P2)
+
+`shared/cera-bridge/src/video.rs` follows Vox Nubis's `shared/vox-bridge/src/video.rs`, and
+`mac/Core/Meet/VideoToolboxCoders.swift`, `MeetVideo.swift` and `mac/Tests/VideoChecks.swift` its
+`mac/VoxNubis/App/VideoToolboxCoders.swift` and `mac/Tests/VideoChecks.swift`, the same MIT code, taken 2027-01-02
+(`mac/Core/Meet/NOTICE.md` lists what changed): the platform's encoders and decoders as UniFFI foreign traits, the
+probe of each in hardware then in software through `cera_call::video::probe`, H.264 between Annex B and AVCC, and
+VideoToolbox's sessions. Added: VP9 decoded on the media engine where the Mac has VideoToolbox's supplemental VP9
+decoder, the stream's `vpcC` record read from its keyframe (`codecs::vp9_format`, Cera's); the probe started by the
+first meeting's lobby rather than at launch. A fix on either side is carried over by hand.
 
 ## The GNOME app's devices and screen share (MN6)
 

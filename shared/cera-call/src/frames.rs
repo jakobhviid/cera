@@ -302,6 +302,7 @@ pub mod h264 {
     const NAL_TYPE: u8 = 0x1f;
     const SLICE: u8 = 1;
     const IDR: u8 = 5;
+    const SPS: u8 = 7;
     const AUD: u8 = 9;
     const FILLER: u8 = 12;
 
@@ -348,7 +349,8 @@ pub mod h264 {
     }
 
     /// The access unit as it is sealed: each NAL unit after a four-byte start code, access unit delimiters and filler
-    /// left out (a payloader drops them, and a receiver would authenticate a header without them). A stream that does
+    /// left out (a payloader drops them, and a receiver would authenticate a header without them), and a sequence
+    /// parameter set without VUI given the one a browser's depacketizer would add ([`with_vui`]). A stream that does
     /// not begin with a start code is kept as it is.
     pub fn for_sealing(frame: &[u8]) -> Vec<u8> {
         let Some(starts) = nal_starts(frame) else { return frame.to_vec() };
@@ -367,9 +369,200 @@ pub mod h264 {
                 continue;
             }
             out.extend_from_slice(&[0, 0, 0, 1]);
-            out.extend_from_slice(unit);
+            match (unit[0] & NAL_TYPE == SPS).then(|| with_vui(unit)).flatten() {
+                Some(rewritten) => out.extend_from_slice(&rewritten),
+                None => out.extend_from_slice(unit),
+            }
         }
         out
+    }
+
+    /// A sequence parameter set (`sps` from its NAL header on) that has no VUI, given the VUI libwebrtc's
+    /// `SpsVuiRewriter` adds (no reordering, as many frames buffered as referred to: `bitstream_restriction_flag` 1,
+    /// `max_num_reorder_frames` 0, `max_dec_frame_buffering` the SPS's `max_num_ref_frames`, the rest its defaults);
+    /// `None` where it has one already, or cannot be read.
+    ///
+    /// Why: Chrome's H.264 depacketizer rewrites an incoming SPS that lacks this (`SpsVuiRewriter`, direction
+    /// incoming) before the decrypting transform sees the frame, and the SPS is in a keyframe's clear bytes, which the
+    /// seal authenticates: every keyframe then fails to open in a browser ("InvalidKey: Decryption failed"), and the
+    /// tile stays black. Browsers' own encoders' output is rewritten so before it is sealed; VideoToolbox's is not
+    /// (seen on a Mac test VM, W27P2, 2027-01-02). With the VUI written here, the receiver finds nothing to change.
+    /// Follows libwebrtc's `common_video/h264/sps_vui_rewriter.cc` (BSD-3-Clause; `shared/cera-call/NOTICE.md`).
+    pub fn with_vui(sps: &[u8]) -> Option<Vec<u8>> {
+        let (&header, body) = sps.split_first()?;
+        let rbsp = unescape(body);
+        let mut reader = BitReader { data: &rbsp, bit: 0 };
+        let max_num_ref_frames = read_sps_up_to_vui(&mut reader)?;
+        // `vui_parameters_present_flag`, the last bit read.
+        if reader.bit == 0 || reader.flag_before() {
+            return None;
+        }
+        let mut writer = BitWriter::default();
+        for bit in 0..reader.bit - 1 {
+            writer.bit(BitReader { data: &rbsp, bit }.read_bit()?);
+        }
+        writer.bit(true);
+        // aspect_ratio_info_present_flag, overscan_info_present_flag, video_signal_type_present_flag,
+        // chroma_loc_info_present_flag, timing_info_present_flag, nal_hrd_parameters_present_flag,
+        // vcl_hrd_parameters_present_flag, pic_struct_present_flag: none.
+        for _ in 0..8 {
+            writer.bit(false);
+        }
+        // bitstream_restriction_flag, motion_vectors_over_pic_boundaries_flag, max_bytes_per_pic_denom 2,
+        // max_bits_per_mb_denom 1, log2_max_mv_length_horizontal and _vertical 16, max_num_reorder_frames 0,
+        // max_dec_frame_buffering.
+        writer.bit(true);
+        writer.bit(true);
+        for value in [2, 1, 16, 16, 0, max_num_ref_frames] {
+            writer.golomb(value);
+        }
+        // What followed the flag (the stop bit and its padding) copied as it was, then padded to a byte.
+        while let Some(bit) = reader.read_bit() {
+            writer.bit(bit);
+        }
+        let rewritten = writer.finish();
+        let mut out = vec![header];
+        out.extend_from_slice(&escape(&rewritten));
+        Some(out)
+    }
+
+    /// Reads an SPS's RBSP up to and through `vui_parameters_present_flag` (libwebrtc's `ParseSpsUpToVui`, H.264
+    /// 7.3.2.1.1): its `max_num_ref_frames`.
+    fn read_sps_up_to_vui(reader: &mut BitReader) -> Option<u32> {
+        let profile = reader.bits(8)?;
+        reader.bits(16)?;
+        reader.golomb()?;
+        if matches!(profile, 100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135) {
+            let chroma = reader.golomb()?;
+            if chroma == 3 {
+                reader.bits(1)?;
+            }
+            reader.golomb()?;
+            reader.golomb()?;
+            reader.bits(1)?;
+            if reader.bits(1)? == 1 {
+                for list in 0..if chroma == 3 { 12 } else { 8 } {
+                    if reader.bits(1)? == 1 {
+                        let size = if list < 6 { 16 } else { 64 };
+                        let (mut last, mut next) = (8i64, 8i64);
+                        for _ in 0..size {
+                            if next != 0 {
+                                next = (last + reader.signed_golomb()? + 256) % 256;
+                            }
+                            if next != 0 {
+                                last = next;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        reader.golomb()?;
+        match reader.golomb()? {
+            0 => {
+                reader.golomb()?;
+            }
+            1 => {
+                reader.bits(1)?;
+                reader.signed_golomb()?;
+                reader.signed_golomb()?;
+                for _ in 0..reader.golomb()? {
+                    reader.signed_golomb()?;
+                }
+            }
+            _ => {}
+        }
+        let max_num_ref_frames = reader.golomb()?;
+        reader.bits(1)?;
+        reader.golomb()?;
+        reader.golomb()?;
+        if reader.bits(1)? == 0 {
+            reader.bits(1)?;
+        }
+        reader.bits(1)?;
+        if reader.bits(1)? == 1 {
+            for _ in 0..4 {
+                reader.golomb()?;
+            }
+        }
+        reader.bits(1)?;
+        Some(max_num_ref_frames)
+    }
+
+    /// Reads an RBSP's bits, most significant first.
+    struct BitReader<'a> {
+        data: &'a [u8],
+        bit: usize,
+    }
+
+    impl BitReader<'_> {
+        fn read_bit(&mut self) -> Option<bool> {
+            let byte = *self.data.get(self.bit / 8)?;
+            let bit = (byte >> (7 - self.bit % 8)) & 1 == 1;
+            self.bit += 1;
+            Some(bit)
+        }
+
+        fn bits(&mut self, count: usize) -> Option<u32> {
+            (0..count).try_fold(0u32, |value, _| Some((value << 1) | u32::from(self.read_bit()?)))
+        }
+
+        fn golomb(&mut self) -> Option<u32> {
+            let mut zeros = 0;
+            while !self.read_bit()? {
+                zeros += 1;
+                if zeros > 31 {
+                    return None;
+                }
+            }
+            Some((1u32 << zeros) - 1 + self.bits(zeros)?)
+        }
+
+        fn signed_golomb(&mut self) -> Option<i64> {
+            let value = i64::from(self.golomb()?);
+            Some(if value % 2 == 1 { (value + 1) / 2 } else { -(value / 2) })
+        }
+
+        /// The bit just read.
+        fn flag_before(&self) -> bool {
+            BitReader { data: self.data, bit: self.bit - 1 }.read_bit().unwrap_or(false)
+        }
+    }
+
+    /// Writes bits, most significant first.
+    #[derive(Default)]
+    struct BitWriter {
+        bytes: Vec<u8>,
+        bit: usize,
+    }
+
+    impl BitWriter {
+        fn bit(&mut self, on: bool) {
+            if self.bit.is_multiple_of(8) {
+                self.bytes.push(0);
+            }
+            if on {
+                let last = self.bytes.len() - 1;
+                self.bytes[last] |= 1 << (7 - self.bit % 8);
+            }
+            self.bit += 1;
+        }
+
+        fn golomb(&mut self, value: u32) {
+            let coded = u64::from(value) + 1;
+            let length = 64 - coded.leading_zeros() as usize;
+            for _ in 1..length {
+                self.bit(false);
+            }
+            for at in (0..length).rev() {
+                self.bit((coded >> at) & 1 == 1);
+            }
+        }
+
+        /// The bytes, the last one's unwritten bits zero.
+        fn finish(self) -> Vec<u8> {
+            self.bytes
+        }
     }
 
     /// An IDR slice's picture parameter set's ID (its third Exp-Golomb field), read as a receiver reads it before it
@@ -444,6 +637,56 @@ pub mod h264 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// VideoToolbox's SPS (a Mac test VM, W27P2: constrained baseline, level 2.2, 640 by 360, no VUI) given the VUI a
+    /// browser's depacketizer would add, so the browser leaves it as sealed; an SPS with a VUI (OpenH264's) is kept.
+    #[test]
+    fn an_sps_without_vui_is_given_the_one_a_browser_would_add() {
+        let toolbox = [0x27, 0x42, 0xc0, 0x16, 0xab, 0x40, 0x50, 0x17, 0xfc, 0xa8];
+        let rewritten = h264::with_vui(&toolbox).expect("no VUI: rewritten");
+        assert_eq!(rewritten[..7], toolbox[..7], "the header and the fields before the VUI are kept");
+        assert_eq!(h264::with_vui(&rewritten), None, "a VUI now: nothing more to add");
+        // The VUI read back: no flags but bitstream_restriction_flag, whose fields are libwebrtc's.
+        let rbsp = h264::unescape(&rewritten[1..]);
+        let bits: Vec<bool> = rbsp.iter().flat_map(|byte| (0..8).rev().map(move |at| (byte >> at) & 1 == 1)).collect();
+        let mut at = 0usize;
+        let mut read = |count: usize| {
+            let value = bits[at..at + count].iter().fold(0u32, |value, bit| (value << 1) | u32::from(*bit));
+            at += count;
+            value
+        };
+        let golomb = |read: &mut dyn FnMut(usize) -> u32| {
+            let mut zeros = 0;
+            while read(1) == 0 {
+                zeros += 1;
+            }
+            (1 << zeros) - 1 + read(zeros)
+        };
+        assert_eq!((read(8), read(8), read(8)), (66, 0xc0, 22));
+        let fields: Vec<u32> = (0..3).map(|_| golomb(&mut read)).collect();
+        assert_eq!(fields, [0, 1, 0], "sps_id, log2_max_frame_num_minus4, pic_order_cnt_type");
+        assert_eq!(golomb(&mut read), 2, "log2_max_pic_order_cnt_lsb_minus4");
+        assert_eq!(golomb(&mut read), 1, "max_num_ref_frames");
+        assert_eq!(read(1), 0, "gaps_in_frame_num_value_allowed_flag");
+        assert_eq!((golomb(&mut read), golomb(&mut read)), (39, 22), "the picture in macroblocks, less one");
+        assert_eq!((read(1), read(1), read(1)), (1, 1, 1), "frame_mbs_only, direct_8x8_inference, frame_cropping");
+        let crop: Vec<u32> = (0..4).map(|_| golomb(&mut read)).collect();
+        assert_eq!(crop, [0, 0, 0, 4]);
+        assert_eq!(read(1), 1, "vui_parameters_present_flag");
+        assert_eq!(read(8), 0, "no aspect ratio, overscan, signal type, chroma location, timing, HRD or picture structure");
+        assert_eq!((read(1), read(1)), (1, 1), "bitstream_restriction_flag, motion_vectors_over_pic_boundaries_flag");
+        let restriction: Vec<u32> = (0..6).map(|_| golomb(&mut read)).collect();
+        assert_eq!(restriction, [2, 1, 16, 16, 0, 1], "no reordering, one frame buffered");
+        assert_eq!(read(1), 1, "the stop bit");
+        // OpenH264's SPS (the probe's keyframe) has a VUI: kept.
+        let openh264 = [0x67, 0x42, 0xd0, 0x0b, 0x8c, 0x68, 0x20, 0xd2, 0x01, 0xe1, 0x10, 0x8d, 0x40];
+        assert_eq!(h264::with_vui(&openh264), None);
+        // Sealed: the keyframe's SPS is the rewritten one, in the clear part.
+        let frame = [&[0, 0, 0, 1][..], &toolbox, &[0, 0, 0, 1, 0x28, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x25, 0x88, 0x84]].concat();
+        let sealed = h264::for_sealing(&frame);
+        assert_eq!(&sealed[4..4 + rewritten.len()], rewritten.as_slice());
+    }
+
 
     const GROUP_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 

@@ -969,6 +969,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "cera-calendar",
+ "cera-call",
  "cera-core",
  "cera-meet",
  "cera-wire",

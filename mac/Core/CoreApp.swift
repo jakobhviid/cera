@@ -117,6 +117,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         let platform = MacPlatform(tree: tree) {
             Task { @MainActor in CoreDelegate.shared?.coreEnded() }
         }
+        // Meet's video coders (VideoToolbox's), which the bridge probes as the first meeting opens.
+        setPlatformVideo(video: MeetVideo())
         do {
             let reminders = SystemReminders(tree: tree)
             let core = try CoreProcess(

@@ -4473,7 +4473,7 @@ the Mac's through the wire's `SettingsSearch` view; docs/design/mac-revamp.md, "
 | Group | Settings |
 |---|---|
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders (its own page behind Mail Rules), Security (opens Proton's page), Sign Out… |
-| General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) · Open Meet Links In (under Proton Meet: Default Browser, Cera (Beta), Proton Meet; "Proton Meet in Cera") · Echo Cancellation and Noise Suppression (GNOME, under Proton Meet, both on; the Mac's with W27P2) |
+| General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) · Open Meet Links In (under Proton Meet: Default Browser, Cera (Beta), Proton Meet; "Proton Meet in Cera") · Echo Cancellation and Noise Suppression (under Proton Meet, both on; on GNOME AEC3, on the Mac macOS's voice processing, with RNNoise for noise on both) |
 | Appearance | Style (Follow System, Light, Dark; maintainer, 2026-12-29) · Colours (Soft, Vivid; Cera's own, Soft; maintainer, 2026-12-29: "both") · App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 3 Seconds, the default since 2026-12-29 so a message passed over with the arrow keys stays unread, or Manually; an earlier After 2 Seconds reads as After 3, a kept When Opened stays) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Message Backgrounds (Automatic, Every Message Light, Every Message Dark: Standard on each message's switcher, "Message backgrounds") |
@@ -4829,7 +4829,13 @@ under one of one's own, and the field below sends on Return. The ended page show
 default button. The call, the microphone, speakers and camera run in Cera's core process (ARCHITECTURE.md, "Proton
 Meet natively", the Mac's media path); macOS asks for the microphone and camera in Cera Mail's name, and at the first join for the local network in Cera's, the core's, since the call looks for the nearest way. Closing the
 window leaves the meeting; quitting Cera Mail during one asks first, "Leave the Meeting and Quit?", as quitting while
-syncing does (D-0107). No keyboard shortcuts of its own yet, as on GNOME.
+syncing does (D-0107). No keyboard shortcuts of its own yet, as on GNOME. The video codec is chosen as on GNOME,
+hardware first (W27P2, 2027-01-02): the camera and the screen go in H.264 where this Mac's media engine encodes it, VP8
+beside it for anyone who cannot read it, else VP8 alone; what others send is decoded on the media engine where it can
+be (H.264, and VP9 where the Mac has VideoToolbox's VP9 decoder, D-0141), else in software. Nothing of this shows in
+the window. The microphone's two switches are Settings, General, under Proton Meet, as GNOME's Preferences have them,
+the same titles and lines, both on: **Echo Cancellation** turns macOS's voice processing on or off, **Noise
+Suppression** RNNoise; each takes effect from the next meeting.
 
 **Devices and the screen on the Mac** (MN8; the rows and words are the core's, the same as on GNOME): in the lobby the
 form has a picker under each switch (**Microphone**, **Camera**) and a **Speakers** row, each a menu

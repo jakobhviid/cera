@@ -16,9 +16,9 @@
 //!
 //! **What is used:** every hardware encoder that works (the media loop sends VP9 or H.264 from the GPU, AV1 never, as
 //! LiveKit's encryption refuses it), and OpenH264 in software for a forced check; H.264 and AV1 decoded on the GPU
-//! where it works, else in software through the system's elements (H.264 is never built in); VP8 and VP9 decoded by
-//! libvpx, cheaper than taking a GPU's picture back to memory (Vox Nubis's reasoning for NVIDIA's decoders, which hand
-//! over no dmabufs). VP8 is encoded by libvpx always.
+//! where it works, else in software through the system's elements (H.264 is never built in); VP9 decoded on the GPU
+//! where a decoder works there (D-0141, the maintainer, 2027-01-02: "VP9 is decoded on the GPU where the probe finds it
+//! works"), else by libvpx; VP8 decoded by libvpx, since few GPUs decode it. VP8 is encoded by libvpx always.
 
 use std::ffi::CString;
 use std::sync::OnceLock;
@@ -763,15 +763,16 @@ pub fn encoder_factory(probe: &'static Probe) -> EncoderFactory {
     })
 }
 
-/// The call's decoders from the probe: H.264 and AV1 on the GPU where a decoder works there, else in software through
-/// the system's elements (OpenH264, FFmpeg's, dav1d, libaom). VP8 and VP9 are libvpx's.
+/// The call's decoders from the probe: H.264, AV1 and VP9 on the GPU where a decoder works there (D-0141), else H.264
+/// and AV1 in software through the system's elements (OpenH264, FFmpeg's, dav1d, libaom). VP8, and VP9 without a GPU
+/// decoder, are libvpx's.
 pub fn decoder_factory(probe: &'static Probe) -> DecoderFactory {
     let mut codecs = Vec::new();
-    for codec in [VideoCodec::Av1, VideoCodec::H264] {
+    for codec in [VideoCodec::Av1, VideoCodec::Vp9, VideoCodec::H264] {
         let Some(row) = probe.row(codec, Direction::Decode) else { continue };
         if row.best.as_ref().is_some_and(|path| path.backend.is_hardware()) {
             codecs.push((codec, Rung::Hardware));
-        } else if row.software.is_some() {
+        } else if row.software.is_some() && codec != VideoCodec::Vp9 {
             codecs.push((codec, Rung::Software));
         }
     }
@@ -812,6 +813,24 @@ mod tests {
         assert!(factory.codecs().iter().all(|(_, rung)| *rung == Rung::Software));
         let plan = VideoCodecs { encoders: Some(factory), decoders: None }.plan();
         assert_eq!(plan.primary, VideoCodec::Vp8);
+    }
+
+    /// D-0141: VP9 is decoded on the GPU where the probe found a decoder working there, else by libvpx (never by
+    /// GStreamer's software `vp9dec`); VP8 stays libvpx's.
+    #[test]
+    fn vp9_is_decoded_on_the_gpu_where_the_probe_found_it() {
+        let path = |element: &str, backend: Backend| Some(Path { element: element.to_owned(), backend, max_size: None });
+        let row = |codec: VideoCodec, best: Option<Path>, software: Option<Path>| Row { codec, direction: Direction::Decode, best, software, tried: Vec::new() };
+        let gpu = Probe {
+            rows: vec![
+                row(VideoCodec::Vp8, path(BUILT_IN_VP8, Backend::Software), path(BUILT_IN_VP8, Backend::Software)),
+                row(VideoCodec::Vp9, path("vavp9dec", Backend::Va), path("vp9dec", Backend::Software)),
+            ],
+            software_only: false,
+        };
+        assert_eq!(decoder_factory(Box::leak(Box::new(gpu))).codecs(), &[(VideoCodec::Vp9, Rung::Hardware)]);
+        let cpu = Probe { rows: vec![row(VideoCodec::Vp9, path("vp9dec", Backend::Software), path("vp9dec", Backend::Software))], software_only: false };
+        assert!(decoder_factory(Box::leak(Box::new(cpu))).codecs().is_empty(), "libvpx, not vp9dec");
     }
 
     /// A software decoder the probe found decodes its test keyframe into memory, as the media loop takes it; a missing

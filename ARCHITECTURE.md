@@ -3294,7 +3294,11 @@ under Open Meet Links In:
     `FrameCryptor` seals it (`frames::h264`, its vectors in the tests): access unit delimiters and filler dropped and
     the start codes made four bytes before sealing, the IV drawn again (16 tries at most) until a keyframe's slice
     still reads its PPS ID, and the sealed part escaped (`00 00 0x` made `00 00 03 0x`) so no start code appears in it;
-    opening finds the clear part in the frame received and unescapes. AV1 is never sealed or opened:
+    opening finds the clear part in the frame received and unescapes. A sequence parameter set with no VUI is first
+    given the one libwebrtc writes (`h264::with_vui`: bitstream restriction, no reordering), as browsers' own encoders'
+    output is before it is sealed: Chrome's depacketizer rewrites an incoming SPS that lacks it, and the SPS is in a
+    keyframe's clear, authenticated bytes, so every keyframe from VideoToolbox (whose SPS has none) failed to open in the
+    web client ("InvalidKey: Decryption failed") and the tile stayed black (seen on a Mac test VM, W27P2). AV1 is never sealed or opened:
     livekit-client refuses it under end-to-end encryption ("av1 is not yet supported"), so Proton's clients can
     neither send nor read it. A frame is sealed after its encoder and before the payloader, never sent unsealed (none goes before the
     first key), and opened after it is rebuilt and before its decoder; a frame the server injected (the join's
@@ -3418,8 +3422,9 @@ under Open Meet Links In:
   make constrained baseline, which every browser decodes). The first that works of each is kept for the process, the
   result logged (`meet-video`: the codecs, each backend and why one was left out). The meeting's codecs are chosen
   from it (`MeetCodecs`) and its encoders and decoders given to the media as factories (`Devices::video`). The
-  hardware decodes AV1 and H.264 to memory; VP8 and VP9 stay on libvpx, which is fast enough on any CPU and
-  never fails a driver's way. H.264 received with no hardware decoder is decoded by the system's software decoder
+  hardware decodes AV1, H.264 and VP9 to memory (VP9 on the GPU where the probe found its decoder working there,
+  D-0141, the maintainer, 2027-01-02, else on libvpx, never GStreamer's software `vp9dec`); VP8 stays on libvpx, since
+  few GPUs decode it and libvpx is fast enough on any CPU. H.264 received with no hardware decoder is decoded by the system's software decoder
   (`avdec_h264`, `openh264dec`), none built in. **Flatpak impact:** GStreamer's `va` plugin, its parsers and FFmpeg's
   decoders (`codecs-extra`) are the GNOME runtime's and its extensions', as in Vox Nubis's Flatpak; `--device=dri`
   was granted already for GTK. What only other hardware shows (NVIDIA, an AV1 or H.264 encoder) is unseen on the lab.
@@ -3427,17 +3432,44 @@ under Open Meet Links In:
   module (AEC3, `webrtc-audio-processing` 2, `cera-call`'s `apm` feature, Vox Nubis's `audio::processor_for`), which
   hears the mix the speakers play (`Feed::far_end`), then RNNoise, then Opus. Two switches in Preferences, both on by
   default, as Vox Nubis has them (`Preferences::meet_echo_cancellation`, `meet_noise_suppression`; the file's
-  `meetEchoCancellation` and `meetNoiseSuppression`), read as a meeting starts (`Devices::processing`). The Mac keeps
-  macOS's voice processing for the echo (the audio engine's) and RNNoise. The window links the system's
+  `meetEchoCancellation` and `meetNoiseSuppression`), read as a meeting starts (`Devices::processing`). The Mac's
+  are the same two settings in Settings, General (W27P2; below). The window links the system's
   webrtc-audio-processing; the tarball builds it in (`apm-bundled`, abseil from meson's wrap), since Ubuntu 24.04 and
   Fedora's Atomic desktops lack it. **Flatpak impact:** the library is the GNOME runtime's; the build adds the llvm22
   SDK extension (libclang, for its bindings) and C++20 flags, as Vox Nubis's manifest does.
+- **The Mac's encoders and decoders** (W27P2; `shared/cera-bridge/src/video.rs` and `mac/Core/Meet/VideoToolboxCoders.swift`,
+  Vox Nubis's, MIT): VideoToolbox's sessions come into the bridge as UniFFI foreign traits (`PlatformVideo`,
+  `PlatformEncoder`, `PlatformDecoder`; Swift's `MeetVideo`), handed over as the core process starts
+  (`set_platform_video`). The Mac offers H.264 both ways, on the media engine where it has one, else in software, and
+  VP9 decoding on the media engine alone (VideoToolbox's supplemental VP9 decoder, D-0141: "VP9 is decoded on the GPU
+  where the probe finds it works"); VP8 and VP9 in software are libvpx's in the bridge, and Apple encodes neither. As
+  the first meeting reads its lobby, a thread tries each in hardware, then in software, through `video::probe`'s
+  checks, as GNOME's probe does, the table logged (`video: probe: ...`); a call waits for it (`Devices::video`) and
+  chooses with `MeetCodecs`: H.264 sent where the media engine encodes it (every Apple silicon Mac has one), VP8
+  behind it as LiveKit's backup, else VP8 alone. What crosses to Swift is framed in Rust: H.264 between RTP's Annex B
+  and VideoToolbox's AVCC (`codecs::h264`), a VP9 keyframe's size and `vpcC` record read from its header
+  (`codecs::vp9_format`, `SampleFormat`), from which Swift makes the stream's format description; pictures cross as
+  I420 both ways. A decoder that fails three times in a row gives its track to libvpx (or VideoToolbox's software H.264
+  decoder) from the next keyframe (`FrameDecoder`). **The microphone's two switches** (Settings, General, Proton Meet,
+  the same rows as GNOME's): Echo Cancellation turns macOS's voice processing on the audio engine's input on or off
+  (`CallDevices::start`'s `voice_processing`, read from the settings as the call starts; the echo then
+  `EchoCancellation::Platform`), Noise Suppression RNNoise. The Mac builds no AEC3: where voice processing will not
+  start (the test VMs' virtual microphone) the echo is not cancelled, as before. Checked by `mac/check.py`'s `video`
+  (`Tests/VideoChecks.swift`: H.264 through each rung, VP9 on the media engine where there is one) and the bridge's
+  tests on a fake platform. The media loop logs each codec's first frame sent, a codec whose frames stop going, and
+  the room's counts as the call ends (`cera_meet::media`). **Seen** (W27P2, 2027-01-02): on the build Mac (Apple
+  silicon) and on test VM 2 (macOS 27 on an M4 Max, virtualised) VideoToolbox encodes H.264 on the media engine
+  (none in software with these settings) and decodes H.264 and VP9 there, the VM's probe taking 184 to 205 ms; a
+  meeting on VM 2 (lab A in Cera, Proton's web client as a guest in a headless Chromium, lab B's Personal room) sent
+  H.264 from the media engine with VP8 as the backup, which the web client decoded (FFmpeg, 640 by 360, none lost
+  once the SPS carried its VUI, above), and Cera decoded the web client's VP8 with libvpx; VP9 from another client was
+  not seen, since Proton's web client sends VP8 unless its flag says otherwise.
 - **The Mac's media path** (MN5): **the call and all its media run in the core process; the window is Cera Mail's,
   and only the tiles' pictures cross the wire.** The core process runs the meeting (`MeetHost`, as on GNOME), the
   room, the microphone and speakers (one `AVAudioEngine` that records and plays, Vox Nubis's `CallAudio`, so macOS's
   echo canceller hears what the call plays) and the camera (`AVCaptureSession`), through the bridge's `CallDevices`, a
   foreign trait whose Swift lives in the core's bundle; what the media do between the devices and the room (10 ms
-  frames through RNNoise and Opus, the voices mixed, the camera through VP8, each remote track decoded) is
+  frames through RNNoise and Opus, the voices mixed, the camera through the call's codecs, each remote track decoded) is
   `cera_meet::media`, platform-neutral Rust. Cera Mail draws the meeting's rows (`View::Meeting`, as any view) and its
   pictures: `ToCore::Pictures` asks for a meeting's, and `FromCore::Picture` carries each tile's latest, decoded, as
   NV12 of at most 640 by 360 in the frame's tail (an empty tail: the tile has none now). A tile's picture waiting while

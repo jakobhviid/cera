@@ -27,8 +27,10 @@ use tokio::sync::{Notify, mpsc};
 
 mod meet;
 mod menu_bar;
+mod video;
 
 pub use meet::{CallDevices, CallFeed, CallFound, CallKind, CallShare, CallTrouble, CallWatch};
+pub use video::{EncodedSample, PlatformDecoder, PlatformEncoder, PlatformVideo, SampleFormat, VideoFailure, VideoKind, VideoPicture, set_platform_video, video_probe_lines};
 
 pub use menu_bar::{
     Chosen, MenuBadge, MenuBarListener, MenuBarView, MenuMark, MenuPanel, MenuRow, PanelAlert, PanelAlertKind, PanelButton, PanelDay, PanelEvent, PanelInbox,
@@ -1947,7 +1949,7 @@ mod tests {
     impl CallDevices for NoDevices {
         fn watch(&self, _watch: Arc<CallWatch>) {}
         fn unwatch(&self) {}
-        fn start(&self, _feed: Arc<CallFeed>) {}
+        fn start(&self, _feed: Arc<CallFeed>, _voice_processing: bool) {}
         fn microphone(&self, _id: Option<String>) {}
         fn speakers(&self, _id: Option<String>) {}
         fn camera(&self, _on: bool, _id: Option<String>) {}

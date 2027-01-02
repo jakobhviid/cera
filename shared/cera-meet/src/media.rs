@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cera_call::audio::{CapturePipeline, EchoCancellation, FRAME, PlaybackStream, Processing, Tone};
-use cera_call::codecs::MeetCodecs;
+use cera_call::codecs::{MeetCodecs, VideoCodec};
 use cera_call::video::sender::{LinkWant, VideoSource};
 use cera_call::video::{DecoderFactory, EncoderFactory, FrameDecoder, I420Frame};
 use cera_call::{OutgoingVideo, Room, RoomEvent, Source};
@@ -323,8 +323,10 @@ fn start(room: Arc<Room>, events: mpsc::UnboundedReceiver<RoomEvent>, devices: A
     }
     let streams = Arc::clone(&feed.streams);
     let decoders = video.decoders.clone();
+    let counted = Arc::clone(&room);
     runtime.spawn(async move {
         heard(events, streams, pictures.clone(), decoders).await;
+        tracing::info!(stats = ?counted.stats(), "the call's media ended");
         devices.stop();
         pictures.clear();
         drop(feed);
@@ -468,8 +470,36 @@ async fn send_microphone(room: Arc<Room>, mut frames: mpsc::UnboundedReceiver<Ve
     }
 }
 
+/// What a video source's frames did, for the log: each codec's first frame that went, and a codec whose frames stopped
+/// going (the room took none of [`STUCK`] in a row: not negotiated, not connected, or refused), each said once.
+#[derive(Default)]
+struct Going {
+    went: HashSet<VideoCodec>,
+    not: HashMap<VideoCodec, u32>,
+}
+
+/// Frames of one codec in a row the room did not send before the log says so.
+const STUCK: u32 = 30;
+
+impl Going {
+    fn tell(&mut self, kind: Source, codec: VideoCodec, sent: bool) {
+        if sent {
+            self.not.remove(&codec);
+            if self.went.insert(codec) {
+                tracing::info!(source = ?kind, codec = %codec, "a codec's first frame went");
+            }
+        } else {
+            let not = self.not.entry(codec).or_default();
+            *not += 1;
+            if *not == STUCK {
+                tracing::warn!(source = ?kind, codec = %codec, frames = STUCK, "a codec's frames do not go");
+            }
+        }
+    }
+}
+
 /// One video source's frame, encoded in each codec the room wants it in now, each sent; whether any went.
-async fn encode_and_send(room: &Room, source: &mut VideoSource, kind: Source, frame: &I420Frame) -> bool {
+async fn encode_and_send(room: &Room, source: &mut VideoSource, going: &mut Going, kind: Source, frame: &I420Frame) -> bool {
     let codecs = room.codecs_wanted(kind);
     let wants: Vec<LinkWant> = codecs
         .iter()
@@ -488,10 +518,12 @@ async fn encode_and_send(room: &Room, source: &mut VideoSource, kind: Source, fr
     for (codec, frames) in encoded.frames {
         for one in frames {
             let video = OutgoingVideo { data: &one.data, keyframe: one.keyframe, size, codec };
-            sent |= match kind {
+            let went = match kind {
                 Source::ScreenShare => room.send_screen(video).await,
                 _ => room.send_video(video).await,
             };
+            going.tell(kind, codec, went);
+            sent |= went;
         }
     }
     sent
@@ -500,8 +532,9 @@ async fn encode_and_send(room: &Room, source: &mut VideoSource, kind: Source, fr
 /// The camera's frames encoded in the room's codecs and sent, each put as the person's own picture.
 async fn send_camera(room: Arc<Room>, mut frames: mpsc::Receiver<I420Frame>, pictures: Pictures, encoders: Option<EncoderFactory>) {
     let mut source = VideoSource::with_fps(CAMERA_KBPS, FPS, encoders);
+    let mut going = Going::default();
     while let Some(frame) = frames.recv().await {
-        encode_and_send(&room, &mut source, Source::Camera, &frame).await;
+        encode_and_send(&room, &mut source, &mut going, Source::Camera, &frame).await;
         pictures.put(OWN_TILE, Some(picture(&frame)));
     }
 }
@@ -586,10 +619,11 @@ async fn share(
     // A new source each share: its first frame in each codec is a keyframe.
     let mut source = VideoSource::with_fps(SCREEN_KBPS, SCREEN_FPS, encoders);
     let (mut told, mut count) = (false, 0u32);
+    let mut going = Going::default();
     loop {
         let framed = letterbox(&last, SCREEN_WIDTH, SCREEN_HEIGHT);
         // A frame went (the first of each codec a keyframe): the receivers can start from it.
-        if encode_and_send(room, &mut source, Source::ScreenShare, &framed).await && !told {
+        if encode_and_send(room, &mut source, &mut going, Source::ScreenShare, &framed).await && !told {
             told = true;
             meetings.act(key, Act::Shared(ShareReport::Started));
         }

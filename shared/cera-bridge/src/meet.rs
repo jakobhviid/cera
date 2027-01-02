@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use cera_call::audio::{EchoCancellation, Processing};
 use cera_core::meeting::{Choices, Meetings, Remember};
 use cera_core::preferences::Preferences;
 use cera_core::remote::Served;
@@ -23,8 +24,9 @@ pub trait CallDevices: Send + Sync {
     /// The meeting ended: stop listing.
     fn unwatch(&self);
     /// A meeting's media started: the microphone and speakers run from now, feeding and fed by `feed` (10 ms at a
-    /// time, 48 kHz mono), on the devices last told.
-    fn start(&self, feed: Arc<CallFeed>);
+    /// time, 48 kHz mono), on the devices last told; with macOS's voice processing on the microphone (the system's
+    /// echo cancellation) where `voice_processing` says, Settings' Echo Cancellation as the call starts.
+    fn start(&self, feed: Arc<CallFeed>, voice_processing: bool);
     /// The microphone to use: the device with this ID (as listed), or the system's default (no ID, or the device is
     /// gone). Told before `start`, and again whenever it changes.
     fn microphone(&self, id: Option<String>);
@@ -160,10 +162,13 @@ impl CallFeed {
     }
 }
 
-struct Devices(Arc<dyn CallDevices>);
+/// Swift's devices, and the settings' file the microphone's processing is read from as a call starts.
+struct Devices(Arc<dyn CallDevices>, PathBuf);
 
 impl cera_meet::media::Devices for Devices {
     fn watch(&self, watch: Arc<cera_meet::media::Watch>) {
+        // A lobby is read: a call may follow, so the probe of VideoToolbox's coders starts (once per process).
+        crate::video::start_probe();
         self.0.watch(Arc::new(CallWatch(watch)));
     }
 
@@ -172,7 +177,8 @@ impl cera_meet::media::Devices for Devices {
     }
 
     fn start(&self, feed: Arc<cera_meet::media::Feed>) {
-        self.0.start(Arc::new(CallFeed(feed)));
+        let voice_processing = Preferences::load(&self.1).meet_echo_cancellation;
+        self.0.start(Arc::new(CallFeed(feed)), voice_processing);
     }
 
     fn microphone(&self, id: Option<String>) {
@@ -194,6 +200,23 @@ impl cera_meet::media::Devices for Devices {
     fn stop(&self) {
         self.0.stop();
     }
+
+    /// VideoToolbox's encoders and decoders, as the probe found them (waited for if it is still running).
+    fn video(&self) -> cera_meet::media::VideoCodecs {
+        crate::video::codecs()
+    }
+
+    /// Settings' Echo Cancellation and Noise Suppression as the call starts.
+    fn processing(&self) -> Processing {
+        processing(&Preferences::load(&self.1))
+    }
+}
+
+/// The microphone's processing from Cera's settings: the echo cancelled by macOS's voice processing where Echo
+/// Cancellation is on (the audio engine's, [`CallDevices::start`]), RNNoise where Noise Suppression is.
+pub(crate) fn processing(settings: &Preferences) -> Processing {
+    let echo_cancellation = if settings.meet_echo_cancellation { EchoCancellation::Platform } else { EchoCancellation::Off };
+    Processing { echo_cancellation, noise_suppression: settings.meet_noise_suppression }
 }
 
 /// What each account chose of its microphone, camera and speakers, kept in the settings' file (`meetDevices`) as GNOME
@@ -226,11 +249,13 @@ pub(crate) type Accounts = Arc<Mutex<Option<watch::Receiver<Arc<Vec<Served>>>>>>
 /// one's own, `CERA_MEET_TEST_SOURCES` takes a tone and colour bars for the microphone and camera, for a check on the
 /// lab's VMs, which have neither.
 pub(crate) fn meetings(cache: &Path, settings: &Path, devices: Arc<dyn CallDevices>, accounts: Accounts, runtime: tokio::runtime::Handle) -> Meetings {
-    let devices: Arc<dyn cera_meet::media::Devices> = Arc::new(Devices(devices));
+    let devices: Arc<dyn cera_meet::media::Devices> = Arc::new(Devices(devices, settings.to_path_buf()));
     let test = cfg!(debug_assertions) && std::env::var_os("CERA_MEET_TEST_SOURCES").is_some();
     let made = Arc::new(OnceLock::new());
     let sink = cera_meet::media::sink(Arc::clone(&devices), Arc::clone(&made), runtime.clone(), test);
-    let calls = cera_meet::live::RoomCalls { media: Some(sink), ..Default::default() };
+    // The codecs a call publishes and takes, from VideoToolbox's coders as the probe found them (`crate::video`).
+    let codecs: cera_meet::media::Codecs = Arc::new(crate::video::codecs);
+    let calls = cera_meet::live::RoomCalls { media: Some(sink), codecs: Some(codecs) };
     let find: cera_meet::live::Accounts = Arc::new(move |user_id: &str| {
         let served = accounts.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|watched| Arc::clone(&watched.borrow()))?;
         let one = served.iter().find(|served| served.account.user_id == user_id)?;
@@ -241,4 +266,18 @@ pub(crate) fn meetings(cache: &Path, settings: &Path, devices: Arc<dyn CallDevic
     let meetings = Meetings::new(Some(host)).remembering(Arc::new(KeptChoices(settings.to_path_buf())));
     let _ = made.set(meetings.clone());
     meetings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Settings' two switches as the Mac's call takes them: macOS's voice processing for the echo, RNNoise for noise.
+    #[test]
+    fn the_switches_choose_the_microphones_processing() {
+        let on = Preferences::default();
+        assert_eq!(processing(&on), Processing { echo_cancellation: EchoCancellation::Platform, noise_suppression: true });
+        let off = Preferences { meet_echo_cancellation: false, meet_noise_suppression: false, ..Preferences::default() };
+        assert_eq!(processing(&off), Processing { echo_cancellation: EchoCancellation::Off, noise_suppression: false });
+    }
 }
