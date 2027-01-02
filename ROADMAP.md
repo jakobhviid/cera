@@ -100,8 +100,8 @@ either (a design question for the maintainer before it is built).
   run; a small crate of its own for uniffi-bindgen would save minutes. The Dev links' `__eh_frame` note waits on D-0108.
 - **From W21P7 and W22P6 (Cera Calendar on the Mac, merged 2027-01-01 and 02, wire protocols 63 and 73):** Invitations'
   Replied list beside New (the core keeps only waiting invitations: it needs a store query for the events the person
-  answered, and a window chosen) and a count of changes on a shared calendar's sidebar row (it needs a "seen" state for
-  a shared calendar's changes), neither asking another request; after an invitee is added to a single (not repeating)
+  answered, and a window chosen: D-0122) and a count of changes on a shared calendar's sidebar row (it needs a "seen"
+  state for a shared calendar's changes: D-0123), neither asking another request; after an invitee is added to a single (not repeating)
   event, the tile shows it waiting but the popover shows no invitee row during the 10 s hold (seen twice); whether
   Cera's move keys give way to VoiceOver's (D-0102); `ci/mac.sh audit --clean` cannot keep a Dev build's records away,
   macOS registering them again from `build.noindex` within a minute. On a VM: the organiser's contact picture in
