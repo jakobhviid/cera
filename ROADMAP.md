@@ -97,8 +97,9 @@ either (a design question for the maintainer before it is built).
   Don't Allow); the rest of MV's, MM's and MF's checks and the list's one-row replies. An inline picture dragged out
   lands as `Unknown.png` (WebKit's default) where it should carry its own name. A question's first button is drawn
   red on the Mac whatever it does: a `destructive` flag on the wire's `Question`, so only a question that destroys
-  something is red (a wire change; W23P2 took Settings' Sync Contacts off red alone). Whether a search scoped to Sent
-  names the recipients waits on D-0121. With the next Mac Mail package.
+  something is red (a wire change; W23P2 took Settings' Sync Contacts off red alone). A search's results from Sent,
+  Drafts and Outbox name the recipients, as those lists' rows do, in the core's row words for both platforms, no
+  request more (D-0121, approved 2027-01-02). With the next Mac Mail package.
 - **From MR (the frame, merged 2027-01-01, wire protocol 43):** on a Mac VM, the "Updating…" spinner's look in the
   title bar (shown about half a second, too brief for W23P2 to catch; the notification banner covers the corner).
 - **From MP and W22P3 (the system's contacts and the local DAV server on the Mac, merged 2027-01-01 and 02):**
