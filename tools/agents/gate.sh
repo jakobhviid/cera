@@ -69,7 +69,7 @@ set -e
 python3 tools/parity-count.py --check >/dev/null
 python3 tools/shortcuts-check.py --check
 python3 tools/lock-sources-check.py
-# The agents' scripts and the hooks, against a scratch repository (a tree from before them has none).
+# The scripts of the agents and the hooks, against a scratch repository (a tree from before them has none).
 [ ! -f tools/agents/test.sh ] || bash tools/agents/test.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
