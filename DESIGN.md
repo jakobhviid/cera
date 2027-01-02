@@ -1162,7 +1162,11 @@ address.
   middle), its size as Proton's apps say it, and a "…" menu with Preview, Open and Save…. No thumbnail: a file is not
   fetched to draw its card. A click or Space (Return) previews it in a dialog titled by its name, with **Open** and
   **Save…** in its bar: a picture is shown scaled down to fit, a plain-text file as monospace text (the first 200 KB,
-  said when cut), anything else says "No Preview" and offers Open. A picture previews only as a PNG, JPEG, GIF or
+  said when cut), anything else says "No Preview" and offers Open. **To be built (the maintainer, 2027-01-02, D-0136:
+  "Approved. This is high priority btw. (Not critical)"):** the preview shows what Proton's web app previews, in the app: pictures with HEIC (through the
+  system's image loading, as Vox Nubis's), PDF (pages drawn by the system's PDF library), video and sound (Vox Nubis's
+  player, GStreamer), and text; on the Mac through Quick Look; one fetch, as Open makes. "No Preview" stays for the
+  rest. A picture previews only as a PNG, JPEG, GIF or
   WebP told by its bytes (never by the type the sender declared, so no rare format reaches a decoder), of at most 50
   megapixels by its header, decoded on a worker thread and scaled as it decodes to 2048 pixels on its longer side, so
   a large photo never stops the window; a file over 40 MB is not fetched for the preview. **Open** decrypts the file into the account's
@@ -1191,7 +1195,7 @@ address.
   `$XDG_RUNTIME_DIR`. A receiving app outside the sandbox cannot read a path there from a `text/uri-list`, so in a
   Flatpak the drag also offers the file-transfer portal's type and, when the receiver asks for it, stages the file
   and hands it to the portal (GTK does the same for an event's or a contact's file list); built, not yet tried with
-  another app on the lab VM. Not yet: Quick Look's Space on the Mac.
+  another app on the lab VM. Not yet: Quick Look's Space on the Mac (D-0136).
 - **A message's answers (maintainer, 2026-12-29):** each open message has its own Reply, Reply All and Forward in its
   head, as Proton's web app and Thunderbird have them; the header bar's Reply keeps acting on the conversation's
   newest message. **On GNOME** they are flat icon buttons (`mail-reply-sender-symbolic`, `mail-reply-all-symbolic`,
@@ -4722,8 +4726,12 @@ destructive style. Its pages, one at a time:
   What is wrong with a device or the share shows as a line above the grid. **Chat** opens a side pane: the meeting's messages, each with its sender,
   and "Message everyone" below; one being sent says "Sending…", one that failed "Not sent".
 - **Ended:** why it ended, in the core's words ("Meeting ended", or that the host ended it), with Close.
-Closing the window leaves the meeting. The noise of the microphone is suppressed as Vox Nubis's calls do; the camera
-runs at 640 by 360 and 15 frames a second, only while it is on. Keys for mute, camera, chat and leave are planned,
+Closing the window leaves the meeting. The microphone goes through Vox Nubis's echo canceller and noise suppression
+(AEC3, then RNNoise); the camera runs at 640 by 360 and 15 frames a second, only while it is on. **To be built (D-0136,
+high priority):** the video codec chosen as Vox Nubis's calls choose it, hardware first (AV1, VP9, H.264 where this
+machine's GPU encodes and decodes them), falling down to VP9 and VP8 in software, VP8 the floor, H.264 decoded only
+through the system, so no one in the meeting is a black tile and a call is kind to the battery; and Vox Nubis's
+**Echo Cancellation** and **Noise Suppression** switches in Preferences and Settings, on by default. Keys for mute, camera, chat and leave are planned,
 written in docs/shortcuts.md first, before the Mac's window has them (D-0105); none are bound yet.
 
 **Devices** (MN6; the core's rows and words, `cera_core::meeting::device_rows`): the microphone, the camera and the
