@@ -52,7 +52,6 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Found, to fix (recorded, then planned into packages)
 
-- In the contact card's package (D-0062, W22P5), two columns when wide, fields left and history right (D-0072, approved 2027-01-01; the row's account label was built by W21P4). Flatpak impact: none.
 - **From FE (the calendar across accounts and the Mac's Busy Times, merged 2027-01-01, wire protocol 57):** on the Mac, the Optional switch on the person's page (the wire has no edit for it yet).
 - The same meeting shown once (D-0069, approved to explore 2027-01-01): a spike on merging two events found to be the same meeting (very high match in content, the same meeting link, one UID) in the calendar on both platforms: the matching, what a merged event shows and which copy acts on answer, edit and delete, within what Proton allows, reading the store only. Its result goes to the PO as a new record; nothing is built before the maintainer approves it. Its result shows each concept as images to compare side by side, in review/cera/ (D-0070, the maintainer, 2027-01-01: "i want images that i can compare of the concepts so i can cisualize the ideas").
 - **From FF (the Mac's menu bar panel and Settings' search, merged 2027-01-01, wire protocol 56):** to check on a Mac
@@ -85,6 +84,9 @@ either (a design question for the maintainer before it is built).
 - **From MN6 (screen share and devices on GNOME, merged 2027-01-02, wire protocol 70):** the in-meeting device menu's
   popover widened to 240 points, not seen after. A Meet store left by an app killed mid-meeting is now removed at the
   next open (it failed with "Database Error: out of memory").
+- **From W22P5 (a person's history on the contact card, merged 2027-01-02, wire unchanged):** John Smith's card says
+  "No key: messages to this address are not end-to-end encrypted" for his proton.me address, on both platforms, where
+  a Proton address has keys (not looked into).
 - **From W22P4 (GNOME's Preferences on the core's forms, merged 2027-01-02, wire unchanged):** Copy Contacts To's Turn
   Off dialog not seen live (it needs a real bond: make one between the lab accounts, removed after); a lab sign-in for
   the Flatpak or a VM when the Paseo browser has no lab session, kept as a script in `lab/` that reads `.env.local` and
@@ -188,11 +190,7 @@ the package that touches that window. How many run at once follows the week's pa
 
 **W21** merged whole (W21P1 to W21P8, 2027-01-01 and 02).
 
-**W22** (cut 2027-01-02 from "Found, to fix" above, by the files each item touches; GNOME's work and the Mac's side by side; Meet's MN6 and MN8 and W21P8 keep their files: `cera_meet`, `cera_core::meeting`, GNOME's Meet window and `linux/flatpak/`; `cera_calendar`'s reminders, `mac/Calendar/` and GNOME's Calendar window). Why these together: every Mac Mail window's gaps and VM checks are one agent's start-up in `mac/Mail/Viewer`, `Conversation` and `mac/Shared/`; the composer's are apart in `mac/Mail/Composer`; Settings, the frame and the core app's checks share `mac/Shared/Settings`, `Frame` and `mac/Core/`; GNOME's Preferences forms, the launcher's cache and the system's calendars run are GNOME's own files; Send Read Receipt rides with the Mac Mail package, the nearest message view; the two-column card is the contact card's history package's ("After the basics", 5); the Mac Calendar's rest waits for W21P8, which holds its folder.
-
-| ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
-|---|---|---|---|---|---|---|---|
-| W22P5 | 5 of 7 | **A person's history on the contact card, in two columns** | "After the basics", 5 (D-0041 and D-0062, with its designer's pass first); the card's two columns when wide, fields left and history right (D-0072) | `cera_core` (the card's lists), GNOME's contact card, `mac/Contacts/`, `mac/Shared/Person` | | L | Opus, high (the designer's pass, derived lists on both platforms) |
+**W22** merged whole (W22P1 to W22P7, 2027-01-02).
 
 **W23** (cut 2027-01-02 from "Found, to fix", "Request tests: what is left" and "Tests unsteady under load", by the files each item touches; W22P5 keeps `cera_core::person_lists`, GNOME's contact card, `mac/Contacts/` and `mac/Shared/Person`). Why these together: the core's test files and its fake are one agent's start-up, and the unsteady tests cost a gate each time they fail (the three-apps mailbox test three times on 2027-01-02); the Mac checks left by W22P3, W22P6 and W22P7 all wait on one missing means, a real drag on the VMs, and share the VMs' start-up, with the small Mac defects they found in the same windows; GNOME's Meet media loop, its device menu check and the lab's own sign-in are GNOME's and the lab's files.
 
@@ -202,7 +200,7 @@ the package that touches that window. How many run at once follows the week's pa
 | W23P2 | 2 of 3 | **The Mac: a real drag on the VMs, and the checks left** | A CGEvent drag tool for the VMs; from W21P6 and W22P7, MR, FF, MP and W22P3, W22P3, W21P8 and W22P3, `get_attachment`, W21P7 and W22P6 (its VM checks and the held invitee), 10E2; MN5's uniffi-bindgen crate | `mac/Mail/`, `mac/Calendar/`, `mac/Core/`, `mac/build-rust.sh`, `lab/` (the Mac's tools) | | L | Sonnet, high |
 | W23P3 | 3 of 3 | **GNOME: one media loop for Meet, and the lab's own sign-in** | From MN5 (GNOME's `meet_media.rs` onto `cera_meet::media`); from MN6 (the device menu's popover seen); from W22P4 (the Turn Off dialog with a real bond; the lab sign-in kept as a script in `lab/`); from MN7 (`cera-upstream`'s `settle.rs` record) | `linux/cera/src/meet_media.rs`, `cera_meet::media`, `lab/gnome-vm/`, `third_party/upstream.toml`, `tools/` | | M | Sonnet, high |
 
-**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095 (unused), W22P5 0096 to 0097, W23P1 0098 to 0099, W23P2 0100 to 0101, W23P3 0102 to 0103; MN8 0088 to 0089 unused; the next free 0104). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
+**Waves:** **F1** merged (FB, FR, FP, FC, FM3 and FI, 2027-01-01; SDK patches: FC 0039 to 0041, FI 0042 to 0044, FP 0045 to 0046, FM3 0047 (unused), FM1 0048 to 0049, FM2 0050 to 0051, E6 0052 to 0053 (unused), FF 0054 to 0055 (unused), FE 0056 to 0057 (unused), FG 0058 to 0059 (unused), W21P1 0060 to 0061 (unused), W21P3 0062 to 0063 (unused), W21P6 0064 to 0065 (unused), W21P7 0066 to 0067, W21P8 0068 to 0069, W21P2 0070 to 0071, MN4 0072 to 0073, W21P4 0074 to 0075 (unused), W21P5 0076 to 0077, MN5 0078 to 0079 (unused), MN6 0080 to 0081 (unused; its patch is Meet core's meet/0007), W22P1 0082 to 0083 (unused), W22P2 0084 to 0085 (unused), W22P6 0086 to 0087 (unused), MN8 0088 to 0089, W22P3 0090 to 0091 (unused), W22P4 0092 to 0093 (unused), W22P7 0094 to 0095 (unused), W22P5 0096 to 0097 (unused), W23P1 0098 to 0099, W23P2 0100 to 0101, W23P3 0102 to 0103; MN8 0088 to 0089 unused; the next free 0104). **F2**: FM1, FM2, E6, FM1b, FF, FE and FG merged (2027-01-01). **F3**: W21 (above), its packages started as their "After" merge; the Mac Calendar parts of W21P3 and W21P4 go with W21P7 (D-0081), and Reminders (W21P8) follows it. MK's row above is replaced by FM3,
 FM1 and FM2. Then Meet's MN4 to MN7 (MN4 after FI, which settles the links and Join it builds on, and after the
 maintainer's answer on the camera dot, "Proton Meet inside Cera"; Proton's Meet core sending the joining name in the
 clear, from MN2, patched by MN6 (meet/0007), whether Proton is told waits on D-0114).
@@ -233,6 +231,8 @@ it off once it is checked.
   camera prompt's app name; the speaking outline; the waiting room against a paid room.
 - **The Flatpak's camera and microphone in a meeting** (W22P4, 2027-01-02): the Camera portal's prompt and a real
   camera and microphone (the GNOME VMs have neither).
+- **A person's Files From Them** (W22P5, 2027-01-02): a file row seen from a sender outside the lab accounts (between
+  the lab accounts every file comes from a My Card).
 - **The Mac's Meet devices** (MN8, 2027-01-02): a real camera, and choosing between several real microphones and
   speakers; the refused camera's line (the VMs have no camera).
 - **GNOME's Meet window** (MN4, 2027-01-02): the waiting room against a paid room (a guest asking, the host
@@ -655,7 +655,6 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    (`docs/shortcuts.md`, 7), and every Mac key reachable on a Danish keyboard (11C, `keymap::danish_mac_reaches`).
    Left: the Mac, where AppKit is said to localise the menus' key equivalents for the input source itself; check that
    on the macOS VM with a Danish input source, and give the Mac the same map from the core where it does not.
-5. **A person's history on the contact card (D-0041 and D-0062, approved 2027-01-01):** Recent Events, Often Interacting With, Files From Them, Also at Their Organisation and My Card found automatically, all derived from Proton's data, as DESIGN.md, the contact card, "A person's history, planned", says; one package on both platforms, starting with a modern interface designer's pass over the card written in docs/design/ before it is built. After the first release's basics. Flatpak impact: none.
 6. **Find a Time (D-0077, approved 2027-01-01):** the earliest time all invited are free, from the busy slots already fetched, no request more; GNOME and the Mac; checked on a paid plan.
 
 ## M3: the Mac
@@ -743,7 +742,7 @@ MB2, MG2, MI2, MR, MV, MG3, MR2, ME, MF and MM are merged; MK is split into FM3,
 waves").
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38,
-MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72 and W22P6 73; MN8 74, W22P3 75, W22P7 77; W22P5 78, W23P2 79, W23P1 80 and W23P3 81 (reserved); MN8 left 74 unused, W22P4 76; W21P8's 64 stands; the next free is 82.
+MB2 39, MG2 40, MI2 41, ME 42, MR 43, MV 44, MG3 45 and MP 46 (unused), MR2 47, MM 48, MP2 49 (unused), FP 50 (unused), FC 51 (unused), FM3 52, FI 53, FM1 51 (reserved, FC's unused number), FM2 54, E6 55 (unused), FF 56, FE 57, FG 58 (unused), FM1b 59, W21P1 60 (unused), W21P3 61, W21P6 62 (unused), W21P7 63, W21P8 64 and W21P2 65, MN4 66, W21P4 67, W21P5 68, MN5 69, MN6 70 and W22P1 71; W22P2 72 and W22P6 73; MN8 74, W22P3 75, W22P7 77; W23P2 79, W23P1 80 and W23P3 81 (reserved); MN8 left 74 unused, W22P4 76, W22P5 78; W21P8's 64 stands; the next free is 82.
 
 **The build Mac kept clean** (maintainer, 2026-12-31; the rules: mac-brief.md, the `orchestrate` skill, "The
 machine"). Left: on the next release build, see that no `CeraMail-*` folder comes back in Xcode's DerivedData (the
