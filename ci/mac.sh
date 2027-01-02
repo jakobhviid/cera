@@ -195,12 +195,22 @@ release_app() {
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 # mac_script ARGS...: the script on stdin runs in bash 3.2 on the Mac, with ARGS as $1...; no checkout needed there.
+# It may call `tidy PATH...`, this checkout's mac/tidy-apps.sh sent with it: the apps under each PATH deleted, then
+# unregistered, the one way a record stays gone (the script says why).
 mac_script() {
-  local words=""
-  local word
+  local words="" word script
   for word in "$@"; do words+=" $(printf '%q' "$word")"; done
+  script=$(cat)
   # shellcheck disable=SC2029
-  ssh "${ssh_options[@]}" "$MAC_HOST" "bash -s --$words"
+  {
+    # shellcheck disable=SC2016 # expanded on the Mac
+    printf '%s\n' 'cera_tidy=$(mktemp -t cera-tidy)' 'trap '"'"'rm -f "$cera_tidy"'"'"' EXIT' \
+      'cat > "$cera_tidy" <<'"'"'CERA_TIDY_SCRIPT'"'"''
+    cat mac/tidy-apps.sh
+    # shellcheck disable=SC2016
+    printf '%s\n' 'CERA_TIDY_SCRIPT' 'tidy() { bash "$cera_tidy" "$@"; }'
+    printf '%s\n' "$script"
+  } | ssh "${ssh_options[@]}" "$MAC_HOST" "bash -s --$words"
 }
 
 # The Mac folder of a worktree given as a path, its folder's name or the Mac folder's name.
@@ -226,13 +236,16 @@ drop_checkout() {
 dir=$HOME/Developer/Private/$1
 lsregister=$2
 if [ ! -d "$dir" ]; then echo "no checkout $dir on the Mac: nothing to drop"; exit 0; fi
+# Every app, nested ones too: each is a record of its own. -P keeps find from following links out of the folder. The
+# folder goes first and the records after: an app unregistered while still on disk is registered again at once.
+apps=$(find -P "$dir" -name '*.app' -type d)
+rm -rf "$dir"
 count=0
-# Every app, nested ones too: each is a record of its own. -P keeps find from following links out of the folder.
 while IFS= read -r app; do
+  [ -n "$app" ] || continue
   "$lsregister" -u "$app" </dev/null >/dev/null 2>&1 || true
   count=$((count + 1))
-done < <(find -P "$dir" -name '*.app' -type d)
-rm -rf "$dir"
+done <<< "$apps"
 echo "dropped ~/Developer/Private/$1 on the Mac ($count apps unregistered)"
 SCRIPT
 }
@@ -240,13 +253,13 @@ SCRIPT
 trim_checkout() {
   [ $# -eq 0 ] || die "usage: ci/mac.sh trim"
   if [ "$dry_run" = yes ]; then
-    echo "dry run, would unregister the apps under mac/build.noindex and delete all but release/*.dmg"
+    echo "dry run, would delete and unregister the apps under mac/build.noindex and delete all but release/*.dmg"
     return
   fi
-  mac_script "$checkout" "$lsregister" <<'SCRIPT'
+  mac_script "$checkout" <<'SCRIPT'
 kept=$HOME/$1/mac/build.noindex
 [ -d "$kept" ] || { echo "no builds to trim"; exit 0; }
-while IFS= read -r app; do "$2" -u "$app" </dev/null >/dev/null 2>&1 || true; done < <(find -P "$kept" -name '*.app' -type d)
+tidy "$kept" >/dev/null
 for entry in "$kept"/* "$kept"/.[!.]*; do
   [ -e "$entry" ] || continue
   [ "$entry" = "$kept/release" ] || rm -rf "$entry"
@@ -259,16 +272,41 @@ echo "kept only: $(ls "$kept/release" 2>/dev/null | tr '\n' ' ')"
 SCRIPT
 }
 
+# What the audit and the cleaning share on the Mac: the build folders of Cera's checkouts and Cera's folders in Xcode's
+# DerivedData (`build_folders`), the outermost apps in one (`apps_in`, not looking into frameworks: Sparkle's
+# Updater.app in a build's products is no app of Cera's and is copied into the core from there), and Launch Services'
+# records of Cera's bundles or of anything under a build folder, "path<TAB>id" (`records`).
+mac_shared='
+build_folders() {
+  local dir
+  for dir in "$HOME"/Developer/Private/cera "$HOME"/Developer/Private/cera-*; do
+    [ -d "$dir/mac/build.noindex" ] && echo "$dir/mac/build.noindex"
+    # An older checkout'"'"'s real mac/build, before build-folder.sh moved it.
+    [ -d "$dir/mac/build" ] && [ ! -L "$dir/mac/build" ] && echo "$dir/mac/build"
+  done
+  for dir in "$HOME"/Library/Developer/Xcode/DerivedData/Cera*; do [ -d "$dir" ] && echo "$dir"; done
+  return 0
+}
+apps_in() { find -P "$1" \( -name "*.framework" -prune \) -o \( -name "*.app" -type d -print -prune \) 2>/dev/null; }
+records() {
+  "$lsregister" -dump </dev/null 2>/dev/null | awk -v home="$HOME" '"'"'
+    /^path:/ { path = $0; sub(/^path: +/, "", path); sub(/ \(0x[0-9a-f]+\)$/, "", path) }
+    /^identifier:/ && ($2 ~ /^dev\.hviid\.Cera/ || index(path, home "/Developer/Private/cera") == 1 && path ~ /\/mac\/build(\.noindex)?\// ||
+      index(path, home "/Library/Developer/Xcode/DerivedData/Cera") == 1) { print path "\t" $2 }'"'"' | sort -u
+}
+'
+
 # The audit's script on the Mac (read-only). The released apps in /Applications, Developer ID signed and without .Dev in
 # their bundle ids, are the maintainer's own install (Homebrew cera@beta): listed, never a finding. Dev builds anywhere,
-# anything registered or running from a checkout, stale records and orphaned checkouts are findings.
+# anything registered or running from a checkout, an app left in a build folder, stale records and orphaned checkouts
+# are findings: the build Mac is the maintainer's work computer, where Spotlight lists only their own Cera (D-0140).
 audit_once() {
   local worktrees="" path
   # Worktrees here, as the Mac folders their checkouts would have.
   while IFS= read -r path; do
     case $path in worktree\ *) worktrees+=" $(basename "${path#worktree }")" ;; esac
   done < <(git worktree list --porcelain)
-  mac_script "$lsregister" $worktrees <<'SCRIPT'
+  { printf '%s\n' "$mac_shared"; cat <<'SCRIPT'; } | mac_script "$lsregister" $worktrees
 lsregister=$1; shift
 found=0
 mine="/Applications/Cera Mail.app"
@@ -293,7 +331,7 @@ while IFS= read -r line; do
 done < <( { mdfind "kMDItemCFBundleIdentifier == 'dev.hviid.Cera*'"; mdfind "kMDItemFSName == 'Cera*.app'"; } </dev/null | sort -u)
 [ "$n" -gt 0 ] || note none
 
-echo "Launch Services, bundles of Cera's:"
+echo "Launch Services, Cera's bundles and anything under a build folder:"
 n=0
 while IFS=$'\t' read -r path id; do
   [ -n "$path" ] || continue
@@ -301,9 +339,20 @@ while IFS=$'\t' read -r path id; do
   if is_own "$path" "$id"; then note "$path ($id)  [the maintainer's own install]"
   elif [ ! -e "$path" ]; then finding "$path ($id)  [stale: gone from disk]"
   else finding "$path ($id)"; fi
-done < <("$lsregister" -dump </dev/null 2>/dev/null | awk '
-  /^path:/ { path = $0; sub(/^path: +/, "", path); sub(/ \(0x[0-9a-f]+\)$/, "", path) }
-  /^identifier:/ && $2 ~ /^dev\.hviid\.Cera/ { print path "\t" $2 }' | sort -u)
+done < <(records)
+[ "$n" -gt 0 ] || note none
+
+# An app left on disk in a build folder is listed again by Spotlight whenever Launch Services changes, however often it
+# is unregistered: siriknowledged registers every bundle it knows that is still there (mac/tidy-apps.sh).
+echo "Apps left in build folders (registered again while they are on disk):"
+n=0
+while IFS= read -r folder; do
+  while IFS= read -r app; do
+    [ -n "$app" ] || continue
+    n=$((n + 1))
+    finding "$app"
+  done < <(apps_in "$folder")
+done < <(build_folders)
 [ "$n" -gt 0 ] || note none
 
 echo "Running Cera apps:"
@@ -379,7 +428,7 @@ while IFS=$'\t' read -r kb used path; do
   [ "$total" -ge "$floor" ] || break
   case $running in *"$path/"*) echo "  kept, running: ${path#$HOME/}"; continue ;; esac
   if [ "$clean" = dry ]; then echo "  would delete ${path#$HOME/}"; total=$((total - kb)); continue; fi
-  while IFS= read -r app; do "$lsregister" -u "$app" </dev/null >/dev/null 2>&1 || true; done < <(find -P "$path" -name '*.app' -type d)
+  tidy "$path" >/dev/null
   rm -rf "$path"
   total=$((total - kb))
   echo "  deleted ${path#$HOME/} ($(gb "$kb") GB)"
@@ -389,13 +438,45 @@ echo "total now: $(gb "$total") GB"
 SCRIPT
 }
 
-# Unregisters stale Launch Services records and the records under the cera-* checkouts' build folders. Never
-# /Applications unless the path is gone, never a running app, never another project's (the bundle id names Cera). The
-# only deletion on disk is Cera's own folders in Xcode's DerivedData, matched by name.
+# Deletes the apps left in the build folders (mac/tidy-apps.sh: deleted, then unregistered, since the system registers
+# again what it still finds on disk), then unregisters stale records and those under the build folders. Only builds:
+# the sources stay, and so do a running app's tree, a build folder in use (a process running from or in that checkout:
+# a build, a copy to a VM), one changed in the last 10 minutes (a build just made, about to be copied), and the
+# release's checkout, whose apps mac/release.sh and `trim` delete themselves. Never /Applications unless the path is
+# gone, never another project's. Cera's folders in Xcode's DerivedData are deleted whole, listed first.
 clean_records() {
-  mac_script "$lsregister" <<'SCRIPT'
+  { printf '%s\n' "$mac_shared"; cat <<'SCRIPT'; } | mac_script "$lsregister"
 lsregister=$1
 running=$(pgrep -fl '/Cera[^/]*\.app/Contents/MacOS/' </dev/null || true)
+busy() {
+  local checkout
+  case $1 in "$HOME"/Developer/Private/*) ;; *) return 1 ;; esac
+  checkout=${1#"$HOME"/Developer/Private/}
+  checkout=$HOME/Developer/Private/${checkout%%/*}
+  pgrep -f "$checkout/" </dev/null >/dev/null 2>&1
+}
+deleted=0
+while IFS= read -r folder; do
+  case $folder in "$HOME"/Developer/Private/cera-release/*) continue ;; esac
+  if busy "$folder"; then echo "  kept, in use: $folder"; continue; fi
+  case $folder in
+    "$HOME"/Library/Developer/Xcode/DerivedData/*)
+      case $running in *"$folder/"*) echo "  kept, running: $folder"; continue ;; esac
+      echo "  deleting $folder"
+      tidy "$folder" >/dev/null
+      rm -rf "$folder"
+      deleted=$((deleted + 1))
+      continue ;;
+  esac
+  while IFS= read -r app; do
+    [ -n "$app" ] || continue
+    case $running in *"$app/"*) echo "  kept, running: $app"; continue ;; esac
+    if [ -n "$(find -P "$app" -maxdepth 3 -mmin -10 2>/dev/null | head -n 1)" ]; then echo "  kept, built in the last 10 minutes: $app"; continue; fi
+    tidy "$app"
+    deleted=$((deleted + 1))
+  done < <(apps_in "$folder")
+done < <(build_folders)
+echo "deleted $deleted apps and DerivedData folders"
 done_count=0
 while IFS=$'\t' read -r path id; do
   [ -n "$path" ] || continue
@@ -404,27 +485,13 @@ while IFS=$'\t' read -r path id; do
   # own install is present, so never stale).
   [ -e "$path" ] || take=yes
   case $path in /Applications/*) [ "$take" = yes ] || continue ;; esac
-  case $path in "$HOME"/Developer/Private/cera-*/mac/build/* | "$HOME"/Developer/Private/cera-*/mac/build.noindex/*) take=yes ;; esac
+  case $path in "$HOME"/Developer/Private/cera*/mac/build/* | "$HOME"/Developer/Private/cera*/mac/build.noindex/*) take=yes ;; esac
   [ "$take" = yes ] || continue
   case $running in *"$path/"*) echo "  kept, running: $path"; continue ;; esac
   "$lsregister" -u "$path" </dev/null >/dev/null 2>&1 || true
   done_count=$((done_count + 1))
-done < <("$lsregister" -dump </dev/null 2>/dev/null | awk '
-  /^path:/ { path = $0; sub(/^path: +/, "", path); sub(/ \(0x[0-9a-f]+\)$/, "", path) }
-  /^identifier:/ && $2 ~ /^dev\.hviid\.Cera/ { print path "\t" $2 }' | sort -u)
+done < <(records)
 echo "unregistered $done_count records"
-# Cera's folders in Xcode's DerivedData are build leftovers: their records unregistered, the folders deleted, listed first.
-derived=$HOME/Library/Developer/Xcode/DerivedData
-deleted=0
-for folder in "$derived"/Cera*; do
-  [ -d "$folder" ] || continue
-  case $running in *"$folder/"*) echo "  kept, running: $folder"; continue ;; esac
-  echo "  deleting $folder"
-  while IFS= read -r app; do "$lsregister" -u "$app" </dev/null >/dev/null 2>&1 || true; done < <(find -P "$folder" -name '*.app' -type d)
-  rm -rf "$folder"
-  deleted=$((deleted + 1))
-done
-echo "deleted $deleted of Cera's DerivedData folders"
 SCRIPT
 }
 

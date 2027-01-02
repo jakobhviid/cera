@@ -27,7 +27,8 @@
 #   ASC_KEY_ID, ASC_ISSUER_ID   the App Store Connect API key, for provisioning and the notary service; default the
 #                   git-ignored mac/.env.local's, the key in ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8
 #
-# The result: mac/build/release/cera-VERSION-BUILD-arm64.dmg, as the Linux files are cera-VERSION-BUILD-x86_64.*
+# The result: mac/build/release/cera-VERSION-BUILD-arm64.dmg, as the Linux files are cera-VERSION-BUILD-x86_64.*, and no
+# app beside it: the built apps are deleted at the end, whatever the end (mac/tidy-apps.sh).
 set -euo pipefail
 cd "$(dirname "$0")"
 # Builds go into build.noindex, which Spotlight skips (build-folder.sh).
@@ -64,6 +65,10 @@ dmg="$out/cera-$version-$build-arm64.dmg"
 saved_profile=build/release-profile/CeraCore.provisionprofile
 rm -rf "$out"
 mkdir -p "$out"
+# Whatever the end, no app of the build is left on the build Mac: the archive's, the export's and the disk image's
+# copies are deleted and unregistered (tidy-apps.sh says why both), the disk image itself kept. Xcode registers the
+# archive's apps, and the system registers them again after an unregistering for as long as they are on disk.
+trap './tidy-apps.sh "$out" build/ReleaseData >/dev/null' EXIT
 
 if [ -z "${TEAM_ID:-}" ] && [ -f Config/Local.xcconfig ]; then
   TEAM_ID=$(sed -n 's/^DEVELOPMENT_TEAM *= *//p' Config/Local.xcconfig | tr -d ' ')

@@ -4,8 +4,10 @@
 # (Config/Local.xcconfig). Its identities are dev.hviid.Cera.Dev.*, with containers, an App Group and Keychain items of
 # their own, so it lives beside a release. From Vox Nubis's.
 #
-#   mac/dev-app.sh [--mail-without-network]                build and sign only: the tree stays in build/DevData (for
-#                                    the test VMs), unregistered from Launch Services, nothing installed or started
+#   mac/dev-app.sh [--mail-without-network]                build and sign only: the tree, zipped for the test VMs,
+#                                    is build/DevData/Cera Mail Dev.zip (`ditto -x -k` it into a VM's Applications);
+#                                    the built apps are deleted and unregistered (tidy-apps.sh), so the build Mac
+#                                    never lists them; nothing installed or started
 #   mac/dev-app.sh --install-here [--mail-without-network]  build, install as /Applications/Cera Mail Dev.app, start:
 #                                    only on a Mac of one's own, and only when the maintainer gives the flag. Never on
 #                                    the build Mac, the maintainer's work computer, which compiles and signs only
@@ -27,7 +29,6 @@ cd "$(dirname "$0")"
 . ./build-folder.sh
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 installed="/Applications/Cera Mail Dev.app"
-lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 mode=build
 data=build/DevData
@@ -42,15 +43,14 @@ for argument in "$@"; do
   esac
 done
 built="$data/Build/Products/Debug/Cera Mail Dev.app"
+zipped="$data/Cera Mail Dev.zip"
 
 if [ "$mode" = remove ]; then
   # Only the Dev tree stops, matched by its path; a release keeps running.
   pkill -f "Cera Mail Dev.app/Contents/" || true
-  for app in "$installed" build/DevData/Build/Products/Debug/"Cera Mail Dev.app" \
-    build/DevDataNoNetwork/Build/Products/Debug/"Cera Mail Dev.app"; do
-    if [ -d "$app" ]; then "$lsregister" -u "$app"; fi
-  done
-  rm -rf "$installed" build/DevData build/DevDataNoNetwork
+  # Deleted, then unregistered (tidy-apps.sh says why the order).
+  ./tidy-apps.sh "$installed" build/DevData build/DevDataNoNetwork
+  rm -rf build/DevData build/DevDataNoNetwork
   echo "removed Cera Mail Dev"
   exit 0
 fi
@@ -71,15 +71,21 @@ xcodegen -q
 xcodebuild -project CeraMail.xcodeproj -scheme CeraMail -configuration Debug -destination platform=macOS \
   -derivedDataPath "$data" -allowProvisioningUpdates ${authentication[@]+"${authentication[@]}"} \
   ${settings[@]+"${settings[@]}"} build -quiet
+# Xcode registers what it builds with Launch Services, and the system registers it again after an unregistering for as
+# long as it is on disk (tidy-apps.sh says why): the tree is kept as a zip, and the built apps (Cera Mail Dev and each
+# target's own product beside it) are deleted and unregistered, so the build Mac offers none of them (or the mailto
+# handler) as its own and Spotlight lists none. The next build makes them again from what is compiled, in seconds.
+rm -f "$zipped"
+ditto -c -k --keepParent "$built" "$zipped"
+if [ "$mode" = install ]; then
+  pkill -f "Cera Mail Dev.app/Contents/" || true
+  ditto "$built" "$installed.new"
+fi
+./tidy-apps.sh "$data/Build/Products"/*/*.app
 if [ "$mode" = build ]; then
-  # Xcode registers what it builds with Launch Services; a tree built for the test VMs is unregistered again, so the
-  # build Mac offers none of its apps (or its mailto handler) as its own.
-  find "$data/Build/Products" -name '*.app' -type d -prune -exec "$lsregister" -u {} \;
-  echo "built $PWD/$built"
+  echo "built $PWD/$zipped"
   exit 0
 fi
-pkill -f "Cera Mail Dev.app/Contents/" || true
-ditto "$built" "$installed.new"
 rm -rf "$installed"
 mv "$installed.new" "$installed"
 touch "$installed"  # macOS caches an app's icon by its path (Vox Nubis's mac-dev skill)
