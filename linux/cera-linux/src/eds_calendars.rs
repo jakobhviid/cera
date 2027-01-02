@@ -23,12 +23,12 @@ use crate::eds_contacts::{Book, SOURCES, eds, sources, with_section};
 
 /// The calendar factory's bus name (EDS 3.60's `CALENDAR_DBUS_SERVICE_NAME`).
 pub const CALENDARS: &str = "org.gnome.evolution.dataserver.Calendar8";
-const FACTORY_PATH: &str = "/org/gnome/evolution/dataserver/CalendarFactory";
-const FACTORY: &str = "org.gnome.evolution.dataserver.CalendarFactory";
-const CALENDAR: &str = "org.gnome.evolution.dataserver.Calendar";
+pub(crate) const FACTORY_PATH: &str = "/org/gnome/evolution/dataserver/CalendarFactory";
+pub(crate) const FACTORY: &str = "org.gnome.evolution.dataserver.CalendarFactory";
+pub(crate) const CALENDAR: &str = "org.gnome.evolution.dataserver.Calendar";
 
 /// EDS's query for every object of a calendar.
-const EVERY_OBJECT: &str = "#t";
+pub(crate) const EVERY_OBJECT: &str = "#t";
 
 /// How long a calendar is given to answer: a remote one (CalDAV, Google) may fetch first.
 const READ_WAIT: Duration = Duration::from_secs(120);
@@ -109,6 +109,11 @@ impl cera_core::system_calendars::Calendars for EdsCalendars {
 
     async fn events(&self, calendar: &str) -> Result<Vec<String>, String> {
         EdsCalendars::events(self, calendar).await
+    }
+
+    async fn changes(&self, calendar: &str) -> cera_core::system_changes::Changes {
+        let bus = self.bus().await?;
+        crate::eds_contacts::follow_view(bus, &crate::eds_contacts::Followed::CALENDAR, calendar).await.map(Some)
     }
 }
 

@@ -15,7 +15,9 @@
 //! call. GNOME Contacts' own Flatpak asks the same.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use cera_core::contacts::SystemCard;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
@@ -49,15 +51,32 @@ pub struct Book {
     pub place: String,
 }
 
+/// The JPEG of a picture file, shrunk as a contact's photo is (`cera_core::contacts::PHOTO_SIDE`): the image code is
+/// the app's own (GdkPixbuf), given to [`EdsContacts::with_photos`].
+pub type PhotoMaker = Arc<dyn Fn(&Path) -> Option<Vec<u8>> + Send + Sync>;
+
+/// A picture made of a file, and which file it was: its size and when it changed.
+type MadePhoto = ((u64, Option<SystemTime>), Option<Vec<u8>>);
+
 /// Evolution Data Server's address books, over the session bus, reached at the first call.
 #[derive(Default)]
 pub struct EdsContacts {
     bus: tokio::sync::OnceCell<zbus::Connection>,
+    /// Makes a photo of a picture file (EDS keeps a local book's pictures as files).
+    photos: Option<PhotoMaker>,
+    /// What was made of each file, until it changes, so a run that finds the book changed does not decode its
+    /// pictures again.
+    made: Arc<Mutex<HashMap<PathBuf, MadePhoto>>>,
 }
 
 impl EdsContacts {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The same, with `photos` making a contact's photo of a picture file, so a book's pictures are copied too.
+    pub fn with_photos(photos: PhotoMaker) -> Self {
+        Self { photos: Some(photos), ..Self::default() }
     }
 
     async fn bus(&self) -> Result<&zbus::Connection, String> {
@@ -82,7 +101,13 @@ impl EdsContacts {
 
     /// Every card of the book `id`, or why it cannot be read (EDS not there, the book removed or not answering).
     pub async fn cards(&self, id: &str) -> Result<Vec<SystemCard>, String> {
-        tokio::time::timeout(READ_WAIT, self.read(id)).await.map_err(|_| "the address book did not answer in time".to_owned())?
+        let cards = tokio::time::timeout(READ_WAIT, self.read(id)).await.map_err(|_| "the address book did not answer in time".to_owned())??;
+        let Some(make) = self.photos.clone() else { return Ok(cards) };
+        // Decoding pictures is work for a thread of its own, never the runtime's.
+        let made = Arc::clone(&self.made);
+        tokio::task::spawn_blocking(move || cards.into_iter().map(|card| card.with_photo_files(&|path| photo_of(&make, &made, path))).collect())
+            .await
+            .map_err(|error| error.to_string())
     }
 
     async fn read(&self, id: &str) -> Result<Vec<SystemCard>, String> {
@@ -101,6 +126,20 @@ impl EdsContacts {
         let vcards: Vec<String> = listed?.body().deserialize().map_err(eds)?;
         Ok(vcards.into_iter().filter_map(SystemCard::from_vcard).collect())
     }
+}
+
+/// The photo of the file `path`, made by `make` once for each state of the file, kept in `made`.
+fn photo_of(make: &PhotoMaker, made: &Mutex<HashMap<PathBuf, MadePhoto>>, path: &Path) -> Option<Vec<u8>> {
+    let file = std::fs::metadata(path).ok()?;
+    let state = (file.len(), file.modified().ok());
+    if let Some((seen, photo)) = made.lock().unwrap_or_else(PoisonError::into_inner).get(path)
+        && *seen == state
+    {
+        return photo.clone();
+    }
+    let photo = make(path);
+    made.lock().unwrap_or_else(PoisonError::into_inner).insert(path.to_owned(), (state, photo.clone()));
+    photo
 }
 
 /// GNOME's address books for the core's runner (`cera_core::system_contacts::Runner`): EDS asks the person nothing, so
@@ -126,6 +165,119 @@ impl cera_core::system_contacts::Books for EdsContacts {
     async fn cards(&self, book: &str) -> Result<Vec<SystemCard>, String> {
         EdsContacts::cards(self, book).await
     }
+
+    async fn changes(&self, book: &str) -> cera_core::system_changes::Changes {
+        let bus = self.bus().await?;
+        follow_view(bus, &Followed::BOOK, book).await.map(Some)
+    }
+}
+
+/// Where a backend's views are and what they are called: the calendars' and the address books' differ only in names.
+pub(crate) struct Followed {
+    factory_name: &'static str,
+    factory_path: &'static str,
+    factory: &'static str,
+    open_method: &'static str,
+    backend: &'static str,
+    query: &'static str,
+    view: &'static str,
+}
+
+impl Followed {
+    pub(crate) const BOOK: Self = Self {
+        factory_name: ADDRESS_BOOKS,
+        factory_path: FACTORY_PATH,
+        factory: FACTORY,
+        open_method: "OpenAddressBook",
+        backend: BOOK,
+        query: EVERY_CONTACT,
+        view: "org.gnome.evolution.dataserver.AddressBookView",
+    };
+    pub(crate) const CALENDAR: Self = Self {
+        factory_name: crate::eds_calendars::CALENDARS,
+        factory_path: crate::eds_calendars::FACTORY_PATH,
+        factory: crate::eds_calendars::FACTORY,
+        open_method: "OpenCalendar",
+        backend: crate::eds_calendars::CALENDAR,
+        query: crate::eds_calendars::EVERY_OBJECT,
+        view: "org.gnome.evolution.dataserver.CalendarView",
+    };
+}
+
+/// How long a view is given to say it has sent what the source holds: what it sends before is no change.
+const VIEW_SETTLES: Duration = Duration::from_secs(20);
+
+/// The changes of the source `id` as they happen: a view of every object of it (EDS's own way of following a
+/// calendar or an address book, the way GNOME Calendar and Contacts do), whose `ObjectsAdded`, `ObjectsModified` and
+/// `ObjectsRemoved` signals ring the channel, and never for what the source held when the view was made. Cera reads
+/// nothing through it and writes nothing: it only hears. The channel closes when EDS's service goes away or the
+/// source is removed, and the view and the source are let go of when the channel is dropped.
+pub(crate) async fn follow_view(bus: &zbus::Connection, what: &Followed, id: &str) -> Result<tokio::sync::mpsc::Receiver<()>, String> {
+    use futures_util::StreamExt;
+
+    let reply = bus.call_method(Some(what.factory_name), what.factory_path, Some(what.factory), what.open_method, &(id,)).await.map_err(eds)?;
+    let (path, name): (String, String) = reply.body().deserialize().map_err(eds)?;
+    let path = OwnedObjectPath::try_from(path).map_err(eds)?;
+    bus.call_method(Some(name.as_str()), path.as_str(), Some(what.backend), "Open", &()).await.map_err(eds)?;
+    let close = |bus: zbus::Connection, name: String, path: OwnedObjectPath, backend: &'static str| async move {
+        let _ = bus.call_method(Some(name.as_str()), path.as_str(), Some(backend), "Close", &()).await;
+    };
+    let heard = async {
+        let view: OwnedObjectPath =
+            bus.call_method(Some(name.as_str()), path.as_str(), Some(what.backend), "GetView", &(what.query,)).await.map_err(eds)?.body().deserialize().map_err(eds)?;
+        // One stream of all the view's signals, so they are seen in the order they were sent: the objects the view
+        // holds come first, then `Complete`. Listening before the view starts, so no change between is missed.
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(name.as_str())
+            .map_err(eds)?
+            .path(view.as_str())
+            .map_err(eds)?
+            .interface(what.view)
+            .map_err(eds)?
+            .build();
+        let signals = zbus::MessageStream::for_match_rule(rule, bus, None).await.map_err(eds)?;
+        let owners = zbus::fdo::DBusProxy::new(bus).await.map_err(eds)?.receive_name_owner_changed_with_args(&[(0, name.as_str())]).await.map_err(eds)?;
+        let proxy = zbus::Proxy::new(bus, name.clone(), view, what.view).await.map_err(eds)?;
+        proxy.call_method("Start", &()).await.map_err(eds)?;
+        Ok::<_, String>((proxy, signals, owners))
+    }
+    .await;
+    let (proxy, mut signals, mut owners) = match heard {
+        Ok(heard) => heard,
+        Err(why) => {
+            close(bus.clone(), name, path, what.backend).await;
+            return Err(why);
+        }
+    };
+    let (ring, rings) = tokio::sync::mpsc::channel(1);
+    let (bus, backend) = (bus.clone(), what.backend);
+    tokio::spawn(async move {
+        // What the view sends before it says it is complete is what the source held, no change.
+        let mut settled = false;
+        let settle = tokio::time::sleep(VIEW_SETTLES);
+        tokio::pin!(settle);
+        loop {
+            tokio::select! {
+                () = ring.closed() => break,
+                _ = owners.next() => break,
+                () = &mut settle, if !settled => settled = true,
+                signal = signals.next() => {
+                    let Some(Ok(signal)) = signal else { break };
+                    match signal.header().member().map(|member| member.as_str().to_owned()).as_deref() {
+                        Some("Complete") => settled = true,
+                        // A full channel already says a change is waiting.
+                        Some("ObjectsAdded" | "ObjectsModified" | "ObjectsRemoved") if settled => drop(ring.try_send(())),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let _ = proxy.call_method("Stop", &()).await;
+        let _ = proxy.call_method("Dispose", &()).await;
+        close(bus, name, path, backend).await;
+    });
+    Ok(rings)
 }
 
 pub(crate) fn eds(error: impl std::fmt::Display) -> String {

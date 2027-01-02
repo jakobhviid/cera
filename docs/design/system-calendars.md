@@ -24,8 +24,11 @@ in from the system"; DESIGN.md, "Calendars from the system").
   and the attendees are not imported.
 - **The system** (Evolution Data Server, iCalendar as RFC 5545 has it): the same series and changed occurrences by UID
   and `RECURRENCE-ID`, an occurrence deleted as an `EXDATE` or as a changed occurrence with `STATUS:CANCELLED`, and
-  "this and following" either as Proton makes it (the old series ended, a new UID; Google's and CalDAV's calendars) or
-  as one changed occurrence with `RECURRENCE-ID;RANGE=THISANDFUTURE`.
+  "this and following" either as Proton makes it (the old series ended, a new UID) or as one changed occurrence with
+  `RECURRENCE-ID;RANGE=THISANDFUTURE`. **Seen on the GNOME VM (2027-01-02), libecal's "this and following" on the local
+  backend and on the CalDAV backend: always the first.** The old series is cut by its `COUNT` (with Evolution's
+  `X-EVOLUTION-ENDDATE` parameter on its `RRULE`) and the later occurrences are a new series under a new UID, nothing
+  linking them. `RANGE=THISANDFUTURE` is what other writers of iCalendar may send; Cera handles both.
 
 ## The rules
 

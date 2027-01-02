@@ -1840,6 +1840,44 @@ const MAC_CALENDAR_FIRST_SYNC_REQUESTS: usize = 1 + 2;
 /// with its new `EXDATE`, then its moved occurrence linked to it again.
 const MAC_OCCURRENCE_DELETED_REQUESTS: usize = 2;
 
+/// The system's calendar followed as it changes (W25P1, `cera_core::system_changes`): a change the system reports runs
+/// that calendar and asks Proton what the change itself asks, one `PUT calendar/v1/{calendar}/events/sync` for the
+/// events added, in a batch however many; a change reported with nothing different asks nothing, and the system's
+/// calendar is read (no request) once for each.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_the_system_reports_asks_what_the_change_asks_and_a_ring_with_nothing_changed_nothing() {
+    use crate::calendars_from_system::{SOURCE, single};
+    use crate::system_follow::{following, until};
+    let (fake, _core, account, system, runner) = following().await;
+    let mut again = Again::new(&fake);
+    let days = std::sync::atomic::AtomicUsize::new(10);
+    let quiet = async || {
+        let before = system.reads(SOURCE);
+        system.rings(SOURCE);
+        until("the ring read", || system.reads(SOURCE) > before).await;
+        until("the run ended", || !runner.running()).await;
+        // Past the minimum gap, so the next ring is run as this one was.
+        tokio::time::sleep(crate::system_follow::TIMING.min_gap).await;
+    };
+    // Nothing differs: the calendar is read, Proton is asked nothing, each time.
+    again.flow("a ring with nothing changed", 0, 0, quiet).await;
+    // An event added in the system: one batch, whatever the calendar's size; never a second request for the calendar.
+    let added = async || {
+        let at = days.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut events = vec![single(1, 5)];
+        events.extend((10..=at).map(|day| single(day, day)));
+        let before = system.reads(SOURCE);
+        system.holds(SOURCE, events);
+        system.rings(SOURCE);
+        until("the change read", || system.reads(SOURCE) > before).await;
+        until("the run ended", || !runner.running()).await;
+        tokio::time::sleep(crate::system_follow::TIMING.min_gap).await;
+    };
+    again.flow("an event added in the system", 1, 1, added).await;
+    again.checked();
+    assert_eq!(runner.state(&account.user_id, SOURCE).line(true), "1 event added");
+}
+
 /// A token dragged between a composer's fields (`cera_core::remote::drag`): moved within its composer, copied with ⌥ or
 /// into another composer, nothing onto its own field; said from the key alone, and asking Proton nothing at all.
 #[tokio::test(flavor = "multi_thread")]

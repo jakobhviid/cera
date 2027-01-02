@@ -192,6 +192,8 @@ pub struct BookRow {
     pub book: crate::system_contacts::SystemBook,
     pub into: Option<(String, String)>,
     pub state: crate::system_contacts::State,
+    /// It synced into the account it syncs into now at an earlier start.
+    pub synced_before: bool,
 }
 
 /// The settings a Sync page's row of these parts is changed by: each with its book's ID after it where it is a book's
@@ -748,8 +750,8 @@ fn book_rows(page: &SystemPage) -> Vec<SettingsRow> {
         let stop = Control::Button { title: "Stop Syncing".to_owned(), act: None, url: None, words: None, destructive: false, asks: None };
         let setting = format!("{}{}", system_settings::BOOK_STOP, book.id);
         let meaning = match &row.into {
-            Some((_, label)) if several => with_place(&format!("Into {label} · {}", state.line())),
-            _ => with_place(&state.line()),
+            Some((_, label)) if several => with_place(&format!("Into {label} · {}", state.line(row.synced_before))),
+            _ => with_place(&state.line(row.synced_before)),
         };
         rows.push(sync_row(&format!("system-book:{at}"), words::TITLE, &book.name, &setting, meaning, one(stop)));
         if !state.held.is_empty() {
@@ -1831,8 +1833,10 @@ mod tests {
             ..State::default()
         };
         page.books = Some(BooksShown::Read(vec![
-            BookRow { book: book("_local", "On My Mac"), into: None, state: State::default() },
-            BookRow { book: book("icloud", "iCloud"), into: Some(("u1".into(), "Work".into())), state: conflict_state },
+            BookRow { book: book("_local", "On My Mac"), into: None, state: State::default(), synced_before: false },
+            BookRow { book: book("icloud", "iCloud"), into: Some(("u1".into(), "Work".into())), state: conflict_state, synced_before: false },
+            BookRow { book: book("work", "Work"), into: Some(("u1".into(), "Work".into())), state: State::default(), synced_before: false },
+            BookRow { book: book("home", "Home"), into: Some(("u1".into(), "Work".into())), state: State::default(), synced_before: true },
         ]));
         let read = with_system(&page);
         let off = read.iter().find(|row| row.key == "set:system-book:0").expect("the first book");
@@ -1845,6 +1849,10 @@ mod tests {
 
         let on = read.iter().find(|row| row.key == "set:system-book:1").expect("the second book");
         assert_eq!((on.setting.as_str(), on.meaning.as_str()), ("system-book:stop:icloud", "In step: 3 contacts"));
+        // After a start with no run yet, a book that synced at an earlier start waits for its next sync, not its first.
+        let waiting = |at: usize| read.iter().find(|row| row.key == format!("set:system-book:{at}")).expect("the book").meaning.clone();
+        assert_eq!(waiting(2), "Waiting for the first sync");
+        assert_eq!(waiting(3), "Waiting for the next sync");
         let held = read.iter().find(|row| row.key == "set:system-book:1:held").expect("the deletions waiting");
         assert_eq!(held.title, "6 contacts were deleted from this address book");
         let Control::Button { destructive: true, asks: Some(question), .. } = &held.slots[0].control else { panic!("Delete… asks") };

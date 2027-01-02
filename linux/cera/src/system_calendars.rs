@@ -3,8 +3,9 @@
 //! calendars, the one the Mac's core process runs over EventKit. It syncs each account's chosen calendars one after
 //! another on the core's runtime, never on the window's thread, so a first run of thousands of events is minutes of
 //! steady requests with its progress in Preferences and the windows free. What is GNOME's here is when a run starts: a
-//! while after the accounts open ([`FIRST_AFTER`]), then every quarter of an hour ([`EVERY`]), and at once when the
-//! person chooses a calendar or answers a question in Preferences; never while the request guard has stopped
+//! while after the accounts open ([`FIRST_AFTER`]), then as the calendar changes (EDS's view signals, followed by the core:
+//! `cera_core::system_changes`), a timed run every quarter of an hour ([`EVERY`]) only for a source that cannot be
+//! followed, and at once when the person chooses a calendar or answers a question in Preferences; never while the request guard has stopped
 //! anything, nor on a metered connection, unless the person asked. Two runs never overlap (one asked for meanwhile
 //! runs after), and a quit part way leaves Proton and the record consistent: the next start goes on.
 //!
@@ -79,39 +80,50 @@ pub fn running() -> bool {
     runner().running()
 }
 
-/// Starts the runs for `model`'s accounts: the first after [`FIRST_AFTER`], then every [`EVERY`].
+/// Starts the runs for `model`'s accounts: the first after [`FIRST_AFTER`], then every [`EVERY`] for the calendars
+/// whose changes are not heard (`follow`); those that are run when they change.
 pub fn start(model: &Rc<Model>) {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
+    // A run the system's changes ask for waits where a timed one does not start.
+    let guard = Arc::clone(model.core.guard());
+    runner().allow_background(move || guard.stops_made().is_empty() && !gio::NetworkMonitor::default().is_network_metered());
     let weak = Rc::downgrade(model);
     glib::timeout_add_local_once(FIRST_AFTER, move || {
         let Some(model) = weak.upgrade() else { return };
-        background_run(&model);
+        background_run(&model, true);
         let weak = Rc::downgrade(&model);
         glib::timeout_add_local(EVERY, move || {
             let Some(model) = weak.upgrade() else { return glib::ControlFlow::Break };
-            background_run(&model);
+            background_run(&model, false);
             glib::ControlFlow::Continue
         });
     });
 }
 
+/// Hears the system's changes of the calendars chosen in `accounts`, and runs each when it changes, in place of the
+/// timed run where EDS can say them; called whenever the accounts open or close.
+pub fn follow(accounts: Vec<Arc<OpenAccount>>) {
+    tasks::runtime().spawn(async move { runner().follow(accounts).await });
+}
+
 /// A run the person did not ask for: not while the request guard has stopped anything, nor on a metered connection.
-fn background_run(model: &Model) {
+/// The first covers every chosen calendar (what changed while Cera was not running); the later ones those whose changes
+/// are not heard.
+fn background_run(model: &Model, first: bool) {
     if !model.core.guard().stops_made().is_empty() || gio::NetworkMonitor::default().is_network_metered() {
         return;
     }
-    run(model.open_accounts().into_iter().map(|(_, open)| open).collect());
-}
-
-/// Runs every chosen calendar of `accounts`, one after another, in the background; asked for while one runs, it runs
-/// again after.
-pub fn run(accounts: Vec<Arc<OpenAccount>>) {
+    let accounts = model.open_accounts().into_iter().map(|(_, open)| open).collect();
     // The runner spawns its task on the runtime it is called in.
     let _in_runtime = tasks::runtime().enter();
-    runner().run(accounts);
+    if first {
+        runner().run(accounts);
+    } else {
+        runner().run_unfollowed(accounts);
+    }
 }
 
 /// The person said yes to the deletions waiting in `open`'s system calendar `source`: they go at the next run, which

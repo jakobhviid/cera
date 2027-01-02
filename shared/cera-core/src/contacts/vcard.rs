@@ -122,6 +122,53 @@ fn unfolded(card: &str) -> Vec<String> {
     lines
 }
 
+/// The card with each `PHOTO` given as a `file:` address (Evolution Data Server keeps a local book's pictures as files)
+/// written as the picture itself, `PHOTO;ENCODING=b;TYPE=JPEG:<base64>`, as another client writes a card's own: `jpeg`
+/// gives the JPEG of the file named by the path, or none for one it cannot read or make (that line is left as it was).
+/// A card with none is returned as it was.
+pub(crate) fn with_photo_files(card: &str, jpeg: &dyn Fn(&std::path::Path) -> Option<Vec<u8>>) -> String {
+    use base64::Engine as _;
+    let lines = unfolded(card);
+    let mut changed = false;
+    let lines: Vec<String> = lines
+        .into_iter()
+        .map(|line| {
+            let Some(property) = property(&line).filter(|property| property.name == "PHOTO") else { return line };
+            let Some(path) = file_path(&property.value) else { return line };
+            let Some(bytes) = jpeg(&path) else { return line };
+            changed = true;
+            format!("PHOTO;ENCODING=b;TYPE=JPEG:{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+        })
+        .collect();
+    if changed { lines.join("\r\n") + "\r\n" } else { card.to_owned() }
+}
+
+/// The path a `file:` address names (`file:///home/a%20b/c.jpg`, or with `localhost` as its host), or none for any other.
+fn file_path(value: &str) -> Option<std::path::PathBuf> {
+    let rest = value.trim();
+    let rest = rest.get(..5).filter(|scheme| scheme.eq_ignore_ascii_case("file:")).map(|_| &rest[5..])?;
+    let rest = rest.strip_prefix("//").unwrap_or(rest);
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let path = rest.strip_prefix('/').map(|path| format!("/{path}"))?;
+    let raw = path.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while at < raw.len() {
+        let hex = |byte: u8| (byte as char).to_digit(16);
+        match (raw[at], raw.get(at + 1).copied().and_then(hex), raw.get(at + 2).copied().and_then(hex)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                at += 3;
+            }
+            (byte, _, _) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    Some(std::path::PathBuf::from(String::from_utf8(out).ok()?))
+}
+
 /// The properties of one card, leaving out its BEGIN, END and VERSION.
 pub(crate) fn parse(card: &str) -> Vec<Property> {
     unfolded(card).iter().filter_map(|line| property(line)).collect()
@@ -330,6 +377,26 @@ mod tests {
         let properties = parse(card);
         assert_eq!(properties.len(), 2);
         assert_eq!(properties[1].unescaped(), "onetwothree");
+    }
+
+    #[test]
+    fn a_photo_kept_as_a_file_is_written_as_the_picture_and_a_card_without_one_is_as_it_was() {
+        let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:x\r\nFN:Ada\r\nPHOTO;VALUE=uri:file:///home/a%20b/photos/ada.jpeg\r\nEND:VCARD\r\n";
+        let seen = std::cell::RefCell::new(Vec::new());
+        let written = with_photo_files(card, &|path| {
+            seen.borrow_mut().push(path.to_owned());
+            Some(vec![0xFF, 0xD8, 0xFF, 0xE0])
+        });
+        assert_eq!(seen.into_inner(), [std::path::PathBuf::from("/home/a b/photos/ada.jpeg")]);
+        assert!(written.contains("\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/4A==\r\n") && !written.contains("file:"), "{written}");
+        assert!(written.contains("UID:x") && written.ends_with("END:VCARD\r\n"), "{written}");
+        // One the platform cannot make stays as it was, and so does a card with no such photo.
+        assert_eq!(with_photo_files(card, &|_| None), card);
+        let inline = "BEGIN:VCARD\r\nUID:x\r\nPHOTO;ENCODING=b;TYPE=JPEG:AAAA\r\nEND:VCARD\r\n";
+        assert_eq!(with_photo_files(inline, &|_| panic!("never asked")), inline);
+        assert_eq!(file_path("file://localhost/tmp/a.jpg").as_deref(), Some(std::path::Path::new("/tmp/a.jpg")));
+        assert_eq!(file_path("https://example.com/a.jpg"), None);
+        assert_eq!(file_path("file:relative.jpg"), None);
     }
 
     #[test]

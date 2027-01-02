@@ -20,6 +20,7 @@ use tokio::sync::watch;
 
 use crate::contacts::{Conflict, SYNC_GAP, Synced, SystemCard};
 use crate::core::OpenAccount;
+use crate::system_changes::{Changes, Followed, Following, Timing};
 
 /// The first run, after the accounts open and the first looks are made.
 pub const FIRST_AFTER: Duration = Duration::from_secs(40);
@@ -82,6 +83,11 @@ pub trait Books: Send + Sync {
     async fn books(&self) -> Result<Vec<SystemBook>, String>;
     /// Every card of `book`, each by its ID there, or why it could not be read.
     async fn cards(&self, book: &str) -> Result<Vec<SystemCard>, String>;
+    /// A ring for each change the system reports in `book`, for as long as it is held (`system_changes`);
+    /// `Ok(None)` where the platform cannot say, so the timed run covers it.
+    async fn changes(&self, _book: &str) -> Changes {
+        Ok(None)
+    }
 }
 
 /// What Settings shows of one account's book.
@@ -111,13 +117,14 @@ impl State {
         }
     }
 
-    /// The book's line: its run's progress, or what its last run said.
-    pub fn line(&self) -> String {
+    /// The book's line: its run's progress, or what its last run said; `synced_before` whether it synced into the
+    /// account it syncs into now at an earlier start, so a start is never said to wait for a first sync again.
+    pub fn line(&self, synced_before: bool) -> String {
         match (self.running, &self.line) {
             (Some((_, 0)), _) => "Syncing…".to_owned(),
             (Some((done, total)), _) => format!("Syncing: {done} of {total} steps"),
             (None, Some(line)) => line.clone(),
-            (None, None) => "Waiting for the first sync".to_owned(),
+            (None, None) => if synced_before { "Waiting for the next sync" } else { "Waiting for the first sync" }.to_owned(),
         }
     }
 
@@ -194,9 +201,31 @@ pub struct Runner {
     /// The deletions the person said yes to, by account and book.
     allowed: Mutex<HashMap<Key, BTreeSet<String>>>,
     running: AtomicBool,
-    again: AtomicBool,
+    /// What was asked while a run was under way, run after it; the same lock says the run is over.
+    queued: Mutex<Vec<Asked>>,
+    /// The system's changes heard now, and whether a run they ask for may start.
+    following: Following,
+    background: Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
+    /// The accounts last given to [`Runner::follow`].
+    known: Mutex<Vec<Weak<OpenAccount>>>,
     /// Rings whenever a book's state changes.
     told: watch::Sender<u64>,
+}
+
+/// Which chosen sources a run covers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Only {
+    All,
+    /// Those whose changes are not heard now.
+    Unfollowed,
+    /// One account's source, run because it changed.
+    One(Key),
+}
+
+/// A run asked for while another was under way.
+struct Asked {
+    accounts: Vec<Weak<OpenAccount>>,
+    only: Only,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -205,12 +234,20 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Runner {
     pub fn new(books: Arc<dyn Books>) -> Arc<Self> {
+        Self::timed(books, Timing::default())
+    }
+
+    /// The same, waiting the times `timing` says before a change is run (a test's are short).
+    pub fn timed(books: Arc<dyn Books>, timing: Timing) -> Arc<Self> {
         Arc::new(Self {
             books,
             states: Mutex::default(),
             allowed: Mutex::default(),
             running: AtomicBool::new(false),
-            again: AtomicBool::new(false),
+            queued: Mutex::default(),
+            following: Following::new(timing),
+            background: Mutex::new(None),
+            known: Mutex::default(),
             told: watch::channel(0).0,
         })
     }
@@ -256,39 +293,97 @@ impl Runner {
         self.running.load(Ordering::SeqCst)
     }
 
+    /// Says whether a run the system's changes ask for may start now (the request guard has stopped nothing, the
+    /// connection is not metered, the platform holds nothing back); without it, one may.
+    pub fn allow_background(&self, allowed: impl Fn() -> bool + Send + Sync + 'static) {
+        *locked(&self.background) = Some(Arc::new(allowed));
+    }
+
+    /// Follows the system's changes of the books chosen in `accounts`, in place of the timed run where the platform can
+    /// say them (`system_changes`): one newly chosen is followed from now, one let go of no longer. Called again
+    /// whenever the accounts or the choice change.
+    pub async fn follow(self: &Arc<Self>, accounts: Vec<Arc<OpenAccount>>) {
+        *locked(&self.known) = accounts.iter().map(Arc::downgrade).collect();
+        drop(accounts);
+        self.follow_known().await;
+    }
+
+    async fn follow_known(self: &Arc<Self>) {
+        let accounts: Vec<Arc<OpenAccount>> = locked(&self.known).iter().filter_map(Weak::upgrade).collect();
+        let mut wanted = Vec::new();
+        for open in accounts {
+            match open.system_books().await {
+                Ok(chosen) => wanted.extend(chosen.into_iter().map(|book| (Arc::clone(&open), book.id))),
+                Err(error) => tracing::warn!(%error, "the chosen system books could not be read"),
+            }
+        }
+        self.following.set(self, wanted);
+    }
+
     /// Runs every chosen book of `accounts`, one after another, on the runtime it is called on; asked for while one
     /// runs, it runs again after.
     pub fn run(self: &Arc<Self>, accounts: Vec<Arc<OpenAccount>>) {
-        if self.running.swap(true, Ordering::SeqCst) {
-            self.again.store(true, Ordering::SeqCst);
-            return;
-        }
+        self.start(accounts, Only::All);
+    }
+
+    /// The timed run: every chosen book the system's changes are not heard of now (`system_changes`), as [`Runner::run`]
+    /// runs.
+    pub fn run_unfollowed(self: &Arc<Self>, accounts: Vec<Arc<OpenAccount>>) {
+        self.start(accounts, Only::Unfollowed);
+    }
+
+    fn start(self: &Arc<Self>, accounts: Vec<Arc<OpenAccount>>, only: Only) {
         let weak: Vec<Weak<OpenAccount>> = accounts.iter().map(Arc::downgrade).collect();
         drop(accounts);
+        {
+            let mut queued = locked(&self.queued);
+            if self.running.swap(true, Ordering::SeqCst) {
+                // The same asked twice is run once.
+                let same = queued.iter().any(|asked| asked.only == only && asked.accounts.len() == weak.len() && asked.accounts.iter().zip(&weak).all(|(a, b)| a.ptr_eq(b)));
+                if !same {
+                    queued.push(Asked { accounts: weak, only });
+                }
+                return;
+            }
+        }
         let this = Arc::clone(self);
         tokio::spawn(async move {
+            let mut asked = vec![Asked { accounts: weak, only }];
             loop {
-                for account in &weak {
-                    // Held for one book at a time, so signing the account out waits for that book alone.
-                    let Some(open) = account.upgrade() else { continue };
-                    let books = match open.system_books().await {
-                        Ok(books) => books,
-                        Err(error) => {
-                            tracing::warn!(%error, "the chosen address books could not be read");
-                            continue;
+                for Asked { accounts, only } in asked {
+                    for account in &accounts {
+                        // Held for one book at a time, so signing the account out waits for that book alone.
+                        let Some(open) = account.upgrade() else { continue };
+                        let chosen = match open.system_books().await {
+                            Ok(chosen) => chosen,
+                            Err(error) => {
+                                tracing::warn!(%error, "the chosen system books could not be read");
+                                continue;
+                            }
+                        };
+                        let user_id = open.user_id.clone();
+                        drop(open);
+                        for book in chosen {
+                            let wanted = match &only {
+                                Only::All => true,
+                                Only::Unfollowed => !this.following.live(&(user_id.clone(), book.id.clone())),
+                                Only::One(key) => *key == (user_id.clone(), book.id.clone()),
+                            };
+                            if !wanted {
+                                continue;
+                            }
+                            let Some(open) = account.upgrade() else { break };
+                            this.sync_one(&open, &book.id).await;
                         }
-                    };
-                    drop(open);
-                    for book in books {
-                        let Some(open) = account.upgrade() else { break };
-                        this.sync_one(&open, &book.id).await;
                     }
                 }
-                if !this.again.swap(false, Ordering::SeqCst) {
+                let mut queued = locked(&this.queued);
+                if queued.is_empty() {
+                    this.running.store(false, Ordering::SeqCst);
                     break;
                 }
+                asked = std::mem::take(&mut *queued);
             }
-            this.running.store(false, Ordering::SeqCst);
             this.tell();
         });
     }
@@ -354,7 +449,24 @@ impl Runner {
             locked(&self.states).remove(&(open.user_id.clone(), book.to_owned()));
             self.tell();
         }
+        // Followed from now, or no longer.
+        self.follow_known().await;
         Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl Followed for Runner {
+    async fn changes(&self, source: &str) -> Changes {
+        self.books.changes(source).await
+    }
+
+    fn changed(self: &Arc<Self>, open: &Arc<OpenAccount>, source: &str) -> bool {
+        if locked(&self.background).as_ref().is_some_and(|allowed| !allowed()) {
+            return false;
+        }
+        self.start(vec![Arc::clone(open)], Only::One((open.user_id.clone(), source.to_owned())));
+        true
     }
 }
 
@@ -364,10 +476,11 @@ mod tests {
 
     #[test]
     fn a_books_line_says_its_progress_or_its_last_run() {
-        assert_eq!(State::default().line(), "Waiting for the first sync");
-        assert_eq!(State { running: Some((0, 0)), ..State::default() }.line(), "Syncing…");
-        assert_eq!(State { running: Some((2, 13)), ..State::default() }.line(), "Syncing: 2 of 13 steps");
-        assert_eq!(State { line: Some("In step: 3 contacts".to_owned()), ..State::default() }.line(), "In step: 3 contacts");
+        assert_eq!(State::default().line(false), "Waiting for the first sync");
+        assert_eq!(State::default().line(true), "Waiting for the next sync");
+        assert_eq!(State { running: Some((0, 0)), ..State::default() }.line(true), "Syncing…");
+        assert_eq!(State { running: Some((2, 13)), ..State::default() }.line(true), "Syncing: 2 of 13 steps");
+        assert_eq!(State { line: Some("In step: 3 contacts".to_owned()), ..State::default() }.line(true), "In step: 3 contacts");
     }
 
     #[test]

@@ -124,6 +124,7 @@ pub mod sending;
 pub mod settle;
 pub mod site_icons;
 pub mod system_calendars;
+pub mod system_changes;
 pub mod system_contacts;
 pub mod system_mirror;
 pub mod preferences;

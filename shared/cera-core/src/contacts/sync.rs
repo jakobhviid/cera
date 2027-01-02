@@ -78,6 +78,15 @@ impl SystemCard {
         let uid = raw.properties.iter().find(|property| property.name == "UID")?.unescaped().trim().to_owned();
         (!uid.is_empty()).then_some(Self { uid, vcard })
     }
+
+    /// The card with a `PHOTO` kept as a file on this computer (Evolution Data Server keeps a local book's pictures so)
+    /// written as the picture, for the sync to send it: `jpeg` gives the JPEG of the file at a path, at most 180
+    /// pixels a side as the web app makes one (the platform's image code, `contacts::photo`), or none for a file it
+    /// cannot read or make, whose line the sync then leaves out as before.
+    #[must_use]
+    pub fn with_photo_files(self, jpeg: &dyn Fn(&Path) -> Option<Vec<u8>>) -> Self {
+        Self { vcard: vcard::with_photo_files(&self.vcard, jpeg), ..self }
+    }
 }
 
 /// An address book of this computer's the person chose to sync into the account.
@@ -1085,6 +1094,23 @@ mod tests {
         );
         let names: Vec<&str> = properties.iter().map(|property| property.name.as_str()).collect();
         assert_eq!(names, ["FN", "EMAIL", "TEL"], "{properties:?}");
+    }
+
+    /// A book's picture kept as a file (EDS's local books) reaches Proton as the picture in the card, shrunk by the
+    /// platform's image code, and the card read back from Proton has the key of what was sent; a file that cannot be
+    /// made is left out as before.
+    #[test]
+    fn a_picture_kept_as_a_file_is_sent_as_the_picture_and_read_back_with_the_same_key() {
+        let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:pas-id-2\r\nFN:Test Ada\r\nPHOTO;VALUE=uri:file:///home/x/ada.jpg\r\nEND:VCARD\r\n";
+        let with = SystemCard::from_vcard(text.to_owned()).expect("a card").with_photo_files(&|_| Some(vec![0xFF, 0xD8, 0xFF, 0xE0]));
+        let properties = card(&with.vcard);
+        let photo = properties.iter().find(|property| property.name == "PHOTO").expect("the picture is sent");
+        assert!(photo.value.starts_with("data:image/jpeg;base64,/9j/"), "{photo:?}");
+        let sent = to_write("cera-system-x-y", &properties, None);
+        let back = vcard::parse(&vcard::write(&sent));
+        assert_eq!(key_of(&back), key_of(&sent));
+        let without = SystemCard::from_vcard(text.to_owned()).expect("a card").with_photo_files(&|_| None);
+        assert!(card(&without.vcard).iter().all(|property| property.name != "PHOTO"), "a file that cannot be made is left out");
     }
 
     /// A contact of Evolution's address book, as the VM's EDS writes one (vCard 3.0: `TYPE=INTERNET`, a `REV`), sent to

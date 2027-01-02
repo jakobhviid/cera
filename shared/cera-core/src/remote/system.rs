@@ -149,12 +149,13 @@ impl System {
                             books
                                 .into_iter()
                                 .map(|book| {
-                                    let into = chosen
-                                        .iter()
-                                        .find(|(_, books)| books.iter().any(|each| each.id == book.id))
-                                        .map(|(account, _)| (account.user_id.clone(), label_of(served, account)));
-                                    let state = into.as_ref().map(|(user_id, _)| contacts.state(user_id, &book.id)).unwrap_or_default();
-                                    BookRow { book, into, state }
+                                    let found = chosen.iter().find_map(|(account, books)| {
+                                        let one = books.iter().find(|each| each.id == book.id)?;
+                                        Some(((account.user_id.clone(), label_of(served, account)), one.synced_at.is_some()))
+                                    });
+                                    let state = found.as_ref().map(|((user_id, _), _)| contacts.state(user_id, &book.id)).unwrap_or_default();
+                                    let synced_before = found.as_ref().is_some_and(|(_, synced)| *synced);
+                                    BookRow { book, into: found.map(|(into, _)| into), state, synced_before }
                                 })
                                 .collect(),
                         )

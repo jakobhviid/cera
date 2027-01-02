@@ -301,6 +301,8 @@ struct BookRows {
     added: RefCell<Vec<gtk::Widget>>,
     /// The account it syncs into, by its place in the accounts, if any.
     into: RefCell<Option<usize>>,
+    /// Whether it has synced into the account it syncs into now, at an earlier start.
+    synced_before: Cell<bool>,
 }
 
 fn fill_books(group: &adw::PreferencesGroup, held: Rc<Vec<(String, Arc<OpenAccount>)>>, books: Option<Result<Vec<Book>, String>>, chosen: Vec<Vec<ChosenBook>>) {
@@ -321,8 +323,14 @@ fn fill_books(group: &adw::PreferencesGroup, held: Rc<Vec<(String, Arc<OpenAccou
                     row.set_widget_name(SettingId::SystemContacts.key());
                 }
                 group.add(&row);
-                let into = chosen.iter().position(|books| books.iter().any(|chosen| chosen.id == book.id));
-                Rc::new(BookRows { book, row, added: RefCell::new(Vec::new()), into: RefCell::new(into) })
+                let found = chosen.iter().enumerate().find_map(|(at, books)| Some((at, books.iter().find(|chosen| chosen.id == book.id)?.synced_at.is_some())));
+                Rc::new(BookRows {
+                    book,
+                    row,
+                    added: RefCell::new(Vec::new()),
+                    into: RefCell::new(found.map(|(at, _)| at)),
+                    synced_before: Cell::new(found.is_some_and(|(_, synced)| synced)),
+                })
             })
             .collect(),
     );
@@ -426,6 +434,8 @@ fn asked_first(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>, 
 /// Syncs the book into the account `at`, or into none: one account at a time, the one before let go first.
 fn to(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>, at: Option<usize>) {
     let before = rows.into.replace(at);
+    // A new choice has not synced yet.
+    rows.synced_before.set(false);
     if let Some(before) = before
         && Some(before) != at
     {
@@ -451,7 +461,7 @@ fn shown(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>) {
     };
     let open = &held[at].1;
     let state = system_contacts::state(&open.user_id, &rows.book.id);
-    rows.row.set_subtitle(&with_place(&state.line()));
+    rows.row.set_subtitle(&with_place(&state.line(rows.synced_before.get())));
     let mut added: Vec<gtk::Widget> = Vec::new();
     if !state.held.is_empty() {
         added.push(deletions_row(rows, open, &state).upcast());

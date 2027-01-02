@@ -4196,9 +4196,14 @@ buttons. A click opens the right window at the message, event or account.
   An address book that suddenly shows no contacts (an account signed out, a book switched off) changes nothing in
   Proton: "The address book shows no contacts, so nothing was changed in Proton". What a book's card has that is not
   the system's to say in Proton is left there: its groups (Proton's groups are Proton's), its keys, Evolution's own
-  fields, and a picture kept as a file on this computer; a change keeps what Proton's copy has of its own (its groups,
-  an address's pinned key and sending preferences). The sync runs in the background, a while after start and every
-  quarter of an hour, and at once on a choice; quitting while it runs asks "Quit While Syncing Contacts?" ("Cera is
+  fields; a picture kept as a file on this computer (Evolution's local books keep them so) is copied as the contact's
+  photo, shrunk to at most 180 pixels as the web app's is (GNOME, 2027-01-02; one the app cannot read is left out). A
+  change keeps what Proton's copy has of its own (its groups, an address's pinned key and sending preferences). The
+  sync runs in the background, a while after start and then as the book changes (on GNOME, Evolution Data Server says
+  when: the change is synced once it has stopped for five seconds, and a book that changes all the time at most every
+  half minute; where a platform cannot say, every quarter of an hour), and at once on a choice. A book that synced at an
+  earlier start says "Waiting for the next sync" until its run after a start, and only a book never synced says
+  "Waiting for the first sync". Quitting while it runs asks "Quit While Syncing Contacts?" ("Cera is
   still syncing contacts from this computer into Proton. The rest is synced at the next start.", Quit and Cancel).
   **On GNOME:** Evolution Data Server's address books (GNOME Contacts, Evolution, the online accounts' Google and
   CardDAV books), read only. **On KDE Plasma:** Akonadi, not built. **On the Mac:** the Contacts framework (iCloud's
@@ -4242,7 +4247,9 @@ buttons. A click opens the right window at the message, event or account.
   occurrence deleted on the system becomes one of Proton's exceptions; "this and following" changed on the system is
   shown as Proton splits a series. Reminders Proton can keep come along as its notifications; the organizer and the
   attendees are left out, so a copy is never an invitation. The sync runs in the background, a while after start and
-  every quarter of an hour, and at once on a choice; quitting while it runs asks "Quit While Syncing Calendars?"
+  then as the calendar changes (on GNOME, Evolution Data Server says when: the change is synced once it has stopped for
+  five seconds, and a calendar that changes all the time at most every half minute; where a platform cannot say, every
+  quarter of an hour), and at once on a choice; quitting while it runs asks "Quit While Syncing Calendars?"
   ("Cera is still syncing calendars from this computer into Proton. The rest is synced at the next start.", Quit and
   Cancel; with contacts syncing too, the contacts' words). **On GNOME:** Evolution Data Server's calendars (GNOME
   Calendar, Evolution, the online accounts' Google and CalDAV calendars), read only. **On KDE Plasma:** Akonadi, not

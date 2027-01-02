@@ -155,6 +155,9 @@ impl Model {
         crate::card_names::watch(self.open_accounts().into_iter().map(|(_, open)| open).collect());
         // The one contacts area of the accounts open, and the contacts bond's runner beside it.
         crate::contacts_area::watch(self.open_accounts().into_iter().map(|(_, open)| open).collect());
+        // The system's address books and calendars chosen, heard as they change.
+        crate::system_contacts::follow(self.open_accounts().into_iter().map(|(_, open)| open).collect());
+        crate::system_calendars::follow(self.open_accounts().into_iter().map(|(_, open)| open).collect());
     }
 
     /// The windows draw the accounts' labels again (an account named or tinted).

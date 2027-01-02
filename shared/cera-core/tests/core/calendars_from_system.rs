@@ -422,7 +422,7 @@ async fn deletions_on_either_side_with_a_change_on_the_other_are_conflicts() {
     assert_eq!(events.with_uid(&single_mark).len(), 1, "Proton's own now, never touched");
 }
 
-/// A change to this and following occurrences, as EDS keeps it (`RANGE=THISANDFUTURE`), is Proton's own split: the
+/// A change to this and following occurrences, as another iCalendar writer may send it (`RANGE=THISANDFUTURE`; EDS does not, see below), is Proton's own split: the
 /// series ended before it, a new series from it under the mark with Proton's suffix (rule 7).
 #[tokio::test(flavor = "multi_thread")]
 async fn this_and_following_is_protons_split() {
@@ -439,6 +439,45 @@ async fn this_and_following_is_protons_split() {
     assert!(old.contains("UNTIL=20270117T225959Z"), "ended before the change: {old}");
     let new = all.iter().map(Events::signed).find(|text| text.contains(&format!("UID:{mark}_R20270118T090000"))).expect("the new series");
     assert!(new.contains("RRULE:FREQ=WEEKLY") && new.contains("20270118T140000"), "{new}");
+}
+
+/// A change to this and following occurrences as EDS really writes it (checked on the GNOME VM, 2027-01-02, with
+/// libecal's `E_CAL_OBJ_MOD_THIS_AND_FUTURE` on the local backend and on the CalDAV backend over a Radicale server):
+/// never `RANGE=THISANDFUTURE`, but Proton's own form. The old series is cut by its `COUNT` (8 to 2, with Evolution's
+/// `X-EVOLUTION-ENDDATE` parameter on the `RRULE`), and the occurrences from the chosen one on are a new series under a
+/// new UID that nothing links to the old one, with the rest of the count (6). Both texts are as EDS gave them.
+#[tokio::test(flavor = "multi_thread")]
+async fn this_and_following_as_eds_really_writes_it_is_one_series_changed_and_one_made() {
+    let (fake, _core, account, events) = synced_account().await;
+    let before = "BEGIN:VEVENT\r\nUID:cera-test-w25p1-dav@lab\r\nDTSTAMP:20270102T080000Z\r\nDTSTART:20270104T090000Z\r\nDTEND:20270104T093000Z\r\n\
+                  RRULE;X-EVOLUTION-ENDDATE=20270222T090000Z:FREQ=WEEKLY;COUNT=8\r\nSUMMARY:Cera test w25p1 dav series\r\n\
+                  CREATED:20270102T081959Z\r\nLAST-MODIFIED:20270102T081959Z\r\nX-EVOLUTION-CALDAV-ETAG:\r\n 6e961654729bc1cf\r\nEND:VEVENT\r\n";
+    let old = "BEGIN:VEVENT\r\nUID:cera-test-w25p1-dav@lab\r\nDTSTAMP:20270102T080000Z\r\nDTSTART:20270104T090000Z\r\nDTEND:20270104T093000Z\r\n\
+               RRULE;X-EVOLUTION-ENDDATE=20270111T090000Z:FREQ=WEEKLY;COUNT=2\r\nSUMMARY:Cera test w25p1 dav series\r\n\
+               CREATED:20270102T081959Z\r\nLAST-MODIFIED:20270102T081959Z\r\nX-EVOLUTION-CALDAV-ETAG:\r\n 8d95ee08236f2dc3\r\nEND:VEVENT\r\n";
+    let new = "BEGIN:VEVENT\r\nUID:33c8120bfa49f53fdc18f33d23f4118cb1350b99\r\nDTSTAMP:20270102T080100Z\r\nDTSTART:20270118T100000Z\r\nDTEND:20270118T103000Z\r\n\
+               RRULE;X-EVOLUTION-ENDDATE=20270222T100000Z:FREQ=WEEKLY;COUNT=6\r\nSUMMARY:Cera test w25p1 dav series later\r\n\
+               LAST-MODIFIED:20270102T082005Z\r\nCREATED:20270102T082005Z\r\nX-EVOLUTION-CALDAV-ETAG:\r\n 6e961654729bc1cf\r\nEND:VEVENT\r\n";
+    let first = sync(&account, &[before.to_owned()]).await;
+    assert_eq!((first.made, first.skipped.len()), (1, 0), "{first:?}");
+    let mark = proton_uid(SOURCE, "cera-test-w25p1-dav@lab");
+    let series = events.with_uid(&mark);
+    assert_eq!(series.len(), 1);
+    assert!(Events::signed(&series[0]).contains("COUNT=8") && !Events::signed(&series[0]).contains("X-EVOLUTION"), "{}", Events::signed(&series[0]));
+
+    let sent = syncs(&fake).await.len();
+    let split = sync(&account, &[old.to_owned(), new.to_owned()]).await;
+    assert_eq!((split.made, split.changed, split.deleted), (1, 1, 0), "{split:?}");
+    assert!(split.skipped.is_empty() && split.conflicts.is_empty(), "{split:?}");
+    assert_eq!(syncs(&fake).await.len() - sent, 1, "the old series changed and the new made, in one request");
+    let ended = events.with_uid(&mark);
+    assert_eq!(ended.len(), 1, "the old series in Proton still one event");
+    assert!(Events::signed(&ended[0]).contains("COUNT=2") && !Events::signed(&ended[0]).contains("X-EVOLUTION"), "{}", Events::signed(&ended[0]));
+    let later = events.with_uid(&proton_uid(SOURCE, "33c8120bfa49f53fdc18f33d23f4118cb1350b99"));
+    assert_eq!(later.len(), 1, "the new series under its own mark");
+    let text = Events::signed(&later[0]);
+    assert!(text.contains("COUNT=6") && text.contains("DTSTART:20270118T100000Z") && !text.contains("RECURRENCE-ID"), "{text}");
+    assert_eq!(sync(&account, &[old.to_owned(), new.to_owned()]).await.unchanged, 2, "in step");
 }
 
 /// What Proton cannot hold is named, never dropped in silence (rule 10, and the alarms): a rule Proton refuses, extra

@@ -2513,16 +2513,17 @@ record and the store, asking Proton nothing for that, and asks only for what cha
   (`a_change_made_in_proton_is_a_conflict_and_never_written_over_in_silence`, `taking_the_systems_side_writes_it`,
   `deletions_on_either_side_with_a_change_on_the_other_are_conflicts`).
 - **Not the system's to say in Proton:** a book's `CATEGORIES` (Proton's groups are its own), `KEY`, `X-PM-*`,
-  Evolution's `X-EVOLUTION-*`, `REV`, and a `PHOTO` that is a `file:` URI (EDS keeps a local book's pictures as files;
-  inlining them is later). A card Proton refuses is noted with why and asked again only once the book's card changes
+  Evolution's `X-EVOLUTION-*`, `REV`, and a `PHOTO` that is a `file:` URI is not sent as it is (EDS keeps a local book's pictures as files): the
+  GNOME app reads the file, shrinks it to the web app's 180 px and the card goes with the picture inline (`with_photo_files`),
+  and a file that cannot be read or is not a picture leaves the card without one. A card Proton refuses is noted with why and asked again only once the book's card changes
   (`a_refused_card_is_named_and_not_asked_again`).
 - **Every account is a key:** a book is chosen in one account's store, the record is that account's, and Preferences
   lets go of a book in one account before choosing it in another
   (`a_book_syncs_into_the_account_it_was_chosen_for_alone`).
 - **Paced and in the background.** `crate::system_contacts` runs each account's chosen books one after another on the
-  core's runtime, 40 seconds after the accounts open, every 15 minutes, and at once on a choice in Preferences; two runs
-  never overlap, nor run while the request guard has stopped anything or on a metered connection unless the person
-  asked. Requests are `SYNC_GAP` (2 s, the import's) apart. A quit part way leaves Proton and the record consistent
+  core's runtime, 40 seconds after the accounts open, then as a book changes (below, "Following the system's changes"),
+  every 15 minutes for a book whose changes are not heard, and at once on a choice in Preferences; two runs never
+  overlap, nor run while the request guard has stopped anything or on a metered connection unless the person asked. Requests are `SYNC_GAP` (2 s, the import's) apart. A quit part way leaves Proton and the record consistent
   (each batch noted from Proton's answer), and quitting while a run is under way asks first.
 
 **On the Mac** (MP, 2027-01-01): the core process runs the same sync, its runs and their state the core's
@@ -2600,8 +2601,9 @@ the backend's `Open`, `GetObjectList("#t")`, `Close`), never writing to it. `Ope
 - **Every account is a key:** the choice and the record are one account's; Preferences lets go of a calendar in one
   account before choosing it in another, and choosing another Proton calendar forgets the record.
 - **Paced, in the background, with its progress.** `crate::system_calendars` runs each account's chosen calendars one
-  after another on the core's runtime, 55 seconds after the accounts open (after the contacts' first run), every 15
-  minutes, and at once on a choice in Preferences; two runs never overlap, nor run while the request guard has stopped
+  after another on the core's runtime, 55 seconds after the accounts open (after the contacts' first run), then as a
+  calendar changes ("Following the system's changes", below), every 15 minutes for a calendar whose changes are not
+  heard, and at once on a choice in Preferences; two runs never overlap, nor run while the request guard has stopped
   anything or on a metered connection unless the person asked. Requests are the import's pause (`SYNC_GAP`, 300 ms)
   apart, and each answered request moves Preferences' "Syncing: N of M steps".
 
@@ -2619,10 +2621,50 @@ six deletions held until Delete…; an event changed in Proton held as a conflic
 Computer's 1. What Proton showed there, and the fake now answers the same: an `Overwrite` puts a new event, with a new
 ID, in place of the old one; a deletion's answer names none it took (`{"Code": 1001, "Responses": []}`), only those it
 refused; and an `EXDATE` line of several date-times is refused ("Date-time must be localized"), so the import writes one
-value to a line as the web calendar does (`vcalParse.ts`), which mends 2C's file import too. Not yet seen: how EDS's
-backends write "this and following" (Cera's split is tested on the fake only). **Flatpak impact:**
+value to a line as the web calendar does (`vcalParse.ts`), which mends 2C's file import too. How EDS's backends write
+"this and following" is seen below. **Flatpak impact:**
 `--talk-name=org.gnome.evolution.dataserver.Calendar8` beside the contacts' two names; the backups sit in the sandbox's
 data folder.
+
+**How EDS writes "this and following"** (W25P1, checked on the GNOME VM, 2027-01-02, with libecal's
+`E_CAL_OBJ_MOD_THIS_AND_FUTURE` on the local backend and on the CalDAV backend over a Radicale server on the VM, no
+account of anyone's; Google's backend is the same libedata-cal code, and needs an account, so it is not seen): never
+`RANGE=THISANDFUTURE`. The old series is cut by its `COUNT` (8 to 2), with Evolution's `X-EVOLUTION-ENDDATE` parameter
+on the `RRULE` (`RRULE;X-EVOLUTION-ENDDATE=20270111T090000Z:FREQ=WEEKLY;COUNT=2`), and the occurrences from the chosen
+one on are a new series under a new UID (a SHA-1 of libecal's) with the rest of the count, linked to the old by
+nothing. That is rule 7's first case, "as Proton makes it": the old series is a series changed, the new one a series
+made under its own mark, in one request; `tests/core/calendars_from_system.rs`,
+`this_and_following_as_eds_really_writes_it_is_one_series_changed_and_one_made`, has EDS's texts as it wrote them (the
+`X-EVOLUTION-` parameter never reaches Proton). The `RANGE=THISANDFUTURE` form stays handled for a backend that writes
+it, though none of EDS's does. On the VM with a running app: a new series seen 5 seconds after it was made (1
+request), and the split (`made=1 changed=1`) in 1 request.
+
+**Following the system's changes** (W25P1, 2027-01-02; `cera_core::system_changes`). In place of a run every 15 minutes,
+a platform that can say when a source changed gives the runner a channel that rings once for each change
+(`Calendars::changes`, `Books::changes`), and the source's own sync runs once the rings have stopped for 5 seconds
+(`QUIET`; at most 60 seconds from the first, `MOST`), never twice within 30 seconds (`MIN_GAP`), and while it may not
+start (the request guard has stopped something, a metered connection) it waits and is asked again every minute
+(`RETRY`), losing nothing. The run reads the one source from the system (no request) and asks Proton only for what
+differs, so **a change costs Proton what the change itself costs** (an event added, 1 `PUT calendar/v1/{id}/events/sync`;
+a contact changed, 2) and a ring with nothing different costs it nothing
+(`tests/core/requests.rs`, `a_change_the_system_reports_asks_what_the_change_asks_and_a_ring_with_nothing_changed_nothing`;
+`tests/core/system_follow.rs`: one source alone, a burst once, at most once in the gap, held back and made later, let go
+of and chosen again, caught up after the service went away). Every account is a key: a source is followed for each
+account it is chosen in (`Runner::follow`, called whenever the accounts open or close, and after a choice), and no
+longer once it is not. The timed run stays for what cannot be heard: the first after start covers every chosen source
+(what changed while Cera was not running), the later ones only the sources not followed now (`Runner::run_unfollowed`),
+which is every one on a platform that cannot say (the Mac's, for now).
+
+**GNOME's part is EDS's views** (`cera_linux::eds_contacts::follow_view`, shared with the calendars): a source is
+opened through its factory as a read is, and `GetView` gives a view of every object, whose `ObjectsAdded`,
+`ObjectsModified` and `ObjectsRemoved` signals ring the channel. A view sends what the source holds first (seen on the
+VM: `ObjectsAdded` with everything, then `Complete`), so the signals are read as one stream, in the order they were sent,
+and none counts before `Complete` (or twenty seconds), or a start would run every source. The view ends (and the runner
+follows again a minute later, with one run for what was missed) when the service's name changes owner, as when EDS is
+restarted (seen on the VM: the run came with the service, 60 seconds after it was killed, carrying a change made while
+it was down). Cera only listens: it writes nothing to the system's stores and opens no more of them than it reads.
+**Flatpak impact:** none (the same names as the reads; a view is on the backend's own name, reached as the answer to the
+call).
 
 **The runs of contacts and calendars from the system are the core's on both platforms** (FP, 2027-01-01). GNOME's
 window process holds a `system_contacts::Runner` over `EdsContacts` and a `system_calendars::Runner` over `EdsCalendars`
