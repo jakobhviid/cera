@@ -99,9 +99,13 @@ def outside_checks():
         failures.append(f'Config/Share.entitlements: {sorted(entitlements)}, not the sandbox alone')
     with open(mac / 'Config/Share-Info.plist', 'rb') as stream:
         rule = plistlib.load(stream)['NSExtension']['NSExtensionAttributes']['NSExtensionActivationRule']
-    if sorted(rule) != ['NSExtensionActivationSupportsText', 'NSExtensionActivationSupportsWebURLWithMaxCount'] \
-            or rule['NSExtensionActivationSupportsWebURLWithMaxCount'] != 1:
-        failures.append('Config/Share-Info.plist: the share takes text or one web address, and no file')
+    # One web page may come with its address, so Safari's preprocessing script can hand over the page's title
+    # (e80fa113); still no file.
+    if sorted(rule) != ['NSExtensionActivationSupportsText', 'NSExtensionActivationSupportsWebPageWithMaxCount',
+                        'NSExtensionActivationSupportsWebURLWithMaxCount'] \
+            or rule['NSExtensionActivationSupportsWebURLWithMaxCount'] != 1 \
+            or rule['NSExtensionActivationSupportsWebPageWithMaxCount'] != 1:
+        failures.append('Config/Share-Info.plist: the share takes text or one web page and its address, and no file')
     core = (mac.parent / 'shared/cera-core/src/outside.rs').read_text()
     title = re.search(r'pub const SERVICE_TITLE: &str = "([^"]+)";', core)
     with open(mac / 'Config/Mail-Info.plist', 'rb') as stream:
