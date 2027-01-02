@@ -34,6 +34,9 @@ cat "$lock/owner"                      # who holds it
 ```
 
 - Name yourself `cera-` and your task, so another agent can tell who holds it.
+- **The locks are on this workstation, never on the VM:** take, read and release them in a local shell, not inside
+  `ssh verso-mac-vm1`. Three agents on 2027-01-02 looked for their lock on the VM, found none, reported it "gone"
+  and left it held here.
 - **Never break or remove someone else's lock.** A taken lock is someone's check under way: use the other VM, wait,
   or ask the maintainer. A lock whose holder is surely gone is the maintainer's to clear.
 - **Look first:** once you hold the lock, check what runs on the VM. Never quit or reset another project's app there.

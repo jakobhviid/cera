@@ -104,8 +104,7 @@ either (a design question for the maintainer before it is built).
   prints nothing (W22P4 wrote one and did not keep it).
 - **From W22P3 (the Mac's Settings, frame and core app, merged 2027-01-02, wire protocol 75):** `open -a "Cera Mail
   Dev"` opened a New Message composer (twice); the system contacts' alert draws its Sync Contacts confirm in red (look
-  whether it should); the Mac VM lock `/tmp/vox-mac-lock` was gone from the workstation before W22P3 released it (find
-  who removed it: the locks are shared with Vox Nubis and Verso).
+  whether it should).
 - **From W22P2 (the Mac's composer, the rest, merged 2027-01-02, wire protocol 72):** on a VM, a mention row with a
   contact's photo (a photo set on a lab contact, removed after), the mention panel with VoiceOver, the key chip's
   tooltip, and a kept signature drawn twice (a signature set on a lab account, removed after): W22P7's.
