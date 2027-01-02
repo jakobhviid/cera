@@ -4572,7 +4572,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
     turning another on is refused in those words. An edited filter keeps whether it is on (the web app's turns it on).
   - **Folders and Labels:** Folders ("Folders are where your messages are stored. A message can only be in one
     folder.") with **Use Folder Colours** and **Inherit Colour from Parent Folder** ("When enabled, sub-folders
-    inherit the color of the parent folder."; dimmed while folder colours are off), Proton's, the sidebar following
+    inherit the color of the parent folder."; shown only while folder colours are on, under Use Folder Colours, as
+    Proton's web app shows it: the maintainer, 2027-01-02, D-0118: "Approved"), Proton's, the sidebar following
     at once; each folder under the one it is in, in its colour; Labels ("Labels are tags that make your messages
     easier to search and filter. A message can have several labels."). A row opens the web app's editor: Folder Name
     or Label Name, Colour (Proton's twenty), and for a folder **Folder Location** (the picker of Move to Folder…);
@@ -4581,15 +4582,14 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
     **On the Mac** (MG3) it is the account page's fifth Mail Rules row, **Folders and Labels…**, a sheet over Settings
     with the same rows and words (`cera_core::rules::places`): the list, each place's **Edit…** opening its editor, a
     new place's colour **Automatic** (the sidebar's choice by name) beside Proton's twenty, and Inherit Color from
-    Parent Folder shown as a note ("Turn on Use Folder Colors first") while folder colours are off, where GNOME dims it.
+    Parent Folder shown only while folder colours are on, as on GNOME.
     **A new place's colour offers Automatic on both platforms** (the maintainer, 2027-01-01, D-0060: "A."): beside
     Proton's twenty, the colour Cera picks from the name (the sidebar's choice by name), saved to Proton as the place's
     colour. **On GNOME** (built 2027-01-01, W21P4) the editor's Colour row has **Automatic** first, chosen to begin with for a
     new folder or label (an existing one is changed among Proton's twenty), and New Folder… and New Label… in the sidebar
     carry a Colour choice under the name, Automatic first; Save makes the colour from the name as the sidebar does.
     **GNOME's Preferences draws the core's rows for the list, the editor and Copy Contacts To's two questions** (W22P4; no change
-    to what the person sees, but for one dimmed row: Inherit Colour from Parent Folder, while folder colours are off, is a
-    dimmed row saying "Turn on Use Folder Colours first" where it was a dimmed switch).
+    to what the person sees).
     Flatpak impact: none.
   - **Blocked Senders:** the account's list as on the Accounts page.
 
