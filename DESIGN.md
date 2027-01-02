@@ -643,7 +643,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   watch on that table reads the lines a row lacks again, once for a burst of bodies). The line is the body's text with
   the markup, the quoted lines of an earlier message and invisible padding taken out, at most 200 characters (the
   core's `previews::line`, so GNOME and the Mac show the same). Only Relaxed draws it; a row in Comfortable or Compact
-  carries none. Proton's list carries no snippet, bodies being end-to-end encrypted, so this is Cera's own. The verified mark grows with the picture (14 at 48, 12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
+  carries none. A screen reader hears it last in the row's label, after the sender, the subject and the time, where
+  Relaxed shows it, as Apple Mail and Gmail read theirs (settled by the PO under D-0102, 2027-01-02, D-0106); one
+  line, the height and the order confirmed (the maintainer, 2027-01-02, D-0106: "Approved."). Proton's list carries no snippet, bodies being end-to-end encrypted, so this is Cera's own. The verified mark grows with the picture (14 at 48, 12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
   bold, at full colour when unread and at 75 % when read, so the eye has a step between the two lines. On the first
   line **the sender has priority for the width**: the time keeps what it needs, the sender takes what it wants of the
   rest, and the account's label gets what is left, at most 14 characters, ellipsized at its end, in the dim text (the
