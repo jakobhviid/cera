@@ -127,9 +127,9 @@ What it costs the build (measured 2026-12-31 in the toolbox, 14 cores, a target 
 clippy of the workspace took 126 s clean with its tests and 65 s without; the feature's line after them added 67 s
 clean (the core and the 150 or so crates it adds, checked, not linked). Incrementally it adds little: nothing changed, under a
 second; `cera-meet` changed, under a second; `cera-core` changed, 4 s beside the workspace's 7. The workspace's own
-builds are unchanged, since no member but `cera-meet` with its feature names the core. Its line shows the copy's
-own warnings (dead code, a deprecated alias in Proton's crates): Cargo holds back lints only for registry and git
-crates, never a path's, and they fail nothing, as `-D warnings` is Cera's own crates'.
+builds are unchanged, since no member but `cera-meet` with its feature names the core. Cargo holds back lints
+only for registry and git crates, never a path's, so the copy's own warnings (dead code, a deprecated alias in
+Proton's crates) would show in every build; each is patched away below (W24P1).
 
 ### Cera's patches to Meet's core
 
@@ -148,6 +148,8 @@ there saying so.
 | `meet/0007-no-clear-display-name-in-the-access-token-request.patch` | `fetch_access_token` no longer sends the joining name in the clear (`DisplayName`) beside the sealed one (`EncryptedDisplayName`): the access-tokens request has the sealed name alone, as Proton's web client sends it (`packages/meet/api/meetSrpRequests.ts`), so the name stays readable only to the meeting's members. The parameter stays in the core's signature, unused |
 | `mls-rs/0002-async-without-a-rustflag.patch` | Gives each crate of mls-rs that reads `cfg(mls_build_async)` a `build.rs` that sets it, and its async-only dependencies as `cfg(all())`: Proton's workspaces pass `--cfg mls_build_async` in their `.cargo/config.toml`, which Cargo reads only from where it runs, never for a dependency, and a flag in Cera's own config would rebuild all of Cera (and leave a build with `RUSTFLAGS` set without it) |
 | `esdicawt/0002`, `meet-common/0002`, `mimi-rs/0001`, `coset/0001` `-ciboriums-fork-by-path.patch` | As `meet/0004` |
+| `meet-common/0004`, `mls-rs/0003`, `meet-client/0001` `-dead-code-cera-does-not-build-kept-and-said.patch` | The dead-code warnings of the copy's crates that Cera builds (`meet-identifiers`' `time.rs`, `mls-rs-crypto-hpke`'s `kem_combiner.rs`, `identity`'s `mock_issuer.rs`): the code is used by Proton's other builds, so each item keeps its place and takes `#[allow(dead_code)]` with the reason beside it, and a change at Proton applies without a conflict (D-0073: a warning left says its reason where it is left) |
+| `mimi-rs/0002-ciboriums-require-exact.patch` | `mimi-content` names `ciborium::tag::RequireExact`, which the fork's deprecated alias `Required` stands for |
 
 ## Following Proton's changes
 

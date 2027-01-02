@@ -1,0 +1,27 @@
+diff --git a/mls-rs-crypto-hpke/src/kem_combiner.rs b/mls-rs-crypto-hpke/src/kem_combiner.rs
+index a474db7b..53b83676 100644
+--- a/mls-rs-crypto-hpke/src/kem_combiner.rs
++++ b/mls-rs-crypto-hpke/src/kem_combiner.rs
+@@ -34,18 +34,22 @@ pub enum Error {
+ 
+ impl IntoAnyError for Error {}
+ 
++#[allow(dead_code)] // Cera: unused by the code Cera builds, kept as Proton has it
+ fn kem_error<E: IntoAnyError>(e: E) -> Error {
+     Error::KemError(e.into_any_error())
+ }
+ 
++#[allow(dead_code)] // Cera: unused by the code Cera builds, kept as Proton has it
+ fn prg_error<E: IntoAnyError>(e: E) -> Error {
+     Error::PrgError(e.into_any_error())
+ }
+ 
++#[allow(dead_code)] // Cera: unused by the code Cera builds, kept as Proton has it
+ fn codec_error<E: IntoAnyError>(e: E) -> Error {
+     Error::ByteVecCodecError(e.into_any_error())
+ }
+ 
++#[allow(dead_code)] // Cera: unused by the code Cera builds, kept as Proton has it
+ fn ro_error<E: IntoAnyError>(e: E) -> Error {
+     Error::RandomOracleError(e.into_any_error())
+ }

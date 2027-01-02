@@ -1,0 +1,30 @@
+diff --git a/mimi-content/src/lib.rs b/mimi-content/src/lib.rs
+index 6d0f9f13..83b33c09 100644
+--- a/mimi-content/src/lib.rs
++++ b/mimi-content/src/lib.rs
+@@ -96,7 +96,7 @@ pub struct ValueRef<'a>(&'a Value);
+ #[serde(untagged)]
+ pub enum Timestamp {
+     MsecsSinceEpoch(u64),
+-    ExtendedTime(ciborium::tag::Required<IndexMap<Name, Value>, 1001>), // TODO implement RFC9581
++    ExtendedTime(ciborium::tag::RequireExact<IndexMap<Name, Value>, 1001>), // TODO implement RFC9581
+ }
+ 
+ pub type MimiContentSalt = [u8; 16];
+diff --git a/mimi-content/src/rfc9581.rs b/mimi-content/src/rfc9581.rs
+index 7d271f24..ee4b2747 100644
+--- a/mimi-content/src/rfc9581.rs
++++ b/mimi-content/src/rfc9581.rs
+@@ -14,9 +14,9 @@
+ 
+ use serde::ser::{SerializeMap as _, SerializeSeq};
+ 
+-pub type ExtendedTime = ciborium::tag::Required<ExtendedTimeDetailed, 1001>;
+-pub type Duration = ciborium::tag::Required<ExtendedTimeDetailed, 1002>;
+-pub type Period = ciborium::tag::Required<PeriodInner, 1003>;
++pub type ExtendedTime = ciborium::tag::RequireExact<ExtendedTimeDetailed, 1001>;
++pub type Duration = ciborium::tag::RequireExact<ExtendedTimeDetailed, 1002>;
++pub type Period = ciborium::tag::RequireExact<PeriodInner, 1003>;
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub struct ExtendedTimeDetailed {

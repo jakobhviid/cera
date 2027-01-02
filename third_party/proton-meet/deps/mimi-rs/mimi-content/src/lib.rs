@@ -96,7 +96,7 @@ pub struct ValueRef<'a>(&'a Value);
 #[serde(untagged)]
 pub enum Timestamp {
     MsecsSinceEpoch(u64),
-    ExtendedTime(ciborium::tag::Required<IndexMap<Name, Value>, 1001>), // TODO implement RFC9581
+    ExtendedTime(ciborium::tag::RequireExact<IndexMap<Name, Value>, 1001>), // TODO implement RFC9581
 }
 
 pub type MimiContentSalt = [u8; 16];

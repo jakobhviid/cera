@@ -7,20 +7,24 @@ use proton_claims::{
 use sha2::Digest;
 
 /// This will generate a valid id part of a mimi url that has the correct amont of bytes
+#[allow(dead_code)] // Cera: unused by the code Cera builds, kept as Proton has it
 fn generate_id(string: &str) -> String {
     #[allow(clippy::indexing_slicing)] // SAFETY: SHA-256 output is always 32 bytes so slicing is safe
     let digest = &sha2::Sha256::digest(string.as_bytes())[..16];
     base64::prelude::BASE64_URL_SAFE_NO_PAD.encode(digest)
 }
 
+#[allow(dead_code)] // Cera: unused by the code Cera builds, kept as Proton has it
 fn generate_device_id(holder_confirmation_key_pem: &str) -> String {
     generate_id(holder_confirmation_key_pem)
 }
 
+#[allow(dead_code)] // Cera: unused by the code Cera builds, kept as Proton has it
 fn generate_user_id(email: &ProtonEmail) -> String {
     generate_id(email)
 }
 
+#[allow(dead_code)] // Cera: unused by the code Cera builds, kept as Proton has it
 fn generate_mimi_subject(domain: &Domain, email: &ProtonEmail, holder_confirmation_key_pem: &str) -> String {
     let user_id = generate_user_id(email);
     let device_id = generate_device_id(holder_confirmation_key_pem);

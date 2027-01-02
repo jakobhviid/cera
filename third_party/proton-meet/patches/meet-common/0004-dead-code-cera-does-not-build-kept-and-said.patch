@@ -1,0 +1,23 @@
+diff --git a/meet-identifiers/src/time.rs b/meet-identifiers/src/time.rs
+index 21250379..85d1d01b 100644
+--- a/meet-identifiers/src/time.rs
++++ b/meet-identifiers/src/time.rs
+@@ -7,7 +7,8 @@ pub enum TimeArg {
+ }
+ 
+ impl TimeArg {
+-    #[allow(clippy::wrong_self_convention)]
++    // Cera: not used by the crates Cera builds (Proton's mobile and web builds are its other users); kept as Proton has it.
++    #[allow(dead_code, clippy::wrong_self_convention)]
+     pub(crate) fn to_absolute(&self, now: core::time::Duration) -> core::time::Duration {
+         match *self {
+             Self::Absolute(d) => d,
+@@ -24,6 +25,8 @@ pub fn elapsed_since_epoch() -> core::time::Duration {
+ }
+ 
+ #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
++// Cera: not used by the crates Cera builds (Proton's mobile and web builds are its other users); kept as Proton has it.
++#[allow(dead_code)]
+ pub fn elapsed_since_epoch() -> core::time::Duration {
+     let now = std::time::SystemTime::now();
+     now.duration_since(std::time::SystemTime::UNIX_EPOCH)

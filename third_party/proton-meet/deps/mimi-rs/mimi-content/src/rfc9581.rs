@@ -14,9 +14,9 @@
 
 use serde::ser::{SerializeMap as _, SerializeSeq};
 
-pub type ExtendedTime = ciborium::tag::Required<ExtendedTimeDetailed, 1001>;
-pub type Duration = ciborium::tag::Required<ExtendedTimeDetailed, 1002>;
-pub type Period = ciborium::tag::Required<PeriodInner, 1003>;
+pub type ExtendedTime = ciborium::tag::RequireExact<ExtendedTimeDetailed, 1001>;
+pub type Duration = ciborium::tag::RequireExact<ExtendedTimeDetailed, 1002>;
+pub type Period = ciborium::tag::RequireExact<PeriodInner, 1003>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtendedTimeDetailed {
