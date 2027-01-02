@@ -124,7 +124,7 @@ for the Mac's rustc (the DAV write's future).
 
 **High priority, not critical** (the maintainer, 2027-01-02, D-0136: "This is high priority btw. (Not critical)"),
 ahead of the ordinary next batch:
-- Meet's video codecs, hardware first (D-0136, approved 2027-01-02): port the platform halves of Vox Nubis's capability probe and codec choice (GStreamer's va and nvcodec elements on Linux, VideoToolbox on the Mac) onto cera-call's CodecPlan and video::probe, already copied and unused; encode with the first hardware codec among AV1, VP9 and H.264 that Proton's clients take, else VP8 in software, with LiveKit's VP8 backup codec; decode AV1, VP9, H.264 and VP8 with hardware where it works, else software (H.264 only through the system); measure first whether Proton's web client sends H.264 today; Vox Nubis's Echo Cancellation and Noise Suppression switches, on by default, on both platforms; requests to Proton unchanged. Flatpak impact: GStreamer's va elements and the codecs extension, as Vox Nubis's Flatpak has them.
+- Meet's video codecs, hardware first (D-0136, approved 2027-01-02; the core and GNOME built by W27P1, 2027-01-02, the Mac's half left, W27P2): port the platform halves of Vox Nubis's capability probe and codec choice (GStreamer's va and nvcodec elements on Linux, VideoToolbox on the Mac) onto cera-call's CodecPlan and video::probe, already copied and unused; encode with the first hardware codec among AV1, VP9 and H.264 that Proton's clients take, else VP8 in software, with LiveKit's VP8 backup codec; decode AV1, VP9, H.264 and VP8 with hardware where it works, else software (H.264 only through the system); measure first whether Proton's web client sends H.264 today; Vox Nubis's Echo Cancellation and Noise Suppression switches, on by default, on both platforms; requests to Proton unchanged. Flatpak impact: GStreamer's va elements and the codecs extension, as Vox Nubis's Flatpak has them.
 - Attachments previewed in the app, as Proton's web app does (D-0136, approved 2027-01-02): on GNOME pictures with HEIC (the system's image loading, Vox Nubis's heif.rs), PDF (the system's PDF library), video and sound (Vox Nubis's player, GStreamer), text; on the Mac Quick Look for every attachment; one fetch, as Open; Flatpak impact of the PDF library to be checked.
 - Spotlight on the Mac lists the agents' Dev builds (cera-claude-four, cera-claude-eight and the rest) and the apps nested inside Cera Mail.app (Cera Calendar.app under Contents, Cera Contacts.app under Cera Mail.app) as apps of their own, beside the installed ones (the maintainer's screenshot, 2027-01-02, D-0140). Only the installed Cera apps may show: Dev builds kept out of Spotlight and Launch Services for good (not re-registered from build.noindex, nor after ci/mac.sh audit --clean), and the nested apps never registered as apps a person can find. Replaces the two earlier lines on this (from W21P7 and W22P6; from MP and W22P3).
 
@@ -187,7 +187,6 @@ the package that touches that window. How many run at once follows the week's pa
 
 | ID | Place | Package | Items (from the lines above) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|---|
-| W27P1 | 1 of 4 | **Meet's codecs, hardware first: the core and GNOME** | "High priority", the first line: what Proton's web client sends measured first; the probe and codec choice in `cera-call`, GStreamer's va and nvcodec on Linux, the software floor (VP8 and VP9 on libvpx, H.264 decoded only through the system), LiveKit's VP8 backup; Echo Cancellation and Noise Suppression on GNOME; the Flatpak's va elements and codecs extension | `shared/cera-call`, `linux/cera/src/meet/`, the Flatpak manifest | | L | Opus, high |
 | W27P2 | 2 of 4 | **Meet's codecs, hardware first: the Mac** | The same line's Mac half: VideoToolbox in the probe and the choice, Echo Cancellation and Noise Suppression on the Mac | `shared/cera-call` (the Mac's half), `mac/` Meet window | W27P1 | M | Opus, medium |
 | W27P3 | 3 of 4 | **Attachments previewed in the app: GNOME** | "High priority", the second line, GNOME's half: pictures with HEIC, PDF, video and sound through Vox Nubis's player, text; the PDF library's Flatpak impact | `linux/cera/src/` (the attachment viewer), the Flatpak manifest | | M | Sonnet, high |
 | W27P4 | 4 of 4 | **Attachments previewed in the app: the Mac** | The same line's Mac half: Quick Look for every attachment, one fetch as Open | `mac/Mail/` (attachments) | | S | Sonnet, medium |
@@ -218,6 +217,11 @@ but never run against Proton itself. The maintainer checks them on their own pai
 are done (maintainer, 2026-12-28). An agent adds a line here whenever a feature can only be checked that way, and takes
 it off once it is checked.
 
+- **Meet's hardware codecs on a real GPU** (W27P1, merged 2027-01-02): Intel or AMD through va, NVIDIA through
+  nvcodec; the probe's table and a meeting sending VP9 or H.264 from hardware. The lab's VMs have no GPU, so W27P1 saw
+  software only.
+- **The tarball with the echo canceller built in and the Flatpak with the llvm22 extension** (W27P1): each built once
+  and run in a meeting between the lab accounts (an agent's check, at the next release build).
 - **"This and following" on a Google calendar in GNOME's Online Accounts** (W25P1, merged 2027-01-02): how EDS's
   Google backend writes the split, seen on the local and CalDAV backends only (they cut the old series by `COUNT` and
   make a new one under a new UID), since Google needs a person's own account.
