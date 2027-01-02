@@ -159,7 +159,7 @@ fn people(shared: &Rc<Shared>) -> adw::PreferencesGroup {
             .icon_name("user-trash-symbolic")
             .tooltip_text(label)
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
+            .css_classes(["flat", crate::deleting::CLASS])
             .build();
         {
             let (shared, person) = (Rc::clone(shared), person.clone());
@@ -183,7 +183,7 @@ fn people(shared: &Rc<Shared>) -> adw::PreferencesGroup {
         .subtitle(words::PERMISSIONS_ABOUT)
         .model(&gtk::StringList::new(&words::INVITE_CHOICES))
         .build();
-    let share = adw::ButtonRow::builder().title(words::SHARE).start_icon_name("emblem-shared-symbolic").build();
+    let share = adw::ButtonRow::builder().title(words::SHARE).start_icon_name("send-to-symbolic").build();
     {
         let (shared, addresses_row, permissions) = (Rc::clone(shared), addresses.clone(), permissions.clone());
         share.connect_activated(move |button| {
@@ -285,7 +285,7 @@ fn links(shared: &Rc<Shared>) -> adw::PreferencesGroup {
             label.connect_clicked(move |_| relabel(&shared, &link));
         }
         let delete =
-            gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(words::DELETE_LINK).valign(gtk::Align::Center).css_classes(["flat"]).build();
+            gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(words::DELETE_LINK).valign(gtk::Align::Center).css_classes(["flat", crate::deleting::CLASS]).build();
         {
             let (shared, link_id) = (Rc::clone(shared), link.id.clone());
             delete.connect_clicked(move |_| delete_link(&shared, &link_id));

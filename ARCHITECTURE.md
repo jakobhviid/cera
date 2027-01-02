@@ -3980,6 +3980,26 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   exports, so the Flatpak exports Ivory for the three launchers (`dev.hviid.Cera.svg`, `.Calendar.svg`,
   `.Contacts.svg`, the manifest's install lines) and hides App Icon, with the Appearance page, and Go To's rows for it
   (`settings_rows::set_sandboxed`, from `cera_linux::portal::sandboxed`).
+- **GNOME's Mail and Contacts windows' shared marks (W31P2, D-0104, D-0106, D-0135, D-0150, D-0151)**: there is no
+  person pane on GNOME (the popover and the Contacts card serve; the core's `person_pane` rows and the two commands stay
+  for the Mac's inspector until the designer's pass removes it, and GNOME's context never applies them). **Icon names**
+  are checked: a name the theme lacks draws as a grey blob (GNOME 50's Adwaita has no `emblem-ok-symbolic`,
+  `emblem-shared-symbolic` or `emblem-synchronizing-symbolic`), so `icons.rs`'s test reads every `-symbolic` name in
+  `linux/cera/src` and looks each up in the display's icon theme with Cera's own icons written where it searches
+  (run in the gate's broadway display, skipped with none). **Delete actions** are named once by the core
+  (`cera_core::deleting`: Move to Trash, Delete, Delete Forever, Remove and Discard, read by `goto::Row::deletes` from a
+  row's command name and by `hover::Button::deletes`, a test holding the list to the command tables) and drawn by the
+  platform: GNOME's `cera-discard` class is grey at rest and libadwaita's destructive red on hover and keyboard focus
+  (`crate::deleting`), on the hover buttons, the header bars, the selection bar, and Calendar's and Contacts' buttons;
+  not "asks first" (`destructive`), which a question's red confirm button says for what cannot be undone. A menu item
+  cannot be coloured in a GTK menu, so GNOME's menus keep the order (the destructive last, in a group of its own) and
+  no colour. **A Relaxed row's screen-reader label** ends with its preview line, after sender, subject, time and where
+  a search found it (`mail_window::row_words`'s `preview`, given only where the density shows one; the Mac's rows carry
+  the same `spoken`). **The colour picker** is one control for a folder's or label's colour (New Folder, New Label, the
+  editor, the folder menu): the core lists its swatches and their words (`cera_core::colour_picker`: Automatic first
+  where the place is new, Proton's twenty in Proton's order, names capitalised, `is_chosen`), GNOME draws them round at
+  24 px with the chosen one ringed (`linux/cera/src/colour_picker.rs`), and the Mac's editor and menu read the same
+  swatches. **Flatpak impact:** none.
 - **Allow AI Agents, Plan and Storage** (Preferences, built 2026-12-28): Allow AI Agents (`aiAgents`, off) is Cera's
   own, in `settings.json`, and asks Proton nothing; it starts and stops the server for AI agents ("Cera for AI agents").
   (Window at Launch, built the same day, went 2027-01-01: every launcher names its window, and a bare start opens the

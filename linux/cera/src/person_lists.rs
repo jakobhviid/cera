@@ -1,6 +1,6 @@
-//! Recent Mail and Upcoming Events drawn (DESIGN.md, "The Contacts window", the card, and "The person pane"): the core's
-//! two lists (`cera_core::person_lists`, its rule and its words) as two boxed lists of rows, one module for the contact
-//! card and the person pane, so they cannot differ; and the card's history after them (Recent Events, Files From Them as
+//! Recent Mail and Upcoming Events drawn (DESIGN.md, "The Contacts window", the card): the core's
+//! two lists (`cera_core::person_lists`, its rule and its words) as two boxed lists of rows, for the contact
+//! card; and the card's history after them (Recent Events, Files From Them as
 //! the same lists, Often Interacting With and Also at Their Organisation as a line each). Nothing here decides which mail or which events: it reads the lists
 //! from the open accounts' stores (no request to Proton), and opens a line in its window as a notification's click does.
 
@@ -22,17 +22,6 @@ pub fn labelled(opened: &[(cera_core::core::Account, std::sync::Arc<cera_core::c
     opened.iter().map(|(account, open)| (account.user_id.clone(), several.then(|| crate::model::label(account)), std::sync::Arc::clone(open))).collect()
 }
 
-/// Reads both lists for the person whose addresses are `seeds` from every open account's store, then tells `then`.
-pub fn read(seeds: Vec<String>, then: impl FnOnce(Lists) + 'static) {
-    crate::application::with_model(move |model| {
-        let accounts = accounts(&model);
-        crate::tasks::run(
-            async move { cera_core::person_lists::read(&accounts, &seeds, &jiff::Zoned::now(), &crate::clock::clock_of_zoned, crate::calendar::date_names()).await },
-            then,
-        );
-    });
-}
-
 /// Reads the lists and the person's history, for the contact card (`cera_core::person_lists::read_card`), then tells
 /// `then`.
 pub fn read_card(seeds: Vec<String>, then: impl FnOnce(Lists) + 'static) {
@@ -46,7 +35,7 @@ pub fn read_card(seeds: Vec<String>, then: impl FnOnce(Lists) + 'static) {
 }
 
 /// Calls `changed` on the main thread a moment after the stores of `accounts` change in what the lists read (their mail
-/// and their events, `cera_core::person_lists::watch`), so a card or a pane shows mail that came and an event that
+/// and their events, `cera_core::person_lists::watch`), so a card shows mail that came and an event that
 /// arrived. The lists are read again from the stores then, never fetched. `changed` says whether it is still wanted
 /// (false once its window is gone); the handle stops the watching (abort it when the window stops following).
 pub fn follow(accounts: Vec<Labelled>, changed: impl Fn() -> bool + 'static) -> tokio::task::AbortHandle {

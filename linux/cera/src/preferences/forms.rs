@@ -161,8 +161,7 @@ fn draw(row: &SettingsRow, hooks: &Hooks) -> Option<gtk::Widget> {
         Control::Choice { options, selected } if is_colours(options) => {
             let widget = adw::ActionRow::builder().title(title).build();
             let change = Rc::clone(&hooks.change);
-            let explained = (!row.meaning.is_empty()).then(|| row.meaning.clone());
-            widget.add_suffix(&colour_grid(options, selected, explained.as_deref(), Rc::new(move |chosen: &str| change(&key, Value::Choice(chosen.to_owned())))));
+            widget.add_suffix(&colour_grid(options, selected, Rc::new(move |chosen: &str| change(&key, Value::Choice(chosen.to_owned())))));
             widget.upcast()
         }
         Control::Choice { options, selected } => {
@@ -226,49 +225,16 @@ fn is_colours(options: &[Choice]) -> bool {
     !options.is_empty() && options.iter().all(|option| option.key.is_empty() || (option.key.starts_with('#') && option.key.len() == 7))
 }
 
-/// The colours to choose from as dots, in the order the core gives them: `selected` the one a place has now, and, where
-/// the core offers Automatic (an empty key, a new place's) before them, it on its own line above, chosen to begin with:
-/// the colour Cera picks from the name (the sidebar's choice), saved to Proton as the place's colour (D-0060).
-/// `explained` is said beside Automatic.
-fn colour_grid(options: &[Choice], selected: &str, explained: Option<&str>, chosen: Rc<dyn Fn(&str)>) -> gtk::Box {
-    let holder = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).valign(gtk::Align::Center).build();
-    let grid = gtk::FlowBox::builder().max_children_per_line(10).min_children_per_line(5).selection_mode(gtk::SelectionMode::None).valign(gtk::Align::Center).build();
-    let mut group_of: Option<gtk::ToggleButton> = None;
-    if let Some(automatic) = options.iter().find(|option| option.key.is_empty()) {
-        // Its own line above the dots, so the dots keep their columns.
-        let button = gtk::ToggleButton::builder().label(&automatic.title).active(selected.is_empty()).halign(gtk::Align::Start).css_classes(["flat"]).build();
-        button.set_tooltip_text(Some(explained.unwrap_or("One of Proton\u{2019}s colours, chosen from the name")));
-        button.update_property(&[gtk::accessible::Property::Label(&automatic.title)]);
-        group_of = Some(button.clone());
-        let chosen = Rc::clone(&chosen);
-        button.connect_toggled(move |button| {
-            if button.is_active() {
-                chosen("");
-            }
-        });
-        holder.append(&button);
-    }
-    for option in options.iter().filter(|option| !option.key.is_empty()) {
-        let dot = gtk::Label::new(None);
-        dot.set_markup("<span size=\"large\">●</span>");
-        crate::sidebar::colour_glyph(&dot, Some(&option.key));
-        let own = selected.eq_ignore_ascii_case(&option.key);
-        let button = gtk::ToggleButton::builder().child(&dot).tooltip_text(&option.title).active(own).css_classes(["flat", "circular"]).build();
-        button.update_property(&[gtk::accessible::Property::Label(&option.title)]);
-        match &group_of {
-            Some(first) => button.set_group(Some(first)),
-            None => group_of = Some(button.clone()),
-        }
-        let (chosen, hex) = (Rc::clone(&chosen), option.key.clone());
-        button.connect_toggled(move |button| {
-            if button.is_active() {
-                chosen(&hex);
-            }
-        });
-        grid.insert(&button, -1);
-    }
-    holder.append(&grid);
-    holder
+/// The colours to choose from as the one picker (`crate::colour_picker`, the core's swatches): `selected` the one a
+/// place has now, and, where the core offers Automatic (an empty key, a new place's) before them, it first as a
+/// multicoloured dot, chosen to begin with: the colour Cera picks from the name (the sidebar's choice), saved to Proton
+/// as the place's colour (D-0060).
+fn colour_grid(options: &[Choice], selected: &str, chosen: Rc<dyn Fn(&str)>) -> gtk::Widget {
+    let automatic = options.iter().any(|option| option.key.is_empty());
+    let picker = crate::colour_picker::Picker::new(automatic, Some(selected), move |hex| chosen(hex.unwrap_or("")));
+    let holder = gtk::Box::builder().valign(gtk::Align::Center).build();
+    holder.append(picker.widget());
+    holder.upcast()
 }
 
 /// A form open as a page over Preferences: the core's form, the account it asks at, and the groups drawn from its rows.
@@ -488,18 +454,19 @@ mod tests {
         Hooks { change: Rc::new(|_, _| {}), open: Rc::new(|_| {}), asks: Rc::new(|_| None), decorate: None }
     }
 
-    /// Every Choice of colours is drawn as dots: Automatic first where the core offers it, then Proton's twenty in the
-    /// order the core gives them, the one a place has chosen.
+    /// Every Choice of colours is drawn as the one picker's round swatches: Automatic first where the core offers it,
+    /// then Proton's twenty in the order the core gives them, the one a place has chosen ringed (checked), each named in
+    /// its tooltip.
     #[test]
-    fn a_choice_of_colours_is_dots_with_automatic_on_its_own_line_first() {
-        crate::gtk_test::run("a_choice_of_colours_is_dots_with_automatic_on_its_own_line_first", || {
+    fn a_choice_of_colours_is_round_swatches_with_automatic_first() {
+        crate::gtk_test::run("a_choice_of_colours_is_round_swatches_with_automatic_first", || {
             let automatic = Choice { key: String::new(), title: "Automatic".to_owned() };
             let mut options = vec![automatic];
             options.extend(cera_core::places::palette().into_iter().map(|(name, hex)| Choice { key: hex.to_owned(), title: name.to_owned() }));
             assert!(is_colours(&options));
             let picked = Rc::new(RefCell::new(None::<String>));
             let there = Rc::clone(&picked);
-            let holder = colour_grid(&options, "", None, Rc::new(move |hex| *there.borrow_mut() = Some(hex.to_owned())));
+            let holder = colour_grid(&options, "", Rc::new(move |hex| *there.borrow_mut() = Some(hex.to_owned())));
             let mut buttons = Vec::new();
             fn collect(widget: &gtk::Widget, found: &mut Vec<gtk::ToggleButton>) {
                 if let Some(button) = widget.downcast_ref::<gtk::ToggleButton>() {
@@ -513,14 +480,16 @@ mod tests {
             }
             collect(holder.upcast_ref(), &mut buttons);
             assert_eq!(buttons.len(), 21, "Automatic and Proton's twenty");
-            assert_eq!((buttons[0].label().as_deref(), buttons[0].is_active()), (Some("Automatic"), true));
+            assert_eq!((buttons[0].tooltip_text().as_deref(), buttons[0].is_active()), (Some(cera_core::colour_picker::AUTOMATIC_MEANING), true));
+            assert_eq!(buttons[1].tooltip_text().as_deref(), Some("Purple"), "a colour's name is its tooltip");
+            assert!(buttons.iter().all(|button| button.has_css_class("cera-swatch")));
             assert!(buttons[1..].iter().all(|button| !button.is_active()));
             buttons[3].set_active(true);
             assert_eq!(picked.borrow().as_deref(), Some(cera_core::places::palette()[2].1), "a colour of Proton's");
             buttons[0].set_active(true);
             assert_eq!(picked.borrow().as_deref(), Some(""), "Automatic: the name's own colour, at Save");
             let existing: Vec<Choice> = options.iter().filter(|option| !option.key.is_empty()).cloned().collect();
-            let holder = colour_grid(&existing, "#273EB2", None, Rc::new(|_| {}));
+            let holder = colour_grid(&existing, "#273EB2", Rc::new(|_| {}));
             let mut buttons = Vec::new();
             collect(holder.upcast_ref(), &mut buttons);
             assert_eq!(buttons.len(), 20, "a place that has a colour is changed among Proton's twenty only");

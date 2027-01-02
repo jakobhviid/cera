@@ -194,7 +194,7 @@ impl Card {
             ("Add to Group…", "win.add-to-group", None),
             ("Merge…", "win.merge-contacts", None),
             ("Export…", "win.export-contacts", None),
-            ("Delete…", "win.delete-contacts", Some("destructive-action")),
+            ("Delete…", "win.delete-contacts", Some(crate::deleting::CLASS)),
         ] {
             let button = gtk::Button::builder().label(label).action_name(action).css_classes(["pill"]).build();
             if let Some(class) = class {
@@ -371,7 +371,7 @@ impl Card {
             block(Place::Foot, "Signed", encryption.signed.to_string(), &|| {
                 encryption.signed.then(|| {
                     let signed = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).css_classes(["dimmed"]).build();
-                    signed.append(&gtk::Image::from_icon_name("emblem-ok-symbolic"));
+                    signed.append(&gtk::Image::from_icon_name("object-select-symbolic"));
                     signed.append(&gtk::Label::builder().label("Signed").css_classes(["caption"]).build());
                     signed.set_tooltip_text(Some("This contact's details were signed with your key and have not been changed since."));
                     signed.upcast()
@@ -454,6 +454,7 @@ fn groups_section(view: &Extras, actions: &Actions) -> Option<gtk::Widget> {
             .map(|group| {
                 let row = plain_row(&group.name, "Group");
                 let leave = button("list-remove-symbolic", "Remove from Group", &group.id, Rc::clone(&leaving));
+                crate::deleting::always(&leave);
                 leave.set_sensitive(view.paid);
                 row.add_suffix(&leave);
                 row
@@ -530,7 +531,7 @@ fn address_encryption(address: &AddressEncryption, actions: &Actions, opened: &R
         if let Some(why) = key.why_not {
             line.add_suffix(&gtk::Label::builder().label(why).css_classes(["caption", "warning"]).build());
         }
-        let remove = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(cera_core::contacts::words::REMOVE_KEY).valign(gtk::Align::Center).css_classes(["flat"]).build();
+        let remove = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(cera_core::contacts::words::REMOVE_KEY).valign(gtk::Align::Center).css_classes(["flat", crate::deleting::CLASS]).build();
         remove.update_property(&[gtk::accessible::Property::Label(cera_core::contacts::words::REMOVE_KEY)]);
         let run = change(EncryptionChange::RemoveKey(key.fingerprint.clone()));
         remove.connect_clicked(move |_| run());

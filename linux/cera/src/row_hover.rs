@@ -49,6 +49,9 @@ pub fn show(bar: &gtk::Box, buttons: &[Button], feed: &FeedRow, act: &Rc<dyn Fn(
         widget.set_focus_on_click(false);
         widget.add_css_class("flat");
         widget.add_css_class("circular");
+        if button.deletes() {
+            crate::deleting::always(&widget);
+        }
         widget.set_size_request(BUTTON, BUTTON);
         widget.set_valign(gtk::Align::Center);
         widget.update_property(&[gtk::accessible::Property::Label(button.title)]);
@@ -243,6 +246,9 @@ mod tests {
             assert!(tips[0].starts_with("Mark as Read"), "{tips:?}");
             assert!(tips[1].starts_with("Snooze"), "{tips:?}");
             assert!(tips[2].starts_with("Move to Trash"), "{tips:?}");
+            // Move to Trash deletes: drawn grey at rest and red on hover and focus (D-0135); the others are plain.
+            let marked: Vec<bool> = order.iter().map(|button| button.has_css_class(crate::deleting::CLASS)).collect();
+            assert_eq!(marked, [false, false, true], "only Move to Trash is a delete action");
             for button in &order {
                 button.emit_clicked();
             }

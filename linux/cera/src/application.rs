@@ -1188,6 +1188,12 @@ button.cera-letter label { font-size: 15px; min-width: 16px; }
 /* The composer's trash: grey at rest, GNOME's destructive red on hover and keyboard focus (DESIGN.md, \"The composer\"). */
 button.cera-discard { color: alpha(currentColor, 0.6); }
 button.cera-discard:hover, button.cera-discard:focus-visible { color: @destructive_color; }
+/* The one colour picker (DESIGN.md, \"The colour picker\"): a 32 px round button around a 24 px dot, the chosen one ringed. */
+button.cera-swatch { min-width: 32px; min-height: 32px; padding: 0; border-radius: 999px; background: none; box-shadow: none; }
+button.cera-swatch:hover { background-color: alpha(currentColor, 0.08); }
+button.cera-swatch:checked { background: none; box-shadow: inset 0 0 0 2px @window_fg_color; }
+button.cera-swatch:focus-visible { outline: 2px solid @accent_color; outline-offset: 1px; }
+.cera-dot.cera-swatch-dot { min-width: 24px; min-height: 24px; border-radius: 999px; }
 .cera-extras { background-color: alpha(@accent_bg_color, 0.08); }
 /* A recipient's token: a quiet pill; selected, the accent; being checked or not checked, dimmed; mail that cannot go
    to it, the error colour; the lock in the accent colour, a key problem's warning in the warning colour; one being

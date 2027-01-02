@@ -446,29 +446,16 @@ fn ask_name(
     let extra = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
     extra.append(&entry);
     extra.append(&why);
-    // Colour: Automatic first, then Proton's twenty by their names; Return in the name still makes it.
+    // Colour: the one picker (`crate::colour_picker`), Automatic first and ringed; Return in the name still makes it.
     let palette = cera_core::places::palette();
     let colour = coloured.then(|| {
-        let capitalised: Vec<String> = palette
-            .iter()
-            .map(|(name, _)| {
-                let mut letters = name.chars();
-                letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
-            })
-            .collect();
-        let mut names = vec!["Automatic"];
-        names.extend(capitalised.iter().map(String::as_str));
-        let drop = gtk::DropDown::from_strings(&names);
-        drop.set_hexpand(true);
-        drop.update_property(&[gtk::accessible::Property::Label("Colour")]);
-        drop.set_tooltip_text(Some("One of Proton\u{2019}s colours; Automatic picks one from the name"));
+        let picker = crate::colour_picker::Picker::new(true, None, |_| {});
         let label = gtk::Label::builder().label("Colour").xalign(0.0).css_classes(["dimmed"]).build();
-        label.set_mnemonic_widget(Some(&drop));
-        let line = gtk::Box::builder().spacing(12).build();
+        let line = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
         line.append(&label);
-        line.append(&drop);
+        line.append(picker.widget());
         extra.append(&line);
-        drop
+        picker
     });
     dialog.set_extra_child(Some(&extra));
     let check = {
@@ -488,8 +475,8 @@ fn ask_name(
         if response == "ok"
             && let Some(then) = then.borrow_mut().take()
         {
-            // Index 0 is Automatic; the others are Proton's colours in the palette's order.
-            let chosen = colour.as_ref().and_then(|drop| (drop.selected() as usize).checked_sub(1)).and_then(|at| palette.get(at)).map(|(_, hex)| *hex);
+            // None is Automatic; else one of Proton's colours (`places::palette`).
+            let chosen = colour.as_ref().and_then(crate::colour_picker::Picker::chosen).and_then(|hex| palette.iter().map(|(_, known)| *known).find(|known| known.eq_ignore_ascii_case(&hex)));
             then(entered.text().to_string(), chosen);
         }
     });

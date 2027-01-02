@@ -44,7 +44,7 @@ Keys are written ⌘ ⇧ ⌥ ⌃ on the Mac and Ctrl, Shift, Alt on GNOME. Sourc
 | New container (folder, calendar, group) | Ctrl+Shift+N | ⇧⌘N, except Mail, where Apple's ⇧⌘N gets mail |
 | Delete the selection | Delete | ⌫ (⌘⌫ in menus) |
 | Edit | Ctrl+E in Calendar, Ctrl+L in Contacts | ⌘E in Calendar, ⌘L in Contacts (Apple's own split) |
-| Get Info; inspector or person pane | Alt+Return; Ctrl+Alt+I | ⌘I; ⌥⌘I |
+| Get Info; the Mac's person inspector | Alt+Return; none | ⌘I; ⌥⌘I |
 | Find in what is shown | Ctrl+F | ⌘F |
 | Search all mail | Ctrl+Shift+K | ⇧⌘K |
 | Go To | Ctrl+K | ⌘K |
@@ -81,7 +81,7 @@ means no key on purpose.
 | Undo | Ctrl+Z | ⌘Z | both HIGs; Mail's Unsend is ⌘Z | verified |
 | Redo | Ctrl+Shift+Z | ⇧⌘Z | both HIGs. On GNOME a text view's own (its text's redo); the windows' Undo has no Redo | Mac verified; GNOME not built outside text |
 | Sidebar | F9 | ⌃⌘S (Contacts also ⌘1) | GNOME HIG utility pane, GNOME Calendar; Mail, Contacts (Calendar.app's not listed). On GNOME built in Mail, Calendar and Contacts (Go To's row says Hide Sidebar or Show Sidebar in each); Mail's and Contacts' choice is kept across runs, per window (`windows.json`); F9 is free in Mail (Plasma's global F9 is the Present Windows effect, row below) | verified |
-| Inspector or person pane | Ctrl+Alt+I | ⌥⌘I | Apple HIG; GNOME the Mac's, as F9 is the sidebar. On GNOME Mail's person pane (Go To's Show Person Pane or Hide Person Pane), beside the conversation from 1400sp wide, remembered per window; no key in a narrower window or a viewer | Mac verified; GNOME built (2026-12-31) |
+| The Mac's person inspector | none | ⌥⌘I | Apple HIG. GNOME has no person pane (the maintainer, 2027-01-02, D-0150: the popover and the Contacts card serve), so Ctrl+Alt+I is free in Mail and Go To offers no Show or Hide Person Pane; the Mac's goes with the designer's pass (D-0147) | Mac verified; GNOME removed |
 | Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts. On GNOME Calendar's Search Events and Contacts' Find Contacts, each showing the window's search field and focusing it; Mail's Find in Message is not built (Reading), so Mail's search keys are Ctrl+Shift+K and Ctrl+Alt+F | verified |
 | Find next, previous | Ctrl+G, Ctrl+Shift+G | ⌘G, ⇧⌘G | both HIGs; they step through what Find in Message finds, which is not built | Mac verified; GNOME not built |
 | Keyboard areas 1 to 4 | Alt+1 to Alt+4 | ⌃1 to ⌃4 | Vox Nubis (section 4) | unverified |
@@ -338,7 +338,7 @@ Plasma's sources, and Apple's pages; links at the end.
 | Geary's Ctrl+Shift+N (new window) against the container rule | New Folder… on Ctrl+Shift+N; new viewer window Ctrl+Alt+N, Mail's ⌥⌘N |
 | Vox Nubis's unlisted Ctrl+Shift+F (message mode) against Forward | Forward wins in Cera, the Mac's ⇧⌘F; message mode is Ctrl+Shift+K |
 | Vox Nubis's ⌘L (go to the composer) against Mail's verified ⌘L (filter) | Mail's; the reply is area 4 |
-| Vox Nubis's F9 (details) against GNOME Calendar's F9 (sidebar) | F9 is the sidebar in all three windows; the person pane is Ctrl+Alt+I, and in Calendar the event's pane |
+| Vox Nubis's F9 (details) against GNOME Calendar's F9 (sidebar) | F9 is the sidebar in all three windows; in Calendar the event's pane |
 | Contacts.app's ⇧⌘M (My Card) against Move to… | Proton has no "my card"; ⇧⌘M is Move to… in Mail only |
 | Mac ⇧⌘L is Star in Mail and Merge in Contacts; GNOME Ctrl+Shift+L is Merge | Different windows; Mail on GNOME leaves Ctrl+Shift+L free, so it never stars by habit |
 | Vox Nubis's ⌃Tab (next conversation) against the Mac's Show Next Tab, as Mail's viewer windows tab | Next and previous message on ⌃⌘↓, ⌃⌘↑; next unread keeps Vox Nubis's ⌥⌘↓, ⌥⌘↑ |
@@ -359,7 +359,7 @@ Plasma's sources, and Apple's pages; links at the end.
 | Extend the selection; all; none | Shift+arrows, Ctrl+click; Ctrl+A; Escape | ⇧ arrows, ⌘-click; ⌘A; Escape | none |
 | Open; back | Return; Escape | Return; Escape | Return opens a message's menu in Vox |
 | Open in its own window; close it | Ctrl+O; Ctrl+W | ⌘O; ⌘W | Open in New Window, a command (Vox dropped ⌘Return on a palette row on 2026-12-27: a modifier on Return) |
-| Person pane or inspector | Ctrl+Alt+I | ⌥⌘I | F9; ⌥⌘I |
+| Person inspector (the Mac's only) | none | ⌥⌘I | F9; ⌥⌘I |
 | Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3; ⌘0 Mail | ⌘0 main window (Mac) |
 | The app's windows in turn | the Shell's Super+` and Alt+` | the system's ⌘` | the same |
 | Anywhere else, by name | Ctrl+K | ⌘K | the same |

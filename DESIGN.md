@@ -738,8 +738,12 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   whatever fits the design)"): the control of each act that deletes (Move to Trash, Delete, Delete Forever, Remove,
   Discard), in every window, as Discard Draft's is: on GNOME grey at rest and libadwaita's destructive red on hover
   and keyboard focus; on the Mac in the menu's destructive style in the menu bar and context menus, a swipe action
-  red, a toolbar item as Apple's Mail draws it. Which acts delete is the core's. A question's red button is another
-  thing: it says the act cannot be undone, so Move to Trash, undone from its toast, asks none.
+  red, a toolbar item as Apple's Mail draws it. Which acts delete is the core's (`cera_core::deleting`). A question's red button is another
+  thing: it says the act cannot be undone, so Move to Trash, undone from its toast, asks none. **Built on GNOME 2027-01-02
+  (W31P2):** the list's hover buttons, the header bar's and the selection bar's Move to Trash, Calendar's Delete,
+  Remove and Remove Time buttons and Contacts' Delete, Remove Key and Remove from Group buttons are grey at rest and red
+  on hover and keyboard focus (`button.cera-discard`); a GTK menu item cannot be coloured, so the menus keep the order
+  (the destructive last, in a group of its own) and no red.
 - **Context menu:** rows have the selection's commands in sections, in the message's one order, ordered for a menu
   (maintainer, 2026-12-29: a menu opens at the pointer, so its top costs least; the frequent first, the destructive
   last in a group of its own, as GNOME's and Apple's guidelines and Files, Finder and Thunderbird have it): **Open in
@@ -1335,19 +1339,11 @@ address.
 
 ### The person pane
 
-The sender of the selected message beside the conversation, at full height (Superhuman's panel, Mail's person
-inspector): the card's summary, addresses with their key state, Recent Mail, Upcoming Events, actions. Closed by
-default, remembered per window.
-- **On GNOME** (built 2026-12-31; `cera_core::person_pane`): an end-side `AdwOverlaySplitView`, 320 wide at full
-  height, around the list and the conversation, toggled by Ctrl+Alt+I and Go To's Show and Hide Person Pane (free: the
-  Calendar's event pane has the same key in its own window); it has a place only at 1400sp and wider, where four panes fit,
-  else the popover serves, and a window narrowing closes it without forgetting that the person left it open. Its
-  header carries the window's buttons while it shows. It holds the sender of the conversation shown: the card
-  (picture, name, title, organisation, address with its lock and badge), under "Encryption" the lock's words and the
-  key's fingerprint where the message's lock has been read, and the actions of `cera_core::one_list::person_actions`
-  (the popover's rows, acting as they do); between the key and the actions, **Recent Mail and Upcoming Events**,
-  the same two lists as the contact card's (`cera_core::person_lists`, below: one rule, one drawing, `person_lists.rs`),
-  for the sender and every address of their card (built 2026-12-31). It reads the store only and asks Proton nothing.
+There is no person pane on GNOME (the maintainer, 2027-01-02, D-0150: "remove it."): pressing a person opens the person
+popover, and the person's card with its history (Recent Mail, Upcoming Events) is the Contacts window's, as Geary's and
+Evolution's do without a side panel. There is no Ctrl+Alt+I in Mail and Go To offers no Show or Hide Person Pane. The
+Mac's inspector is the designer's pass's to remove (below); the core's rows for it (`cera_core::person_pane`, the two
+commands) stay until then, and `person_lists` stays for the card and the popover.
 - **On the Mac: none, to be removed** (the maintainer, 2027-01-02, D-0147: "i do think this is what i wanted", "147 approved"): Apple's Mail has no side panel; pressing a person opens the
   person popover, and the person's card with its history is Cera Contacts'. What follows is what was built.
 - **On the Mac, as built** (2027-01-01, ME): an `.inspector` of the same 320, on ⌥⌘I (View's Show and Hide Person Pane, one
@@ -3279,7 +3275,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     Sign by default, PGP/MIME or Inline for keys outside Proton, Import Key… (also by dropping an `.asc`), Remove.
     Proton's per-contact settings in the same words.
   - **Recent Mail** and **Upcoming Events,** from what the store already holds, at no cost to Proton; **Show All
-    Mail** runs one server search on that click. One rule for the card and the person pane, the core's
+    Mail** runs one server search on that click. One rule for the card and the Mac's person inspector, the core's
     (`cera_core::person_lists`): *Recent Mail* is the **three newest conversations** with any of the person's
     addresses (the card's, and every other address of a contact who holds one), each once at its newest message with
     them, mail from them or mail the person wrote to them on To or Cc, in every open account, newest first, never a
@@ -3292,8 +3288,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     does. A list the store holds nothing for is there with a dimmed line saying so ("No recent mail on this
     computer", "No upcoming events"), so nobody wonders where it would be; both sit between Encryption and
     "Signed". The lists follow the stores: mail that comes, and an event that arrives, show within a moment with
-    the card or the pane open, read from the store and never fetched. On the Mac the same lines are the card's rows; the person pane's on the Mac is the conversation's
-    inspector (ME), which reads the same lists. Built 2027-01-01 on GNOME's card and pane and the Mac's card;
+    the card open (and the Mac's inspector, until the designer's pass removes it), read from the store and never fetched. On the Mac the same lines are the card's rows. Built 2027-01-01 on GNOME's card and the Mac's card;
     Show All Mail on the Mac since FM2, Cera Mail's search for the person's first address. Flatpak impact: none.
   - **The card uses its width** (the maintainer, 2027-01-01, D-0072; built on GNOME and the Mac, 2027-01-02, W22P5, laid
     out in `docs/design/contact-card.md`): where the card's own pane is 720 wide or more (sp on GNOME, points on the
@@ -3337,12 +3332,12 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
       again under its letter, following the search and the groups as any row; every address on it, and every address
       of the open accounts, is left out of Often Interacting With. My Card's own card shows no history (the history of
       you with yourself says nothing). On GNOME and the Mac alike (`contacts::Book::with_own`).
-    The person pane (GNOME's, and the Mac's inspector) keeps Recent Mail and Upcoming Events only (`person_lists::read`).
+    The Mac's inspector (GNOME has no person pane) keeps Recent Mail and Upcoming Events only (`person_lists::read`).
     Left out: "last contacted" (contact happens where Cera cannot see), keep-in-touch reminders and any history or
     nudge kept on one computer, an unanswered mail's line, a time zone guessed from mail, a setting to exclude
     colleagues, and any hiding for a screen share (what the card shows is the person's own to show). Flatpak impact:
     none.
-  - "Signed" at the foot for a verified card; a failed signature is a line at the top in Proton's words, nothing
+  - "Signed" at the foot for a verified card, a checkmark (`object-select-symbolic`) before it on GNOME, not the `emblem-ok-symbolic` GNOME 50's Adwaita lacks (D-0151); a failed signature is a line at the top in Proton's words, nothing
     hidden.
 - **Edit** turns the card into a form in place: the name in its parts and the work fields always, Add Field for the
   rarer fields; Done saves against Proton's fresh copy
@@ -3655,7 +3650,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    avatar, name, the address clicked with its lock and the Proton badge, the account it is filed under; **New
    Message**, **New Event With…**, **Show in Contacts** or **Add to Contacts…**, **Search Mail From…**, Copy Address,
    Block Sender…; and **Recent Mail** (three newest) and **Upcoming** (next three events with them), each line
-   opening its window there. The person pane is the same at full height. The actions are the core's `person_actions`
+   opening its window there. The Mac's inspector is the same at full height. The actions are the core's `person_actions`
    (`cera_core::one_list`), so Go To's person list and the popover agree in rows and order (Go To rule 3): the titles
    are Show Mail (not "Search Mail From…"), New Message, Show Contact and Edit Contact (or Add to Contacts… and
    Add to Existing Contact…), New Event With…, Events (Upcoming, as a list: it opens Go To at the events with them), Copy Address; the design's
@@ -4720,6 +4715,15 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
     colour. **On GNOME** (built 2027-01-01, W21P4) the editor's Colour row has **Automatic** first, chosen to begin with for a
     new folder or label (an existing one is changed among Proton's twenty), and New Folder… and New Label… in the sidebar
     carry a Colour choice under the name, Automatic first; Save makes the colour from the name as the sidebar does.
+    **One colour picker everywhere a colour is chosen** (the maintainer, 2027-01-02, D-0104: "Approved."; New Folder,
+    New Label, the editor and the folder menu's Colour; built on GNOME 2027-01-02, W31P2, `cera_core::colour_picker`,
+    `linux/cera/src/colour_picker.rs`): round swatches of 24 px on 32 px buttons in Proton's twenty, in Proton's order,
+    **Automatic first as a multicoloured dot** where the place is new (a wheel of twelve hues, as macOS System Settings'
+    accent colours have), the chosen one ringed (a 2 px ring in the window's text colour), each named in its tooltip
+    ("Purple", Automatic's saying what it does) and to a screen reader ("Purple, chosen" on the chosen one), five to
+    ten to a line. Not a dropdown of names and not three different controls. The dots are drawn in the colour's glyph
+    class, lifted to 3:1 on the window in the dark style. The core lists the swatches and their words; on the Mac the
+    same picker is the designer's (round swatches as System Settings' accent colours).
     **GNOME's Preferences draws the core's rows for the list, the editor and Copy Contacts To's two questions** (W22P4; no change
     to what the person sees).
     Flatpak impact: none.

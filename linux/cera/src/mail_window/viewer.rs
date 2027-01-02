@@ -92,7 +92,9 @@ impl MailWindow {
             ("alarm-symbolic", "snooze", "Snooze…", "win.snooze"),
         ] {
             let tip = crate::tooltips::mail(command, title);
-            header.pack_start(&gtk::Button::builder().icon_name(icon).tooltip_text(tip).action_name(action).build());
+            let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).action_name(action).build();
+            crate::deleting::mark(&button, command);
+            header.pack_start(&button);
         }
         let menu = gio::Menu::new();
         header.pack_end(&this.menu_button(&menu));

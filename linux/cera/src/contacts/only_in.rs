@@ -38,7 +38,7 @@ impl Bar {
     pub(super) fn new() -> Self {
         let note = gtk::Label::builder().xalign(0.0).wrap(true).hexpand(true).css_classes(["caption", "dimmed"]).build();
         let bring = gtk::Button::builder().label(say::BRING_IN).valign(gtk::Align::Center).build();
-        let delete = gtk::Button::builder().label("Delete…").valign(gtk::Align::Center).css_classes(["destructive-action"]).build();
+        let delete = gtk::Button::builder().label("Delete…").valign(gtk::Align::Center).css_classes([crate::deleting::CLASS]).build();
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).visible(false).build();
         let buttons = gtk::Box::builder().spacing(8).halign(gtk::Align::End).build();
         buttons.append(&bring);

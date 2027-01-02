@@ -239,4 +239,52 @@ mod tests {
         let drawn: Vec<&str> = ICONS.iter().map(|(name, _)| *name).filter(|name| name.starts_with("cera-meeting-")).collect();
         assert_eq!(drawn.len(), cera_calendar::links::MARKS.len(), "{drawn:?}");
     }
+
+    /// Every icon name the windows use is in the icon theme or Cera's own (D-0151): a name the theme lacks draws as a
+    /// grey blob (GNOME 50's Adwaita has no `emblem-ok-symbolic`, `emblem-shared-symbolic` or
+    /// `emblem-synchronizing-symbolic`). The names are the `-symbolic` string literals of `linux/cera/src` (the tests
+    /// excepted), looked up in the display's theme with Cera's own icons written where it searches. Skipped with no
+    /// display, as the other GTK tests are; the gate's broadway display has Adwaita.
+    #[test]
+    fn every_icon_name_the_windows_use_is_in_the_theme_or_cera_s_own() {
+        let names = icon_names_in_the_source();
+        assert!(names.len() > 100, "the scan found only {}", names.len());
+        crate::gtk_test::run("every_icon_name_the_windows_use_is_in_the_theme_or_cera_s_own", move || {
+            let folder = tempfile::tempdir().unwrap();
+            write(folder.path()).unwrap();
+            let display = gtk::gdk::Display::default().expect("a display");
+            let theme = gtk::IconTheme::for_display(&display);
+            theme.add_search_path(folder.path());
+            let missing: Vec<&String> = names.iter().filter(|name| !theme.has_icon(name)).collect();
+            assert!(missing.is_empty(), "icon names the theme and Cera's own icons lack (they draw as a blob): {missing:?}");
+        });
+    }
+
+    /// The icon names in the program's source: each `"...-symbolic"` string literal outside the test modules, and the
+    /// names in `ICONS` are excluded by the test above's look-up, not here.
+    fn icon_names_in_the_source() -> std::collections::BTreeSet<String> {
+        fn walk(folder: &Path, names: &mut std::collections::BTreeSet<String>) {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, names);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    // A file's tests come last (`#[cfg(test)]`): what follows is not the windows'.
+                    let text = text.split("#[cfg(test)]").next().unwrap_or_default();
+                    for literal in text.split('"').skip(1).step_by(2) {
+                        let icon = literal.ends_with("-symbolic")
+                            && !literal.is_empty()
+                            && literal.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.' || c.is_ascii_uppercase());
+                        if icon {
+                            names.insert(literal.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        let mut names = std::collections::BTreeSet::new();
+        walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut names);
+        names
+    }
 }

@@ -316,7 +316,7 @@ impl ReminderRow {
         let row = adw::ActionRow::builder().title(cera_core::calendar_sheets::REMINDER).focusable(false).build();
         row.add_suffix(&choice);
         row.add_suffix(&kind);
-        let remove = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Remove").build();
+        let remove = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat", crate::deleting::CLASS]).tooltip_text("Remove").build();
         remove.update_property(&[gtk::accessible::Property::Label(cera_core::calendar_sheets::REMOVE_REMINDER)]);
         {
             let row = row.clone();

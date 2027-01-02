@@ -302,8 +302,7 @@ Shift already means a move between accounts on a drop, and quarters are finer th
 ### 10. Keys
 
 Nothing single-letter (Cera's rule). Proposed, each in `docs/shortcuts.md` first:
-- **Ctrl+E** opens the inspector on the selected event (today the form); **Ctrl+Alt+I**, already the person pane's
-  and the inspector's key in `docs/shortcuts.md` (the Calendar row says "none: the form is a dialog"), shows and
+- **Ctrl+E** opens the inspector on the selected event (today the form); **Ctrl+Alt+I**, the inspector's key in `docs/shortcuts.md` (free in Mail since the person pane left GNOME, D-0150) (the Calendar row says "none: the form is a dialog"), shows and
   hides it, as the Mac's ⌥⌘I.
 - In the popover and the inspector, **Return or Space on a line** edits it, **Tab** moves between lines, **Escape**
   leaves a field (keeping what was typed), then closes.

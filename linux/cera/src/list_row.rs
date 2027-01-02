@@ -390,7 +390,9 @@ pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Op
     let names = crate::card_names::get();
     let user_id = account.map(|account| account.user_id.as_str());
     let time = when(row.time);
-    let words = cera_core::mail_window::row_words(feed, &names, user_id, recipients, &time);
+    // Relaxed's preview line, where it shows, is the row's last words to a screen reader (D-0106).
+    let shown_preview = feed.preview.as_deref().filter(|_| density_of(child).preview() > 0);
+    let words = cera_core::mail_window::row_words(feed, &names, user_id, recipients, &time, shown_preview);
     parts.from.set_label(&words.person);
     parts.from.set_tooltip_text(words.address.as_deref());
     // The avatar is the first sender's (or recipient's): initials in libadwaita's colours, the sender's picture

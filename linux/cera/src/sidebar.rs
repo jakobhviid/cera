@@ -12,7 +12,7 @@ use adw::prelude::*;
 use cera_core::commands::Platform;
 use cera_core::drag::{DraggedPlace, Modifier, Position};
 use cera_core::favorites::Favorites;
-use cera_core::places::{Kind, Place, Places, merged, palette};
+use cera_core::places::{Kind, Place, Places, merged};
 use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
 
@@ -1244,28 +1244,18 @@ impl Menus {
         content
     }
 
-    /// Proton's colours as a grid of dots, the folder's or label's own marked; one chosen asks for it and closes the menu.
-    fn swatches(self: &Rc<Self>, popover: &gtk::PopoverMenu, current: Option<&str>) -> gtk::Grid {
-        let grid = gtk::Grid::builder().row_spacing(2).column_spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
-        for (at, (name, hex)) in palette().into_iter().enumerate() {
-            let own = current.is_some_and(|current| current.eq_ignore_ascii_case(hex));
-            // Drawn in the colour's glyph class: lifted to 3:1 on the window in the dark style (`calendar::style`).
-            let dot = gtk::Label::new(None);
-            dot.set_markup(&format!("<span size=\"x-large\">{}</span>", if own { "◉" } else { "●" }));
-            dot.add_css_class("cera-glyph");
-            dot.add_css_class(&crate::calendar::colour_class(hex));
-            let button = gtk::Button::builder().child(&dot).tooltip_text(name).css_classes(["flat", "circular"]).build();
-            button.update_property(&[gtk::accessible::Property::Label(&if own { format!("{name}, current") } else { name.to_owned() })]);
-            let (weak, popover, hex) = (Rc::downgrade(self), popover.clone(), hex.to_owned());
-            button.connect_clicked(move |_| {
-                popover.popdown();
-                if let Some(this) = weak.upgrade() {
-                    this.fire(PlaceAction::Colour(hex.clone()));
-                }
-            });
-            grid.attach(&button, (at % 5) as i32, (at / 5) as i32, 1, 1);
-        }
-        grid
+    /// Proton's colours as the one picker (`crate::colour_picker`), the folder's or label's own ringed; one chosen asks
+    /// for it and closes the menu.
+    fn swatches(self: &Rc<Self>, popover: &gtk::PopoverMenu, current: Option<&str>) -> gtk::Widget {
+        let (weak, popover) = (Rc::downgrade(self), popover.clone());
+        let picker = crate::colour_picker::Picker::new(false, current, move |hex| {
+            let (Some(hex), Some(this)) = (hex, weak.upgrade()) else { return };
+            popover.popdown();
+            this.fire(PlaceAction::Colour(hex.to_owned()));
+        });
+        let holder = gtk::Box::builder().margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
+        holder.append(picker.widget());
+        holder.upcast()
     }
 }
 
@@ -1910,8 +1900,11 @@ mod tests {
                     if let Some(label) = widget.downcast_ref::<gtk::Label>() {
                         words.push(label.label().to_string());
                     }
-                    if let Some(grid) = widget.downcast_ref::<gtk::Grid>() {
-                        let mut button = grid.first_child();
+                    // The one colour picker's round swatches (`crate::colour_picker`), in a flow box inside a box.
+                    if let Some(holder) = widget.downcast_ref::<gtk::Box>()
+                        && let Some(flow) = holder.first_child().and_then(|first| first.downcast::<gtk::FlowBox>().ok())
+                    {
+                        let mut button = flow.first_child();
                         while let Some(each) = button {
                             swatches += 1;
                             button = each.next_sibling();
@@ -1921,7 +1914,7 @@ mod tests {
                 }
                 (words, swatches)
             };
-            let all = palette().len();
+            let all = cera_core::places::palette().len();
             for (account, offer) in [("Private", ColourOffer::Shows), ("Work", ColourOffer::Off)] {
                 let target = folder_of(account).selected();
                 assert!(labelled(&target)[1].contains(&"Colour"), "{account}'s folder offers Colour");

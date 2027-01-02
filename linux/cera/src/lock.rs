@@ -91,7 +91,6 @@ impl Lock {
         self.popover.set_child(Some(&self.content(window, account, id, read)));
         self.shown.replace(Some(read.clone()));
         self.button.set_visible(true);
-        window.person_lock(read);
     }
 
     /// The popover: the lock's words, what they mean, the sender's key and, where it is offered, Trust This Key.

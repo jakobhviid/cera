@@ -560,7 +560,7 @@ fn build(window: &CalendarWindow, user_id: &str, calendars: &[CalendarInfo], det
 
 /// A weekly time's Remove button, which hides its row (read as removed when saved).
 fn add_remove(group: &adw::PreferencesGroup, row: &adw::ActionRow) {
-    let remove = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Remove Time").build();
+    let remove = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat", crate::deleting::CLASS]).tooltip_text("Remove Time").build();
     let (group, weak) = (group.clone(), row.downgrade());
     remove.connect_clicked(move |_| {
         if let Some(row) = weak.upgrade() {
