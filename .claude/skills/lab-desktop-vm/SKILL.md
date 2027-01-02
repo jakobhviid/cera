@@ -104,8 +104,12 @@ start). Check with `run-in-session.sh gnome-extensions info appindicatorsupport@
 
 There is no browser in the VM: up.sh makes a handler that writes every address the session opens to
 `~tester/opened-uris`. Click Sign In…, read the address
-(`run-in-session.sh sh -c 'tail -1 ~/opened-uris'`), and open it in the Paseo browser, where the lab accounts have
+(`run-in-session.sh sh -c 'tail -1 ~/opened-uris'`), and open it in the Paseo browser, where the lab accounts had
 web sessions: choose the account, Confirm. No password or CAPTCHA comes up. The window then shows the account.
+On 2027-01-02 the Paseo browser had no lab sessions left (W22P4): it signed lab A in with a script that read
+`.env.local` and did Proton's sign-in and the Confirm page itself, printing nothing, in three sign-in attempts. Such a
+script is not yet kept in the repository (ROADMAP.md, "Found, to fix"); never type a password or TOTP through a tool
+call whose arguments land in a transcript.
 
 **Sign both lab accounts in once on each VM**, and keep them signed in (the restore of `up.sh` is what signs a VM out).
 Never copy session files between VMs: a refresh token is single-use, so a copy would sign one of the two out. Never
