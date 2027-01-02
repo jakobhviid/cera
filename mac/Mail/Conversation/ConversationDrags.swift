@@ -19,8 +19,12 @@ extension ConversationModel {
     /// The file `file` of `card` as the start of a drag from its card: fetched from the core once an app asks for it.
     func fileProvider(_ card: MessageCard, _ file: FileCard) -> NSItemProvider {
         let provider = NSItemProvider()
-        provider.suggestedName = file.name
         let type = UTType(mimeType: file.mime) ?? UTType(filenameExtension: (file.name as NSString).pathExtension) ?? .data
+        // The system gives a file the type's extension itself (seen on a VM: "invite.ics" dropped in Finder as
+        // "invite.ics.ics"), so the name goes without it when its extension is one of the type's.
+        let name = file.name as NSString
+        let own = type.tags[.filenameExtension]?.contains { $0.caseInsensitiveCompare(name.pathExtension) == .orderedSame } ?? false
+        provider.suggestedName = own ? name.deletingPathExtension : file.name
         let (message, number) = (card.id, file.id)
         provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { [weak self] handler in
             let done = Handed(handler)

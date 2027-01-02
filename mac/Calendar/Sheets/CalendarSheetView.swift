@@ -10,6 +10,9 @@ import SwiftUI
 struct CalendarSheetView: View {
     let sheets: CalendarSheets
     let sheet: CalendarSheet
+    /// The field that takes the keys: the first text field, so typing a name right after File, New Calendar… goes
+    /// into it and not into the Account menu above it (Apple's Layout: focus the first field a person fills in).
+    @FocusState private var focus: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,7 +32,7 @@ struct CalendarSheetView: View {
                 ForEach(groups(sheet.fields.filter { $0.kind != "delete" }), id: \.first?.key) { group in
                     Section {
                         ForEach(group.filter { $0.kind != "section" }, id: \.key) { field in
-                            SheetFieldView(sheets: sheets, field: field)
+                            SheetFieldView(sheets: sheets, field: field, focus: $focus)
                         }
                     } header: {
                         if let head = group.first, head.kind == "section" {
@@ -44,6 +47,7 @@ struct CalendarSheetView: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .onAppear { focus = sheet.fields.first(where: { $0.kind == "text" && $0.enabled })?.key }
             HStack {
                 // A sheet's Delete (a booking page's, the core's field of kind `delete`) at the foot's leading end; it
                 // asks first, as the row's menu does.
@@ -96,12 +100,14 @@ struct CalendarSheetView: View {
 private struct SheetFieldView: View {
     let sheets: CalendarSheets
     let field: SheetField
+    var focus: FocusState<String?>.Binding
     @State private var typed = ""
 
     var body: some View {
         switch field.kind {
         case "text":
             TextField(field.title, text: $typed)
+                .focused(focus, equals: field.key)
                 .disabled(!field.enabled)
                 .onAppear { typed = field.value }
                 .onChange(of: typed) { _, now in

@@ -5,7 +5,7 @@
 // (`cliclick p` says where the pointer is). Never osascript. Compiled on the VM when needed, never installed there:
 //
 //   mac/Checks/vmdrag.sh FROM_X,FROM_Y TO_X,TO_Y [options]      the script copies, compiles and runs it on VM 1 or 2
-//   vmdrag drag X1,Y1 X2,Y2 [--steps 30] [--settle 400] [--hold 250] [--mods cmd,shift,alt,ctrl]
+//   vmdrag drag X1,Y1 X2,Y2 [--steps 30] [--delay 8] [--settle 400] [--hold 250] [--mods cmd,shift,alt,ctrl]
 //   vmdrag click X,Y [--count 1|2] [--mods ...] [--right]
 //   vmdrag down X,Y [--mods ...]      vmdrag to X,Y [--steps 20]      vmdrag up X,Y [--mods ...]
 //                                     the same drag in parts, a look (screencapture) between them: `to` drags the
@@ -16,7 +16,7 @@
 //   vmdrag pos                        where the pointer is
 //
 // `drag`: the pointer moves to the start, the button goes down, waits --hold ms (a drag from a table row or a
-// sidebar item wants the press held a moment), moves in --steps equal steps with 8 ms between them (the first move
+// sidebar item wants the press held a moment), moves in --steps equal steps with --delay (8) ms between them (the first move
 // past the drag threshold starts the session), waits --settle ms over the target (a drop target highlights after a
 // moment), then the button goes up. A modifier in --mods is held through all of it: it is on every event and is also
 // pressed and released as its own key, so an app reading the modifier state sees it.
@@ -97,7 +97,7 @@ func mods() -> [String] {
     guard let at = arguments.firstIndex(of: "--mods"), at + 1 < arguments.count else { return [] }
     return arguments[at + 1].split(separator: ",").map(String.init)
 }
-let valued: Set<String> = ["--mods", "--steps", "--hold", "--settle", "--count"]
+let valued: Set<String> = ["--mods", "--steps", "--hold", "--settle", "--count", "--delay"]
 let plain: [String] = {
     var values: [String] = []
     var skip = false
@@ -163,7 +163,7 @@ case "drag":
     for step in 1...steps {
         let t = Double(step) / Double(steps)
         post(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t), held)
-        pause(8)
+        pause(option("delay", 8))
     }
     pause(option("settle", 400))
     post(.leftMouseUp, to, held)
